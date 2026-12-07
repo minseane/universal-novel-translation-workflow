@@ -1,12 +1,82 @@
+<div align="center">
+
 # Universal Novel Translation Workflow (`UNTW`)
 
-**An open-source, multi-language, multi-ADE agentic control plane and zero-dependency Python quality harness for translating long-form novels (`100` to `5,000+` chapters) without losing character voices, pronouns, terminology, or published chapter integrity.**
+**Translate long-form novels (`100` to `5,000+` chapters) with AI — without losing character names, pronouns, tone, or your own manual edits.**
 
-![Universal Novel Translation Workflow Pipeline](assets/untw-workflow-hero.svg)
+*A free, open-source, multi-language translation workflow and zero-dependency Python quality toolkit that works inside whichever AI coding assistant you already use — offline-first, crash-safe, and free of vendor lock-in.*
+
+[![CI](https://img.shields.io/github/actions/workflow/status/minseane/universal-novel-translation-workflow/ci.yml?style=flat-square&label=CI)](https://github.com/minseane/universal-novel-translation-workflow/actions/workflows/ci.yml)
+![Python 3.11–3.15](https://img.shields.io/badge/Python-3.11%E2%80%933.15%20stdlib-3776AB?style=flat-square&logo=python&logoColor=white)
+![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-2EA44F?style=flat-square)
+![OS: Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square)
+![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square)
+
+[Why UNTW?](#-why-untw) · [How It Works](#-how-it-works-in-4-simple-steps) · [Two Ways to Translate](#-two-ways-to-translate-switch-anytime) · [Quick Start](#-quick-start-60-seconds) · [Chat Commands](#-everyday-chat-commands) · [FAQ](#-faq) · [Operator Guide](START_HERE.md)
+
+</div>
+
+<p align="center">
+  <img alt="Universal Novel Translation Workflow Pipeline: Source Cleanup, Glossary and Character Locking, Flexible Translation, Quality Review, and Publishing" src="assets/untw-workflow-hero.svg" width="100%" />
+</p>
+
+```bash
+$ python -B tools/lint_harness.py --strict
+lint_harness: PASS (strict, 178 files, 0.45s)
+```
 
 ---
 
-## 1-Minute Start
+## 💡 Why UNTW?
+
+If you have ever tried translating a 500-chapter webnovel or light novel with AI, you already know where things break:
+
+- **Names drift silently:** Chapter 12 calls a sword *Azure Edge*; Chapter 87 calls it *Blue Blade*.
+- **Pronouns and voice fall apart:** Two rivals suddenly switch from cold formality to casual slang — or subjectless Chinese/Japanese/Korean dialogue flips a character's gender mid-scene.
+- **Messy source files corrupt your draft:** Scraped e-books (`.epub`), Word files (`.docx`), legacy text encodings, broken line endings, or font-obfuscated characters silently drop paragraphs.
+- **AI "fixes" undo your hard work:** You polish a chapter by hand, and the next automated review overwrites your edits — or worse, modifies chapters you already published.
+- **Tool lock-in and wasted quotas:** You get stuck inside one translator app, or an AI rate limit forces you to re-translate chapters you already finished.
+
+**UNTW** solves these problems without forcing you into a new paid app or heavy framework. It is a **pure Python 3.11–3.15 standard-library toolkit (`0` third-party packages to install)** that wraps whichever AI coding editor you already use — **Antigravity, Claude Code, Codex CLI, Cursor, OpenCode, or VS Code with GitHub Copilot**. You talk to your AI assistant in your own language; UNTW handles the safety checks, term locks, file integrity, and e-book export behind the scenes.
+
+| Everyday Long-Novel Translation Pain | How UNTW Protects Your Book |
+| :--- | :--- |
+| Character names, skills, and genders drift across hundreds of chapters | Keeps one locked glossary per novel, automatically injects a **Character Gender Guide** into every batch, and tracks **pair-wise pronoun rules** (how Character A addresses Character B, including relationship changes by chapter). |
+| Dirty scraped e-books (`.epub`), Word files (`.docx`), or legacy CJK encodings break paragraphs | Safely detects encodings (`UTF-8`, `GB18030`, `CP932`, `CP949`), preserves LitRPG (role-playing game) stat tables and scene breaks, handles Japanese Ruby furigana, and stops immediately if font-obfuscated characters would cause guesswork. |
+| Locked into one translation tool or spending too much on API calls | Supports **both** external batch translation apps (*TranslateBooksWithLLMs, AiNiee, LinguaGacha, GalTransl, CSV/Markdown, or your own JSON format*) **and** direct translation inside your AI assistant — switch freely on any batch. |
+| Automated review overwrites your manual edits or already-published chapters | Remembers every sentence you edit by hand (`/save-edits`), locks published chapters with a cryptographic **SHA-256 fingerprint**, uses crash-safe **Write-Ahead Logging** (so interrupted saves never corrupt files), and freezes archived releases. |
+| AI rate limits or context resets lose progress and repeat finished work | **Resume-First Recovery** checks active sessions, prior transcripts, and completed disk chunks before re-running anything — never re-translating finished chapters. |
+| Private manuscripts accidentally uploaded to the cloud | **100% offline by default.** Your novels stay in git-ignored `novels/`; optional cloud tools require an explicit per-novel consent file verified by SHA-256 before any upload. |
+
+---
+
+## 🔄 How It Works in 4 Simple Steps
+
+You never have to memorize terminal commands — just chat naturally with your AI assistant:
+
+| Step | What Happens | What You Get |
+| :--- | :--- | :--- |
+| **1. Prepare Your Book** (`/new`, `/clean-source`, `/w1`) | UNTW checks your raw file (`.txt`, `.md`, `.epub`, `.docx`), detects chapters and encoding issues, and sets up a tailored preset for your **source language** (`Chinese`, `Japanese`, `Korean`, `English`), **target language** (`Vietnamese`, `English`, `Chinese`, or custom), and **genre**. | Clean, lossless source text and an exact chapter map — with zero dropped lines. |
+| **2. Lock Terms & Style** (`/w2`) | Scans upcoming chapters for new characters, places, factions, skills, and pronoun pairs, then asks you to approve only what is new or ambiguous. | Locked per-novel glossary, Character Gender Guide, and clean style brief ready for translation. |
+| **3. Translate Your Way** (`/w3` or External App) | Translate big batches (`500–5,000+` chapters) in your favorite external translation app, **or** let your AI assistant translate chunk by chunk directly inside the editor. | Consistent draft chapters with automatic recovery if a rate limit interrupts mid-batch. |
+| **4. Review, Polish & Publish** (`/w4`, `/w5`, `/w6`) | Runs fast automated checks (untranslated text, broken punctuation, number-scale slips like `1亿 = 100 million` vs `1 billion`, banned old terms) plus fresh-context AI reading, protects your manual edits, and exports clean **TXT, Markdown, or EPUB 3** e-books. | Publication-ready chapters, a spoiler-free character wiki (`/wiki`), and smarter rules for your next batch. |
+
+---
+
+## 🔀 Two Ways to Translate (Switch Anytime)
+
+- **Option A — Use Your Favorite External Translation App** *(best for `500–5,000+` chapters with API keys)*:
+  UNTW prepares clean sources, locked glossaries, Character Gender Guides, and style briefs for **TranslateBooksWithLLMs**, **AiNiee**, **LinguaGacha**, **GalTransl**, **Generic CSV/Markdown**, or any custom format described in a simple JSON file — zero background daemons, zero vendor lock-in.
+- **Option B — Translate Directly Inside Your AI Assistant** *(best for pilots, short-to-medium batches, or editor subscriptions)*:
+  Translates in overlapping scene windows so pacing and dialogue stay natural, saves progress per chunk, resumes safely after quota pauses, and hands off to a fresh-context reviewer so the AI never grades its own draft blindly.
+
+You can switch between Option A and Option B on any batch without setting up your novel again.
+
+---
+
+## ⚡ Quick Start (60 Seconds)
+
+**Requirement:** Python `3.11–3.15` (standard library only — **no `pip install` needed**).
 
 ```bash
 git clone https://github.com/minseane/universal-novel-translation-workflow.git
@@ -15,70 +85,71 @@ python -B untw.py --help
 python -B tools/lint_harness.py --strict
 ```
 
-Then open this folder in **any AI coding environment (ADE)** — Antigravity, Claude Code, Codex CLI, Cursor, OpenCode, or VS Code / GitHub Copilot — and type:
+Now open this folder in **any AI coding editor** (*Antigravity, Claude Code, Codex CLI, Cursor, OpenCode, or VS Code / GitHub Copilot*) and type:
 
 ```text
 /new
 ```
 
-Your AI assistant mirrors your chat language, probes your source book (`.txt`, `.md`, `.epub`, `.docx`), seeds a 3-dimensional preset once (`source language × target language × genre`), and guides you through a clean, gated translation workflow. See **[START_HERE.md](START_HERE.md)** for the full step-by-step guide.
+Your AI assistant replies in **your language**, asks a few quick questions about your novel and source file, and walks you through every step with clear defaults. See **[START_HERE.md](START_HERE.md)** for a complete beginner walkthrough.
 
 ---
 
-## Why UNTW? (Real Problems -> Built-In Solutions)
+## 💬 Everyday Chat Commands
 
-| Everyday Long-Novel Translation Pain | How UNTW Prevents It Deterministically |
-|---|---|
-| Character names drift across hundreds of chapters and dialogue flips gender on subjectless lines. | `MASTER_GLOSSARY.json` + **Always-Injected `# CAST - CHARACTER GENDERS` (`<= 80`)** + `S01` Pair-Wise Pronoun Matrix with `Chapter Range` transitions. |
-| Dirty scraped EPUBs, legacy `GB18030`/`CP932`/`CP949` encodings, dual-meaning Ruby, or font obfuscation silently corrupt drafts. | Stdlib `probe-source`, `convert-source` v2 (LitRPG tables, `<hr/>`, Ruby policies, PUA hard-stop), and 2-phase `clean-source` (`>3%` drop red-stop). |
-| Locked into one translation tool or burning API budgets rewriting already-good paragraphs. | **Dual W3 Lanes** switchable per batch: **Lane A** thin file-contract adapters (`TBL`, `AiNiee`, `LinguaGacha`, `GalTransl`, `CSV/MD`, declarative JSON `custom`) **OR** **Lane B** integrated `agent_direct` (`prev_scene_v2` + attempt reclaim), plus `full_mode` vs `light_mode` (`SPOT_CHECKED`) and 0-token `estimate`. |
-| Automated AI reviewers overwrite your manual edits or corrupt chapters you already published. | **`E_reverts_fix`** provenance guard (`/save-edits`), **`POSTED`** raw byte SHA-256 locks, **Cross-OS Lock + WAL crash recovery**, **`RESUME FIRST — RE-DISPATCH LAST`** 3-layer session reconciliation, and Level-3 `freeze-exports`. |
-| Private drafts accidentally uploaded to cloud tools, or repo upgrades wiping out local stories. | Code-enforced **`Data-Egress Gate`** (`egress_consent.json`), strict git-ignored `novels/` + `user_config/`, and allowlisted `/upgrade`. |
+Just write in plain language — or use these short slash commands anytime:
 
----
-
-## Dual W3 Translation Lanes (Best of Both Worlds)
-
-- **Lane A — External Translation Tools (Recommended for `500–5,000+` chapters via metered API keys):** UNTW prepares clean sources, locked glossaries, Cast Gender Blocks, and style briefs for **TranslateBooksWithLLMs (`tbl`)**, **AiNiee (`ainiee`)**, **LinguaGacha (`linguagacha`)**, **GalTransl (`galtransl`)**, **Generic CSV/Markdown (`generic_csv_md`)**, or your own **pure declarative JSON (`custom`)** format — zero daemon bloat, zero vendor lock-in.
-- **Lane B — Integrated Agent Translation (`agent_direct` / `W3_DIRECT`):** Ideal for quick pilots, small-to-medium batches, or multi-ADE subscription quotas using a single worker role (`w3-chunk-translator`), 6-layer KV-cache `prev_scene_v2` bundles, `attempt_id` reclaim on quota drops, and mandatory handoff to fresh-context independent `W4` review.
-- **Switch Freely:** Change lanes or adapters per batch without recreating your novel.
-
----
-
-## Conversational Commands & Real CLI Entrypoints
-
-Type natural requests or conversational keywords in any supported ADE; deterministic Python 3.11–3.15 stdlib commands back every gate:
-
-| Keyword | What It Does | Backed By (`python -B untw.py ...`) |
-|---|---|---|
-| `/new` | Onboard novel, probe source, 1-time 3D preset seed | `batch init-novel \| probe-source \| convert-source` |
-| `/clean-source` | 2-phase source hygiene (`--dry-run` -> `--apply`) | `batch clean-source` |
-| `/w1` | Lock batch range, verify lossless source, build chapter map | `batch start \| check-source` |
-| `/w2` | Mine glossary (`glossary-query`), Cast Gender Block, verify delivery | `batch glossary-query \| pending-terms`, `integrity verify-w2-delivery` |
-| `/w3` | Plan, claim/reclaim, validate & merge Lane B chunks | `batch w3-plan \| w3-next \| slice-window`, `integrity validate-w3-chunk \| merge-w3-direct` |
-| `/w4` | 2-Stage `RAW0` intake, dynamic multilang radar, 4-layer QA & Gate A51 | `integrity intake-raw0 \| check-a51`, `radar scan \| sweep-family`, `patch apply-reader` |
-| `/w5` | 3-tier maintenance, `POSTED` lock, TXT / Markdown / EPUB 3 / Custom export | `export w5-export \| freeze-exports`, `batch mark-posted` |
-| `/w6` | Post-close learning, Controlled Self-Pruning, `>100` WAL rollover | `patch commit-deltas \| compact-history`, `integrity system-stage \| system-apply` |
-| `/level` | Switch adaptive guidance (`beginner \| standard \| veteran \| off \| on`) | `batch prefs-get \| prefs-set` |
-| `/compare` | 0-token `[SOURCE] / [RAW0] / [READER]` diff (`stacked`, `html`, `table`) | `batch diff-view` |
-| `/save-edits` | Lock manual disk edits with `E_reverts_fix` provenance | `patch sync-manual-edit` |
-| `/wiki` | Export spoiler-free public character & glossary wiki up to chapter `N` | `export glossary-export` |
-| `/upgrade` | Safe upstream upgrade keeping `novels/` and `user_config/` untouched | `lint --strict`, `bridges --check` (see [UPGRADE.md](UPGRADE.md)) |
+| Command | What It Does |
+| :--- | :--- |
+| `/new` | Set up a new novel, inspect your raw file, and pick language + genre presets once. |
+| `/clean-source` | Preview and clean messy webnovel formatting safely (stops if too much text would be removed). |
+| `/w1` | Lock a chapter range for your next batch and verify lossless source mapping. |
+| `/w2` | Find new characters/terms, confirm translations with you, and export glossary files for your translator. |
+| `/w3` | Translate directly inside your AI assistant chunk by chunk (or resume interrupted chunks). |
+| `/w4` | Run automated anomaly radar + fresh-context AI proofreading and fix errors safely. |
+| `/w5` | Lock published chapters and export clean **TXT**, **Markdown**, **EPUB 3**, or custom split files. |
+| `/w6` | Capture recurring lessons so future chapters avoid the same mistakes (with automatic history archiving). |
+| `/compare` | Open a side-by-side comparison of `[Source] / [Raw Draft] / [Edited Draft]` in terminal or local HTML. |
+| `/save-edits` | Lock manual edits you made in your text editor so AI reviewers never undo them. |
+| `/wiki` | Generate a spoiler-free character & terminology wiki up to any chapter number. |
+| `/level` | Adjust how detailed the AI's explanations are (`beginner`, `standard`, `veteran`, or `off`). |
+| `/upgrade` | Pull new UNTW updates safely without touching your novels or personal settings (see [UPGRADE.md](UPGRADE.md)). |
 
 ---
 
-## Self-Evolving, Personalizable & Community-Ready
+## ❓ FAQ
 
-- **Adaptive Guidance Without Drift:** `user_config/USER_PREFERENCES.json` personalizes explanation depth (`beginner | standard | veteran`) and per-source-language proficiency (`Delta-Only`) without altering novel authority versions.
-- **Controlled Self-Evolution:** Recurring lessons promote safely through `W6` (`KEEP | MERGE | REPLACE | RETIRE` + `>100` WAL archival), while Core code, schemas, and evaluators stay protected behind `QUEUED_FOR_HUMAN_REVIEW`.
-- **Zero-Dependency Portability:** Runs on **Windows, macOS, and Linux** across **Python 3.11–3.15** (`dependencies = []`, `0` symlinks/junctions, synchronized wrappers for 5 ADEs).
-
-### For Developers & Contributors
-Read **[CONTRIBUTING.md](CONTRIBUTING.md)**, **[core/workflow/helpers/CLI_INTERFACE.md](core/workflow/helpers/CLI_INTERFACE.md)**, and **[core/workflow/schemas/SCHEMA_CONSUMER_MATRIX.md](core/workflow/schemas/SCHEMA_CONSUMER_MATRIX.md)**. Every PR runs `lint_harness.py --strict`, `sync_agent_bridges.py --check`, and cross-OS `unittest` on Python `3.11–3.15`.
+- **Which AI model or editor do I need?**
+  Any model and any AI coding editor you already use. UNTW is 100% model-neutral and includes synchronized agent files for **Antigravity, Claude Code, Codex CLI, Cursor, OpenCode, and GitHub Copilot**.
+- **Will my private drafts or novels ever be uploaded or pushed to GitHub?**
+  No. Every novel lives in git-ignored `novels/<your_novel>/` and personal preferences live in git-ignored `user_config/`. Optional cloud tools stay blocked unless you sign an explicit per-novel consent file.
+- **Can I customize rules without breaking future updates?**
+  Yes. Put personal rules and guidance preferences in `user_config/` — updating UNTW later will not overwrite your novels or personal settings.
+- **Does the `AGPL-3.0-only` software license apply to my translated novel?**
+  No — see [License & Output Ownership](#-license--output-ownership) below.
 
 ---
 
-## License & Output Ownership
+<details>
+<summary><strong>🛠️ For Developers & Power Users (CLI Reference, Schemas & Verification)</strong></summary>
+
+- **Full CLI Reference:** [core/workflow/helpers/CLI_INTERFACE.md](core/workflow/helpers/CLI_INTERFACE.md)
+- **Schema & Consumer Matrix:** [core/workflow/schemas/SCHEMA_CONSUMER_MATRIX.md](core/workflow/schemas/SCHEMA_CONSUMER_MATRIX.md)
+- **Agent Contract & Safety Rules:** [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
+
+Run the full zero-dependency verification suite (`Python 3.11–3.15`, `0` warnings):
+
+```bash
+python -B tools/lint_harness.py --strict
+python -B tools/sync_agent_bridges.py --check
+python -B -W error::DeprecationWarning -m unittest discover -s core/workflow/tests -v
+```
+
+</details>
+
+---
+
+## 📄 License & Output Ownership
 
 - **Software License:** GNU Affero General Public License v3.0 only (**`AGPL-3.0-only`**) — see [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - **Output Ownership:** UNTW claims no copyright or copyleft over user source texts, glossaries, style guides, or translated outputs solely because they were generated or processed with UNTW. All rights and obligations in the underlying source works, third-party materials, and any output containing substantial portions of UNTW program code remain governed by their respective terms.
