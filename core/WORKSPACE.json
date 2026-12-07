@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "workspace_id": "untw-universal-workspace",
+  "name": "Universal Novel Translation Workflow",
+  "workspace_type": "standalone_universal_novel_workflow",
+  "version": "1.0.0",
+  "license": "AGPL-3.0-only",
+  "architecture": {
+    "standalone_runtime": true,
+    "language_neutral_core": true,
+    "external_cli_runtime_dependency": false,
+    "zero_symlink": true,
+    "host_portable": true,
+    "host_runtime_verified": false,
+    "python_version_support": "3.11-3.15"
+  },
+  "orchestration": {
+    "canonical_writer_model": "single_main_orchestrator",
+    "max_delegation_depth": 1,
+    "subagent_model_policy": "two_mode_model_neutral",
+    "role_briefs_dir": "core/workflow/subagents",
+    "work_order_template": "core/workflow/WORK_ORDER_TEMPLATE.md"
+  },
+  "stages": [
+    "NEW",
+    "CLEAN_SOURCE",
+    "W1",
+    "W2",
+    "W3_DIRECT",
+    "W4",
+    "W5",
+    "W6"
+  ],
+  "jobs": [
+    "JOB1_SOURCE",
+    "JOB2_TERMINOLOGY",
+    "JOB3_REVIEW_ONLY",
+    "JOB4_FILE_OPS"
+  ],
+  "w3_lanes": {
+    "external_adapter": [
+      "tbl",
+      "ainiee",
+      "linguagacha",
+      "galtransl",
+      "generic_csv_md",
+      "custom"
+    ],
+    "agent_direct": {
+      "worker_role": "w3-chunk-translator",
+      "single_integrator": true
+    }
+  },
+  "core_skills": [
+    ".agents/skills/untw-source/SKILL.md",
+    ".agents/skills/untw-terminology/SKILL.md",
+    ".agents/skills/untw-direct-translate/SKILL.md",
+    ".agents/skills/untw-reader-qa/SKILL.md",
+    ".agents/skills/untw-file-integrity/SKILL.md",
+    ".agents/skills/untw-lesson-repair/SKILL.md"
+  ],
+  "core_helpers": [
+    "core/workflow/helpers/batch.py",
+    "core/workflow/helpers/integrity.py",
+    "core/workflow/helpers/guarded_patch.py",
+    "core/workflow/helpers/export.py",
+    "core/workflow/helpers/radar.py"
+  ],
+  "concurrency_model": {
+    "tier_1": "novels/<id>/batches/<batch_id>/ locked by ACTIVE_BATCHES.json (inclusive range + canonical path)",
+    "tier_2": "7 novel-level files via authority_snapshot_at_start.json + novel_deltas.jsonl + guarded_patch.py under stable .novel.lock + WAL",
+    "tier_3": "core/shared/system_patches/ + SYSTEM_VERSIONS.json + .system.lock enforced inside integrity.py with Protected Evaluators"
+  },
+  "novel_isolation": {
+    "novels_root": "novels",
+    "template_path": "novels/_template",
+    "registered_novels": []
+  },
+  "updated_date": "2026-12-07"
+}

@@ -1,0 +1,559 @@
+{
+  "schema_version": 1,
+  "rules_version": 1,
+  "updated_at": "2026-12-07T06:36:46Z",
+  "tracked_files": {
+    "AGENTS.md": {
+      "sha256": "6f89140c421ccc05f8b24e78255f1b19b621ad65597f9bedb693245019ce0781",
+      "bytes": 7598
+    },
+    "CLAUDE.md": {
+      "sha256": "435f4416b22d390a38f45016be87ed125b33a2b01a96c127493f142e6d347c2a",
+      "bytes": 725
+    },
+    "untw.py": {
+      "sha256": "c8a01822f8d3f569062069e66fd52110acbb743bb873626ce3a63f27c1270f64",
+      "bytes": 5283
+    },
+    "harness_surfaces.json": {
+      "sha256": "c7265aaf65a6eb924fd7b87b9583a21dc2a57416756060c48e122ab3d3a4403c",
+      "bytes": 1429
+    },
+    ".agents/rules/untw-safety-invariants.md": {
+      "sha256": "bfe4e6b1e4038331c39b2faae7b95d2df6049510ac1ad6ed243f5d44ed8156e3",
+      "bytes": 3772
+    },
+    ".agents/skills/untw-direct-translate/SKILL.md": {
+      "sha256": "84b0e87611d9b0e717dd1ac836df14f18c904d82e62c4ef01aa3215782ba691f",
+      "bytes": 1120
+    },
+    ".agents/skills/untw-file-integrity/SKILL.md": {
+      "sha256": "a2873e8c17d7cb5d638b76c3fd831ee3aead07d4c788f0c22dda7d42735a3849",
+      "bytes": 1058
+    },
+    ".agents/skills/untw-lesson-repair/SKILL.md": {
+      "sha256": "b234761da7bd1bc8994f21c03ad2bca8d9d8e4d85909fcb1e68e8bbcb0fa18b1",
+      "bytes": 980
+    },
+    ".agents/skills/untw-reader-qa/SKILL.md": {
+      "sha256": "2d2b0461e6331e31891030d7c5e19434c92868b972c3f0018b78eff18af02477",
+      "bytes": 966
+    },
+    ".agents/skills/untw-source/SKILL.md": {
+      "sha256": "33ab125ab368d1827cc808b669cc981f2c264e7cec81cdef3613e894f31b1537",
+      "bytes": 931
+    },
+    ".agents/skills/untw-terminology/SKILL.md": {
+      "sha256": "894c0e389e9344a0955b4995e6eb8866a90feca787bc9fdcf9003aedf3681c0b",
+      "bytes": 995
+    },
+    ".cursor/agents/independent-qa-reviewer.md": {
+      "sha256": "c9c3ca1cd36b8e7fbb25ead3215a3cbb81c27d04f24aee83a86cdedb6b9764fe",
+      "bytes": 1462
+    },
+    ".cursor/agents/w1-source-auditor.md": {
+      "sha256": "42725852cf659be5f738c2c6070ebfa93c0ae2433222a20f9d44b67f1c3035ee",
+      "bytes": 989
+    },
+    ".cursor/agents/w2-glossary-miner.md": {
+      "sha256": "5d0ca279c70e3ec7fd0def0552d8e22eff0336a3615e8dae416a52da13db416b",
+      "bytes": 1244
+    },
+    ".cursor/agents/w3-chunk-translator.md": {
+      "sha256": "3e63fbec8f99dfadc0c136fbcf83092c63cf42dd4d9b3ae39b90bf2bfdcd1e9c",
+      "bytes": 3113
+    },
+    ".cursor/agents/w4-blind-reader.md": {
+      "sha256": "af197f69e1b0343b7f89968a7528641722be842766a19f818c3e852cf6cffa1e",
+      "bytes": 1265
+    },
+    ".cursor/agents/w4-chunk-semantic-reviewer.md": {
+      "sha256": "f485162ac5816ae9b1009206bbdf0082d0acdb774d183643b4deeb04f57cebf0",
+      "bytes": 1345
+    },
+    ".cursor/agents/w4-failure-family-hunter.md": {
+      "sha256": "bd95843312a3864c584d51fc03f961e31037828da416b4c2123af489ecb4ca38",
+      "bytes": 971
+    },
+    ".cursor/rules/untw-core.mdc": {
+      "sha256": "d04607532ce0e5c820f8ead4f4e5e5c6485aeedafc5d163de2138dfd467cbeef",
+      "bytes": 674
+    },
+    ".github/agents/independent-qa-reviewer.agent.md": {
+      "sha256": "c9c3ca1cd36b8e7fbb25ead3215a3cbb81c27d04f24aee83a86cdedb6b9764fe",
+      "bytes": 1462
+    },
+    ".github/agents/w1-source-auditor.agent.md": {
+      "sha256": "42725852cf659be5f738c2c6070ebfa93c0ae2433222a20f9d44b67f1c3035ee",
+      "bytes": 989
+    },
+    ".github/agents/w2-glossary-miner.agent.md": {
+      "sha256": "5d0ca279c70e3ec7fd0def0552d8e22eff0336a3615e8dae416a52da13db416b",
+      "bytes": 1244
+    },
+    ".github/agents/w3-chunk-translator.agent.md": {
+      "sha256": "3e63fbec8f99dfadc0c136fbcf83092c63cf42dd4d9b3ae39b90bf2bfdcd1e9c",
+      "bytes": 3113
+    },
+    ".github/agents/w4-blind-reader.agent.md": {
+      "sha256": "af197f69e1b0343b7f89968a7528641722be842766a19f818c3e852cf6cffa1e",
+      "bytes": 1265
+    },
+    ".github/agents/w4-chunk-semantic-reviewer.agent.md": {
+      "sha256": "f485162ac5816ae9b1009206bbdf0082d0acdb774d183643b4deeb04f57cebf0",
+      "bytes": 1345
+    },
+    ".github/agents/w4-failure-family-hunter.agent.md": {
+      "sha256": "bd95843312a3864c584d51fc03f961e31037828da416b4c2123af489ecb4ca38",
+      "bytes": 971
+    },
+    ".github/copilot-instructions.md": {
+      "sha256": "a656a5200328d7fa52295569cf95d60c380f3b8c9bb5004a39275341d97725da",
+      "bytes": 681
+    },
+    ".github/workflows/ci.yml": {
+      "sha256": "cd1a9739e0a1dd1f12b28f37a7b31aa2aa9e3dee6f8ad1fec86578f011596e0b",
+      "bytes": 2155
+    },
+    "core/__init__.py": {
+      "sha256": "14d4927e4c0843c2af4309f8bf250ed736585ce022ff2d7a70b4f48ac8980d12",
+      "bytes": 86
+    },
+    "core/capabilities/SKILL_ROUTER.md": {
+      "sha256": "729b4252937c6722ec6225dbc83a4d9d8fad03eeed6f671f21d4cfac9a660946",
+      "bytes": 4058
+    },
+    "core/workflow/__init__.py": {
+      "sha256": "bdfaa4b675b8fc9293d192fe9800ccd00c0ec9a8192b3ab3ef799b71e47603f9",
+      "bytes": 37
+    },
+    "core/workflow/adapters/__init__.py": {
+      "sha256": "c0aeefda2038b2b5ee9361958b3028baf94284dc83e1414047e4ecc3658bfc16",
+      "bytes": 38
+    },
+    "core/workflow/adapters/_base.py": {
+      "sha256": "f6ec4420b57e8da9ac9d34af9a1530d0821dab30c92f5d08f955646df8f05a87",
+      "bytes": 3997
+    },
+    "core/workflow/adapters/agent_direct.py": {
+      "sha256": "4224a3b5bb4b18723c765950a986a7d5cb3af376c3b5c369fb0cdcc1abeba35f",
+      "bytes": 4066
+    },
+    "core/workflow/adapters/ainiee.py": {
+      "sha256": "a8747212f45dd34c7285f23247051731bba4e4b0beb77b4f305c53dece7ad181",
+      "bytes": 5194
+    },
+    "core/workflow/adapters/custom.py": {
+      "sha256": "e0715a72922619e08dc1bc9f392ef3c03884b4111ea121c7175f7aa47a73bb8b",
+      "bytes": 14374
+    },
+    "core/workflow/adapters/galtransl.py": {
+      "sha256": "a21ff24d95adae5131b89622e22a7bc8a5eeb3db6dce31d55a0fcb1124de74c5",
+      "bytes": 4104
+    },
+    "core/workflow/adapters/generic_csv_md.py": {
+      "sha256": "d49bc394e044bff1456be8b2b97f815a196dda9a41d85533235ff250c6d2e7b6",
+      "bytes": 3368
+    },
+    "core/workflow/adapters/linguagacha.py": {
+      "sha256": "2db9f3e2aa34436391d20e71355842c06e2c73e8de9e07c3badc403cb3f55489",
+      "bytes": 4780
+    },
+    "core/workflow/adapters/tbl.py": {
+      "sha256": "2cb6f3ffba7801445e98f134f9c9643e0ae79265b311c6c8bb14542bebfb974b",
+      "bytes": 8219
+    },
+    "core/workflow/COMMUNICATION_PROTOCOL.md": {
+      "sha256": "d1d45e7fd9f32b854abedd1c23ef53fbb55a5463f2f4c3da894a48b690180714",
+      "bytes": 2331
+    },
+    "core/workflow/helpers/__init__.py": {
+      "sha256": "1aa2c13da623b24a476cbac386674c6d36cc6a943fa8e7c0c5d0a564cabd6e9f",
+      "bytes": 49
+    },
+    "core/workflow/helpers/_common.py": {
+      "sha256": "5e1f02ce6a9714b4ac289bc2f67604eb2ad8e9e08c49ba64160b4d6e84b86f13",
+      "bytes": 41147
+    },
+    "core/workflow/helpers/_os_lock.py": {
+      "sha256": "ca4f2852e6c06cac3ea21ad7862d3ba3e58611fd270da8c3939ce3fe7cb4c001",
+      "bytes": 9175
+    },
+    "core/workflow/helpers/batch.py": {
+      "sha256": "b946b421a93a3df227155b984cbe450a2bd5773a891b8a8eebe4b9f96adfd3c1",
+      "bytes": 113770
+    },
+    "core/workflow/helpers/CLI_INTERFACE.md": {
+      "sha256": "eb568a56dade11398b3b11e30e7ad2315cdef5735da21ef40f2bcc8f273fccfa",
+      "bytes": 11704
+    },
+    "core/workflow/helpers/export.py": {
+      "sha256": "55686a27f18ba4c89e9ef68c759cb9ec8d8ec1f78636985f8114d6ddc343d04a",
+      "bytes": 33240
+    },
+    "core/workflow/helpers/guarded_patch.py": {
+      "sha256": "81952d586d904444c915f9696195e7103e7ae7fec55b8dbbe1c0dfb4ad26f0cf",
+      "bytes": 68356
+    },
+    "core/workflow/helpers/integrity.py": {
+      "sha256": "1ae22d1140f2c8306c11fd7f0cbe3bdd513d51200b4b22110a1200afa3319d1d",
+      "bytes": 69648
+    },
+    "core/workflow/helpers/radar.py": {
+      "sha256": "e104e212306a9f9ce1a0338fda80d18dc0eaae3b799780f397628513a7d765ef",
+      "bytes": 20062
+    },
+    "core/workflow/schemas/ACTIVE_BATCHES.schema.json": {
+      "sha256": "f3cc12472cc2a73542dc45b3467067a7807bf89d73420f3df648c1614b3baacc",
+      "bytes": 1509
+    },
+    "core/workflow/schemas/BATCH_GLOSSARY.schema.json": {
+      "sha256": "d1c81a2e1eee9e0528dc11846cf91b13d8d977ebb982a9d49c9ce6c54a75e0d3",
+      "bytes": 872
+    },
+    "core/workflow/schemas/BATCH_STATE.schema.json": {
+      "sha256": "7ac21a9f85ebd6eb27d1d4a8baaa4324ef85aba870e735e04b8ed910bae9b639",
+      "bytes": 5812
+    },
+    "core/workflow/schemas/EGRESS_CONSENT.schema.json": {
+      "sha256": "f3a667f184c4624588d06b5eabffc7d6ac2f4caedfdebebc35432dfd99cb927a",
+      "bytes": 1057
+    },
+    "core/workflow/schemas/MASTER_GLOSSARY.schema.json": {
+      "sha256": "1324c6892fbd2425b60d764f8ca7485096f7052d76cfbb33d1f3b3021d29d662",
+      "bytes": 3940
+    },
+    "core/workflow/schemas/NEGATIVE_KEEP.schema.json": {
+      "sha256": "43dad7a8b9a2021f7f1ca62be7736cac19743a330e1887605e7f1db1517d7207",
+      "bytes": 1086
+    },
+    "core/workflow/schemas/NOVEL_PROFILE.schema.json": {
+      "sha256": "1e091bb54bc968225f642f8e17da4f704bf8c510a085439d0f1ba8c6f65dc5c8",
+      "bytes": 5945
+    },
+    "core/workflow/schemas/QA_LEDGER.schema.json": {
+      "sha256": "152b85a204955ab238035387a8cd38b4b2989142e3c28609175a56a4c8444321",
+      "bytes": 2379
+    },
+    "core/workflow/schemas/RELEASE_MANIFEST.schema.json": {
+      "sha256": "f93581a76994b0541dc91c8930606f409bda5b4440c570943b7173aa9892eb6b",
+      "bytes": 1431
+    },
+    "core/workflow/schemas/SCHEMA_CONSUMER_MATRIX.md": {
+      "sha256": "068661558315ad949d55c8f3f8e6612ee43e42dd3437b0da2bb6f062873c1e4a",
+      "bytes": 9920
+    },
+    "core/workflow/schemas/SYSTEM_VERSIONS.schema.json": {
+      "sha256": "ee714a78bb4a85efae9938d95a9e2e06eca590d21703f45a79f37746874f2cd3",
+      "bytes": 786
+    },
+    "core/workflow/schemas/TASK_RESULT.schema.json": {
+      "sha256": "2dbdcd6f56895e5fcdacc1e6fb32d868256c540822364a2e0fd9082efe527068",
+      "bytes": 1573
+    },
+    "core/workflow/schemas/USER_PREFERENCES.schema.json": {
+      "sha256": "cbf4ed6488b201f44f3b9b167adb1ab61b63e94d8606fad82621b632496ccce4",
+      "bytes": 877
+    },
+    "core/workflow/schemas/WORKSPACE.schema.json": {
+      "sha256": "e79227898279f6d2afb35c51c3dbb4833f71808becbd42b3abd3521fc4b96862",
+      "bytes": 4047
+    },
+    "core/workflow/stages/CLEAN_SOURCE.md": {
+      "sha256": "7a1a294feca9f7fab75924b1f3e2bad80e0b6b57315afaa31ca613e86bce5b47",
+      "bytes": 1038
+    },
+    "core/workflow/stages/NEW.md": {
+      "sha256": "04b8ecd0a0b8f6f1856a6798a451e2ee48c62f8fc3b922539d4ba0d9b2c051ac",
+      "bytes": 3091
+    },
+    "core/workflow/stages/W1_SOURCE.md": {
+      "sha256": "35e6c56a9824762116e12798285c06ec6c23cd4159c152564e88cee3e777ef0a",
+      "bytes": 1462
+    },
+    "core/workflow/stages/W2_TERMINOLOGY.md": {
+      "sha256": "e2ccbb8679e8861f6dd2297f00ab50caf7f248036a629b01a546476f20d95050",
+      "bytes": 2208
+    },
+    "core/workflow/stages/W3_DIRECT_TRANSLATION.md": {
+      "sha256": "63464cc51a35592e2233c07469dc84a38dbc1d5ee6af2b4ffee4bc36f2edfaa2",
+      "bytes": 2501
+    },
+    "core/workflow/stages/W4_READER_QA.md": {
+      "sha256": "d695a7465dd7f30e5ed7cc8810dee9ac81960a0d53245566e930346a7af2d2ec",
+      "bytes": 3703
+    },
+    "core/workflow/stages/W5_CORRECTION_EXPORT.md": {
+      "sha256": "900905359d98c9deafeeb4507273bc34a474cc819661a8616642e8dfea009485",
+      "bytes": 2552
+    },
+    "core/workflow/stages/W6_LEARNING.md": {
+      "sha256": "70069a9bd593d3f66391aa591e4b6bd5c4b89eb5c77e16e0ab04b0bae08d0de4",
+      "bytes": 2092
+    },
+    "core/workflow/subagents/independent-qa-reviewer.md": {
+      "sha256": "689649f2192539ee7f7e23e49a777e7d48bc57e29117a512cc8488a64972780d",
+      "bytes": 1084
+    },
+    "core/workflow/subagents/w1-source-auditor.md": {
+      "sha256": "9e3dfe902c5687a27341f2e5345f87fb14a65b68aab46a22e15bbb6a57bf3e3e",
+      "bytes": 630
+    },
+    "core/workflow/subagents/w2-glossary-miner.md": {
+      "sha256": "0b059ce9eebf5714cb2c413f3b8c9128bb2bea51d746534493af18cd4773a32b",
+      "bytes": 923
+    },
+    "core/workflow/subagents/w3-chunk-translator.md": {
+      "sha256": "eed6de0a2e5951562d716fafd6ff14ce1bf911488cff96045a5d213781795626",
+      "bytes": 2758
+    },
+    "core/workflow/subagents/w4-blind-reader.md": {
+      "sha256": "2ba4c88f964e147f0ba601c79aab8b0871626d273003ec50f1f82cd0f397985d",
+      "bytes": 910
+    },
+    "core/workflow/subagents/w4-chunk-semantic-reviewer.md": {
+      "sha256": "a54f7c372e99e61af1bf00bbc9ac763d800139fbf830e000007e26bf336d6334",
+      "bytes": 976
+    },
+    "core/workflow/subagents/w4-failure-family-hunter.md": {
+      "sha256": "534195ab98e24ad37666460ca65e28f3b7b0841291db9f835f4264de6652bdfb",
+      "bytes": 613
+    },
+    "core/workflow/tests/__init__.py": {
+      "sha256": "ceeda6b1a7b56e25a845fc4ba85cbaa614afc66293b66452323d3ec924dc59ed",
+      "bytes": 23
+    },
+    "core/workflow/tests/fixtures/multilang/bilingual_pairs.json": {
+      "sha256": "266c4619842dcc90c5c2a0d77f95626b33239e547ca64eacd17b35563d6cec1a",
+      "bytes": 4302
+    },
+    "core/workflow/tests/fixtures/multilang/en_litrpg_dirty.epub": {
+      "sha256": "ac712627745b4147ad547a8b17854ff2e2a1320111d6fe2e3413cb5300e6ed54",
+      "bytes": 1750
+    },
+    "core/workflow/tests/fixtures/multilang/ja_cp932_ruby.txt": {
+      "sha256": "6225c762e5617e586b1f206b64492138a59c0e790d134502b16d1586180ca8ee",
+      "bytes": 269
+    },
+    "core/workflow/tests/fixtures/multilang/ko_cp949_system.txt": {
+      "sha256": "4b4f64305de7990790de1f450a9e3c2dfd8207c0abc52e579a77005324e380c6",
+      "bytes": 232
+    },
+    "core/workflow/tests/fixtures/multilang/mixed_eol_bom.txt": {
+      "sha256": "97b30b8fe90357220b2297dffa462ab0054f3ff6834ca50998a5d79885a5caa5",
+      "bytes": 94
+    },
+    "core/workflow/tests/fixtures/multilang/zh_gb18030_2in1.txt": {
+      "sha256": "92edecf6806a92cd0d568a980f91262d80b37c84cfde0ad06bd40e5c39565155",
+      "bytes": 275
+    },
+    "core/workflow/tests/fixtures/multilang/zh_pua_obfuscated.txt": {
+      "sha256": "d4c2bf6e9d0422da033a0653aa878b1d7e30f2f32752ff9bfeb00804b620c6db",
+      "bytes": 187
+    },
+    "core/workflow/tests/test_e2e_lifecycle.py": {
+      "sha256": "90832bd5d903b4fc6fb3824552e47be470e02029bd4587f77061d0ba174f700a",
+      "bytes": 49023
+    },
+    "core/workflow/tests/test_helpers_and_locks.py": {
+      "sha256": "c9af40363553b99a97752f638b599a96a6daa6f678f37c1797c6ac86d5142318",
+      "bytes": 28579
+    },
+    "core/workflow/tests/test_multilang_and_adapters.py": {
+      "sha256": "84503d785b2bb4e6487e8724e9968d4404a35e304f8cfa639207030de42721f7",
+      "bytes": 31466
+    },
+    "core/workflow/tests/test_presets_and_bridges.py": {
+      "sha256": "87899240ec65a25bdbbe23c5f841122a45ecfc2c103097bdfe6ada8827849372",
+      "bytes": 15368
+    },
+    "core/workflow/tests/test_schemas_and_contracts.py": {
+      "sha256": "6ccd019068d6a3c2cc9cdeaf52334e91fa6a6eb1fe9fb3662d681d8c8b5570c3",
+      "bytes": 9651
+    },
+    "core/workflow/tests/validate_schemas.py": {
+      "sha256": "ee3f98ac752eb221d9c9218412bf3852da75b6bc5fb60048ba6d4116a2fe78dd",
+      "bytes": 17855
+    },
+    "core/workflow/WORK_ORDER_TEMPLATE.md": {
+      "sha256": "26218d2d0b75d8f66d367c6ceca3e4473710d52e5aefe2d55ba911f99a07592e",
+      "bytes": 1468
+    },
+    "core/WORKSPACE.json": {
+      "sha256": "af269efa7c2edf2bf933d9179e37e5a21169b3a76477b30e5847475dc59e59b6",
+      "bytes": 2399
+    },
+    "presets/genres/_template.md": {
+      "sha256": "52345895fa986c0ecf20d7ded4dcddfb9415e6d255112cedd747c0445de9d37d",
+      "bytes": 261
+    },
+    "presets/genres/fantasy_xianxia_xuanhuan.md": {
+      "sha256": "4cb4c21555438572dfb849536017890c0ab968620c4962c6c6c6e11de71c9891",
+      "bytes": 568
+    },
+    "presets/genres/generic_prose.md": {
+      "sha256": "ef290e8da2297621c3798209785e86c53d8c05e7d4b239e679e417995ba9b5d5",
+      "bytes": 511
+    },
+    "presets/genres/historical_military.md": {
+      "sha256": "973be229b6a9d862371f391c2492ed5e9dce149c4531be53d37b22f6c399b24b",
+      "bytes": 495
+    },
+    "presets/genres/light_novel_isekai_litrpg.md": {
+      "sha256": "3fba6df7159ea6516268b5d1222d551d947f16fa7eab83d2c3c6fb48bda3614a",
+      "bytes": 491
+    },
+    "presets/genres/scifi_mystery_thriller.md": {
+      "sha256": "f3410969756dcb41829a0ebb97020065a7e5a48b069e769e44d8cc579e85c224",
+      "bytes": 582
+    },
+    "presets/genres/urban_modern_romance_sliceoflife.md": {
+      "sha256": "cd36ee00669e8c78856dda6f63258f0b37b02189e3c6f108587bfddf8442c2e5",
+      "bytes": 553
+    },
+    "presets/README.md": {
+      "sha256": "941c84459a1dc570dcf1ab255bac681258a4ddf4f61e0c7168066084c88ad325",
+      "bytes": 1131
+    },
+    "presets/source_languages/_template/hygiene_patterns.json": {
+      "sha256": "d46c3b761aa6748f9d042f847a2880e7f4b68d3ba0bd4c91a3a5f4d2fd0bbc8b",
+      "bytes": 513
+    },
+    "presets/source_languages/_template/qa_guide.md": {
+      "sha256": "f80f90e78d6439e9565337c46ae10cda58c86cff2d41a5b594bd99631d201c40",
+      "bytes": 417
+    },
+    "presets/source_languages/en/hygiene_patterns.json": {
+      "sha256": "ffe97885d7e76498169150bf31094f7f04ae69252cddc52d7125932b33e8153e",
+      "bytes": 806
+    },
+    "presets/source_languages/en/qa_guide.md": {
+      "sha256": "fbd6d1e8f1d6bd178c25d1b4c47d501550826924144314c975e3dd30a551f15b",
+      "bytes": 696
+    },
+    "presets/source_languages/ja/hygiene_patterns.json": {
+      "sha256": "434476ea6935b51cb99420eb88179cda63c229fde87fcd0bd59f233ae9c29542",
+      "bytes": 1028
+    },
+    "presets/source_languages/ja/qa_guide.md": {
+      "sha256": "2fab6a97777646d1484c2fd72fd63c32868299165313d4a4469e3dcc167b5a66",
+      "bytes": 836
+    },
+    "presets/source_languages/ko/hygiene_patterns.json": {
+      "sha256": "89143732acc5e8b219e89109abecf93e9f760b04a4ebda308c3c8cc1651075b1",
+      "bytes": 798
+    },
+    "presets/source_languages/ko/qa_guide.md": {
+      "sha256": "1beb3a3b0c9e3d9dd0ea904ae18c05a2f58d5e4b8c7581dc3a42d60736fcb544",
+      "bytes": 691
+    },
+    "presets/source_languages/zh/hygiene_patterns.json": {
+      "sha256": "7c5b30186771f5a16caae988fd9c913e98f8aeb6aa05237e7b20cc31671fa508",
+      "bytes": 1042
+    },
+    "presets/source_languages/zh/qa_guide.md": {
+      "sha256": "5a591e1632229dc2d2fe9a2517021dddd5a5b80c024bc07dcfe6c640113114c5",
+      "bytes": 860
+    },
+    "presets/target_languages/_template/profile.json": {
+      "sha256": "e4bac1b6d89858c7e083c7b003ea95ee702ec3b530af23ceb83835b554877fce",
+      "bytes": 966
+    },
+    "presets/target_languages/_template/style_guide.md": {
+      "sha256": "7d96c7691557d546dd648a686934bea6e370fd4b9edc7af2f9d2edd7053a4347",
+      "bytes": 512
+    },
+    "presets/target_languages/en/profile.json": {
+      "sha256": "05f609eba6ac5c8cf7298c846dc82b754c32fc04130fae47a056888a8efdb285",
+      "bytes": 1262
+    },
+    "presets/target_languages/en/style_guide.md": {
+      "sha256": "7156b9eb8edbc500a4a35a2b9bff52afb0bc48af8f12793beabb2e69db7a58d3",
+      "bytes": 1021
+    },
+    "presets/target_languages/vi/profile.json": {
+      "sha256": "a97638dca4002a151b2aa17aedeec4710b033cae305868713d0c29fcf660fea3",
+      "bytes": 1489
+    },
+    "presets/target_languages/vi/style_guide.md": {
+      "sha256": "e22b4cc469831acc1eacd0d6733081ae8f37b614a915120994328c80be9cfa7f",
+      "bytes": 1615
+    },
+    "presets/target_languages/vi/webnovel_chapter_split_custom.json": {
+      "sha256": "0ab613e101c2dec4213d43e149a2753c0a8f582c241be15a8f47c3baa36ab8dd",
+      "bytes": 569
+    },
+    "presets/target_languages/zh/profile.json": {
+      "sha256": "5b433ca579660b5b0a0bdbf43e83a358127b203e23af8dbfba8c14b18e6965db",
+      "bytes": 1267
+    },
+    "presets/target_languages/zh/style_guide.md": {
+      "sha256": "d9c44481f9f00226f6499e6076f3e79bcbcd3c8e88baeabc28781a372e82a37d",
+      "bytes": 858
+    },
+    "tools/__init__.py": {
+      "sha256": "cf38c93746c880f7c15c18dc0ac8668b71cf0456c38d18bd0b42f9ca6589dea3",
+      "bytes": 83
+    },
+    "tools/lint_harness.py": {
+      "sha256": "12952a0e783e6855256b4915cdc74aca23a64b46f8be0a078875a78cc8b9a11f",
+      "bytes": 19725
+    },
+    "tools/sync_agent_bridges.py": {
+      "sha256": "e2214ce478e7755eb982db461871e4f360166200484098887bbc535d149141b6",
+      "bytes": 9357
+    },
+    "novels/_template/ACTIVE_BATCHES.json": {
+      "sha256": "1f2b941370a3358073353e26987594b83045a6b6eea49566d7e34c84a83823de",
+      "bytes": 122
+    },
+    "novels/_template/batches/.gitkeep": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "novels/_template/CANON_STYLE.md": {
+      "sha256": "57efaddf3488eb4de411d216014d4e6c04146ca7b60509d1b6109dc3c3d27652",
+      "bytes": 3040
+    },
+    "novels/_template/CHAPTER_MAP.csv": {
+      "sha256": "365a3ecf93e2c0e6ec4009a4d26c6943eaa534d7bca4a5e40a85624e415d9338",
+      "bytes": 140
+    },
+    "novels/_template/DOMAIN_ERRORS_AND_LORE.md": {
+      "sha256": "3e7f870724ea0cf2c87433067c6db1c4cb2b7b1fb15f4615eea4675b86b7a70b",
+      "bytes": 712
+    },
+    "novels/_template/history/.gitkeep": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "novels/_template/ISSUES_AND_LESSONS.csv": {
+      "sha256": "28a79d92c7b6dfe10c86c254126fca17251ce5f1cef05369f15a2cd7edf50390",
+      "bytes": 116
+    },
+    "novels/_template/MASTER_GLOSSARY.json": {
+      "sha256": "38b3d64d13bcfc37ba3ab8fc87e42383c0350b216bb6e26c92e71f836fb15c3c",
+      "bytes": 113
+    },
+    "novels/_template/NEGATIVE_KEEP.jsonl": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "novels/_template/NOVEL_PROFILE.json": {
+      "sha256": "a00ed55ce43a51a4ebbebf0ebd0038f9ed031174c6d167fe0e957ed3f6c5feee",
+      "bytes": 3278
+    },
+    "novels/_template/SOURCE/CORRECTED/.gitkeep": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "novels/_template/SOURCE/ORIGINAL/.gitkeep": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "novels/_template/SOURCE/WITNESSES/.gitkeep": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "lang_code": "en",
+  "display_name": "English",
+  "density_factor": 1.0,
+  "encoding_fallbacks": ["utf-8-sig", "utf-8", "cp1252", "latin-1"],
+  "detection_markers": {
+    "script": "latin",
+    "stopwords": ["the", "and", "of", "to", "in", "a", "was", "that", "he", "she", "with", "for", "his", "her", "it", "as", "had", "not", "but", "they"]
+  },
+  "heading_regex": "^(?:Chapter\\s+(?:[0-9]+|[IVXLCDM]+)|Prologue|Epilogue|Interlude\\s+[0-9.]+)(?:\\s|$|[:.\\-—–\\s].*)$",
+  "noise_line_patterns": [
+    "^\\s*(?:Next|Previous)\\s+Chapter\\s*$",
+    "^\\s*Support\\s+on\\s+(?:Patreon|Ko-fi).*$"
+  ],
+  "dialogue_quote_openers": ["\"", "“", "'", "‘"],
+  "two_in_one_markers": [],
+  "ocr_digit_map": {},
+  "author_note_patterns": ["^\\s*(?:Author'?s?\\s+Note|A/N[:\\s])"]
+}

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "lang_code": "zh",
+  "display_name": "Chinese",
+  "script_variants": ["zh-Hans", "zh-Hant"],
+  "inflected": false,
+  "density_factor": 0.5,
+  "min_ratio_chars": 60,
+  "toc_title": "目录",
+  "chapter_label": "章",
+  "detection_markers": {
+    "script": "cjk_han",
+    "diacritic_chars": "",
+    "stopwords": ["的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "他", "她", "这", "那", "也", "说", "着", "上"]
+  },
+  "pronoun_system_complexity": "medium",
+  "requires_pairwise_pronoun_matrix": false,
+  "punctuation_policy": {
+    "flag_fullwidth_cjk_punct": false,
+    "flag_fullwidth_bracket_spacing": false,
+    "flag_fullwidth_ellipsis": false,
+    "flag_unusual_whitespace": true,
+    "flag_empty_parens": true,
+    "soft_em_dash_warning": false,
+    "dialogue_quote_styles": ["cjk_double_quotes", "corner_brackets"],
+    "dialogue_quote_style": "cjk_double_quotes"
+  },
+  "capitalization_policy": {
+    "enabled": false,
+    "enforce_sentence_start": false,
+    "lowercase_prefix_mid_sentence": false
+  },
+  "proper_noun_strategy_by_source": {
+    "en": ["transliterate_standard", "keep_latin_for_code"],
+    "ja": ["keep_kanji_transliterate_kana"],
+    "ko": ["hanja_or_transliterate"]
+  }
+}

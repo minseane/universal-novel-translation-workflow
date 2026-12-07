@@ -1,0 +1,77 @@
+"""Thin universal CSV + Markdown adapter (`glossary.csv`, `style_brief.md`, `cast_gender.md`)."""
+
+from __future__ import annotations
+
+import csv
+import io
+from pathlib import Path
+from typing import Any
+
+from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block
+
+
+class GenericCsvMdAdapter(BaseAdapter):
+    adapter_id = "generic_csv_md"
+    lane = "external_adapter"
+
+    def serialize_delivery(
+        self,
+        *,
+        out_dir: Path,
+        source_clean_path: Path,
+        master_glossary: dict[str, Any],
+        novel_profile: dict[str, Any],
+        style_text: str,
+        batch_id: str,
+        adapter_config: dict[str, Any] | None = None,
+    ) -> dict[str, Path]:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        src_bytes = source_clean_path.read_bytes()
+        src_text = src_bytes.decode("utf-8", errors="strict")
+        dest_src = out_dir / "SOURCE_CLEAN.txt"
+        dest_src.write_bytes(src_bytes)
+
+        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(["source", "target", "category", "gender", "variants"])
+        for t in terms:
+            writer.writerow([t["source"], t["target"], t["category"], t.get("gender", "unknown"), "|".join(t.get("source_variants", []))])
+
+        dest_csv = out_dir / "glossary.csv"
+        dest_csv.write_text(buf.getvalue(), encoding="utf-8", newline="\n")
+
+        dest_style = out_dir / "style_brief.md"
+        dest_style.write_text(f"# Style Brief ({novel_profile['novel_id']} / {batch_id})\n\n{style_text.strip()}\n", encoding="utf-8", newline="\n")
+
+        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
+        dest_cast = out_dir / "cast_gender.md"
+        dest_cast.write_text(cast_block or "# CAST - CHARACTER GENDERS\n(none)\n", encoding="utf-8", newline="\n")
+        return {"source_clean": dest_src, "glossary_csv": dest_csv, "style_brief": dest_style, "cast_gender": dest_cast}
+
+    def verify_delivery(
+        self,
+        *,
+        delivery_dir: Path,
+        master_glossary: dict[str, Any],
+        novel_profile: dict[str, Any],
+        w2_decisions: dict[str, Any] | None = None,
+    ) -> list[str]:
+        errors: list[str] = []
+        for req in ("SOURCE_CLEAN.txt", "glossary.csv", "style_brief.md", "cast_gender.md"):
+            if not (delivery_dir / req).is_file():
+                errors.append(f"generic_csv_md delivery missing {req}")
+        if errors:
+            return errors
+        rows = list(csv.reader(io.StringIO((delivery_dir / "glossary.csv").read_text(encoding="utf-8"))))
+        expected_hdr = ["source", "target", "category", "gender", "variants"]
+        if not rows or rows[0] != expected_hdr:
+            errors.append("generic_csv_md glossary.csv header mismatch")
+        else:
+            for ridx, row in enumerate(rows[1:], start=2):
+                if len(row) != len(expected_hdr):
+                    errors.append(f"generic_csv_md glossary.csv line {ridx} has {len(row)} columns (expected {len(expected_hdr)})")
+        return errors
+
+    def expected_delivery_files(self, delivery_dir: Path) -> list[str]:
+        return ["SOURCE_CLEAN.txt", "cast_gender.md", "glossary.csv", "style_brief.md"]

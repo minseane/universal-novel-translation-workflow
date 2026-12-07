@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "lang_code": "zh",
+  "display_name": "Chinese",
+  "density_factor": 0.5,
+  "encoding_fallbacks": ["utf-8-sig", "utf-8", "gb18030", "big5"],
+  "detection_markers": {
+    "script": "cjk_han",
+    "stopwords": ["的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "他", "她", "这", "那", "也", "说", "着", "上"]
+  },
+  "heading_regex": "^第[0-9一二三四五六七八九十百千万两兩０-９]+[章话話回节節](?:\\s|$|[:：.\\-—–\\s].*)$",
+  "noise_line_patterns": [
+    "^\\s*[（(]本章完[）)]\\s*$",
+    "^\\s*(?:求月票|求推荐票|求订阅|求收藏|请假条|上架感言).*$"
+  ],
+  "dialogue_quote_openers": ["“", "「", "『", "\""],
+  "two_in_one_markers": ["二合一", "大章", "合并章"],
+  "ocr_digit_map": {"口": "0", "〇": "0", "０": "0", "１": "1", "２": "2", "３": "3", "４": "4", "５": "5", "６": "6", "７": "7", "８": "8", "９": "9"},
+  "author_note_patterns": ["^\\s*(?:作者的话|作者说|PS[:：]|本章完)\\b"]
+}

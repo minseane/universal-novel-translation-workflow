@@ -1,0 +1,6 @@
+﻿Chapter 1: Dawn
+First line with CRLF.
+Second line with LF.
+
+Chapter 2: Dusk
+Final line.

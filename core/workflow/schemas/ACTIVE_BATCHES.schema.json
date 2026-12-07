@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UNTW Active Batches (Tier-1 Concurrency Locks)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "novel_id", "updated_at", "active_batches"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "novel_id": { "type": "string", "minLength": 1 },
+    "updated_at": { "type": "string", "minLength": 1 },
+    "active_batches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["batch_id", "edition_id", "reserved_range", "canonical_dir", "session_id", "slot_generation", "status", "started_at"],
+        "properties": {
+          "batch_id": { "type": "string", "minLength": 1 },
+          "edition_id": { "type": "string", "minLength": 1 },
+          "reserved_range": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["start", "end"],
+            "properties": {
+              "start": { "type": "integer", "minimum": 1 },
+              "end": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "canonical_dir": { "type": "string", "minLength": 1 },
+          "session_id": { "type": "string", "minLength": 1 },
+          "slot_generation": { "type": "integer", "minimum": 1 },
+          "status": { "enum": ["in_progress", "closed", "abandoned"] },
+          "started_at": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

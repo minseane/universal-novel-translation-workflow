@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "lang_code": "ko",
+  "display_name": "Korean",
+  "density_factor": 0.7,
+  "encoding_fallbacks": ["utf-8-sig", "utf-8", "cp949", "euc_kr"],
+  "detection_markers": {
+    "script": "hangul",
+    "stopwords": ["의", "가", "이", "은", "는", "을", "를", "에", "에서", "와", "과", "도", "로", "으로", "하다", "있다", "되다", "그", "것", "수"]
+  },
+  "heading_regex": "^(?:\\[?\\d+\\s*화\\]?|제\\s*\\d+\\s*[장화]|프롤로그|에필로그|외전)(?:\\s|$|[:：.\\-—–\\s].*)$",
+  "noise_line_patterns": [
+    "^\\s*무단전재.*$",
+    "^\\s*작가의\\s*말\\s*$"
+  ],
+  "dialogue_quote_openers": ["“", "‘", "「", "\""],
+  "two_in_one_markers": [],
+  "ocr_digit_map": {},
+  "author_note_patterns": ["^\\s*(?:작가의\\s*말|후기)\\b"]
+}

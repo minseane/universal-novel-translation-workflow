@@ -1,0 +1,48 @@
+# Upgrading UNTW Safely (`/upgrade`)
+
+UNTW separates **upstream workflow code** from your **private user data** so upgrades never overwrite your stories or personal settings.
+
+## Protected User Data (NEVER Overwritten by Upgrades)
+- `novels/<your_novel_id>/` (all sources, glossaries, style guides, batches, and exports; git-ignored except `novels/_template/`)
+- `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, custom JSON adapters; git-ignored except `user_config/.gitkeep`)
+
+## Upstream Managed Allowlist
+Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
+- `.gitignore`, `.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `untw.py`, `harness_surfaces.json`, `pyproject.toml`, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.json`, `THIRD_PARTY_LICENSES.md`, `README.md`, `START_HERE.md`, `UPGRADE.md`, `CONTRIBUTING.md`, `CHANGELOG.md`
+- `.agents/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.github/`, `assets/`, `core/`, `presets/`, `tools/`, `novels/_template/`
+- `user_config/.gitkeep` (placeholder only; never touches any other file inside `user_config/`)
+
+---
+
+## Path A — Git Checkout Upgrade (Recommended)
+
+1. Verify all active batches are closed or saved cleanly, and check `git status`:
+   ```bash
+   git status --short
+   ```
+   If tracked upstream files have local edits, stash or move personal rules into `user_config/LOCAL_RULES.md` first.
+2. Pull the latest release tag (recommended for deterministic pinning) or fast-forward `main`:
+   ```bash
+   git fetch --tags origin
+   # Pin to an audited release tag:
+   git checkout v<target_version>
+   # Or track main directly:
+   git pull --ff-only origin main
+   ```
+3. Verify harness integrity and tests after pulling:
+   ```bash
+   python -B tools/lint_harness.py --strict
+   python -B tools/sync_agent_bridges.py --check
+   python -B -W error::DeprecationWarning -m unittest discover -s core/workflow/tests -v
+   ```
+
+## Path B — Release ZIP Upgrade (No Git)
+
+1. Download and verify the release ZIP + `.sha256` checksum.
+2. **Clean Sibling-Folder Upgrade (Recommended — prevents stale removed upstream files from lingering):**
+   - Extract the new release ZIP into a fresh sibling folder (e.g., `UNTW_vNext/`).
+   - Move or copy your protected `novels/<your_novel_id>/` directories and `user_config/` files into the fresh folder.
+   - Verify with Step 3 above before retiring the old folder.
+3. **In-Place Overlay Alternative:** If overlaying onto an existing folder, copy **only** the Upstream Managed Allowlist paths listed above (do **NOT** delete or overwrite `novels/<your_novel_id>/` or `user_config/`), then run `python -B tools/sync_agent_bridges.py --apply` to clean up any retired generated ADE wrappers before running Step 3.
+
+> Existing seeded novels keep their frozen `NOVEL_PROFILE.json#effective_config` across upgrades (`zero live-link`). New preset improvements automatically apply to future `/new` projects without breaking ongoing novels.

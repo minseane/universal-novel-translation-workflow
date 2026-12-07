@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UNTW Negative Keep Entry (JSONL)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "keep_id",
+    "type",
+    "scope",
+    "chapter_id",
+    "source_exact",
+    "coord_mode",
+    "anchor_ref",
+    "verdict_tag",
+    "reason",
+    "provenance",
+    "unchanged_verified"
+  ],
+  "properties": {
+    "keep_id": { "type": "string", "minLength": 1 },
+    "type": { "enum": ["usage_correct", "ceo_lock", "approved_fix", "intentional_fragment"] },
+    "scope": { "enum": ["line", "chapter", "batch", "global"] },
+    "chapter_id": { "type": ["integer", "null"], "minimum": 1 },
+    "source_exact": { "type": "string", "minLength": 1 },
+    "coord_mode": { "enum": ["absolute_line", "nonempty_index", "anchor_quote"] },
+    "anchor_ref": { "type": "string", "minLength": 1 },
+    "verdict_tag": { "type": "string", "minLength": 1 },
+    "reason": { "type": "string", "minLength": 1 },
+    "provenance": { "type": "string", "minLength": 1 },
+    "unchanged_verified": { "type": "boolean" }
+  }
+}

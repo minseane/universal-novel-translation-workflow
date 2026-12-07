@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "pairs": {
+    "zh_vi": {
+      "source_lang": "zh",
+      "target_lang": "vi",
+      "source": "第1章 试炼\n林风握紧长剑，看着账簿上的一亿灵石与三万金币，说道：“我们立刻出发。”\n",
+      "good_target": "Chương 1: Thử Luyện\nLâm Phong siết chặt trường kiếm, nhìn một trăm triệu linh thạch cùng ba vạn kim tệ trên sổ sách rồi nói: “Chúng ta lập tức xuất phát.”\n",
+      "bad_magnitude_target": "Chương 1: Thử Luyện\nLâm Phong siết chặt trường kiếm, nhìn một tỷ linh thạch cùng ba vạn kim tệ trên sổ sách rồi nói: “Chúng ta lập tức xuất phát.”\n",
+      "bad_punct_and_cap_target": "Chương 1: Thử Luyện\n【 anh Lâm Phong 】 bước vào phòng…… () nói—rằng—hắn sẽ đi !\n",
+      "deprecated_pair_hit_target": "Chương 1: Thử Luyện\nLâm Phong siết chặt bảo kiếm cũ, nhìn một trăm triệu linh thạch.\n",
+      "deprecated_explicit_exception_source": "第1章 试炼\n他拿出一柄旧宝剑作为纪念。\n",
+      "deprecated_explicit_exception_target": "Chương 1: Thử Luyện\nHắn lấy ra một thanh bảo kiếm cũ làm kỷ niệm.\n"
+    },
+    "en_vi": {
+      "source_lang": "en",
+      "target_lang": "vi",
+      "source": "Chapter 1: Awakening\n[System: Quest Accepted] Aria walked down the stone hallway with the Lantern of Dawn in her hand.\n",
+      "good_target": "Chương 1: Thức Tỉnh\n[System: Quest Accepted] Aria bước dọc hành lang đá với chiếc Lantern of Dawn trên tay và nhìn về phía cánh cổng.\n",
+      "untranslated_target": "Chapter 1: Awakening\n[System: Quest Accepted] Aria walked down the stone hallway with the Lantern of Dawn in her hand and looked at the gate.\n",
+      "glossary_terms": [
+        {
+          "source": "Aria",
+          "target": "Aria"
+        },
+        {
+          "source": "Lantern of Dawn",
+          "target": "Lantern of Dawn"
+        }
+      ]
+    },
+    "ja_en": {
+      "source_lang": "ja",
+      "target_lang": "en",
+      "source": "第1話 夜の森\n霧の奥から現れた少年は、静かに剣を構えて森の風を待った。\n",
+      "good_target": "Chapter 1: The Night Forest\nThe boy who stepped out of the deep mist quietly raised his blade and waited for the forest wind.\n"
+    },
+    "zh_ja": {
+      "source_lang": "zh",
+      "target_lang": "ja",
+      "source": "第1章 试炼\n林风握紧长剑，看着夜色中的城墙，低声说道：“天快亮了。”\n",
+      "good_target": "第1章 試練\n林風は長剣を握りしめ、夜闇の城壁を見つめながら静かに言った。「もうすぐ夜が明ける。」\n",
+      "untranslated_target": "第1章 试炼\n林风握紧长剑，看着夜色中的城墙，低声说道：“天快亮了。”\n",
+      "target_profile_override": {
+        "lang_code": "ja",
+        "density_factor": 0.6,
+        "inflected": false,
+        "detection_markers": {
+          "script": "japanese",
+          "kana_required": true,
+          "stopwords": [
+            "の",
+            "に",
+            "は",
+            "を",
+            "た",
+            "が",
+            "で",
+            "て",
+            "と",
+            "し",
+            "れ",
+            "さ",
+            "ある",
+            "いる",
+            "する",
+            "から",
+            "まで",
+            "こと",
+            "もの",
+            "よう"
+          ]
+        }
+      }
+    },
+    "ko_en": {
+      "source_lang": "ko",
+      "target_lang": "en",
+      "source": "1화 각성\n어두운 던전 입구에서 한준은 천천히 눈을 떴고 차가운 바람이 스쳐 지나갔다.\n",
+      "good_target": "Chapter 1: Awakening\nAt the dark dungeon entrance, Hanjun slowly opened his eyes as a cold wind swept past.\n",
+      "untranslated_target": "1화 각성\n어두운 던전 입구에서 한준은 천천히 눈을 떴고 차가운 바람이 스쳐 지나갔다.\n"
+    },
+    "short_para_exemption": {
+      "source_lang": "zh",
+      "target_lang": "en",
+      "source": "第1章 简短\n好。\n",
+      "good_target": "Chapter 1: Brief\nAlright, I understand completely.\n"
+    }
+  }
+}

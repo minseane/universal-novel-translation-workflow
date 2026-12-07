@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "root_license": "AGPL-3.0-only",
+  "allowed_bundled_spdx": [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "GPL-3.0-only",
+    "AGPL-3.0-only"
+  ],
+  "components": [
+    {
+      "component": "universal-novel-translation-workflow-core",
+      "origin_url": "https://github.com/minseane/universal-novel-translation-workflow",
+      "pinned_rev": "v1.0.0",
+      "path": "core/",
+      "spdx_id": "AGPL-3.0-only",
+      "bundled": true,
+      "license_file": "LICENSE",
+      "notice_required": true
+    },
+    {
+      "component": "untw-agent-skills",
+      "origin_url": "https://github.com/minseane/universal-novel-translation-workflow",
+      "pinned_rev": "v1.0.0",
+      "path": ".agents/skills/",
+      "spdx_id": "AGPL-3.0-only",
+      "bundled": true,
+      "license_file": "LICENSE",
+      "notice_required": true
+    },
+    {
+      "component": "TranslateBooksWithLLMs (file-contract format reference only)",
+      "origin_url": "https://github.com/hydropix/TranslateBooksWithLLMs",
+      "pinned_rev": "2026-12-02-ref",
+      "path": "core/workflow/adapters/tbl.py",
+      "spdx_id": "AGPL-3.0-only",
+      "bundled": false,
+      "license_file": null,
+      "notice_required": false
+    },
+    {
+      "component": "AiNiee (4-table dictionary schema reference only)",
+      "origin_url": "https://github.com/NEKOparapa/AiNiee",
+      "pinned_rev": "2026-12-02-ref",
+      "path": "core/workflow/adapters/ainiee.py",
+      "spdx_id": "GPL-3.0-only",
+      "bundled": false,
+      "license_file": null,
+      "notice_required": false
+    },
+    {
+      "component": "LinguaGacha (flat JSON glossary schema reference only)",
+      "origin_url": "https://github.com/neavo/LinguaGacha",
+      "pinned_rev": "2026-12-02-ref",
+      "path": "core/workflow/adapters/linguagacha.py",
+      "spdx_id": "GPL-3.0-only",
+      "bundled": false,
+      "license_file": null,
+      "notice_required": false
+    },
+    {
+      "component": "GalTransl (TSV dictionary & problem-check design reference only)",
+      "origin_url": "https://github.com/GalTransl/GalTransl",
+      "pinned_rev": "2026-12-02-ref",
+      "path": "core/workflow/adapters/galtransl.py",
+      "spdx_id": "GPL-3.0-only",
+      "bundled": false,
+      "license_file": null,
+      "notice_required": false
+    },
+    {
+      "component": "ainiee-translate-skill (provenance guard design reference only)",
+      "origin_url": "https://github.com/xuanji86/ainiee-translate-skill",
+      "pinned_rev": "2026-12-02-ref",
+      "path": "core/workflow/helpers/guarded_patch.py",
+      "spdx_id": "AGPL-3.0-only",
+      "bundled": false,
+      "license_file": null,
+      "notice_required": false
+    },
+    {
+      "component": "monkey-skills (scene-window concept reference only)",
+      "origin_url": "https://github.com/kouko/monkey-skills",
+      "pinned_rev": "v0.3.0-ref",
+      "path": "core/workflow/stages/W3_DIRECT_TRANSLATION.md",
+      "spdx_id": "MIT",
+      "bundled": false,
+      "license_file": null,
+      "notice_required": false
+    },
+    {
+      "component": "Novel-Editing-Automation (voice preservation concept reference only)",
+      "origin_url": "https://github.com/mcoville/Novel-Editing-Automation",
+      "pinned_rev": "2026-12-02-ref",
+      "path": "core/workflow/stages/W4_READER_QA.md",
+      "spdx_id": "MIT",
+      "bundled": false,
+      "license_file": null,
+      "notice_required": false
+    },
+    {
+      "component": "autopunk-media-skills (3-tier review rubric reference only)",
+      "origin_url": "https://github.com/ur-grue/autopunk-media-skills",
+      "pinned_rev": "2026-12-02-ref",
+      "path": "core/workflow/stages/W4_READER_QA.md",
+      "spdx_id": "MIT",
+      "bundled": false,
+      "license_file": null,
+      "notice_required": false
+    }
+  ]
+}

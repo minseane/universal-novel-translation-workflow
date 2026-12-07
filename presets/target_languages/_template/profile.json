@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "lang_code": "xx",
+  "display_name": "Template Target Language",
+  "script_variants": ["xx-XX"],
+  "inflected": false,
+  "density_factor": 1.0,
+  "min_ratio_chars": 80,
+  "toc_title": "Table of Contents",
+  "chapter_label": "Chapter",
+  "detection_markers": {
+    "script": "latin",
+    "diacritic_chars": "",
+    "stopwords": []
+  },
+  "pronoun_system_complexity": "medium",
+  "requires_pairwise_pronoun_matrix": false,
+  "punctuation_policy": {
+    "flag_fullwidth_cjk_punct": true,
+    "flag_fullwidth_bracket_spacing": true,
+    "flag_fullwidth_ellipsis": true,
+    "flag_unusual_whitespace": true,
+    "flag_empty_parens": true,
+    "soft_em_dash_warning": true,
+    "dialogue_quote_styles": ["double_quotes"],
+    "dialogue_quote_style": "double_quotes"
+  },
+  "capitalization_policy": {
+    "enabled": true,
+    "enforce_sentence_start": true,
+    "lowercase_prefix_mid_sentence": true
+  },
+  "proper_noun_strategy_by_source": {}
+}

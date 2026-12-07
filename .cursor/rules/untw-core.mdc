@@ -1,0 +1,12 @@
+---
+description: Universal Novel Translation Workflow (UNTW) core orchestration bridge
+alwaysApply: true
+---
+
+Read `AGENTS.md` and `.agents/rules/untw-safety-invariants.md` before executing any UNTW workflow command or editing files in this repository.
+
+- Single source of truth: `AGENTS.md`
+- Always-on safety gates: `.agents/rules/untw-safety-invariants.md`
+- Pipeline skills: `.agents/skills/untw-*/SKILL.md`
+- Generated Cursor agents: `.cursor/agents/*.md`
+- Interrupted-dispatch rule: **RESUME FIRST — RE-DISPATCH LAST** (`runtime sessions -> read-only transcripts -> disk receipts`; never restart resumable sessions or assume peer QA covered an interrupted stream).

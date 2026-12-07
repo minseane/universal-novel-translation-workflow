@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UNTW Subagent Task Result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "work_order_id",
+    "role",
+    "status",
+    "staging_outputs",
+    "summary_lines",
+    "blocking_count",
+    "non_blocking_count",
+    "escalate_reason"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "work_order_id": { "type": "string", "minLength": 1 },
+    "role": {
+      "enum": [
+        "w1-source-auditor",
+        "w2-glossary-miner",
+        "w3-chunk-translator",
+        "w4-chunk-semantic-reviewer",
+        "w4-blind-reader",
+        "w4-failure-family-hunter",
+        "independent-qa-reviewer"
+      ]
+    },
+    "status": { "enum": ["DONE", "DONE_WITH_CONCERNS", "BLOCKED", "NEEDS_CONTEXT"] },
+    "staging_outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "summary_lines": { "type": "integer", "minimum": 1, "maximum": 30 },
+    "blocking_count": { "type": "integer", "minimum": 0 },
+    "non_blocking_count": { "type": "integer", "minimum": 0 },
+    "escalate_reason": { "type": ["string", "null"] },
+    "session_handle": { "type": ["string", "null"] },
+    "covered_scope": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+  }
+}

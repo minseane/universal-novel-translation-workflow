@@ -1,0 +1,26 @@
+# User novel projects (strictly private / git-ignored except _template)
+novels/*
+!novels/_template/
+!novels/_template/**
+
+# User local configuration & custom adapters (strictly git-ignored except .gitkeep)
+user_config/*
+!user_config/.gitkeep
+
+# Secrets & environment files
+.env
+.env.*
+
+# Python / packaging artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

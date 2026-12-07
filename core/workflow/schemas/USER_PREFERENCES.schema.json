@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UNTW User Preferences (Git-Ignored user_config/USER_PREFERENCES.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "language",
+    "adaptive_level_enabled",
+    "guidance_level",
+    "language_proficiency",
+    "level_nudge_shown",
+    "session_habit"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "language": { "type": "string", "minLength": 2 },
+    "adaptive_level_enabled": { "type": "boolean" },
+    "guidance_level": { "enum": ["beginner", "standard", "veteran"] },
+    "language_proficiency": {
+      "type": "object",
+      "additionalProperties": { "enum": ["none", "basic", "strong"] }
+    },
+    "level_nudge_shown": { "type": "boolean" },
+    "session_habit": { "enum": ["recommended", "per_stage", "freeform"] }
+  }
+}

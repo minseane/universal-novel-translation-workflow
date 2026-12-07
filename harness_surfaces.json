@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "surfaces": {
+    "LOCKED": [
+      "LICENSE",
+      "NOTICE",
+      "THIRD_PARTY_NOTICES.json",
+      "THIRD_PARTY_LICENSES.md",
+      "harness_surfaces.json",
+      ".agents/rules/untw-safety-invariants.md",
+      "tools/lint_harness.py",
+      "core/workflow/schemas/*.schema.json",
+      "core/workflow/tests/**"
+    ],
+    "GOVERNANCE": [
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".cursor/rules/untw-core.mdc",
+      ".github/copilot-instructions.md",
+      "core/WORKSPACE.json",
+      "core/capabilities/SKILL_ROUTER.md",
+      "core/workflow/COMMUNICATION_PROTOCOL.md",
+      "core/workflow/WORK_ORDER_TEMPLATE.md",
+      "core/workflow/schemas/SCHEMA_CONSUMER_MATRIX.md",
+      "core/workflow/helpers/CLI_INTERFACE.md",
+      "tools/sync_agent_bridges.py",
+      "pyproject.toml",
+      ".github/workflows/ci.yml"
+    ],
+    "MUTABLE": [
+      "core/workflow/stages/*.md",
+      "core/workflow/subagents/*.md",
+      ".agents/skills/untw-*/SKILL.md",
+      "presets/**",
+      "novels/_template/**",
+      "README.md",
+      "START_HERE.md",
+      "UPGRADE.md",
+      "CONTRIBUTING.md",
+      "CHANGELOG.md",
+      "assets/untw-workflow-hero.svg"
+    ],
+    "DATA": [
+      "novels/*/**",
+      "user_config/**"
+    ]
+  },
+  "protected_evaluators": [
+    ".agents/rules/untw-safety-invariants.md",
+    "tools/lint_harness.py",
+    "core/workflow/tests/",
+    "core/workflow/schemas/"
+  ]
+}

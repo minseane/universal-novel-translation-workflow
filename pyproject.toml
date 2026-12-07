@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "universal-novel-translation-workflow"
+version = "1.0.0"
+description = "Agentic control plane and zero-dependency Python quality harness for long-form multi-language novel translation."
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md", "THIRD_PARTY_NOTICES.json"]
+authors = [{ name = "minseane" }]
+dependencies = []
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+
+[project.urls]
+Homepage = "https://github.com/minseane/universal-novel-translation-workflow"
+Repository = "https://github.com/minseane/universal-novel-translation-workflow"
+
+[project.scripts]
+untw = "untw:main"
+
+[tool.setuptools]
+py-modules = ["untw"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["core*", "tools*"]
+
+[tool.setuptools.package-data]
+core = ["WORKSPACE.json", "workflow/schemas/*.schema.json"]

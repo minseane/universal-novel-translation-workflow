@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "lang_code": "xx",
+  "display_name": "Template Source Language",
+  "density_factor": 1.0,
+  "encoding_fallbacks": ["utf-8-sig", "utf-8"],
+  "detection_markers": {
+    "script": "latin",
+    "stopwords": []
+  },
+  "heading_regex": "^(?:Chapter|Part)\\s+[0-9]+(?:\\s|$|[:.\\-—–\\s].*)$",
+  "noise_line_patterns": [],
+  "dialogue_quote_openers": ["\"", "“", "«"],
+  "two_in_one_markers": [],
+  "ocr_digit_map": {},
+  "author_note_patterns": ["^\\s*(?:Author'?s?\\s+Note|PS:)\\b"]
+}

@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UNTW Batch State Machine",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "novel_id",
+    "batch_id",
+    "edition_id",
+    "reserved_range",
+    "coord_mode",
+    "w3_lane",
+    "w3_adapter",
+    "qa_mode",
+    "review_scope",
+    "contamination_flag",
+    "spot_checked",
+    "audited_chapters",
+    "w3_chunks",
+    "active_chapters",
+    "releasable_chapters",
+    "chapters_hold",
+    "chapters_posted",
+    "stage",
+    "current_gate",
+    "lifecycle_flags",
+    "authority_version",
+    "last_diffed_authority_version",
+    "seen_system_rules_version",
+    "source_clean_sha",
+    "batch_glossary_sha",
+    "master_sha256",
+    "lineage_proven",
+    "delivery_id",
+    "style_projection_sha",
+    "style_projection_sha_at_raw0",
+    "raw0_sha",
+    "reader_current_sha",
+    "w4_watchlist",
+    "chapters",
+    "last_session_id",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "novel_id": { "type": "string", "minLength": 1 },
+    "batch_id": { "type": "string", "minLength": 1 },
+    "edition_id": { "type": "string", "minLength": 1 },
+    "reserved_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "type": "integer", "minimum": 1 },
+        "end": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "coord_mode": { "enum": ["absolute_line", "nonempty_index", "anchor_quote"] },
+    "w3_lane": { "enum": ["external_adapter", "agent_direct"] },
+    "w3_adapter": { "enum": ["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "agent_direct", "custom"] },
+    "qa_mode": { "enum": ["full_mode", "light_mode"] },
+    "review_scope": { "enum": ["all", "flagged_only"] },
+    "contamination_flag": { "enum": ["CLEAN", "CONTAMINATED"] },
+    "spot_checked": { "type": "boolean" },
+    "audited_chapters": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+    "w3_chunks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["chunk_id", "chapters", "attempt_id", "status", "output_sha256", "newterms_sha256", "claimed_at"],
+        "properties": {
+          "chunk_id": { "type": "string", "minLength": 1 },
+          "chapters": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1 },
+          "attempt_id": { "type": "integer", "minimum": 0 },
+          "status": { "enum": ["pending", "claimed", "validated", "failed"] },
+          "output_sha256": { "type": ["string", "null"] },
+          "newterms_sha256": { "type": ["string", "null"] },
+          "claimed_at": { "type": ["string", "null"] },
+          "worker_session_ref": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "active_chapters": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+    "releasable_chapters": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+    "chapters_hold": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+    "chapters_posted": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+    "stage": { "enum": ["W1", "W2", "W3_EXTERNAL", "W3_DIRECT", "W4", "W5", "W6", "CLOSED"] },
+    "current_gate": { "type": "string", "minLength": 1 },
+    "lifecycle_flags": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file_ready", "batch_effective", "gui_imported", "semantic_verified", "release_ready", "posted"],
+      "properties": {
+        "file_ready": { "type": "boolean" },
+        "batch_effective": { "type": "boolean" },
+        "gui_imported": { "type": "boolean" },
+        "semantic_verified": { "type": "boolean" },
+        "release_ready": { "type": "boolean" },
+        "posted": { "type": "boolean" }
+      }
+    },
+    "authority_version": { "type": "integer", "minimum": 1 },
+    "last_diffed_authority_version": { "type": "integer", "minimum": 1 },
+    "seen_system_rules_version": { "type": "integer", "minimum": 1 },
+    "source_clean_sha": { "type": ["string", "null"] },
+    "batch_glossary_sha": { "type": ["string", "null"] },
+    "master_sha256": { "type": ["string", "null"] },
+    "lineage_proven": { "type": "boolean" },
+    "delivery_id": { "type": ["string", "null"] },
+    "style_projection_sha": { "type": ["string", "null"] },
+    "style_projection_sha_at_raw0": { "type": ["string", "null"] },
+    "raw0_sha": { "type": ["string", "null"] },
+    "reader_current_sha": { "type": ["string", "null"] },
+    "w4_watchlist": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["term_source", "branch", "expected_target", "ordinary_senses_note"],
+        "properties": {
+          "term_source": { "type": "string", "minLength": 1 },
+          "branch": { "enum": ["B", "C"] },
+          "expected_target": { "type": "string", "minLength": 1 },
+          "ordinary_senses_note": { "type": "string" }
+        }
+      }
+    },
+    "chapters": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["state", "input_sha256", "reviewed_authority_version", "hold_receipt_ref"],
+        "properties": {
+          "state": { "enum": ["unreviewed", "verified", "spot_checked", "stale", "hold"] },
+          "input_sha256": { "type": ["string", "null"] },
+          "reviewed_authority_version": { "type": "integer", "minimum": 0 },
+          "hold_receipt_ref": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "last_session_id": { "type": "string", "minLength": 1 },
+    "updated_at": { "type": "string", "minLength": 1 }
+  }
+}

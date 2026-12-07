@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UNTW Master Glossary (Tier-2 Authority)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "novel_id", "updated_at", "terms"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "novel_id": { "type": "string", "minLength": 1 },
+    "updated_at": { "type": "string", "minLength": 1 },
+    "terms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "canonical_id",
+          "source",
+          "source_variants",
+          "target",
+          "senses",
+          "category",
+          "subcategory",
+          "gender",
+          "scope",
+          "authority_tier",
+          "target_lock",
+          "decision_status",
+          "owner",
+          "first_use",
+          "occurrences_by_batch",
+          "witness",
+          "source_context_short",
+          "negative_guards",
+          "deprecated_targets",
+          "source_version",
+          "provenance",
+          "version",
+          "change_history",
+          "remark"
+        ],
+        "properties": {
+          "canonical_id": { "type": "string", "minLength": 1 },
+          "source": { "type": "string", "minLength": 1 },
+          "source_variants": { "type": "array", "items": { "type": "string" } },
+          "target": { "type": "string", "minLength": 1 },
+          "senses": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sense_id", "meaning", "usage_type"],
+              "properties": {
+                "sense_id": { "type": "string", "minLength": 1 },
+                "meaning": { "type": "string", "minLength": 1 },
+                "usage_type": { "enum": ["proper_noun", "domain_term", "ordinary_word", "title", "idiom"] }
+              }
+            }
+          },
+          "category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" },
+          "subcategory": { "type": "string" },
+          "gender": { "enum": ["male", "female", "neutral", "unknown", "not_applicable"] },
+          "scope": { "enum": ["global", "arc", "batch", "chapter"] },
+          "authority_tier": { "enum": ["ceo_locked", "approved", "provisional"] },
+          "target_lock": { "enum": ["ceo_lock", "soft_lock", "open"] },
+          "decision_status": { "enum": ["approved", "branch_b_watchlist", "branch_c_watchlist", "deprecated"] },
+          "owner": { "type": "string", "minLength": 1 },
+          "first_use": { "type": ["integer", "null"], "minimum": 1 },
+          "occurrences_by_batch": {
+            "type": "object",
+            "additionalProperties": { "type": "array", "items": { "type": "integer", "minimum": 1 } }
+          },
+          "witness": { "type": "string" },
+          "source_context_short": { "type": "string" },
+          "negative_guards": { "type": "array", "items": { "type": "string" } },
+          "deprecated_targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source_exact", "stale_target", "replacement", "rationale"],
+              "properties": {
+                "source_exact": { "type": "string", "minLength": 1 },
+                "stale_target": { "type": "string", "minLength": 1 },
+                "replacement": { "type": "string", "minLength": 1 },
+                "rationale": { "type": "string" }
+              }
+            }
+          },
+          "source_version": { "type": "string" },
+          "provenance": { "type": "string" },
+          "version": { "type": "integer", "minimum": 1 },
+          "change_history": { "type": "array", "items": { "type": "object" } },
+          "remark": { "type": "string" }
+        }
+      }
+    }
+  }
+}

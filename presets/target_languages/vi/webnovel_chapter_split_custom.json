@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "template_id": "vi_generic_webnovel_split",
+  "description": "Neutral declarative Vietnamese webnovel export template supporting single-file or per-chapter splitting without platform-specific branding.",
+  "file_extension": ".txt",
+  "split_mode": "per_chapter",
+  "chapter_filename_template": "Chuong_{chapter:04d}.txt",
+  "chapter_header_template": "Chương {chapter}: {title}",
+  "chapter_header_no_title_template": "Chương {chapter}",
+  "scene_break_replacement": "* * *",
+  "paragraph_separator": "\n\n",
+  "trailing_newline": true
+}

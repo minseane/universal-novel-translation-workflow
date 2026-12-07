@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "lang_code": "vi",
+  "display_name": "Vietnamese",
+  "script_variants": ["vi-VN"],
+  "inflected": false,
+  "density_factor": 1.2,
+  "min_ratio_chars": 80,
+  "toc_title": "Mục Lục",
+  "chapter_label": "Chương",
+  "detection_markers": {
+    "script": "latin",
+    "diacritic_chars": "ăâđêôơưĂÂĐÊÔƠƯàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ",
+    "stopwords": ["và", "của", "là", "có", "trong", "cho", "các", "những", "với", "được", "không", "nhưng", "người", "này", "đó", "một", "đã", "khi", "về", "từ"]
+  },
+  "pronoun_system_complexity": "high",
+  "requires_pairwise_pronoun_matrix": true,
+  "punctuation_policy": {
+    "flag_fullwidth_cjk_punct": true,
+    "flag_fullwidth_bracket_spacing": true,
+    "flag_fullwidth_ellipsis": true,
+    "flag_unusual_whitespace": true,
+    "flag_empty_parens": true,
+    "soft_em_dash_warning": true,
+    "dialogue_quote_styles": ["double_quotes", "guillemets", "em_dash"],
+    "dialogue_quote_style": "double_quotes"
+  },
+  "capitalization_policy": {
+    "enabled": true,
+    "enforce_sentence_start": true,
+    "lowercase_prefix_mid_sentence": true
+  },
+  "proper_noun_strategy_by_source": {
+    "zh": ["sino_vietnamese", "hybrid_keep_latin_ip"],
+    "ja": ["keep_hepburn_romaji", "vietnamese_localized"],
+    "ko": ["keep_revised_romanization", "sino_vietnamese_for_wuxia"],
+    "en": ["keep_original_latin", "localized_title_only"]
+  }
+}

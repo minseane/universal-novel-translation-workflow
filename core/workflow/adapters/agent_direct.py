@@ -1,0 +1,94 @@
+"""Lane B (`agent_direct`) W2 -> W3_DIRECT adapter bridge."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block
+from core.workflow.tests.validate_schemas import strict_json_loads
+
+
+class AgentDirectAdapter(BaseAdapter):
+    adapter_id = "agent_direct"
+    lane = "agent_direct"
+
+    def serialize_delivery(
+        self,
+        *,
+        out_dir: Path,
+        source_clean_path: Path,
+        master_glossary: dict[str, Any],
+        novel_profile: dict[str, Any],
+        style_text: str,
+        batch_id: str,
+        adapter_config: dict[str, Any] | None = None,
+    ) -> dict[str, Path]:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        src_bytes = source_clean_path.read_bytes()
+        src_text = src_bytes.decode("utf-8", errors="strict")
+        dest_src = out_dir / "SOURCE_CLEAN.txt"
+        dest_src.write_bytes(src_bytes)
+
+        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
+        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
+        dest_brief = out_dir / "W3_DIRECT_BRIEF.md"
+        dest_brief.write_text(
+            f"# Lane B W3_DIRECT Brief ({novel_profile['novel_id']} / {batch_id})\n"
+            f"- Worker Role: `w3-chunk-translator` (single role, single integrator)\n"
+            f"- Active Terms: {len(terms)}\n\n"
+            f"{style_text.strip()}\n\n{cast_block.strip()}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        dest_meta = out_dir / "lane_b_contract.json"
+        dest_meta.write_text(
+            json.dumps(
+                {
+                    "lane": "agent_direct",
+                    "worker_role": "w3-chunk-translator",
+                    "single_integrator": True,
+                    "requires_independent_w4": True,
+                    "active_term_count": len(terms),
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        return {"source_clean": dest_src, "brief": dest_brief, "contract": dest_meta}
+
+    def verify_delivery(
+        self,
+        *,
+        delivery_dir: Path,
+        master_glossary: dict[str, Any],
+        novel_profile: dict[str, Any],
+        w2_decisions: dict[str, Any] | None = None,
+    ) -> list[str]:
+        errors: list[str] = []
+        for req in ("SOURCE_CLEAN.txt", "W3_DIRECT_BRIEF.md", "lane_b_contract.json"):
+            if not (delivery_dir / req).is_file():
+                errors.append(f"agent_direct delivery missing {req}")
+        if errors:
+            return errors
+        try:
+            contract = strict_json_loads((delivery_dir / "lane_b_contract.json").read_text(encoding="utf-8"))
+        except Exception as exc:
+            return [f"agent_direct lane_b_contract.json invalid JSON: {exc}"]
+        if not isinstance(contract, dict):
+            return ["agent_direct lane_b_contract.json must be a JSON object"]
+        if contract.get("lane") != "agent_direct":
+            errors.append("agent_direct lane_b_contract.json must declare lane='agent_direct'")
+        if contract.get("worker_role") != "w3-chunk-translator":
+            errors.append("agent_direct lane_b_contract.json must declare worker_role='w3-chunk-translator'")
+        if contract.get("single_integrator") is not True or contract.get("requires_independent_w4") is not True:
+            errors.append("agent_direct lane_b_contract.json must require single_integrator=true and requires_independent_w4=true")
+        if not isinstance(contract.get("active_term_count"), int) or isinstance(contract.get("active_term_count"), bool):
+            errors.append("agent_direct lane_b_contract.json missing integer active_term_count")
+        return errors
+
+    def expected_delivery_files(self, delivery_dir: Path) -> list[str]:
+        return ["SOURCE_CLEAN.txt", "W3_DIRECT_BRIEF.md", "lane_b_contract.json"]

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UNTW Release Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "version",
+    "candidate_commit",
+    "generated_at",
+    "license",
+    "core_files",
+    "gates_verified"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "candidate_commit": { "type": "string", "minLength": 7 },
+    "generated_at": { "type": "string", "minLength": 1 },
+    "license": { "const": "AGPL-3.0-only" },
+    "core_files": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sha256", "bytes"],
+        "properties": {
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "bytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "gates_verified": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lint_strict", "bridges_sync", "clean_env_tests", "wheel_smoke", "independent_qa"],
+      "properties": {
+        "lint_strict": { "type": "boolean" },
+        "bridges_sync": { "type": "boolean" },
+        "clean_env_tests": { "type": "boolean" },
+        "wheel_smoke": { "type": "boolean" },
+        "independent_qa": { "type": "boolean" }
+      }
+    }
+  }
+}

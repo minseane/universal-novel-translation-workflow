@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "lang_code": "ja",
+  "display_name": "Japanese",
+  "density_factor": 0.6,
+  "encoding_fallbacks": ["utf-8-sig", "utf-8", "cp932", "euc_jp"],
+  "detection_markers": {
+    "script": "japanese",
+    "kana_required": true,
+    "stopwords": ["の", "に", "は", "を", "た", "が", "で", "て", "と", "し", "れ", "さ", "ある", "いる", "する", "から", "まで", "こと", "もの", "よう"]
+  },
+  "heading_regex": "^(?:第[0-9０-９一二三四五六七八九十百千万两兩]+[話章回部幕]|プロローグ|エピローグ|間章)(?:\\s|$|[　:：.\\-—–\\s].*)$",
+  "noise_line_patterns": [
+    "^\\s*(?:あとがき|前書き)\\s*$",
+    "^\\s*ブックマーク.*$"
+  ],
+  "dialogue_quote_openers": ["「", "『", "“", "\""],
+  "two_in_one_markers": [],
+  "ocr_digit_map": {"０": "0", "１": "1", "２": "2", "３": "3", "４": "4", "５": "5", "６": "6", "７": "7", "８": "8", "９": "9"},
+  "author_note_patterns": ["^\\s*(?:あとがき|前書き|作者より)\\b"]
+}
