@@ -3,11 +3,16 @@
   "lang_code": "xx",
   "display_name": "Template Target Language",
   "script_variants": ["xx-XX"],
+  "rtl": false,
+  "word_spaced": true,
+  "case_sensitive": true,
   "inflected": false,
   "density_factor": 1.0,
   "min_ratio_chars": 80,
   "toc_title": "Table of Contents",
   "chapter_label": "Chapter",
+  "chapter_heading_regex": "^(?:Chapter\\s+[0-9]+|Prologue|Epilogue)(?:\\s|$|[:.\\-—–\\s].*)$",
+  "chapter_number_regex": "^Chapter\\s+([0-9]+)\\b",
   "detection_markers": {
     "script": "latin",
     "diacritic_chars": "",
@@ -22,13 +27,22 @@
     "flag_unusual_whitespace": true,
     "flag_empty_parens": true,
     "soft_em_dash_warning": true,
+    "allow_nbsp": false,
+    "allow_space_before_exclamation_question": false,
     "dialogue_quote_styles": ["double_quotes"],
     "dialogue_quote_style": "double_quotes"
   },
   "capitalization_policy": {
     "enabled": true,
     "enforce_sentence_start": true,
-    "lowercase_prefix_mid_sentence": true
+    "lowercase_prefix_mid_sentence": true,
+    "mid_sentence_prefix_regex": null
+  },
+  "magnitude_false_friends": {
+    "yi_false_friends": [],
+    "yi_valid_multipliers": [],
+    "wan_false_friends": [],
+    "wan_valid_multipliers": []
   },
   "proper_noun_strategy_by_source": {}
 }

@@ -24,8 +24,11 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
+import unicodedata
 import uuid
 import zipfile
 from dataclasses import dataclass
@@ -62,8 +65,11 @@ CORE_TRACKED_ROOTS = (
     "untw.py",
     "harness_surfaces.json",
     ".agents",
+    ".claude",
+    ".codex",
     ".cursor",
     ".github",
+    ".opencode",
     "core",
     "presets",
     "tools",
@@ -97,7 +103,41 @@ _CN_DIGITS = {
     "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
 }
 _CN_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000, "萬": 10000}
-_FW_TRANS = str.maketrans("０１２３４５６７８９", "0123456789")
+_EN_WORD_NUMS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+_ROMAN_VAL = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+_FW_TRANS = str.maketrans(
+    "０１２３４５６７８９"
+    "٠١٢٣٤٥٦٧٨٩"
+    "۰۱۲۳۴۵۶۷۸۹"
+    "०१२३४५६७८९"
+    "๐๑๒๓๔๕๖๗๘๙",
+    "0123456789" * 5,
+)
+MAX_HYGIENE_LINE_CHARS = 200
+_SPECIAL_HEADING_PREFIX_RE = re.compile(
+    r"^(?:Prologue|Epilogue|Side\s+Story|楔子|序章|尾声|番外|プロローグ|エピローグ|終章|間章|幕間|番外編|外伝|프롤로그|에필로그|외전|특별편|인터루드)\b",
+    re.IGNORECASE,
+)
+_CJK_SPECIAL_PREFIX_RE = re.compile(
+    r"^(?:楔子|序章|尾声|番外|プロローグ|エピローグ|終章|間章|幕間|番外編|外伝|프롤로그|에필로그|외전|특별편|인터루드)"
+)
+REDOS_STRESS_PROBES = (
+    "a" * 4000 + "!",
+    " " * 3000 + "Chapter " + "9" * 1500 + "!",
+    "Next Chapter" + " " * 3000 + "X",
+    "작가의 말" + " " * 3000 + "X",
+    "다음 화에 계속" + " " * 3000 + "X",
+    "이어서 계속" + " " * 3000 + "X",
+    "求月票" + " " * 3000 + "X",
+    "本章未完" + "！" * 2000 + "X",
+    "求" * 2000 + "测试正文",
+    "感謝" * 1500 + "ブックマーク" + "あ" * 1000,
+    "무단" * 1500 + "전개",
+    "（" + " " * 2000 + "x",
+)
 
 
 class UNTWError(Exception):
@@ -144,6 +184,8 @@ def sha256_file(path: Path) -> str:
 
 
 def read_bytes_strict(path: Path) -> bytes:
+    if is_reparse_or_symlink(path):
+        raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Reading symlink or junction forbidden: {path}")
     try:
         return path.read_bytes()
     except OSError as exc:
@@ -170,6 +212,53 @@ def is_reparse_or_symlink(path: Path) -> bool:
         if attrs != 0xFFFFFFFF and bool(attrs & 0x0400):
             return True
     return False
+
+
+def assert_safe_report_output(
+    out_path: Path,
+    novel_dir: Path,
+    *,
+    forbidden_paths: tuple[Path, ...] | list[Path] = (),
+) -> Path:
+    """Block report/wiki exports from overwriting canonical novel authority files, SOURCE, history, or locks."""
+    resolved = assert_no_junction_escape(out_path, novel_dir)
+    nd_real = Path(os.path.realpath(novel_dir))
+    rel = resolved.relative_to(nd_real).as_posix()
+    protected_names = set(TIER2_FILES) | {
+        "ACTIVE_BATCHES.json",
+        NOVEL_LOCK_NAME,
+        ".novel_commit.lock",
+        ".novel.lock",
+        "BATCH_STATE.json",
+        "RAW0.txt",
+        "Reader_CURRENT.txt",
+        "SOURCE_CLEAN.txt",
+        "QA_LEDGER.jsonl",
+        "W3_MANIFEST.json",
+        "snapshot_manifest.json",
+    }
+    if (
+        rel.startswith(("SOURCE/", "history/"))
+        or "/SOURCE/" in f"/{rel}"
+        or "/history/" in f"/{rel}"
+        or "/deliveries/" in f"/{rel}"
+        or "/w3_chunks/" in f"/{rel}"
+        or resolved.name in protected_names
+        or resolved.suffix.lower() == ".lock"
+    ):
+        raise UNTWError(
+            EXIT_CONFLICT,
+            "FORBIDDEN_OUTPUT_PATH",
+            f"Output path cannot overwrite protected canonical, lock, or source path: {rel}",
+        )
+    for fp in forbidden_paths:
+        if resolved == Path(os.path.realpath(fp)):
+            raise UNTWError(
+                EXIT_CONFLICT,
+                "FORBIDDEN_OUTPUT_PATH",
+                f"Output path {rel!r} collides with reserved or input path.",
+            )
+    return resolved
 
 
 def assert_no_junction_escape(target: Path, allowed_root: Path) -> Path:
@@ -225,10 +314,210 @@ def assert_no_junction_escape(target: Path, allowed_root: Path) -> Path:
     return resolved
 
 
+def _check_raw_input_windows_segments(raw_str: str) -> None:
+    """Reject NUL bytes, Windows UNC/device paths, NTFS ADS colons, '..' traversal, and reserved device names before resolve()."""
+    if not isinstance(raw_str, str) or not raw_str.strip() or "\x00" in raw_str:
+        raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", "Empty or NUL-byte input path forbidden.")
+    norm = raw_str.replace("/", "\\")
+    if norm.startswith("\\\\"):
+        raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Windows UNC or device path forbidden: {raw_str!r}")
+    colon_probe = norm[2:] if re.match(r"^[A-Za-z]:(?:$|\\)", norm) else norm
+    if ":" in colon_probe:
+        raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Colon or NTFS ADS segment forbidden in path: {raw_str!r}")
+    parts = [seg for seg in re.split(r"[\\/]+", raw_str) if seg and seg != "."]
+    for idx, seg in enumerate(parts):
+        if idx == 0 and re.fullmatch(r"[A-Za-z]:", seg):
+            continue
+        if seg == "..":
+            raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Path traversal '..' forbidden in raw input path: {raw_str!r}")
+        if seg.rstrip(". ").upper() in vs.WIN_RESERVED_NAMES:
+            raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Reserved Windows device name {seg!r} forbidden in path: {raw_str!r}")
+        stem = seg.split(".", 1)[0].rstrip(" ").upper()
+        if stem in vs.WIN_RESERVED_NAMES:
+            raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Reserved Windows device stem {seg!r} forbidden in path: {raw_str!r}")
+
+
+def check_input_path(
+    raw_path: str | Path,
+    workspace: Path,
+    *,
+    novel_id: str | None = None,
+    allowed_root: Path | None = None,
+    allowed_roots: tuple[Path, ...] | None = None,
+    allow_external: bool = False,
+) -> Path:
+    """Validate CLI/API path before resolve(): lexical checks, Windows ADS/device guard, junction checks, containment, and cross-novel isolation."""
+    raw_str = os.fspath(raw_path)
+    _check_raw_input_windows_segments(raw_str)
+    ws_real = Path(os.path.realpath(workspace))
+    raw_p = Path(raw_str)
+    cand = raw_p if raw_p.is_absolute() else (Path.cwd() / raw_p)
+
+    roots_to_try: tuple[Path, ...]
+    if allowed_roots is not None:
+        roots_to_try = tuple(allowed_roots)
+    elif allowed_root is not None:
+        roots_to_try = (allowed_root,)
+    elif not allow_external:
+        roots_to_try = (workspace,)
+    else:
+        roots_to_try = ()
+
+    resolved: Path | None = None
+    if roots_to_try:
+        candidates = [cand]
+        if not raw_p.is_absolute():
+            ws_cand = workspace / raw_p
+            if not (cand.exists() or os.path.islink(cand)):
+                candidates.append(ws_cand)
+                for root in roots_to_try:
+                    candidates.append(root / raw_p)
+            elif ws_cand.exists() or os.path.islink(ws_cand):
+                try:
+                    Path(os.path.realpath(cand)).relative_to(ws_real)
+                    cand_in_ws = True
+                except ValueError:
+                    cand_in_ws = False
+                if not cand_in_ws:
+                    candidates.append(ws_cand)
+        for cand_item in candidates:
+            for root in roots_to_try:
+                try:
+                    resolved = assert_no_junction_escape(cand_item, root)
+                    break
+                except UNTWError:
+                    continue
+            if resolved is not None:
+                break
+        if resolved is None:
+            raise UNTWError(
+                EXIT_CONFLICT,
+                "PATH_CONTAINMENT_VIOLATION",
+                f"Input path {raw_str!r} escapes allowed root bounds.",
+            )
+    else:
+        if not raw_p.is_absolute():
+            cur = Path.cwd()
+            for seg in raw_p.parts:
+                cur = cur / seg
+                if (cur.exists() or os.path.islink(cur)) and is_reparse_or_symlink(cur):
+                    raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Symlink or junction forbidden at {cur}")
+        if (cand.exists() or os.path.islink(cand)) and is_reparse_or_symlink(cand):
+            raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Symlink or junction forbidden at {cand}")
+        cand_real = Path(os.path.realpath(cand))
+        in_ws = False
+        try:
+            cand_real.relative_to(ws_real)
+            in_ws = True
+        except ValueError:
+            in_ws = cand.is_relative_to(workspace)
+        resolved = assert_no_junction_escape(cand, workspace) if in_ws else cand_real
+
+    novels_real = Path(os.path.realpath(ws_real / "novels"))
+    try:
+        rel_novels = resolved.relative_to(novels_real)
+    except ValueError:
+        rel_novels = None
+    if rel_novels is not None and rel_novels.parts:
+        target_novel = rel_novels.parts[0]
+        if novel_id is not None and target_novel != novel_id:
+            raise UNTWError(
+                EXIT_CONFLICT,
+                "CROSS_NOVEL_PATH_FORBIDDEN",
+                f"Cross-novel access forbidden ({target_novel!r} != {novel_id!r}): {resolved}",
+            )
+    return resolved
+
+
 def validate_safe_id(value: str, label: str, *, max_len: int = 64) -> str:
     if not vs.validate_identifier(value, max_len=max_len):
         raise UNTWError(EXIT_CONFLICT, "INVALID_IDENTIFIER", f"Unsafe {label} identifier: {value!r}")
     return value
+
+
+def validate_preset_slug(value: str, label: str = "preset_slug") -> str:
+    if value == "_template":
+        return value
+    if not isinstance(value, str) or not vs.SAFE_SLUG_RE.fullmatch(value):
+        raise UNTWError(EXIT_CONFLICT, "INVALID_PRESET_SLUG", f"Unsafe {label}: {value!r}")
+    if value.split(".", 1)[0].upper() in vs.WIN_RESERVED_NAMES:
+        raise UNTWError(EXIT_CONFLICT, "INVALID_PRESET_SLUG", f"Reserved Windows name forbidden for {label}: {value!r}")
+    return value
+
+
+def validate_bcp47_tag(value: str, label: str = "language_tag") -> str:
+    if value == "_template":
+        return value
+    if not isinstance(value, str) or not vs.BCP47_TAG_RE.fullmatch(value):
+        raise UNTWError(EXIT_CONFLICT, "INVALID_LANGUAGE_TAG", f"Invalid BCP-47 {label}: {value!r}")
+    if value.split("-", 1)[0].upper() in vs.WIN_RESERVED_NAMES:
+        raise UNTWError(EXIT_CONFLICT, "INVALID_LANGUAGE_TAG", f"Reserved Windows name forbidden for {label}: {value!r}")
+    return value
+
+
+def fold_digits(text: str) -> str:
+    """Normalize NFC and fold Unicode decimal digits (Fullwidth, Arabic-Indic, Persian, Devanagari, Thai) to ASCII 0-9."""
+    return unicodedata.normalize("NFC", text).translate(_FW_TRANS)
+
+
+def run_regex_redos_gate(regex_items: list[tuple[str, str]], *, timeout_s: float = 10.0, per_probe_ms: float = 50.0) -> list[str]:
+    """Run OS-enforced subprocess Anti-ReDoS gate (-X utf8) on compiled regexes BEFORE corpus execution."""
+    errors: list[str] = []
+    if not regex_items:
+        return errors
+    valid_items: list[tuple[str, str]] = []
+    for label, pat in regex_items:
+        try:
+            re.compile(pat)
+        except re.error as exc:
+            errors.append(f"REGEX_COMPILE_FAIL [{label}]: {exc}")
+            continue
+        valid_items.append((label, pat))
+    if not valid_items:
+        return errors
+    worker = (
+        "import json, re, sys, time\n"
+        "sys.stdin.reconfigure(encoding='utf-8')\n"
+        "sys.stdout.reconfigure(encoding='utf-8')\n"
+        "payload = json.loads(sys.stdin.read())\n"
+        "probes = payload['probes']\n"
+        "limit_ms = float(payload['limit_ms'])\n"
+        "slow = []\n"
+        "for label, pat in payload['patterns']:\n"
+        "    rx = re.compile(pat)\n"
+        "    for idx, pr in enumerate(probes):\n"
+        "        t0 = time.perf_counter()\n"
+        "        rx.search(pr)\n"
+        "        dt = (time.perf_counter() - t0) * 1000.0\n"
+        "        if dt > limit_ms:\n"
+        "            slow.append(f'REDOS_SLOW [{label}] probe#{idx} took {dt:.1f}ms')\n"
+        "print(json.dumps(slow, ensure_ascii=False))\n"
+    )
+    payload = json.dumps({"probes": list(REDOS_STRESS_PROBES), "patterns": valid_items, "limit_ms": per_probe_ms}, ensure_ascii=False)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", "-B", "-c", worker],
+            input=payload,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            shell=False,
+        )
+    except subprocess.TimeoutExpired:
+        errors.append(f"REDOS_HARD_TIMEOUT: batch regex stress suite exceeded {timeout_s:.1f}s OS timeout")
+        return errors
+    if proc.returncode != 0:
+        errors.append(f"REDOS_WORKER_FAIL: {(proc.stderr or '').strip()}")
+        return errors
+    try:
+        slow_list = json.loads(proc.stdout or "[]")
+    except Exception as exc:
+        errors.append(f"REDOS_OUTPUT_PARSE_FAIL: {exc}")
+        return errors
+    errors.extend(str(m) for m in slow_list)
+    return errors
 
 
 def _fsync_dir(dir_path: Path) -> None:
@@ -303,6 +592,63 @@ def atomic_write_bytes(dest: Path, data: bytes, *, allowed_root: Path | None = N
 def atomic_write_json(dest: Path, payload: Any, *, allowed_root: Path | None = None) -> str:
     raw = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     return atomic_write_bytes(dest, raw, allowed_root=allowed_root)
+
+
+def build_zip_bytes(entries: list[tuple[str, bytes]]) -> tuple[bytes, str]:
+    """Build a compressed ZIP payload in memory, verify CRC via testzip(), and return (bytes, sha256)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for arcname, payload in entries:
+            zf.writestr(arcname, payload)
+    data = buf.getvalue()
+    with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+        if zf.testzip() is not None:
+            raise UNTWError(EXIT_IO, "ZIP_CRC_FAIL", "ZIP CRC verification failed.")
+    return data, sha256_bytes(data)
+
+
+def write_zip_atomic(
+    zpath: Path,
+    entries: list[tuple[str, bytes]],
+    *,
+    allowed_root: Path | None = None,
+) -> str:
+    """Create a ZIP archive safely via O_EXCL temp file, CRC testzip(), and atomic_replace."""
+    if allowed_root is not None:
+        zpath = assert_no_junction_escape(zpath, allowed_root)
+    if (zpath.exists() or os.path.islink(zpath)) and is_reparse_or_symlink(zpath):
+        raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Cannot overwrite symlink/junction ZIP: {zpath}")
+    if zpath.is_dir():
+        raise UNTWError(EXIT_CONFLICT, "ZIP_ALIAS_COLLISION", f"ZIP target path is an existing directory: {zpath}")
+    data, expected_sha = build_zip_bytes(entries)
+    zpath.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{zpath.name}.", suffix=".tmp", dir=str(zpath.parent))
+    tmp_p = Path(tmp_name)
+    try:
+        try:
+            fh = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if is_reparse_or_symlink(tmp_p):
+            raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Temp ZIP is a symlink/junction: {tmp_p}")
+        with zipfile.ZipFile(tmp_p, "r") as zf:
+            if zf.testzip() is not None:
+                raise UNTWError(EXIT_IO, "ZIP_CRC_FAIL", f"ZIP CRC verification failed for {zpath.name}.")
+        atomic_replace(tmp_p, zpath)
+    except Exception:
+        with contextlib.suppress(OSError):
+            if tmp_p.exists() or os.path.islink(tmp_p):
+                tmp_p.unlink()
+        raise
+    actual_sha = sha256_file(zpath)
+    if actual_sha != expected_sha:
+        raise UNTWError(EXIT_IO, "SHA_READBACK_MISMATCH", f"Readback SHA mismatch for {zpath}")
+    return actual_sha
 
 
 def safe_zip_read(
@@ -423,6 +769,17 @@ def recover_pending_intents(novel_dir: Path) -> list[str]:
                     if sha256_bytes(payload) != want_sha:
                         raise UNTWError(EXIT_IO, "WAL_STAGE_CORRUPT", f"Corrupt WAL payload {after_file}")
                     atomic_write_bytes(dest, payload, allowed_root=novel_dir)
+                raw_deletes = intent.get("deletes") or []
+                if not isinstance(raw_deletes, list):
+                    raise UNTWError(EXIT_CONFLICT, "WAL_CORRUPT_INTENT", f"Invalid deletes[] in WAL intent {intent_file.name}.")
+                for drel in raw_deletes:
+                    if not isinstance(drel, str) or not drel:
+                        raise UNTWError(EXIT_CONFLICT, "WAL_CORRUPT_INTENT", f"Invalid delete entry in WAL intent {intent_file.name}.")
+                    del_p = assert_no_junction_escape(novel_dir / drel, novel_dir)
+                    if del_p.exists() or os.path.islink(del_p):
+                        if is_reparse_or_symlink(del_p) or not del_p.is_file():
+                            raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"WAL delete target is not a regular file: {del_p}")
+                        del_p.unlink()
             elif status == "STAGING":
                 # Explicit pre-commit rollback: fail closed if metadata is missing/corrupt; never rmtree existing dirs
                 for t, dest in resolved_targets:
@@ -497,15 +854,17 @@ def run_wal_transaction(
     *,
     op_name: str,
     created_dirs: list[Path] | None = None,
+    deletes: list[Path] | None = None,
 ) -> dict[str, Any]:
     """Execute a multi-target WAL atomic transaction (caller MUST already hold .novel.lock).
 
     Order (P0-2):
-    1. Lexical containment + regular-file verification on every target.
+    1. Lexical containment + regular-file verification on every target & delete.
     2. Write before_*.bin and after_*.bin to .intent_stage_<op_id>/.
     3. Atomically write intent_<op_id>.json (status="COMMITTED") — WAL commit point.
     4. Sequentially atomic-replace targets (honoring UNTW_TEST_CRASH_AFTER_TARGET_INDEX for tests).
-    5. Remove intent_<op_id>.json and .intent_stage_<op_id>/.
+    5. Remove validated post-commit delete targets.
+    6. Remove intent_<op_id>.json and .intent_stage_<op_id>/.
     """
     intent_dir = assert_no_junction_escape(intent_dir, novel_dir)
     intent_dir.mkdir(parents=True, exist_ok=True)
@@ -514,15 +873,20 @@ def run_wal_transaction(
     stage_dir.mkdir(parents=True, exist_ok=True)
     intent_path = assert_no_junction_escape(intent_dir / f"intent_{op_id}.json", novel_dir)
 
+    novel_real = Path(os.path.realpath(novel_dir))
     target_records: list[dict[str, Any]] = []
     staged_writes: list[tuple[Path, bytes, str]] = []
+    staged_deletes: list[Path] = []
+    delete_rels: list[str] = []
 
     try:
+        write_resolved: set[Path] = set()
         for idx, (raw_dest, new_bytes) in enumerate(writes):
             dest = assert_no_junction_escape(raw_dest, novel_dir)
             if dest.exists() and (is_reparse_or_symlink(dest) or not dest.is_file()):
                 raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Target is not regular file: {dest}")
-            rel = dest.relative_to(Path(os.path.realpath(novel_dir))).as_posix()
+            rel = dest.relative_to(novel_real).as_posix()
+            write_resolved.add(dest.resolve())
             existed = dest.is_file()
             before_sha: str | None = None
             before_name = f"before_{idx}.bin"
@@ -545,8 +909,22 @@ def run_wal_transaction(
             )
             staged_writes.append((dest, new_bytes, after_sha))
 
+        seen_del_resolved: set[Path] = set()
+        for raw_del in deletes or []:
+            del_p = assert_no_junction_escape(raw_del, novel_dir)
+            del_res = del_p.resolve()
+            if del_res in write_resolved or del_res in seen_del_resolved:
+                continue
+            if not (del_p.exists() or os.path.islink(del_p)):
+                continue
+            if is_reparse_or_symlink(del_p) or not del_p.is_file():
+                raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"WAL delete target is not regular file: {del_p}")
+            seen_del_resolved.add(del_res)
+            delete_rels.append(del_p.relative_to(novel_real).as_posix())
+            staged_deletes.append(del_p)
+
         created_rels = [
-            assert_no_junction_escape(d, novel_dir).relative_to(Path(os.path.realpath(novel_dir))).as_posix()
+            assert_no_junction_escape(d, novel_dir).relative_to(novel_real).as_posix()
             for d in (created_dirs or [])
         ]
         intent_doc = {
@@ -557,6 +935,7 @@ def run_wal_transaction(
             "created_at": utc_now_iso(),
             "created_dirs": created_rels,
             "targets": target_records,
+            "deletes": delete_rels,
         }
         # Commit Point
         atomic_write_json(intent_path, intent_doc, allowed_root=novel_dir)
@@ -571,12 +950,16 @@ def run_wal_transaction(
                 # Deterministic mid-WAL crash simulation for automated recovery tests
                 raise SystemExit(99)
 
+        for del_p in staged_deletes:
+            if del_p.is_file() and not is_reparse_or_symlink(del_p):
+                del_p.unlink()
+
         if intent_path.exists():
             intent_path.unlink()
             _fsync_dir(intent_path.parent)
         if stage_dir.exists():
             shutil.rmtree(stage_dir, ignore_errors=True)
-        return {"op_id": op_id, "targets": target_records}
+        return {"op_id": op_id, "targets": target_records, "deletes": delete_rels}
     except SystemExit:
         raise
     except Exception:
@@ -584,6 +967,32 @@ def run_wal_transaction(
         if not intent_path.exists() and stage_dir.exists():
             shutil.rmtree(stage_dir, ignore_errors=True)
         raise
+
+
+def assert_release_ready_binding(
+    novel_dir: Path,
+    bstate: dict[str, Any],
+    live_rdr_sha: str,
+    *,
+    caller: str,
+) -> None:
+    """Fail-closed Gate A51 + live authority + unconditional live Reader SHA parity check."""
+    if bstate.get("lifecycle_flags", {}).get("release_ready") is not True:
+        raise UNTWError(EXIT_GATE_BLOCKED, "A51_NOT_PASSED", f"Pass integrity.py check-a51 before {caller}.")
+    live_ver = get_live_authority_version(novel_dir)
+    if int(bstate.get("authority_version", 0)) != live_ver or int(bstate.get("last_diffed_authority_version", 0)) != live_ver:
+        raise UNTWError(
+            EXIT_GATE_BLOCKED,
+            "AUTHORITY_DIFF_STALE",
+            f"Authority version drifted since check-a51 (live={live_ver}); run diff-master and check-a51 before {caller}.",
+        )
+    pinned_rdr = bstate.get("reader_current_sha")
+    if not isinstance(pinned_rdr, str) or not pinned_rdr or pinned_rdr != live_rdr_sha:
+        raise UNTWError(
+            EXIT_CONFLICT,
+            "UNSYNCED_MANUAL_EDIT",
+            "Reader_CURRENT.txt SHA missing or differs from BATCH_STATE.json; run 'guarded_patch.py sync-manual-edit' (/save-edits) and check-a51 first.",
+        )
 
 
 @contextlib.contextmanager
@@ -698,11 +1107,25 @@ def reap_dead_helper_leases(workspace: Path) -> list[dict[str, Any]]:
 # Universal Range & Raw-Byte Chapter Span Parsing
 # ---------------------------------------------------------------------------
 
+def parse_roman_numeral(token: str) -> int | None:
+    s = token.strip().upper()
+    if not s or not re.fullmatch(r"[IVXLCDM]+", s):
+        return None
+    total = 0
+    prev = 0
+    for ch in reversed(s):
+        val = _ROMAN_VAL[ch]
+        total += -val if val < prev else val
+        prev = val
+    return total if 1 <= total <= 3999 else None
+
+
 def parse_chinese_numeral(token: str) -> int | None:
-    s = token.strip().translate(_FW_TRANS)
+    s = fold_digits(token.strip())
     if s.isdigit():
         return int(s)
     total = 0
+    section = 0
     current = 0
     for ch in s:
         if ch in _CN_DIGITS:
@@ -710,21 +1133,52 @@ def parse_chinese_numeral(token: str) -> int | None:
         elif ch in _CN_UNITS:
             unit = _CN_UNITS[ch]
             if unit == 10000:
-                total = (total + (current or 1)) * 10000
+                section = (section + (current or 1)) * 10000
+                total += section
+                section = 0
                 current = 0
             else:
-                if current == 0:
+                if current == 0 and unit == 10:
                     current = 1
-                total += current * unit
+                section += current * unit
                 current = 0
         else:
             return None
-    val = total + current
+    val = total + section + current
     return val if val > 0 else None
 
 
+def is_hygiene_candidate_line(
+    line: str,
+    dialogue_openers: tuple[str, ...] | list[str],
+    *,
+    max_chars: int = MAX_HYGIENE_LINE_CHARS,
+    position_zone: str = "boundary",
+    has_metadata_context: bool = False,
+) -> bool:
+    """Positional/metadata + line-length confirmation guard for auto-hygiene stripping."""
+    stripped = line.strip()
+    if not stripped or len(stripped) > max_chars:
+        return False
+    if position_zone != "boundary" and not has_metadata_context:
+        return False
+    return not any(stripped.startswith(op) for op in dialogue_openers)
+
+
+def get_dialogue_openers(profile: dict[str, Any] | None) -> tuple[str, ...]:
+    default_openers = ("“", "「", "『", '"', "«", "„")
+    if not isinstance(profile, dict):
+        return default_openers
+    eff = profile.get("effective_config")
+    if isinstance(eff, dict):
+        hp = eff.get("hygiene_patterns")
+        if isinstance(hp, dict) and hp.get("dialogue_quote_openers"):
+            return tuple(str(x) for x in hp["dialogue_quote_openers"] if x)
+    return default_openers
+
+
 def parse_range_expr(expr: str) -> tuple[int, int]:
-    cleaned = expr.strip().translate(_FW_TRANS)
+    cleaned = fold_digits(expr.strip())
     # Match single number or start-end / start_end
     m = re.match(r"^(?:[Cc]|(?:chương|chuong|chapter|ch\.?)\s*)?(\d+)(?:\s*[-_~]\s*(?:[Cc]|(?:chương|chuong|chapter|ch\.?)\s*)?(\d+))?$", cleaned, re.IGNORECASE)
     if not m:
@@ -746,35 +1200,143 @@ class ChapterSpan:
     start_byte: int
     end_byte: int
     body_nonempty_lines: int
+    start_line: int = 1
 
+
+_UNI_DIGITS = r"0-9\uff10-\uff19\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u0e50-\u0e59"
 
 UNIVERSAL_TARGET_HEADING_REGEX = (
-    r"^(?:\*{0,3}\s*)?(?:Chapter|Ch\.|Ch\u01b0\u01a1ng|Chuong|H\u1ed3i|Hoi|Chapitre|Cap\u00edtulo|Kapitel|\u0413\u043b\u0430\u0432\u0430)\s+[0-9\uff10-\uff19]+"
-    r"(?:\s*$|\s*[:\uff1a.\-\u2014\u2013|\s].*$)"
-    r"|^\u7b2c[0-9\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u4e07\u4e24\u5169\uff10-\uff19]+[\u7ae0\u8bdd\u8a71\u56de\u8282\u7bc0](?:\s*$|\s*[:\uff1a.\-\u2014\u2013\s].*$)"
-    r"|^[0-9\uff10-\uff19]+\s*\ud654(?:\s*$|\s*[:\uff1a.\-\u2014\u2013\s].*$)"
+    r"^(?:\*{0,3}\s*)?(?:Chapter|Ch\.|Ch\u01b0\u01a1ng|Chuong|H\u1ed3i|Hoi|Chapitre|Cap\u00edtulo|Capitulo|Kapitel|\u0413\u043b\u0430\u0432\u0430|Bab|B\u00f6l\u00fcm|Bolum|Capitolo|\u0e15\u0e2d\u0e19\u0e17\u0e35\u0e48|\u0e1a\u0e17\u0e17\u0e35\u0e48|\u0627\u0644\u0641\u0635\u0644|\u0905\u0927\u094d\u092f\u093e\u092f)\s*["
+    + _UNI_DIGITS
+    + r"]+(?:\.[0-9]+)?(?:\s*$|\s*[:\uff1a.\-\u2014\u2013|\u3000\s].*$)"
+    r"|^(?:Chapter|Act|Part)\s+(?:[IVXLCDM]+|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)(?:\s*$|\s*[:.\-\u2014\u2013\s].*$)"
+    r"|^\u7b2c["
+    + _UNI_DIGITS
+    + r"\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u4e07\u4e24\u5169\u96f6\u3007]+[\u7ae0\u8bdd\u8a71\u56de\u8282\u7bc0\u5377\u96c6\u5e55\u90e8\u7de8](?:\s*$|\s*[:\uff1a.\-\u2014\u2013\u3000\s].*$)"
+    r"|^(?:\uc81c\s*)?["
+    + _UNI_DIGITS
+    + r"]+\s*[\ud654\uc7a5\u8a71](?:\s*$|\s*[:\uff1a.\-\u2014\u2013\u3000\s].*$)"
 )
 
 
 def get_target_heading_regex(profile: dict[str, Any]) -> str:
-    """Return heading regex matching translated target-language chapters (RAW0/Reader/W3 chunks)."""
+    """Return heading regex matching translated target-language chapters (preset first, then universal + source)."""
+    parts: list[str] = []
+    eff = profile.get("effective_config")
+    if isinstance(eff, dict):
+        tgt_re = str(eff.get("target_heading_regex") or "").strip()
+        if tgt_re:
+            parts.append(f"(?:{tgt_re})")
+    parts.append(f"(?:{UNIVERSAL_TARGET_HEADING_REGEX})")
     src_re = str(profile.get("chapter_heading_regex", "")).strip()
     if src_re:
-        return f"(?:{UNIVERSAL_TARGET_HEADING_REGEX})|(?:{src_re})"
-    return UNIVERSAL_TARGET_HEADING_REGEX
+        parts.append(f"(?:{src_re})")
+    return "|".join(parts)
 
 
-def extract_chapter_number(heading_line: str, fallback_idx: int) -> int:
-    s = heading_line.strip().translate(_FW_TRANS)
-    m_num = re.search(r"(?:Chapter|Chương|Chuong|Ch\.|Hồi|Hoi|第)\s*([0-9]+)|^([0-9]+)\s*화", s, re.IGNORECASE)
-    if m_num:
-        raw = m_num.group(1) or m_num.group(2)
-        return int(raw)
-    m_cn = re.search(r"第([零〇一二两兩三四五六七八九十百千万萬]+)[章话話回节節]", s)
-    if m_cn:
-        val = parse_chinese_numeral(m_cn.group(1))
+def get_target_number_regex(profile: dict[str, Any] | None) -> str | None:
+    if not isinstance(profile, dict):
+        return None
+    eff = profile.get("effective_config")
+    if isinstance(eff, dict):
+        num_re = str(eff.get("target_number_regex") or "").strip()
+        if num_re:
+            return num_re
+    return None
+
+
+def parse_heading_metadata(
+    line: str,
+    *,
+    heading_rx: re.Pattern[str] | None = None,
+    number_rx: re.Pattern[str] | None = None,
+) -> dict[str, Any] | None:
+    """Structured chapter heading classifier supporting folded digits, Roman, English words, CJK, sub-chapters, and specials."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    if heading_rx is not None and not heading_rx.match(stripped):
+        return None
+    folded = fold_digits(stripped)
+
+    # 1. Decimal sub-chapter (e.g., Interlude 12.5: Watchtower -> major=12, sub_part='5')
+    m_sub = re.match(r"^(?:Interlude|Side\s+Story|Chapter|Part|Act)\s+([0-9]+)\.([0-9]+)(?=$|[:.\-—–\s])", folded, re.IGNORECASE)
+    if m_sub:
+        return {"kind": "subchapter", "major_num": int(m_sub.group(1)), "sub_part": m_sub.group(2)}
+
+    # 2. Special sections: ONLY numbered-special keywords may extract an immediately following number;
+    #    unnumbered specials ALWAYS return major_num=None even if their subtitle contains digits.
+    if _SPECIAL_HEADING_PREFIX_RE.match(folded) or _CJK_SPECIAL_PREFIX_RE.match(folded):
+        m_num_sp = re.match(
+            r"^(?:番外|외전|특별편|인터루드|Side\s+Story)[ \t]*(?:([0-9]+)|([一二三四五六七八九十百千两兩零〇]+))(?=$|[:：.\-—– \t])",
+            folded,
+            re.IGNORECASE,
+        )
+        if m_num_sp:
+            if m_num_sp.group(1):
+                return {"kind": "special", "major_num": int(m_num_sp.group(1)), "sub_part": None}
+            return {"kind": "special", "major_num": parse_chinese_numeral(m_num_sp.group(2)), "sub_part": None}
+        return {"kind": "special", "major_num": None, "sub_part": None}
+
+    # 3. Target-supplied chapter_number_regex (highest priority when provided)
+    if number_rx is not None:
+        m = number_rx.search(stripped)
+        if m:
+            g = next((x for x in m.groups() if x is not None), "")
+            if g:
+                fg = fold_digits(g)
+                if fg.isdigit():
+                    return {"kind": "numbered", "major_num": int(fg), "sub_part": None}
+                cn_v = parse_chinese_numeral(fg)
+                if cn_v is not None:
+                    return {"kind": "numbered", "major_num": cn_v, "sub_part": None}
+
+    # 4. General source/target heading extractors: CJK -> 16-lang prefix -> English word -> Roman -> fallback digits
+    m_cjk = re.match(r"^第([0-9一二三四五六七八九十百千万萬两兩零〇]+)[章话話回节節卷集幕部編]", folded)
+    if m_cjk:
+        val = parse_chinese_numeral(m_cjk.group(1))
+        return {"kind": "numbered", "major_num": val, "sub_part": None}
+
+    m_multi = re.search(
+        r"(?:Chapter|Chương|Chuong|Ch\.|Hồi|Hoi|Chapitre|Capítulo|Capitulo|Kapitel|Глава|Bab|Bölüm|Bolum|Capitolo|ตอนที่|บทที่|الفصل|अध्याय|제|第)\s*([0-9]+)"
+        r"|^([0-9]+)\s*(?:화|장|話)",
+        folded,
+        re.IGNORECASE,
+    )
+    if m_multi:
+        raw_num = m_multi.group(1) or m_multi.group(2)
+        return {"kind": "numbered", "major_num": int(raw_num), "sub_part": None}
+
+    m_en_word = re.match(r"^Chapter\s+(One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)(?=$|[:.\-—–])", folded)
+    if m_en_word:
+        return {"kind": "numbered", "major_num": _EN_WORD_NUMS[m_en_word.group(1).lower()], "sub_part": None}
+
+    m_rom = re.match(
+        r"^(?:Chapter|Chapitre|Cap[ií]tulo|Kapitel|Capitolo|Глава|Часть|Act|Part)\s+([IVXLCDM]+)(?=$|[:.\-—–\s])",
+        folded,
+    )
+    if m_rom:
+        val = parse_roman_numeral(m_rom.group(1))
         if val is not None:
-            return val
+            return {"kind": "numbered", "major_num": val, "sub_part": None}
+
+    m_dec = re.search(r"([0-9]+)", folded)
+    if m_dec:
+        return {"kind": "numbered", "major_num": int(m_dec.group(1)), "sub_part": None}
+
+    return {"kind": "special", "major_num": None, "sub_part": None}
+
+
+def extract_chapter_number(
+    heading_line: str,
+    fallback_idx: int,
+    *,
+    target_number_regex: str | None = None,
+) -> int:
+    num_rx = re.compile(target_number_regex, re.IGNORECASE) if target_number_regex else None
+    meta = parse_heading_metadata(heading_line, number_rx=num_rx)
+    if meta is not None and isinstance(meta.get("major_num"), int):
+        return int(meta["major_num"])
     return fallback_idx
 
 
@@ -785,6 +1347,7 @@ def parse_chapters_from_bytes(
     false_heading_guards: list[dict[str, str]] | None = None,
     dialogue_openers: tuple[str, ...] = ("“", "「", "『", '"'),
     encoding: str = "utf-8",
+    target_number_regex: str | None = None,
 ) -> list[ChapterSpan]:
     """Split raw authority bytes on chapter heading lines while preserving exact raw byte spans."""
     try:
@@ -797,12 +1360,38 @@ def parse_chapters_from_bytes(
     heading_re = re.compile(heading_regex, re.IGNORECASE)
     guard_res = [re.compile(g["pattern"]) for g in (false_heading_guards or []) if g.get("pattern")]
 
-    # Split preserving exact raw byte offsets per line
-    raw_lines = raw_bytes.splitlines(keepends=True)
+    # Split preserving exact raw byte offsets per line (code-unit aligned for UTF-16/UTF-32!)
+    enc_norm = encoding.strip().lower().replace("_", "-")
+    dec_enc = encoding
+    raw_lines: list[bytes] = []
+    if enc_norm.startswith(("utf-16", "utf16", "utf-32", "utf32")):
+        stride = 4 if "32" in enc_norm else 2
+        be = enc_norm.endswith("-be")
+        if not (enc_norm.endswith("-le") or enc_norm.endswith("-be")):
+            if stride == 2 and raw_bytes.startswith(b"\xfe\xff"):
+                be = True
+            elif stride == 4 and raw_bytes.startswith(b"\x00\x00\xfe\xff"):
+                be = True
+        dec_enc = f"utf-{8 * stride}-{'be' if be else 'le'}"
+        lf_unit = "\n".encode(dec_enc)
+        line_start = 0
+        pos_b = 0
+        n_b = len(raw_bytes)
+        while pos_b + stride <= n_b:
+            if raw_bytes[pos_b : pos_b + stride] == lf_unit:
+                raw_lines.append(raw_bytes[line_start : pos_b + stride])
+                line_start = pos_b + stride
+            pos_b += stride
+        if line_start < n_b:
+            raw_lines.append(raw_bytes[line_start:])
+    else:
+        raw_lines = raw_bytes.splitlines(keepends=True)
+
     headings: list[tuple[int, int, str]] = []  # (byte_offset, line_idx, decoded_line_stripped)
     offset = 0
     for idx, rline in enumerate(raw_lines):
-        line_str = rline.decode(encoding, errors="strict").rstrip("\r\n")
+        line_dec = rline.decode(dec_enc, errors="strict")
+        line_str = line_dec.rstrip("\r\n")
         stripped = line_str.lstrip("\ufeff").strip()
         if stripped and not any(stripped.startswith(op) for op in dialogue_openers):
             if heading_re.match(stripped) and not any(gr.search(stripped) for gr in guard_res):
@@ -813,10 +1402,10 @@ def parse_chapters_from_bytes(
     for h_idx, (start_b, _line_idx, heading_str) in enumerate(headings):
         end_b = headings[h_idx + 1][0] if h_idx + 1 < len(headings) else len(raw_bytes)
         slice_bytes = raw_bytes[start_b:end_b]
-        norm = slice_bytes.decode(encoding, errors="strict").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+        norm = slice_bytes.decode(dec_enc, errors="strict").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
         norm_lines = norm.splitlines()
         body_nonempty = sum(1 for ln in norm_lines[1:] if ln.strip())
-        ch_num = extract_chapter_number(heading_str, h_idx + 1)
+        ch_num = extract_chapter_number(heading_str, h_idx + 1, target_number_regex=target_number_regex)
         spans.append(
             ChapterSpan(
                 chapter_num=ch_num,
@@ -827,9 +1416,19 @@ def parse_chapters_from_bytes(
                 start_byte=start_b,
                 end_byte=end_b,
                 body_nonempty_lines=body_nonempty,
+                start_line=_line_idx + 1,
             )
         )
     return spans
+
+
+def posted_chapters_for_edition(cmap_rows: list[dict[str, str]], edition_id: str) -> dict[int, dict[str, str]]:
+    """Return exact {canonical_chapter: row} map of POSTED chapters for edition_id (handles gapped histories & multi-edition)."""
+    return {
+        int(r["canonical_chapter"]): r
+        for r in cmap_rows
+        if r.get("edition_id") == edition_id and r.get("posted", "").strip().lower() == "true"
+    }
 
 
 # ---------------------------------------------------------------------------

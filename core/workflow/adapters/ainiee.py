@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block
+from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block, build_target_language_guidance
 from core.workflow.tests.validate_schemas import strict_json_loads
 
 
@@ -65,7 +65,9 @@ class AiNieeAdapter(BaseAdapter):
             files[key].write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
         cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
-        brief = f"# AiNiee Translator Brief ({novel_profile['novel_id']} / {batch_id})\n\n{style_text.strip()}\n\n{cast_block.strip()}\n"
+        target_guidance = build_target_language_guidance(novel_profile)
+        parts = [f"# AiNiee Translator Brief ({novel_profile['novel_id']} / {batch_id})", style_text.strip(), target_guidance, cast_block.strip()]
+        brief = "\n\n".join(p for p in parts if p) + "\n"
         dest_brief = out_dir / "TRANSLATOR_BRIEF.md"
         dest_brief.write_text(brief, encoding="utf-8", newline="\n")
         return {"source_clean": dest_src, "brief": dest_brief, **files}

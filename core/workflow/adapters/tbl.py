@@ -12,6 +12,7 @@ from core.workflow.adapters._base import (
     VALID_CAST_GENDERS,
     active_projected_terms,
     always_inject_cast_gender_block,
+    build_target_language_guidance,
 )
 from core.workflow.tests.validate_schemas import strict_json_loads, validate_document
 
@@ -112,10 +113,9 @@ class TBLAdapter(BaseAdapter):
 
         cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
         body_parts = [style_text.strip()]
-        if novel_profile.get("effective_config", {}).get("target_inflected"):
-            body_parts.append(
-                "Inflected target language: inflect glossary nouns and titles grammatically to fit sentence case."
-            )
+        target_guidance = build_target_language_guidance(novel_profile)
+        if target_guidance:
+            body_parts.append(target_guidance)
         if cast_block:
             body_parts.append(cast_block.strip())
         combined_body = "\n\n".join(p for p in body_parts if p)

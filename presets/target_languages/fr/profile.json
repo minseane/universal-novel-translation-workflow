@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "lang_code": "fr",
+  "display_name": "French",
+  "script_variants": ["fr-FR", "fr-CA", "fr-BE", "fr-CH"],
+  "rtl": false,
+  "word_spaced": true,
+  "case_sensitive": true,
+  "inflected": true,
+  "density_factor": 1.2,
+  "min_ratio_chars": 85,
+  "toc_title": "Table des matières",
+  "chapter_label": "Chapitre",
+  "chapter_heading_regex": "^(?:Chapitre\\s+(?:[0-9]+|[IVXLCDM]+)|Prologue|[EÉ]pilogue|Interlude(?:\\s+[0-9.]+)?|Hors-s[eé]rie(?:\\s+[0-9.]+)?)(?:\\s|$|[:.\\-—–\\s].*)$",
+  "chapter_number_regex": "^(?:Chapitre|Interlude|Hors-s[eé]rie)\\s+([0-9]+)\\b",
+  "detection_markers": {
+    "script": "latin",
+    "diacritic_chars": "àâäæçéèêëîïôœùûüÿÀÂÄÆÇÉÈÊËÎÏÔŒÙÛÜŸ«»",
+    "stopwords": ["de", "la", "le", "les", "des", "en", "un", "une", "du", "que", "et", "est", "dans", "qui", "pour", "au", "par", "sur", "pas", "plus", "ce", "se", "ne", "avec", "mais"]
+  },
+  "pronoun_system_complexity": "high",
+  "requires_pairwise_pronoun_matrix": true,
+  "punctuation_policy": {
+    "flag_fullwidth_cjk_punct": true,
+    "flag_fullwidth_bracket_spacing": false,
+    "flag_fullwidth_ellipsis": true,
+    "flag_unusual_whitespace": true,
+    "flag_empty_parens": true,
+    "soft_em_dash_warning": false,
+    "allow_nbsp": true,
+    "allow_space_before_exclamation_question": true,
+    "dialogue_quote_styles": ["guillemets", "em_dash_dialogue"],
+    "dialogue_quote_style": "guillemets",
+    "cldr_delimiters": {
+      "quotation_start": "«",
+      "quotation_end": "»",
+      "alt_start": "“",
+      "alt_end": "”"
+    }
+  },
+  "capitalization_policy": {
+    "enabled": true,
+    "enforce_sentence_start": true,
+    "lowercase_prefix_mid_sentence": true,
+    "mid_sentence_prefix_regex": "(?<=[a-z\\u00e0-\\u00ff,;]\\s)(?:Ville\\s+de|Royaume\\s+de|Province\\s+de|District\\s+de|Acad[eé]mie\\s+de)\\s+[A-Z\\u00c0-\\u00dd]"
+  },
+  "magnitude_false_friends": {
+    "yi_false_friends": ["milliard", "milliards"],
+    "yi_valid_multipliers": ["cent millions", "centaines de millions", "millions"],
+    "wan_false_friends": ["mille", "million", "millions"],
+    "wan_valid_multipliers": ["dix mille", "dizaines de milliers", "10 000", "myriade"]
+  },
+  "proper_noun_strategy_by_source": {
+    "zh": ["pinyin_with_localized_titles", "pinyin_full"],
+    "ja": ["hepburn_romanization"],
+    "ko": ["revised_romanization"],
+    "en": ["preserve_names_localize_titles"]
+  }
+}

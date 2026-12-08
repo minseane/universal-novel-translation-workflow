@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "lang_code": "ru",
+  "display_name": "Russian",
+  "script_variants": ["ru-RU"],
+  "rtl": false,
+  "word_spaced": true,
+  "case_sensitive": true,
+  "inflected": true,
+  "density_factor": 1.05,
+  "min_ratio_chars": 80,
+  "toc_title": "Содержание",
+  "chapter_label": "Глава",
+  "chapter_heading_regex": "^(?:Глава\\s+(?:[0-9]+|[IVXLCDM]+)|Пролог|Эпилог|Интерлюдия(?:\\s+[0-9.]+)?|Экстра(?:\\s+[0-9.]+)?|Часть\\s+(?:[0-9]+|[IVXLCDM]+))(?:\\s|$|[:.\\-—–\\s].*)$",
+  "chapter_number_regex": "^(?:Глава|Интерлюдия|Экстра|Часть)\\s+([0-9]+)\\b",
+  "detection_markers": {
+    "script": "cyrillic",
+    "diacritic_chars": "ёЁйЙ",
+    "stopwords": ["не", "на", "что", "он", "как", "его", "но", "да", "ты", "же", "вы", "за", "бы", "по", "только", "её", "мне", "было", "вот", "от", "меня", "ещё", "нет", "из", "ему"]
+  },
+  "pronoun_system_complexity": "high",
+  "requires_pairwise_pronoun_matrix": true,
+  "punctuation_policy": {
+    "flag_fullwidth_cjk_punct": true,
+    "flag_fullwidth_bracket_spacing": true,
+    "flag_fullwidth_ellipsis": true,
+    "flag_unusual_whitespace": true,
+    "flag_empty_parens": true,
+    "soft_em_dash_warning": false,
+    "allow_nbsp": false,
+    "allow_space_before_exclamation_question": false,
+    "dialogue_quote_styles": ["em_dash_dialogue", "guillemets"],
+    "dialogue_quote_style": "em_dash_dialogue",
+    "cldr_delimiters": {
+      "quotation_start": "«",
+      "quotation_end": "»",
+      "alt_start": "„",
+      "alt_end": "“"
+    }
+  },
+  "capitalization_policy": {
+    "enabled": true,
+    "enforce_sentence_start": true,
+    "lowercase_prefix_mid_sentence": true,
+    "mid_sentence_prefix_regex": "(?<=[\\u0430-\\u044f\\u0451,;]\\s)(?:Город|Королевство|Провинция|Округ|Академия)\\s+[\\u0410-\\u042f\\u0401]"
+  },
+  "magnitude_false_friends": {
+    "yi_false_friends": ["миллиард", "миллиарда", "миллиардов", "млрд"],
+    "yi_valid_multipliers": ["сто миллионов", "сотни миллионов", "миллионов", "млн"],
+    "wan_false_friends": ["тысяч", "миллион", "миллионов"],
+    "wan_valid_multipliers": ["десять тысяч", "десятки тысяч", "10 000", "десятков тысяч"]
+  },
+  "proper_noun_strategy_by_source": {
+    "zh": ["palladius_cyrillic_standard"],
+    "ja": ["polivanov_cyrillic_standard"],
+    "ko": ["kontsevich_cyrillic_standard"],
+    "en": ["practical_cyrillic_transcription"]
+  }
+}

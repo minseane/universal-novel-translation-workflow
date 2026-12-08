@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "lang_code": "ja",
+  "display_name": "Japanese",
+  "script_variants": ["ja-JP"],
+  "rtl": false,
+  "word_spaced": false,
+  "case_sensitive": false,
+  "inflected": true,
+  "density_factor": 0.6,
+  "min_ratio_chars": 60,
+  "toc_title": "目次",
+  "chapter_label": "話",
+  "chapter_heading_regex": "^(?:第[0-9０-９一二三四五六七八九十百千万两兩〇]+[話章回部幕編]|[0-9０-９]+話|プロローグ|エピローグ|序章|終章|間章|番外編)(?:\\s|$|[　:：.\\-—–\\s].*)$",
+  "chapter_number_regex": "^(?:第)?([0-9０-９]+)[話章回部幕編]",
+  "detection_markers": {
+    "script": "japanese",
+    "kana_required": true,
+    "diacritic_chars": "",
+    "stopwords": ["の", "に", "は", "を", "た", "が", "で", "て", "と", "し", "れ", "さ", "ある", "いる", "する", "から", "まで", "こと", "もの", "よう", "ない", "この", "その", "それ", "また"]
+  },
+  "pronoun_system_complexity": "very_high",
+  "requires_pairwise_pronoun_matrix": true,
+  "punctuation_policy": {
+    "flag_fullwidth_cjk_punct": false,
+    "flag_fullwidth_bracket_spacing": false,
+    "flag_fullwidth_ellipsis": false,
+    "flag_unusual_whitespace": true,
+    "flag_empty_parens": true,
+    "soft_em_dash_warning": false,
+    "allow_nbsp": false,
+    "allow_space_before_exclamation_question": false,
+    "omit_period_before_closing_bracket": true,
+    "dialogue_quote_styles": ["corner_brackets"],
+    "dialogue_quote_style": "corner_brackets",
+    "cldr_delimiters": {
+      "quotation_start": "「",
+      "quotation_end": "」",
+      "alt_start": "『",
+      "alt_end": "』"
+    }
+  },
+  "capitalization_policy": {
+    "enabled": false,
+    "enforce_sentence_start": false,
+    "lowercase_prefix_mid_sentence": false,
+    "mid_sentence_prefix_regex": null
+  },
+  "magnitude_false_friends": {
+    "yi_false_friends": [],
+    "yi_valid_multipliers": ["億"],
+    "wan_false_friends": [],
+    "wan_valid_multipliers": ["万"]
+  },
+  "proper_noun_strategy_by_source": {
+    "zh": ["kanji_with_ruby_or_katakana_reading", "sino_japanese_onyomi_for_historical"],
+    "ko": ["katakana_phonetic", "kanji_for_murim"],
+    "en": ["katakana_standard"],
+    "ja": ["preserve"]
+  }
+}

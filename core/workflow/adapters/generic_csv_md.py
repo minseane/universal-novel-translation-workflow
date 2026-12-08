@@ -7,7 +7,7 @@ import io
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block
+from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block, build_target_language_guidance
 
 
 class GenericCsvMdAdapter(BaseAdapter):
@@ -41,8 +41,10 @@ class GenericCsvMdAdapter(BaseAdapter):
         dest_csv = out_dir / "glossary.csv"
         dest_csv.write_text(buf.getvalue(), encoding="utf-8", newline="\n")
 
+        target_guidance = build_target_language_guidance(novel_profile)
+        style_parts = [f"# Style Brief ({novel_profile['novel_id']} / {batch_id})", style_text.strip(), target_guidance]
         dest_style = out_dir / "style_brief.md"
-        dest_style.write_text(f"# Style Brief ({novel_profile['novel_id']} / {batch_id})\n\n{style_text.strip()}\n", encoding="utf-8", newline="\n")
+        dest_style.write_text("\n\n".join(p for p in style_parts if p) + "\n", encoding="utf-8", newline="\n")
 
         cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
         dest_cast = out_dir / "cast_gender.md"

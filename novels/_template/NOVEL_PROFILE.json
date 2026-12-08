@@ -54,6 +54,7 @@
     "source_density_factor": 0.5,
     "target_density_factor": 1.0,
     "target_inflected": false,
+    "target_rtl": false,
     "min_ratio_chars": 80,
     "source_detection_markers": {
       "script": "cjk_han",

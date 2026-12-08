@@ -1,12 +1,23 @@
 # UNTW 3-Dimensional Preset Library (`presets/`)
 
-Presets seed a brand-new novel **once** during `/new` (`batch.py init-novel`), freezing resolved settings into `novels/<novel_id>/NOVEL_PROFILE.json#effective_config` and `CANON_STYLE.md`.
+The 3D Preset Library (**Source Language × Target Language × Genre**) is UNTW's domain-knowledge backbone. It separates deep linguistic, editorial, and genre craft from the language-neutral Python Core so novel translations stay accurate and idiomatic while runtime prompts stay lean (**Zero-Bloat ≠ Zero-Knowledge**).
 
-## Precedence & Zero Live-Link Contract
-1. **Observed `Source` Text** always overrides user defaults and presets.
-2. **Operator Choices** during `/new` `grilling` override preset defaults.
-3. **3D Presets** provide initial defaults along three orthogonal dimensions:
-   - `source_languages/<src>/` (`hygiene_patterns.json` + `qa_guide.md`): encoding fallbacks, chapter heading regexes, scraper noise rules, source-side density and markers.
-   - `target_languages/<dst>/` (`profile.json` + `style_guide.md`): target-side density, inflection flag, detection markers, punctuation/capitalization defaults, and source-pair pitfall subsections (no 4th directory dimension).
-   - `genres/<genre>.md`: base voice/terminology seed (`1 primary_genre` + up to `2 secondary_mixins`).
-4. **Zero Live-Link:** Modifying an upstream preset file after `/new` NEVER mutates or drifts an already-seeded novel.
+## Precedence, Zero Auto-Drift & Long-Arc Cold-Shelf Retrieval
+
+1. **Deterministic Resolution Order:**
+   `Observed Source Text > Operator Choices (/new Stop 1) > user_config/presets/<kind>/<exact|base> > presets/<kind>/<exact|base> > presets/<kind>/_template`
+   *(Regional BCP-47 tags such as `es-419`, `pt-BR`, `zh-Hant` fall back to base presets `es`, `pt`, `zh` while preserving the exact BCP-47 tag in exports and `dc:language`.)*
+2. **One-Time Seed (`Zero Live-Link` / Zero Auto-Drift) + Reproducible Snapshot:** During `/new` (`batch.py init-novel`), resolved settings freeze into `novels/<id>/NOVEL_PROFILE.json#effective_config` (with `preset_origin` + `preset_snapshot_sha256`), an exact reproducible read-only copy of the seeded preset files is stored at `novels/<id>/staging/seeded_preset_snapshot/`, and ONLY novel-relevant prose rules are distilled into `CANON_STYLE.md` and `DOMAIN_ERRORS_AND_LORE.md`. Updating upstream `presets/` NEVER silently mutates an already-seeded novel.
+3. **Cold-Shelf Shift-Left Reference (`W2 -> W3`) & Executable `Opt-In Preset Refresh`:** Distilling lean rules at `/new` does NOT discard long-tail knowledge. When a later batch or chunk (e.g., Ch. 450+) enters a new genre arc, regional dialect, or rare trap, the Agent consults `presets/` read-only during **`W2` (and on-demand before `W3` chunk rendering to prevent defects upfront rather than waiting for `W4` repair!)**, persisting lessons cleanly via `guarded_patch.py`. To selectively upgrade an in-progress novel from newer upstream presets without breaking locked data, operators use **`guarded_patch.py commit-deltas --stage-context preset-refresh`**: under `.novel.lock`, it re-verifies `ACTIVE_BATCHES == []` **and baseline `preset_snapshot_sha256` against on-disk `staging/seeded_preset_snapshot/`** (pre-`v1.1.0` legacy novels lacking a snapshot fail-closed with `MISSING_PRESET_SNAPSHOT_BASELINE` until the operator runs a one-time read-only baseline adoption `batch.py init-preset-snapshot` under lock with zero mutation to locked files), restricts mutations strictly to **`CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, and `NOVEL_PROFILE.json#effective_config` via `replace_future_config`** for unstarted future batches, **hard-blocks `CHAPTER_MAP.csv` (`POSTED`) / `MASTER_GLOSSARY.json` (`ceo_lock`) / `NEGATIVE_KEEP.jsonl`**, logs full provenance, updates the snapshot atomically, and supports full **`rollback`**. *(Honest QA Provenance & Two-Stage Promotion Gate: Deterministic schema/fixture PASS is NOT literary translation proof; any language or run lacking blinded native human `E3` scoring may reach at most **`Stage A: PROVISIONAL_E1_E2_PASS (E3_NATIVE_HUMAN_PENDING)`** and NEVER **`Stage B: FULL_PROMOTION_VERIFIED`**.)*
+4. **3D Rule Tiers (`[HARD] / [DEFAULT] / [STYLE_OPTION] / [EXCEPTION]`):**
+   - `[HARD]`: Factual, numeric, polarity, script/RTL, or integrity invariants.
+   - `[DEFAULT]`: High-confidence linguistic/genre defaults overridden by Observed Source or Operator Choice.
+   - `[STYLE_OPTION]`: Legitimate editorial choices (e.g., honorific policy, dialogue quote marks, regional variant) locked once at `/new`.
+   - `[EXCEPTION]`: Explicit artistic-intent overrides preventing mechanical rules from erasing deliberate roughness, ambiguity, irony, or parody.
+
+## Directory Layout (Strictly 3 Orthogonal Dimensions — No `pairs/` Explosion)
+
+- `source_languages/{zh,ja,ko,en,_template}/` (`hygiene_patterns.json` + `qa_guide.md`): raw platform traps, encodings, OCR maps, pro-drop/honorific/polysemy analysis, and source-side AI-TL Failure Catalogs.
+- `target_languages/{en,vi,zh,ja,ko,es,id,pt,ru,th,fr,de,ar,tr,it,hi,_template}/` (`profile.json` + `style_guide.md`): CLDR-aligned script/RTL/word-spacing/punctuation/capitalization metadata, magnitude false friends, transliteration standards, target-side AI-TL Failure Catalogs, and `## Source-Specific Pitfalls` per source language (`zh/ja/ko/en`).
+- `genres/{fantasy_xianxia_xuanhuan,light_novel_isekai_litrpg,urban_modern_romance_sliceoflife,historical_military,scifi_mystery_thriller,mythology_horror_supernatural,generic_prose,_template}.md`: 100% language-neutral genre seeds (`1 primary_genre` + up to `2 secondary_mixins`) with 3D cross-dimension interaction guidance.
+- Personal reusable overrides live outside Git in `user_config/presets/{source_languages,target_languages,genres}/` (`batch.py preset-list` / `preset-scaffold --scope user`). Shared tracked preset updates require human review (`--human-review-receipt`) and schema/ReDoS/retention/leak gates.

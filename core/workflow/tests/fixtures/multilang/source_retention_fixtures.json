@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "description": "Retention and precision test corpus for UNTW Source Language presets (zh, ja, ko, en). Zero private novel data; 100% synthetic authentic prose.",
+  "languages": {
+    "zh": {
+      "expected_headings": [
+        "第1章 初入青云山",
+        "第一百二十四章 暗潮涌动",
+        "第１５话 深夜来客",
+        "楔子 风起之前",
+        "序章 100年后",
+        "番外一 旧日回响"
+      ],
+      "expected_heading_metadata": [
+        {"line": "第1章 初入青云山", "kind": "numbered", "major_num": 1, "sub_part": null},
+        {"line": "第一百二十四章 暗潮涌动", "kind": "numbered", "major_num": 124, "sub_part": null},
+        {"line": "第１５话 深夜来客", "kind": "numbered", "major_num": 15, "sub_part": null},
+        {"line": "楔子 风起之前", "kind": "special", "major_num": null, "sub_part": null},
+        {"line": "序章 100年后", "kind": "special", "major_num": null, "sub_part": null},
+        {"line": "番外一 旧日回响", "kind": "special", "major_num": 1, "sub_part": null}
+      ],
+      "false_headings_must_not_match": [
+        "“第一章的内容我早就背熟了。”他笑着合上古籍。",
+        "车厢晃动了一下，第三节车厢的灯忽然熄灭。",
+        "这是他第一回见到传说中的金丹长老。"
+      ],
+      "expected_noise_lines": [
+        "（本章完）",
+        "求月票！",
+        "本章未完，请点击下一页继续阅读。",
+        "请记住本书首发域名：example.com",
+        "感谢书友的打赏和月票支持！",
+        "防盗章，正文将于十分钟后替换。",
+        "备案号：京ICP备000000号"
+      ],
+      "clean_prose_must_not_match_noise_or_author": [
+        "林清缓缓抽出长剑，冷冷地盯着面前那名身披黑袍的修士。",
+        "“你以为区区三亿灵石就能买通我吗？”她轻笑一声，转身走入雨幕。",
+        "祭司跪伏在古老的石阶前，聆听着祂自星海深处传来的低语。",
+        "他差点没忍住笑出声来，连忙低头假装翻阅桌上的卷宗。",
+        "这不是善意，而是一场精心布置的试探，稍有不慎便会万劫不复。",
+        "感谢师尊多年来的栽培，弟子定当竭尽全力守护宗门。",
+        "今岁秋粮收了三千石，工坊又炼出上等生铁与硝石。",
+        "规则三：午夜十二点后不要回应任何敲门声。",
+        "请刷新一下你的认知，别再用旧眼光看问题。",
+        "作者说：“这本书里藏着真正的线索。”",
+        "请点击下一页看看下一张藏宝图。",
+        "作者说：我不信。",
+        "笔趣阁里没有人，只有一盏灯。"
+      ]
+    },
+    "ja": {
+      "expected_headings": [
+        "第1話　始まりの朝",
+        "第１２章　王都の異変",
+        "第十二話　星降る夜",
+        "エピソード25 遠い記憶",
+        "プロローグ",
+        "番外編　放課後の秘密"
+      ],
+      "expected_heading_metadata": [
+        {"line": "第1話　始まりの朝", "kind": "numbered", "major_num": 1, "sub_part": null},
+        {"line": "第１２章　王都の異変", "kind": "numbered", "major_num": 12, "sub_part": null},
+        {"line": "第十二話　星降る夜", "kind": "numbered", "major_num": 12, "sub_part": null},
+        {"line": "エピソード25 遠い記憶", "kind": "numbered", "major_num": 25, "sub_part": null},
+        {"line": "プロローグ", "kind": "special", "major_num": null, "sub_part": null},
+        {"line": "番外編　放課後の秘密", "kind": "special", "major_num": null, "sub_part": null}
+      ],
+      "false_headings_must_not_match": [
+        "「第1話の展開は完全に予想外だったよ」と彼は笑った。",
+        "物語のプロローグはまだ始まったばかりだった。",
+        "＊　＊　＊"
+      ],
+      "expected_noise_lines": [
+        "あとがき",
+        "前書き",
+        "ブックマークと評価をよろしくお願いします！",
+        "誤字報告いつもありがとうございます。",
+        "［＃改ページ］",
+        "小説家になろうでも連載中です。"
+      ],
+      "clean_prose_must_not_match_noise_or_author": [
+        "春風が桜の花びらを運び、校舎の窓辺で静かに舞い落ちた。",
+        "「俺はそんなつもりじゃなかったんだ」と少年は俯いた。",
+        "彼の視線の先には、古びたマンションの屋上が見えていた。",
+        "嫌いなわけではないが、今すぐ答えを出す気にもなれなかった。",
+        "「お前が真犯人だ！」その一言で、部屋の空気が凍りついた。",
+        "まるで暗闇のすぐ傍らに立っていてくれたようだった。",
+        "私はノートを閉じ、評価表を机の端にそっと置いた。"
+      ]
+    },
+    "ko": {
+      "expected_headings": [
+        "1화. 각성의 날",
+        "[124화] 붉은 게이트",
+        "제15장 화산의 검",
+        "프롤로그",
+        "외전 1. 그 후의 이야기"
+      ],
+      "expected_heading_metadata": [
+        {"line": "1화. 각성의 날", "kind": "numbered", "major_num": 1, "sub_part": null},
+        {"line": "[124화] 붉은 게이트", "kind": "numbered", "major_num": 124, "sub_part": null},
+        {"line": "제15장 화산의 검", "kind": "numbered", "major_num": 15, "sub_part": null},
+        {"line": "프롤로그", "kind": "special", "major_num": null, "sub_part": null},
+        {"line": "외전 1. 그 후의 이야기", "kind": "special", "major_num": 1, "sub_part": null}
+      ],
+      "false_headings_must_not_match": [
+        "[시스템 알림: 새로운 스킬을 획득했습니다.]",
+        "[상태창]",
+        "[124화에서 벌어진 일은 아직 끝나지 않았다.",
+        "1부 이상 남아 있었다.",
+        "제15장 분량이 남아 있었다.",
+        "“1화부터 이렇게 긴장될 줄은 몰랐어.”"
+      ],
+      "expected_noise_lines": [
+        "무단전재 및 재배포 금지",
+        "불법 공유 시 법적 처벌을 받을 수 있습니다.",
+        "작가의 말",
+        "추천과 댓글 부탁드립니다!",
+        "다음 화에 계속...",
+        "노벨피아 독점 연재 작품입니다."
+      ],
+      "clean_prose_must_not_match_noise_or_author": [
+        "서진은 낡은 검을 고쳐 쥐며 어두운 던전 입구를 바라보았다.",
+        "“소우, 노부를 따라오게.” 백발의 노인이 잔잔히 미소 지었다.",
+        "‘이 녀석, 진심으로 덤빌 생각인가?’ 그는 속으로 혀를 찼다.",
+        "던전 공략 보상금은 무려 삼억 원에 달했다.",
+        "화산의 검기가 어둠을 가르고 하늘 높이 솟아올랐다.",
+        "오늘 컨디션이 좋지 않았지만 그는 끝까지 버텨 냈다.",
+        "그는 추천서를 품에 넣고 조용히 길드 본부를 나섰다."
+      ]
+    },
+    "en": {
+      "expected_headings": [
+        "Chapter 1: The Broken Seal",
+        "Chapter XIV — Ash and Iron",
+        "Chapter One: Dawn",
+        "Part I: The Awakening",
+        "Prologue",
+        "Prologue: 100 Years Later",
+        "Interlude 12.5: Watchtower",
+        "Epilogue"
+      ],
+      "expected_heading_metadata": [
+        {"line": "Chapter 1: The Broken Seal", "kind": "numbered", "major_num": 1, "sub_part": null},
+        {"line": "Chapter XIV — Ash and Iron", "kind": "numbered", "major_num": 14, "sub_part": null},
+        {"line": "Chapter One: Dawn", "kind": "numbered", "major_num": 1, "sub_part": null},
+        {"line": "Part I: The Awakening", "kind": "numbered", "major_num": 1, "sub_part": null},
+        {"line": "Prologue", "kind": "special", "major_num": null, "sub_part": null},
+        {"line": "Prologue: 100 Years Later", "kind": "special", "major_num": null, "sub_part": null},
+        {"line": "Interlude 12.5: Watchtower", "kind": "subchapter", "major_num": 12, "sub_part": "5"},
+        {"line": "Epilogue", "kind": "special", "major_num": null, "sub_part": null}
+      ],
+      "false_headings_must_not_match": [
+        "\"Chapter 12 is where the trap springs,\" she murmured.",
+        "Chapter One of his life was over.",
+        "Chapter I Was Ready",
+        "Part I Was Told To Play",
+        "Part of him already knew the gate would never open again.",
+        "Act like nothing happened and keep walking toward the docks."
+      ],
+      "expected_noise_lines": [
+        "Next Chapter",
+        "Previous Chapter",
+        "Table of Contents",
+        "Support me on Patreon for 10 chapters ahead!",
+        "Join my Discord server for character art and updates.",
+        "This story has been stolen from Royal Road. Please report it."
+      ],
+      "clean_prose_must_not_match_noise_or_author": [
+        "Rain hammered against the narrow windows of the watchtower as midnight approached.",
+        "\"I didn't ask you to follow me into the ruins,\" Elena said without turning around.",
+        "The hooded stranger raised their blade, waiting for the guard to make the first move.",
+        "He pulled the cold brass key from his coat pocket and tested the rusted lock.",
+        "By the time the bells struck twelve, the harbor fog had swallowed every lantern on the pier.",
+        "She checked the status window once more before stepping into the dungeon corridor.",
+        "He offered quiet support to his sister while the council debated the treaty."
+      ]
+    }
+  }
+}

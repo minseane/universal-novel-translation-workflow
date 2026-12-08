@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "lang_code": "it",
+  "display_name": "Italian",
+  "script_variants": ["it-IT", "it-CH"],
+  "rtl": false,
+  "word_spaced": true,
+  "case_sensitive": true,
+  "inflected": true,
+  "density_factor": 1.15,
+  "min_ratio_chars": 80,
+  "toc_title": "Indice",
+  "chapter_label": "Capitolo",
+  "chapter_heading_regex": "^(?:Capitolo\\s+(?:[0-9]+|[IVXLCDM]+)|Prologo|Epilogo|Interludio(?:\\s+[0-9.]+)?|Extra(?:\\s+[0-9.]+)?)(?:\\s|$|[:.\\-—–\\s].*)$",
+  "chapter_number_regex": "^(?:Capitolo|Interludio|Extra)\\s+([0-9]+)\\b",
+  "detection_markers": {
+    "script": "latin",
+    "diacritic_chars": "àèéìíîòóùúÀÈÉÌÍÎÒÓÙÚ«»",
+    "stopwords": ["di", "che", "la", "il", "un", "per", "in", "una", "non", "con", "le", "si", "da", "del", "al", "lo", "ma", "come", "più", "gli", "nel", "della", "anche", "suo", "era"]
+  },
+  "pronoun_system_complexity": "high",
+  "requires_pairwise_pronoun_matrix": true,
+  "punctuation_policy": {
+    "flag_fullwidth_cjk_punct": true,
+    "flag_fullwidth_bracket_spacing": true,
+    "flag_fullwidth_ellipsis": true,
+    "flag_unusual_whitespace": true,
+    "flag_empty_parens": true,
+    "soft_em_dash_warning": false,
+    "allow_nbsp": false,
+    "allow_space_before_exclamation_question": false,
+    "dialogue_quote_styles": ["guillemets", "em_dash_dialogue", "double_quotes"],
+    "dialogue_quote_style": "guillemets",
+    "cldr_delimiters": {
+      "quotation_start": "«",
+      "quotation_end": "»",
+      "alt_start": "“",
+      "alt_end": "”"
+    }
+  },
+  "capitalization_policy": {
+    "enabled": true,
+    "enforce_sentence_start": true,
+    "lowercase_prefix_mid_sentence": true,
+    "mid_sentence_prefix_regex": "(?<=[a-z\\u00e0-\\u00ff,;]\\s)(?:Citt[aà]\\s+di|Regno\\s+di|Provincia\\s+di|Distretto\\s+di|Accademia\\s+di)\\s+[A-Z\\u00c0-\\u00dd]"
+  },
+  "magnitude_false_friends": {
+    "yi_false_friends": ["miliardo", "miliardi", "bilione", "bilioni"],
+    "yi_valid_multipliers": ["cento milioni", "centinaia di milioni", "milioni"],
+    "wan_false_friends": ["mila", "mille", "milione", "milioni"],
+    "wan_valid_multipliers": ["diecimila", "decine di migliaia", "10.000", "miriade"]
+  },
+  "proper_noun_strategy_by_source": {
+    "zh": ["pinyin_with_localized_titles", "pinyin_full"],
+    "ja": ["hepburn_romanization"],
+    "ko": ["revised_romanization"],
+    "en": ["preserve_names_localize_titles"]
+  }
+}

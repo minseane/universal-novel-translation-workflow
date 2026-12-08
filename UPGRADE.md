@@ -4,7 +4,7 @@ UNTW separates **upstream workflow code** from your **private user data** so upg
 
 ## Protected User Data (NEVER Overwritten by Upgrades)
 - `novels/<your_novel_id>/` (all sources, glossaries, style guides, batches, and exports; git-ignored except `novels/_template/`)
-- `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, custom JSON adapters; git-ignored except `user_config/.gitkeep`)
+- `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, custom user presets under `user_config/presets/`, custom JSON adapters; git-ignored except `user_config/.gitkeep`)
 
 ## Upstream Managed Allowlist
 Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
@@ -33,16 +33,22 @@ Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
    ```bash
    python -B tools/lint_harness.py --strict
    python -B tools/sync_agent_bridges.py --check
-   python -B -W error::DeprecationWarning -m unittest discover -s core/workflow/tests -v
+   python -B -W error::DeprecationWarning -m unittest discover -s core/workflow/tests -t . -v
    ```
 
 ## Path B — Release ZIP Upgrade (No Git)
 
-1. Download and verify the release ZIP + `.sha256` checksum.
+1. Download and verify the release ZIP + checksum sidecar.
 2. **Clean Sibling-Folder Upgrade (Recommended — prevents stale removed upstream files from lingering):**
    - Extract the new release ZIP into a fresh sibling folder (e.g., `UNTW_vNext/`).
    - Move or copy your protected `novels/<your_novel_id>/` directories and `user_config/` files into the fresh folder.
    - Verify with Step 3 above before retiring the old folder.
 3. **In-Place Overlay Alternative:** If overlaying onto an existing folder, copy **only** the Upstream Managed Allowlist paths listed above (do **NOT** delete or overwrite `novels/<your_novel_id>/` or `user_config/`), then run `python -B tools/sync_agent_bridges.py --apply` to clean up any retired generated ADE wrappers before running Step 3.
 
-> Existing seeded novels keep their frozen `NOVEL_PROFILE.json#effective_config` across upgrades (`zero live-link`). New preset improvements automatically apply to future `/new` projects without breaking ongoing novels.
+## Controlled Preset Refresh (Opt-In for Existing Novels)
+
+Existing seeded novels keep their frozen `NOVEL_PROFILE.json#effective_config` across upgrades (`zero live-link`). New preset improvements automatically apply to future `/new` projects without breaking ongoing novels.
+
+To apply updated style/preset improvements selectively to future batches of an existing novel:
+1. If migrating a pre-`v1.1.0` novel, seed its baseline snapshot first: `python -B untw.py batch init-preset-snapshot --novel <id>`
+2. Refresh future-only `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, and `NOVEL_PROFILE.json#effective_config` atomically via `guarded_patch.py commit-deltas --novel <id> --deltas <file> --stage-context preset-refresh` (rollback-safe; never touches locked `CHAPTER_MAP`, `MASTER_GLOSSARY`, or `NEGATIVE_KEEP`).

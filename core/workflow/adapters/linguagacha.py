@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block
+from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block, build_target_language_guidance
 from core.workflow.tests.validate_schemas import strict_json_loads
 
 
@@ -50,8 +50,10 @@ class LinguaGachaAdapter(BaseAdapter):
         dest_tp.write_text(json.dumps(text_preserve, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
         cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
+        target_guidance = build_target_language_guidance(novel_profile)
+        parts = [f"# LinguaGacha Brief ({novel_profile['novel_id']} / {batch_id})", style_text.strip(), target_guidance, cast_block.strip()]
         dest_brief = out_dir / "TRANSLATOR_BRIEF.md"
-        dest_brief.write_text(f"# LinguaGacha Brief ({novel_profile['novel_id']} / {batch_id})\n\n{style_text.strip()}\n\n{cast_block.strip()}\n", encoding="utf-8", newline="\n")
+        dest_brief.write_text("\n\n".join(p for p in parts if p) + "\n", encoding="utf-8", newline="\n")
         return {"source_clean": dest_src, "glossary": dest_g, "text_preserve": dest_tp, "brief": dest_brief}
 
     def verify_delivery(

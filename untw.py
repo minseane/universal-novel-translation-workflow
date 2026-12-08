@@ -60,7 +60,7 @@ def warn_if_long_windows_path(root: Path) -> None:
 
 def _print_help() -> None:
     sys.stdout.write(
-        "Universal Novel Translation Workflow (UNTW v1.0.0)\n"
+        "Universal Novel Translation Workflow (UNTW v1.1.0)\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
         "Usage:\n"
         "  python -B untw.py <group> [args...]\n\n"
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         _print_help()
         return 0
     if args[0] in {"-V", "--version", "version"}:
-        sys.stdout.write("untw 1.0.0\n")
+        sys.stdout.write("untw 1.1.0\n")
         return 0
 
     group = args[0]

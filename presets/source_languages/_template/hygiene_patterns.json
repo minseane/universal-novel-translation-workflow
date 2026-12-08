@@ -13,5 +13,6 @@
   "dialogue_quote_openers": ["\"", "“", "«"],
   "two_in_one_markers": [],
   "ocr_digit_map": {},
-  "author_note_patterns": ["^\\s*(?:Author'?s?\\s+Note|PS:)\\b"]
+  "author_note_patterns": ["^\\s*(?:Author'?s?\\s+Note|PS[:\\s])\\b"],
+  "false_heading_hints": []
 }

@@ -10,6 +10,7 @@ import difflib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import uuid
@@ -73,6 +74,182 @@ def _load_archived_issue_ids(nd: Path) -> set[str]:
     return {r["issue_id"] for r in rows}
 
 
+def _normalize_adopted_term(term: dict[str, Any], idx: int) -> dict[str, Any]:
+    """Deterministically normalize a legacy adopted glossary entry to full MASTER_GLOSSARY schema."""
+    out = copy.deepcopy(term) if isinstance(term, dict) else {}
+    src = str(out.get("source", "")).strip()
+    dst = str(out.get("target", "")).strip()
+    out["canonical_id"] = str(out.get("canonical_id") or f"ADOPT_{idx + 1:04d}")
+    out["source"] = src
+    out["source_variants"] = [str(v).strip() for v in (out.get("source_variants") or []) if str(v).strip()]
+    out["target"] = dst
+    cat = str(out.get("category") or "term.general").strip()
+    if "." not in cat:
+        cat = f"{cat}.general"
+    out["category"] = cat
+    out.setdefault("subcategory", "")
+    if not out.get("senses"):
+        out["senses"] = [{"sense_id": "s1", "meaning": dst or src, "usage_type": "proper_noun"}]
+    out.setdefault("gender", "unknown")
+    out.setdefault("scope", "global")
+    lock = str(out.get("target_lock") or "open")
+    out["target_lock"] = lock
+    out.setdefault("authority_tier", "ceo_locked" if lock == "ceo_lock" else "approved")
+    out.setdefault("decision_status", "approved")
+    out.setdefault("owner", "JOB2_TERMINOLOGY")
+    out.setdefault("first_use", None)
+    out.setdefault("occurrences_by_batch", {})
+    out.setdefault("witness", "")
+    out.setdefault("source_context_short", "")
+    out.setdefault("negative_guards", [])
+    out.setdefault("deprecated_targets", [])
+    out.setdefault("source_version", "adopted")
+    prov = str(out.get("provenance") or "adopted_legacy").strip()
+    if not prov.lower().startswith("adopted_"):
+        prov = f"adopted_{prov}"
+    out["provenance"] = prov
+    out.setdefault("version", 1)
+    out.setdefault("change_history", [])
+    out.setdefault("remark", "")
+    return out
+
+
+def _verify_posted_row_byte_proof(nd: Path, profile: dict[str, Any], row: dict[str, Any]) -> None:
+    """Verify local chapter byte SHA proof for posted=true rows (or validate ADOPTED_EXTERNAL_POSTED contract)."""
+    status = str(row.get("status", "")).strip()
+    sha_val = str(row.get("chapter_byte_sha256", "")).strip()
+    rel_val = str(row.get("posted_reader_relpath", "")).strip()
+    ch = int(row["canonical_chapter"])
+    if status == "ADOPTED_EXTERNAL_POSTED":
+        if sha_val != "":
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "INVALID_ADOPTED_EXTERNAL_POSTED",
+                f"ADOPTED_EXTERNAL_POSTED chapter {ch} MUST have empty chapter_byte_sha256.",
+            )
+        if not str(row.get("notes", "")).strip().startswith("adopted_external:"):
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "INVALID_ADOPTED_EXTERNAL_POSTED",
+                f"ADOPTED_EXTERNAL_POSTED chapter {ch} requires notes starting with 'adopted_external:'.",
+            )
+        return
+    if not vs.HEX64_RE.fullmatch(sha_val):
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_POSTED_SHA", f"posted=true chapter {ch} requires 64-hex chapter_byte_sha256.")
+    if not rel_val:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "POSTED_BYTE_PROOF_REQUIRED",
+            f"posted=true chapter {ch} requires posted_reader_relpath pointing to a local file inside novel directory.",
+        )
+    reader_p = c.assert_no_junction_escape(nd / rel_val, nd)
+    if not reader_p.is_file():
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "POSTED_BYTE_PROOF_FAILED",
+            f"posted_reader_relpath {rel_val!r} does not exist for chapter {ch}.",
+        )
+    spans = {
+        s.chapter_num: s
+        for s in c.parse_chapters_from_bytes(
+            c.read_bytes_strict(reader_p),
+            c.get_target_heading_regex(profile),
+            false_heading_guards=profile.get("false_heading_guards", []),
+            dialogue_openers=c.get_dialogue_openers(profile),
+            target_number_regex=c.get_target_number_regex(profile),
+        )
+    }
+    if ch not in spans or spans[ch].byte_sha256 != sha_val:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "POSTED_BYTE_PROOF_FAILED",
+            f"Chapter {ch} byte SHA in {rel_val!r} does not match claimed chapter_byte_sha256.",
+        )
+
+
+def compute_preset_snapshot_sha256(snap_dir: Path, manifest_files: dict[str, dict[str, Any]]) -> str:
+    """Compute canonical SHA-256 across all files in seeded_preset_snapshot/."""
+    records: list[list[Any]] = []
+    for rel in sorted(manifest_files):
+        fp = c.assert_no_junction_escape(snap_dir / rel, snap_dir)
+        if not fp.is_file():
+            raise c.UNTWError(c.EXIT_CONFLICT, "PRESET_SNAPSHOT_DRIFT", f"Missing snapshot file: {rel!r}")
+        live_bytes = c.read_bytes_strict(fp)
+        live_sha = c.sha256_bytes(live_bytes)
+        if live_sha != manifest_files[rel].get("sha256"):
+            raise c.UNTWError(c.EXIT_CONFLICT, "PRESET_SNAPSHOT_DRIFT", f"Snapshot file SHA drifted for {rel!r}.")
+        records.append([rel, live_sha, len(live_bytes)])
+    return c.sha256_bytes(json.dumps(records, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+
+def _verify_ceo_lock_receipt(
+    args: Any,
+    workspace: Path,
+    novel_id: str,
+    *,
+    target: str | None = None,
+    chapter_id: int | None = None,
+    before_sha: str | None = None,
+    after_sha: str | None = None,
+) -> dict[str, Any]:
+    raw_r = getattr(args, "ceo_lock_receipt", None)
+    if not raw_r:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "CEO_LOCK_RECEIPT_REQUIRED",
+            "Overriding ceo_lock requires BOTH --ceo-override-posted AND --ceo-lock-receipt <receipt.json>.",
+        )
+    nd = c.get_novel_dir(workspace, novel_id)
+    r_path = c.check_input_path(raw_r, workspace, novel_id=novel_id, allowed_root=nd)
+    rcpt = vs.strict_json_loads(c.read_utf8_strict(r_path))
+    if not isinstance(rcpt, dict) or rcpt.get("approved") is not True or rcpt.get("novel_id") != novel_id:
+        raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_CEO_LOCK_RECEIPT", "CEO lock receipt requires approved=true and matching novel_id.")
+    if not str(rcpt.get("reason", "")).strip() or not str(rcpt.get("operator", "")).strip():
+        raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_CEO_LOCK_RECEIPT", "CEO lock receipt requires non-empty operator and reason.")
+    if rcpt.get("target") is not None and target is not None and str(rcpt["target"]) != target:
+        raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_RECEIPT_MISMATCH", f"CEO lock receipt target {rcpt['target']!r} != {target!r}.")
+    if rcpt.get("chapter_id") is not None and chapter_id is not None and int(rcpt["chapter_id"]) != chapter_id:
+        raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_RECEIPT_MISMATCH", f"CEO lock receipt chapter_id {rcpt['chapter_id']!r} != {chapter_id!r}.")
+    if rcpt.get("before_sha") is not None and before_sha is not None and str(rcpt["before_sha"]) != before_sha:
+        raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_RECEIPT_MISMATCH", "CEO lock receipt before_sha mismatch.")
+    if rcpt.get("after_sha") is not None and after_sha is not None and str(rcpt["after_sha"]) != after_sha:
+        raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_RECEIPT_MISMATCH", "CEO lock receipt after_sha mismatch.")
+    return rcpt
+
+
+def _anchor_line_matches(
+    nk: dict[str, Any],
+    *,
+    overlapped_rel_lines: set[int],
+    span_start_line: int,
+    line_nonempty_map: list[int],
+    orig_region: str,
+) -> bool:
+    scope = str(nk.get("scope", "chapter"))
+    if scope != "line":
+        return True
+    mode = str(nk.get("coord_mode", ""))
+    ref = str(nk.get("anchor_ref", "")).strip()
+    if mode == "absolute_line":
+        m = re.search(r"(\d+)", ref)
+        if not m:
+            return False
+        target_abs = int(m.group(1))
+        return any((span_start_line + rel_ln - 1) == target_abs for rel_ln in overlapped_rel_lines)
+    if mode == "nonempty_index":
+        m = re.search(r"(\d+)", ref)
+        if not m:
+            return False
+        target_ne = int(m.group(1))
+        return any(
+            1 <= rel_ln <= len(line_nonempty_map) and line_nonempty_map[rel_ln - 1] == target_ne
+            for rel_ln in overlapped_rel_lines
+        )
+    if mode == "anchor_quote":
+        return bool(ref) and (ref in orig_region)
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Subcommand: apply-reader (with E_reverts_fix + NEGATIVE_KEEP + POSTED guards)
 # ---------------------------------------------------------------------------
@@ -80,7 +257,8 @@ def _load_archived_issue_ids(nd: Path) -> set[str]:
 def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
-    patch_doc = vs.strict_json_loads(c.read_utf8_strict(Path(args.patch_file).resolve()))
+    patch_path = c.check_input_path(args.patch_file, workspace, novel_id=args.novel, allowed_root=nd)
+    patch_doc = vs.strict_json_loads(c.read_utf8_strict(patch_path))
 
     with c.novel_commit_lock(nd, op="apply_reader"):
         profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
@@ -101,12 +279,12 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
                 f"Reader_CURRENT.txt SHA mismatch: expected {expected_sha}, live {live_sha}.",
             )
 
-        posted_chapters = {
-            int(r["canonical_chapter"])
-            for r in cmap
-            if r["edition_id"] == bstate["edition_id"] and r["posted"].lower() == "true"
-        }
-        ceo_locked_targets = {t["target"] for t in mg.get("terms", []) if t.get("target_lock") == "ceo_lock"}
+        posted_chapters = set(c.posted_chapters_for_edition(cmap, bstate["edition_id"]))
+        ceo_locked_targets = sorted(
+            {t["target"] for t in mg.get("terms", []) if t.get("target_lock") == "ceo_lock" and t.get("target")},
+            key=len,
+            reverse=True,
+        )
 
         actor = str(patch_doc.get("actor", "w4_reviewer"))
         hunks = patch_doc.get("hunks", [])
@@ -114,58 +292,232 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
             raise c.UNTWError(c.EXIT_USAGE, "EMPTY_PATCH_HUNKS", "Patch file must contain non-empty hunks[].")
 
         heading_re = c.get_target_heading_regex(profile)
+        openers = c.get_dialogue_openers(profile)
+        num_re = c.get_target_number_regex(profile)
+        orig_ch_order = [
+            (s.chapter_num, s.heading_line)
+            for s in c.parse_chapters_from_bytes(raw_bytes, heading_re, dialogue_openers=openers, target_number_regex=num_re)
+        ]
+        allowed_heading_edits: set[int] = set()
         buf = bytearray(raw_bytes)
         new_prov: list[dict[str, Any]] = []
         receipt_edits: list[dict[str, Any]] = []
 
         for idx, h in enumerate(hunks):
             ch = int(h["chapter_id"])
+            if bool(h.get("allow_heading_edit", False)):
+                allowed_heading_edits.add(ch)
             before = str(h["expected_before"])
             after = str(h["after"])
+            if not before:
+                raise c.UNTWError(c.EXIT_USAGE, "EMPTY_EXPECTED_BEFORE", f"Hunk {idx} requires non-empty expected_before.")
             if ch in posted_chapters and not args.ceo_override_posted:
                 raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_CHAPTER_PROTECTED", f"Chapter {ch} is POSTED; --ceo-override-posted required.")
-            spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(bytes(buf), heading_re)}
+            spans = {
+                s.chapter_num: s
+                for s in c.parse_chapters_from_bytes(bytes(buf), heading_re, dialogue_openers=openers, target_number_regex=num_re)
+            }
             if ch not in spans:
                 raise c.UNTWError(c.EXIT_IO, "CHAPTER_NOT_FOUND", f"Chapter {ch} not found in Reader_CURRENT.txt.")
-
-            # NEGATIVE_KEEP guard
-            for nk in nk_items:
-                if (nk["chapter_id"] is None or int(nk["chapter_id"]) == ch) and nk["source_exact"] in before and nk["source_exact"] not in after:
-                    raise c.UNTWError(
-                        c.EXIT_CONFLICT,
-                        "NEGATIVE_KEEP_VIOLATION",
-                        f"Hunk {idx} alters NEGATIVE_KEEP protected span {nk['source_exact']!r} ({nk['keep_id']}).",
-                    )
-
-            # ceo_lock guard
-            for locked_t in ceo_locked_targets:
-                if locked_t in before and locked_t not in after and not args.ceo_override_posted:
-                    raise c.UNTWError(
-                        c.EXIT_CONFLICT,
-                        "CEO_LOCK_VIOLATION",
-                        f"Hunk {idx} alters ceo_lock target {locked_t!r}.",
-                    )
 
             span = spans[ch]
             ch_raw_str = bytes(buf[span.start_byte:span.end_byte]).decode("utf-8", errors="strict")
             ch_eol = "\r\n" if "\r\n" in ch_raw_str else "\n"
             before_applied = before
-            match_pos = ch_raw_str.find(before_applied)
-            if match_pos < 0 and ("\n" in before or "\r" in before):
-                before_eol = before.replace("\r\n", "\n").replace("\n", ch_eol)
-                match_pos = ch_raw_str.find(before_eol)
-                if match_pos >= 0:
-                    before_applied = before_eol
-            if match_pos < 0:
-                raise c.UNTWError(c.EXIT_CONFLICT, "EXPECTED_BEFORE_NOT_FOUND", f"Hunk {idx} expected_before not found in chapter {ch}.")
-            after_applied = after.replace("\r\n", "\n").replace("\n", ch_eol) if ("\n" in after or "\r" in after) else after
 
-            # Extract exact line(s) overlapped by the hunk in this chapter (catches even 1-char edits!)
+            def _find_all(haystack: str, needle: str) -> list[int]:
+                out: list[int] = []
+                start_scan = 0
+                while True:
+                    hit = haystack.find(needle, start_scan)
+                    if hit < 0:
+                        break
+                    out.append(hit)
+                    start_scan = hit + max(1, len(needle))
+                return out
+
+            positions = _find_all(ch_raw_str, before_applied)
+            if not positions and ("\n" in before or "\r" in before):
+                before_eol = before.replace("\r\n", "\n").replace("\n", ch_eol)
+                positions = _find_all(ch_raw_str, before_eol)
+                if positions:
+                    before_applied = before_eol
+            if not positions:
+                raise c.UNTWError(c.EXIT_CONFLICT, "EXPECTED_BEFORE_NOT_FOUND", f"Hunk {idx} expected_before not found in chapter {ch}.")
+
+            ch_lines = ch_raw_str.splitlines()
+            line_nonempty_map: list[int] = []
+            ne_cur = 0
+            for ln_txt in ch_lines:
+                if ln_txt.strip():
+                    ne_cur += 1
+                    line_nonempty_map.append(ne_cur)
+                else:
+                    line_nonempty_map.append(0)
+
+            filtered_positions = list(positions)
+            if h.get("occurrence_index") is not None:
+                occ = int(h["occurrence_index"])
+                if occ < 1 or occ > len(positions):
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "HUNK_LOCUS_MISMATCH",
+                        f"Hunk {idx} occurrence_index {occ} out of range 1..{len(positions)} on chapter {ch}.",
+                    )
+                filtered_positions = [positions[occ - 1]]
+
+            req_line_idx = h.get("line_index")
+            req_abs_line = h.get("abs_line")
+            req_nonempty_idx = h.get("nonempty_idx")
+            if req_line_idx is not None or req_abs_line is not None or req_nonempty_idx is not None:
+                narrowed: list[int] = []
+                for pos in filtered_positions:
+                    rel_ln = ch_raw_str[:pos].count("\n") + 1
+                    abs_ln = span.start_line + rel_ln - 1
+                    ne_ln = line_nonempty_map[rel_ln - 1] if 1 <= rel_ln <= len(line_nonempty_map) else 0
+                    if req_line_idx is not None and rel_ln != int(req_line_idx):
+                        continue
+                    if req_abs_line is not None and abs_ln != int(req_abs_line):
+                        continue
+                    if req_nonempty_idx is not None and ne_ln != int(req_nonempty_idx):
+                        continue
+                    narrowed.append(pos)
+                filtered_positions = narrowed
+
+            if not filtered_positions:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "HUNK_LOCUS_MISMATCH",
+                    f"Hunk {idx} expected_before matched chapter {ch}, but none matched requested locus coordinate.",
+                )
+            if len(filtered_positions) > 1:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "AMBIGUOUS_HUNK_LOCUS",
+                    f"Hunk {idx} expected_before matched {len(filtered_positions)} times in chapter {ch}; supply unique context or line_index/abs_line/nonempty_idx/occurrence_index.",
+                )
+
+            match_pos = filtered_positions[0]
+            after_applied = after.replace("\r\n", "\n").replace("\n", ch_eol) if ("\n" in after or "\r" in after) else after
+            new_ch_str = ch_raw_str[:match_pos] + after_applied + ch_raw_str[match_pos + len(before_applied):]
+
+            # Heading integrity guard
+            old_first_line = ch_lines[0].rstrip("\r") if ch_lines else ""
+            new_lines = new_ch_str.splitlines()
+            new_first_line = new_lines[0].rstrip("\r") if new_lines else ""
+            if new_first_line != old_first_line and not bool(h.get("allow_heading_edit", False)):
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "HEADING_CORRUPTION_BLOCKED",
+                    f"Hunk {idx} alters protected chapter {ch} heading line {old_first_line!r}.",
+                )
+            reparsed = c.parse_chapters_from_bytes(
+                new_ch_str.encode("utf-8"),
+                heading_re,
+                dialogue_openers=openers,
+                target_number_regex=num_re,
+            )
+            if len(reparsed) != 1 or reparsed[0].chapter_num != ch:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "HEADING_CORRUPTION_BLOCKED",
+                    f"Hunk {idx} splits, drops, or corrupts chapter {ch} heading structure.",
+                )
+
+            # Extract exact overlapping line region(s) before vs after in this chapter
             line_start = ch_raw_str.rfind("\n", 0, match_pos)
             line_start = 0 if line_start < 0 else line_start + 1
-            line_end = ch_raw_str.find("\n", match_pos + len(before_applied))
-            line_end = len(ch_raw_str) if line_end < 0 else line_end
-            touched_lines = [ln.rstrip("\r") for ln in ch_raw_str[line_start:line_end].splitlines()]
+            end_orig = match_pos + len(before_applied)
+            line_end_orig = ch_raw_str.find("\n", end_orig)
+            line_end_orig = len(ch_raw_str) if line_end_orig < 0 else line_end_orig
+            orig_region = ch_raw_str[line_start:line_end_orig]
+            region_delta = len(after_applied) - len(before_applied)
+            new_region = new_ch_str[line_start : line_end_orig + region_delta]
+            touched_lines = [ln.rstrip("\r") for ln in orig_region.splitlines()]
+
+            start_rel_line = ch_raw_str[:match_pos].count("\n") + 1
+            end_offset_pos = max(match_pos, end_orig - 1) if before_applied else match_pos
+            end_rel_line = ch_raw_str[:end_offset_pos].count("\n") + 1
+            overlapped_rel_lines = set(range(start_rel_line, end_rel_line + 1))
+
+            orig_reg_sha = c.sha256_bytes(orig_region.encode("utf-8"))
+            new_reg_sha = c.sha256_bytes(new_region.encode("utf-8"))
+
+            # NEGATIVE_KEEP guard across 4 scopes + 3 coord_modes on prospective counts (line-scoped checks exact lines!)
+            new_region_lines = [ln.rstrip("\r") for ln in new_region.splitlines()]
+            for nk in nk_items:
+                if nk["chapter_id"] is not None and int(nk["chapter_id"]) != ch:
+                    continue
+                if not _anchor_line_matches(
+                    nk,
+                    overlapped_rel_lines=overlapped_rel_lines,
+                    span_start_line=span.start_line,
+                    line_nonempty_map=line_nonempty_map,
+                    orig_region=orig_region,
+                ):
+                    continue
+                nk_scope = str(nk.get("scope", "chapter"))
+                orig_chk, new_chk = orig_region, new_region
+                if nk_scope == "line":
+                    nk_mode = str(nk.get("coord_mode", ""))
+                    nk_ref = str(nk.get("anchor_ref", "")).strip()
+                    matched_orig: list[str] = []
+                    matched_new: list[str] = []
+                    if nk_mode == "absolute_line":
+                        m_abs = re.search(r"(\d+)", nk_ref)
+                        if m_abs:
+                            t_abs = int(m_abs.group(1))
+                            for off_i, r_ln in enumerate(sorted(overlapped_rel_lines)):
+                                if (span.start_line + r_ln - 1) == t_abs and off_i < len(touched_lines):
+                                    matched_orig.append(touched_lines[off_i])
+                                    if off_i < len(new_region_lines):
+                                        matched_new.append(new_region_lines[off_i])
+                    elif nk_mode == "nonempty_index":
+                        m_ne = re.search(r"(\d+)", nk_ref)
+                        if m_ne:
+                            t_ne = int(m_ne.group(1))
+                            for off_i, r_ln in enumerate(sorted(overlapped_rel_lines)):
+                                if 1 <= r_ln <= len(line_nonempty_map) and line_nonempty_map[r_ln - 1] == t_ne and off_i < len(touched_lines):
+                                    matched_orig.append(touched_lines[off_i])
+                                    if off_i < len(new_region_lines):
+                                        matched_new.append(new_region_lines[off_i])
+                    elif nk_mode == "anchor_quote" and nk_ref:
+                        for off_i, ln_t in enumerate(touched_lines):
+                            if nk_ref in ln_t:
+                                matched_orig.append(ln_t)
+                                if off_i < len(new_region_lines):
+                                    matched_new.append(new_region_lines[off_i])
+                    if matched_orig:
+                        orig_chk = "\n".join(matched_orig)
+                        new_chk = "\n".join(matched_new)
+                for protected_tok in (nk.get("source_exact", ""), nk.get("chosen_target", "")):
+                    ptok = str(protected_tok)
+                    if ptok and new_chk.count(ptok) < orig_chk.count(ptok):
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "NEGATIVE_KEEP_VIOLATION",
+                            f"Hunk {idx} alters NEGATIVE_KEEP protected span {ptok!r} ({nk['keep_id']}).",
+                        )
+
+            # ceo_lock guard on prospective overlapping lines (catches partial-token edits!)
+            for locked_t in ceo_locked_targets:
+                if new_region.count(locked_t) < orig_region.count(locked_t):
+                    if args.ceo_override_posted:
+                        _verify_ceo_lock_receipt(
+                            args,
+                            workspace,
+                            args.novel,
+                            target=locked_t,
+                            chapter_id=ch,
+                            before_sha=orig_reg_sha,
+                            after_sha=new_reg_sha,
+                        )
+                    else:
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "CEO_LOCK_VIOLATION",
+                            f"Hunk {idx} alters ceo_lock target {locked_t!r}.",
+                        )
 
             # E_reverts_fix provenance regression guard (full-span, sub-span of ANY length, and deleted-line tombstones)
             if not args.override_protected_provenance and before_applied != after_applied:
@@ -173,7 +525,7 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
                     if int(p.get("chapter_id", -1)) == ch and p.get("actor") in PROTECTED_ACTORS:
                         if p.get("action") == "delete":
                             del_before = str(p.get("before", "")).strip()
-                            if del_before and del_before not in before_applied and del_before in after_applied:
+                            if del_before and del_before not in orig_region and del_before in new_region:
                                 raise c.UNTWError(
                                     c.EXIT_CONFLICT,
                                     "E_REVERTS_FIX",
@@ -212,6 +564,22 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
             }
             new_prov.append(entry)
             receipt_edits.append(entry)
+
+        # Verify full prospective Reader chapter boundaries before committing WAL (prevents trailing-newline swallow!)
+        full_reparsed = c.parse_chapters_from_bytes(bytes(buf), heading_re, dialogue_openers=openers, target_number_regex=num_re)
+        if len(full_reparsed) != len(orig_ch_order) or [x[0] for x in [(s.chapter_num, s.heading_line) for s in full_reparsed]] != [x[0] for x in orig_ch_order]:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "HEADING_CORRUPTION_BLOCKED",
+                "Patched Reader altered full-document chapter boundaries or dropped a subsequent chapter heading.",
+            )
+        for (o_ch, o_hd), (n_ch, n_hd) in zip(orig_ch_order, [(s.chapter_num, s.heading_line) for s in full_reparsed]):
+            if o_hd != n_hd and n_ch not in allowed_heading_edits:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "HEADING_CORRUPTION_BLOCKED",
+                    f"Patched Reader altered protected chapter {o_ch} heading line.",
+                )
 
         new_bytes = bytes(buf)
         new_sha = c.sha256_bytes(new_bytes)
@@ -261,7 +629,11 @@ def cmd_sync_manual_edit(args: Any, workspace: Path) -> dict[str, Any]:
         rdr_path = bd / "Reader_CURRENT.txt"
         live_bytes = c.read_bytes_strict(rdr_path)
         live_sha = c.sha256_bytes(live_bytes)
-        base_path = Path(args.baseline).resolve() if args.baseline else (bd / "history" / "Reader_LAST_COMMITTED.txt")
+        base_path = (
+            c.check_input_path(args.baseline, workspace, novel_id=args.novel, allowed_root=nd)
+            if args.baseline
+            else (bd / "history" / "Reader_LAST_COMMITTED.txt")
+        )
         if not base_path.is_file():
             base_path = bd / "RAW0.txt"
         base_bytes = c.read_bytes_strict(base_path)
@@ -269,32 +641,41 @@ def cmd_sync_manual_edit(args: Any, workspace: Path) -> dict[str, Any]:
         if live_bytes == base_bytes and bstate.get("reader_current_sha") == live_sha:
             return {"status": "NOOP", "reader_current_sha": live_sha, "changed_chapters": []}
 
-        base_spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(base_bytes, c.get_target_heading_regex(profile))}
-        live_spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(live_bytes, c.get_target_heading_regex(profile))}
+        openers = c.get_dialogue_openers(profile)
+        num_re = c.get_target_number_regex(profile)
+        base_list = c.parse_chapters_from_bytes(base_bytes, c.get_target_heading_regex(profile), dialogue_openers=openers, target_number_regex=num_re)
+        live_list = c.parse_chapters_from_bytes(live_bytes, c.get_target_heading_regex(profile), dialogue_openers=openers, target_number_regex=num_re)
+        base_spans = {s.chapter_num: s for s in base_list}
+        live_spans = {s.chapter_num: s for s in live_list}
 
-        if set(base_spans.keys()) != set(live_spans.keys()):
+        if [(s.chapter_num, s.heading_line) for s in base_list] != [(s.chapter_num, s.heading_line) for s in live_list]:
             raise c.UNTWError(
                 c.EXIT_CONFLICT,
                 "HEADING_STRUCTURE_CHANGED",
-                f"Manual edit altered chapter headings: baseline {sorted(base_spans)} vs live {sorted(live_spans)}.",
+                f"Manual edit altered chapter headings or order: baseline {[s.chapter_num for s in base_list]} vs live {[s.chapter_num for s in live_list]}.",
             )
 
-        posted_shas = {
-            int(r["canonical_chapter"]): r["chapter_byte_sha256"]
-            for r in cmap
-            if r["edition_id"] == bstate["edition_id"] and r["posted"].lower() == "true"
-        }
+        posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
 
         prov_items = _load_provenance(bd)
         changed_chs: list[int] = []
         now = c.utc_now_iso()
         for ch in sorted(live_spans):
-            if ch in posted_shas and live_spans[ch].byte_sha256 != posted_shas[ch]:
-                raise c.UNTWError(
-                    c.EXIT_CONFLICT,
-                    "POSTED_CHAPTER_MODIFIED",
-                    f"Manual edit modified POSTED chapter {ch}; refusing to sync without override.",
-                )
+            if ch in posted_rows:
+                prow = posted_rows[ch]
+                if prow.get("status") == "ADOPTED_EXTERNAL_POSTED" and not prow.get("chapter_byte_sha256"):
+                    if live_spans[ch].normalized_text != base_spans[ch].normalized_text:
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "POSTED_CHAPTER_MODIFIED",
+                            f"Manual edit modified ADOPTED_EXTERNAL_POSTED chapter {ch}; refusing to sync without override.",
+                        )
+                elif live_spans[ch].byte_sha256 != prow["chapter_byte_sha256"]:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "POSTED_CHAPTER_MODIFIED",
+                        f"Manual edit modified POSTED chapter {ch}; refusing to sync without override.",
+                    )
             if live_spans[ch].normalized_text != base_spans[ch].normalized_text:
                 changed_chs.append(ch)
                 b_lines = base_spans[ch].normalized_text.splitlines()
@@ -415,8 +796,10 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
     if args.no_promotion:
         return {"status": "NOOP", "no_promotion": True, "mutated_files": []}
 
-    deltas_path = Path(args.deltas).resolve()
-    raw_lines = [ln for ln in c.read_utf8_strict(deltas_path).splitlines() if ln.strip()]
+    deltas_path = c.check_input_path(args.deltas, workspace, novel_id=args.novel, allowed_roots=(nd, workspace / "user_config"))
+    raw_deltas_bytes = c.read_bytes_strict(deltas_path)
+    deltas_sha = c.sha256_bytes(raw_deltas_bytes)
+    raw_lines = [ln for ln in raw_deltas_bytes.decode("utf-8", errors="strict").splitlines() if ln.strip()]
     if not raw_lines:
         return {"status": "NOOP", "mutated_files": []}
     proposals = [vs.strict_json_loads(ln) for ln in raw_lines]
@@ -429,7 +812,18 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
             "w2": {"MASTER_GLOSSARY.json", "NEGATIVE_KEEP.jsonl", "CANON_STYLE.md", "DOMAIN_ERRORS_AND_LORE.md", "NOVEL_PROFILE.json"},
             "w4": set(c.TIER2_FILES),
             "w6": set(c.TIER2_FILES),
+            "new-adoption": set(c.TIER2_FILES),
+            "preset-refresh": {"CANON_STYLE.md", "DOMAIN_ERRORS_AND_LORE.md", "NOVEL_PROFILE.json"},
         }
+        live_ver = c.get_live_authority_version(nd)
+        profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+
+        adoption_receipt_obj: dict[str, Any] | None = None
+        preset_refresh_snap_dir: Path | None = None
+        preset_refresh_before_manifest: dict[str, Any] | None = None
+        preset_refresh_before_files: dict[str, str] = {}
+        preset_refresh_snap_updates: dict[str, tuple[bytes, str]] = {}
+
         if args.stage_context == "w6":
             if active:
                 raise c.UNTWError(
@@ -437,6 +831,83 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                     "W6_REQUIRES_BATCH_CLOSED",
                     f"W6 global promotion requires batch.py close first; active batches: {active}",
                 )
+        elif args.stage_context == "new-adoption":
+            if not getattr(args, "adoption_receipt", None):
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "ADOPTION_RECEIPT_REQUIRED",
+                    "new-adoption requires --adoption-receipt <adoption_manifest.json>.",
+                )
+            rcpt_p = c.check_input_path(
+                args.adoption_receipt, workspace, novel_id=args.novel, allowed_roots=(nd, workspace / "user_config")
+            )
+            rcpt = vs.strict_json_loads(c.read_utf8_strict(rcpt_p))
+            if (
+                not isinstance(rcpt, dict)
+                or rcpt.get("approved") is not True
+                or rcpt.get("novel_id") != args.novel
+                or rcpt.get("primary_edition_id") != profile["primary_edition_id"]
+                or rcpt.get("initial_authority_version") != 1
+                or not vs.HEX64_RE.fullmatch(str(rcpt.get("input_manifest_sha256", "")))
+            ):
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "INVALID_ADOPTION_RECEIPT",
+                    "adoption_manifest.json must be approved=true and bind (novel_id, primary_edition_id, initial_authority_version=1, 64-hex input_manifest_sha256).",
+                )
+            consumed_path = nd / "history" / "adoption_consumed.json"
+            if consumed_path.is_file():
+                prev_cons = vs.strict_json_loads(c.read_utf8_strict(consumed_path))
+                if (
+                    prev_cons.get("input_manifest_sha256") == rcpt["input_manifest_sha256"]
+                    and prev_cons.get("deltas_sha256") == deltas_sha
+                ):
+                    return {"status": "NOOP", "already_consumed": True, "authority_version": live_ver, "mutated_files": []}
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "ADOPTION_ALREADY_CONSUMED",
+                    f"Novel {args.novel!r} already consumed its one-time new-adoption window.",
+                )
+            existing_deltas = list((nd / "history").glob("delta_*.json"))
+            if active or live_ver != 1 or existing_deltas:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "ADOPTION_WINDOW_CLOSED",
+                    f"new-adoption is permitted ONLY immediately after init-novel (active={active}, authority_version={live_ver}, prior_deltas={len(existing_deltas)}).",
+                )
+            adoption_receipt_obj = rcpt
+        elif args.stage_context == "preset-refresh":
+            if active:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "PRESET_REFRESH_REQUIRES_QUIESCENCE",
+                    f"preset-refresh requires ACTIVE_BATCHES == []; active batches: {active}",
+                )
+            snap_dir = nd / "staging" / "seeded_preset_snapshot"
+            snap_manifest_p = snap_dir / "snapshot_manifest.json"
+            eff = profile.get("effective_config", {})
+            expected_snap_sha = eff.get("preset_snapshot_sha256") or (eff.get("seeded_from") or {}).get("preset_snapshot_sha256")
+            if not snap_dir.is_dir() or not snap_manifest_p.is_file() or not expected_snap_sha:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "MISSING_PRESET_SNAPSHOT_BASELINE",
+                    "Missing staging/seeded_preset_snapshot/ or preset_snapshot_sha256; run 'batch.py init-preset-snapshot --novel <id>' first for legacy novels.",
+                )
+            snap_manifest = vs.strict_json_loads(c.read_utf8_strict(snap_manifest_p))
+            manifest_files = snap_manifest.get("files") if isinstance(snap_manifest, dict) else None
+            if not isinstance(manifest_files, dict) or not manifest_files:
+                raise c.UNTWError(c.EXIT_CONFLICT, "PRESET_SNAPSHOT_DRIFT", "Corrupt or empty snapshot_manifest.json.")
+            live_snap_sha = compute_preset_snapshot_sha256(snap_dir, manifest_files)
+            if live_snap_sha != expected_snap_sha:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "PRESET_SNAPSHOT_DRIFT",
+                    f"On-disk seeded_preset_snapshot SHA ({live_snap_sha}) != NOVEL_PROFILE preset_snapshot_sha256 ({expected_snap_sha}).",
+                )
+            preset_refresh_snap_dir = snap_dir
+            preset_refresh_before_manifest = copy.deepcopy(snap_manifest)
+            for rel_s in sorted(manifest_files):
+                preset_refresh_before_files[rel_s] = c.read_utf8_strict(c.assert_no_junction_escape(snap_dir / rel_s, snap_dir))
         elif args.stage_context == "w4":
             if not args.gate1_approved:
                 raise c.UNTWError(
@@ -470,7 +941,6 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                     f"{args.stage_context.upper()} batch {args.batch!r} is not in_progress (active: {active}).",
                 )
 
-        live_ver = c.get_live_authority_version(nd)
         archived_issue_ids = _load_archived_issue_ids(nd)
         now = c.utc_now_iso()
         delta_id = f"t2_{uuid.uuid4().hex[:10]}"
@@ -481,7 +951,6 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
         nk = _load_negative_keep(nd)
         issues = c.load_issues_csv(nd)
         cmap = c.load_chapter_map(nd)
-        profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
         style_md = c.read_utf8_strict(nd / "CANON_STYLE.md")
         domain_md = c.read_utf8_strict(nd / "DOMAIN_ERRORS_AND_LORE.md")
 
@@ -490,7 +959,7 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
         change_log: list[dict[str, Any]] = []
         inverse_ops: list[dict[str, Any]] = []
 
-        for p in proposals:
+        for p_idx, p in enumerate(proposals):
             tfile = str(p.get("target_file", ""))
             op = str(p.get("op", "upsert"))
             prune_action = str(p.get("prune_action", "")).upper()
@@ -498,17 +967,82 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
             if tfile not in c.TIER2_FILES:
                 raise c.UNTWError(c.EXIT_USAGE, "UNKNOWN_TIER2_FILE", f"Invalid Tier-2 file: {tfile!r}")
             if tfile not in stage_allowed_files[args.stage_context]:
+                err_code = "PRESET_REFRESH_FORBIDDEN_TARGET" if args.stage_context == "preset-refresh" else "STAGE_TIER2_WRITE_FORBIDDEN"
                 raise c.UNTWError(
                     c.EXIT_GATE_BLOCKED,
-                    "STAGE_TIER2_WRITE_FORBIDDEN",
+                    err_code,
                     f"Stage {args.stage_context!r} is not permitted to mutate {tfile!r}.",
                 )
+
+            if args.stage_context == "preset-refresh":
+                if p.get("operator_approved") is not True:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "PRESET_REFRESH_APPROVAL_REQUIRED",
+                        "Every preset-refresh delta item requires operator_approved=true.",
+                    )
+                r_act = str(p.get("rule_action", "")).strip()
+                if r_act not in {"additive_rule", "replace_future_config"}:
+                    raise c.UNTWError(
+                        c.EXIT_USAGE,
+                        "INVALID_PRESET_REFRESH_ACTION",
+                        f"preset-refresh rule_action must be 'additive_rule' or 'replace_future_config', got {r_act!r}.",
+                    )
+                if tfile == "NOVEL_PROFILE.json" and r_act != "replace_future_config":
+                    raise c.UNTWError(
+                        c.EXIT_USAGE,
+                        "INVALID_PRESET_REFRESH_ACTION",
+                        "NOVEL_PROFILE.json preset-refresh requires rule_action='replace_future_config'.",
+                    )
+                p_rel = str(p.get("preset_relpath", "")).replace("\\", "/").strip()
+                new_psha = str(p.get("new_sha256", "")).strip()
+                old_psha = p.get("old_sha256")
+                if not p_rel or not vs.HEX64_RE.fullmatch(new_psha):
+                    raise c.UNTWError(
+                        c.EXIT_USAGE,
+                        "INVALID_PRESET_REFRESH_PROVENANCE",
+                        "preset-refresh item requires preset_relpath and 64-hex new_sha256.",
+                    )
+                if old_psha is not None and not vs.HEX64_RE.fullmatch(str(old_psha)):
+                    raise c.UNTWError(c.EXIT_USAGE, "INVALID_PRESET_REFRESH_PROVENANCE", "old_sha256 must be 64-hex or null.")
+                if not (p_rel.startswith("presets/") or p_rel.startswith("user_config/presets/")):
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "PRESET_REFRESH_OUTSIDE_PRESETS",
+                        f"preset_relpath {p_rel!r} must lie inside presets/ or user_config/presets/.",
+                    )
+                src_preset_p = c.assert_no_junction_escape(workspace / p_rel, workspace)
+                if not src_preset_p.is_file():
+                    raise c.UNTWError(c.EXIT_IO, "PRESET_SOURCE_MISSING", f"Preset file not found: {p_rel!r}")
+                live_pbytes = c.read_bytes_strict(src_preset_p)
+                if c.sha256_bytes(live_pbytes) != new_psha:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "PRESET_SOURCE_SHA_MISMATCH",
+                        f"Preset {p_rel!r} SHA does not match declared new_sha256.",
+                    )
+                if preset_refresh_before_manifest is not None:
+                    snap_files_map = preset_refresh_before_manifest.get("files") or {}
+                    expected_old_sha = (snap_files_map.get(p_rel) or {}).get("sha256")
+                    if expected_old_sha is not None and old_psha != expected_old_sha:
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "PRESET_SNAPSHOT_DRIFT",
+                            f"preset-refresh old_sha256 {old_psha!r} != snapshot SHA {expected_old_sha!r} for {p_rel!r}.",
+                        )
+                    if expected_old_sha is None and old_psha is not None:
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "PRESET_SNAPSHOT_DRIFT",
+                            f"preset-refresh old_sha256 must be null for new preset {p_rel!r} not in snapshot.",
+                        )
+                preset_refresh_snap_updates[p_rel] = (live_pbytes, new_psha)
 
             if tfile not in file_before_snapshots:
                 file_before_snapshots[tfile] = c.read_utf8_strict(nd / tfile)
 
             if tfile == "MASTER_GLOSSARY.json":
-                term = p.get("term", {})
+                term = _normalize_adopted_term(p.get("term", {}), p_idx) if args.stage_context == "new-adoption" else p.get("term", {})
                 key_src = str(term.get("source", p.get("source", ""))).strip()
                 key_scope = str(term.get("scope", p.get("scope", "global")))
                 existing_idx = next(
@@ -521,38 +1055,94 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                     if existing_idx is None:
                         continue
                     old_t = mg["terms"][existing_idx]
-                    if old_t.get("target_lock") == "ceo_lock" and not args.ceo_override_posted:
-                        raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_PRUNE_FORBIDDEN", f"Cannot retire ceo_lock term {key_src!r}.")
+                    is_non_prunable = (
+                        p.get("pruning_tier") == "NON_PRUNABLE"
+                        or old_t.get("authority_tier") == "ceo_locked"
+                        or old_t.get("target_lock") == "ceo_lock"
+                    )
+                    if is_non_prunable:
+                        if args.ceo_override_posted:
+                            _verify_ceo_lock_receipt(args, workspace, args.novel, target=key_src)
+                        else:
+                            err_c = "CEO_LOCK_PRUNE_FORBIDDEN" if old_t.get("target_lock") == "ceo_lock" else "NON_PRUNABLE_LOCKED"
+                            raise c.UNTWError(c.EXIT_CONFLICT, err_c, f"Cannot retire protected/NON_PRUNABLE term {key_src!r}.")
                     inverse_ops.append({"target_file": tfile, "op": "restore_term", "term": copy.deepcopy(old_t)})
+                    old_aliases = [str(old_t["source"])] + [str(v) for v in old_t.get("source_variants", []) if v]
                     if prune_action == "RETIRE":
                         old_t["decision_status"] = "deprecated"
                         old_t["version"] = int(old_t["version"]) + 1
                     else:
                         mg["terms"].pop(existing_idx)
                     touched_files.add(tfile)
-                    change_log.append({"target_file": tfile, "source": key_src, "action": prune_action or op})
+                    change_log.append(
+                        {
+                            "target_file": tfile,
+                            "source": key_src,
+                            "aliases": sorted({a.strip() for a in old_aliases if a.strip()}),
+                            "action": prune_action or op,
+                        }
+                    )
                 else:
                     # Upsert / MERGE / REPLACE
                     term_norm = vs.apply_legacy_defaults("MASTER_GLOSSARY", {"terms": [term]})["terms"][0]
                     if existing_idx is not None:
                         old_t = mg["terms"][existing_idx]
-                        if old_t.get("target_lock") == "ceo_lock" and old_t["target"] != term_norm["target"] and not args.ceo_override_posted:
-                            raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_VIOLATION", f"Cannot overwrite ceo_lock term {key_src!r}.")
+                        lock_downgrade = old_t.get("target_lock") == "ceo_lock" and term_norm.get("target_lock") != "ceo_lock"
+                        target_changed = old_t.get("target_lock") == "ceo_lock" and old_t["target"] != term_norm["target"]
+                        soft_retired = (
+                            old_t.get("target_lock") == "ceo_lock"
+                            and old_t.get("decision_status") != "deprecated"
+                            and term_norm.get("decision_status") == "deprecated"
+                        )
+                        if lock_downgrade or target_changed or soft_retired:
+                            if args.ceo_override_posted:
+                                _verify_ceo_lock_receipt(args, workspace, args.novel, target=key_src)
+                            else:
+                                msg = (
+                                    f"Cannot downgrade ceo_lock on term {key_src!r}."
+                                    if lock_downgrade
+                                    else (
+                                        f"Cannot retire NON_PRUNABLE ceo_lock term {key_src!r}."
+                                        if soft_retired
+                                        else f"Cannot overwrite ceo_lock term {key_src!r}."
+                                    )
+                                )
+                                raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_VIOLATION", msg)
+                        if term_norm.get("decision_status") != "deprecated":
+                            new_aliases = {term_norm["source"].strip().lower()} | {str(v).strip().lower() for v in term_norm.get("source_variants", []) if v}
+                            for ot_i, ot in enumerate(mg["terms"]):
+                                if ot_i == existing_idx or ot.get("decision_status") == "deprecated":
+                                    continue
+                                ot_aliases = {ot["source"].strip().lower()} | {str(v).strip().lower() for v in ot.get("source_variants", []) if v}
+                                if new_aliases.intersection(ot_aliases) and ot["target"] != term_norm["target"]:
+                                    raise c.UNTWError(c.EXIT_CONFLICT, "ALIAS_COLLISION", f"Alias collision on {new_aliases.intersection(ot_aliases)}")
+                        changed_aliases = {old_t["source"], term_norm["source"]} | {
+                            str(v) for v in list(old_t.get("source_variants", [])) + list(term_norm.get("source_variants", [])) if v
+                        }
                         inverse_ops.append({"target_file": tfile, "op": "restore_term", "term": copy.deepcopy(old_t)})
                         mg["terms"][existing_idx] = term_norm
                     else:
+                        changed_aliases = {term_norm["source"]} | {str(v) for v in term_norm.get("source_variants", []) if v}
                         # Global alias collision check
-                        new_aliases = {term_norm["source"].lower()} | {v.lower() for v in term_norm.get("source_variants", [])}
-                        for ot in mg["terms"]:
-                            if ot.get("decision_status") == "deprecated":
-                                continue
-                            ot_aliases = {ot["source"].lower()} | {v.lower() for v in ot.get("source_variants", [])}
-                            if new_aliases.intersection(ot_aliases) and ot["target"] != term_norm["target"]:
-                                raise c.UNTWError(c.EXIT_CONFLICT, "ALIAS_COLLISION", f"Alias collision on {new_aliases.intersection(ot_aliases)}")
+                        if term_norm.get("decision_status") != "deprecated":
+                            new_aliases = {term_norm["source"].strip().lower()} | {str(v).strip().lower() for v in term_norm.get("source_variants", []) if v}
+                            for ot in mg["terms"]:
+                                if ot.get("decision_status") == "deprecated":
+                                    continue
+                                ot_aliases = {ot["source"].strip().lower()} | {str(v).strip().lower() for v in ot.get("source_variants", []) if v}
+                                if new_aliases.intersection(ot_aliases) and ot["target"] != term_norm["target"]:
+                                    raise c.UNTWError(c.EXIT_CONFLICT, "ALIAS_COLLISION", f"Alias collision on {new_aliases.intersection(ot_aliases)}")
                         inverse_ops.append({"target_file": tfile, "op": "remove_term", "source": key_src, "scope": key_scope})
                         mg["terms"].append(term_norm)
                     touched_files.add(tfile)
-                    change_log.append({"target_file": tfile, "source": key_src, "action": prune_action or op})
+                    change_log.append(
+                        {
+                            "target_file": tfile,
+                            "source": key_src,
+                            "aliases": sorted({a.strip() for a in changed_aliases if a.strip()}),
+                            "action": prune_action or op,
+                        }
+                    )
                 mg["updated_at"] = now
 
             elif tfile == "NEGATIVE_KEEP.jsonl":
@@ -562,7 +1152,23 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                 errs = vs.validate_document("NEGATIVE_KEEP", item)
                 if errs:
                     raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", errs[0])
-                kidx = next((i for i, x in enumerate(nk) if x["chapter_id"] == item["chapter_id"] and x["source_exact"] == item["source_exact"]), None)
+                kidx = next((i for i, x in enumerate(nk) if x["keep_id"] == item["keep_id"]), None)
+                locus_key = (
+                    item["chapter_id"],
+                    str(item["scope"]),
+                    str(item["coord_mode"]),
+                    str(item["anchor_ref"]),
+                    str(item["source_exact"]),
+                )
+                for i, x in enumerate(nk):
+                    if i != kidx:
+                        x_locus = (x["chapter_id"], str(x["scope"]), str(x["coord_mode"]), str(x["anchor_ref"]), str(x["source_exact"]))
+                        if x_locus == locus_key:
+                            raise c.UNTWError(
+                                c.EXIT_CONFLICT,
+                                "DUPLICATE_NEGATIVE_KEEP_LOCUS",
+                                f"Duplicate NEGATIVE_KEEP locus {locus_key!r} already protected by keep_id {x['keep_id']!r}.",
+                            )
                 if kidx is not None:
                     inverse_ops.append({"target_file": tfile, "op": "restore_nk", "entry": copy.deepcopy(nk[kidx])})
                     nk[kidx] = item
@@ -570,7 +1176,14 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                     inverse_ops.append({"target_file": tfile, "op": "remove_nk", "keep_id": item["keep_id"]})
                     nk.append(item)
                 touched_files.add(tfile)
-                change_log.append({"target_file": tfile, "keep_id": item["keep_id"]})
+                change_log.append(
+                    {
+                        "target_file": tfile,
+                        "keep_id": item["keep_id"],
+                        "chapter_id": item["chapter_id"],
+                        "scope": str(item.get("scope", "chapter")),
+                    }
+                )
 
             elif tfile == "ISSUES_AND_LESSONS.csv":
                 row = p["row"]
@@ -578,12 +1191,16 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                 if iid in archived_issue_ids:
                     raise c.UNTWError(c.EXIT_CONFLICT, "DUPLICATE_ARCHIVED_ISSUE_ID", f"issue_id {iid!r} already exists in ISSUES_AND_LESSONS_ARCHIVE.csv.")
                 iidx = next((i for i, r in enumerate(issues) if r["issue_id"] == iid), None)
-                if op == "delete":
+                if prune_action == "RETIRE" or op == "delete":
+                    if p.get("pruning_tier") == "NON_PRUNABLE" or (
+                        iidx is not None and (issues[iidx].get("status") == "CEO_LOCK" or "NON_PRUNABLE" in issues[iidx].get("notes", ""))
+                    ):
+                        raise c.UNTWError(c.EXIT_CONFLICT, "NON_PRUNABLE_LOCKED", f"Cannot retire or delete NON_PRUNABLE issue {iid!r}.")
                     if iidx is not None:
                         inverse_ops.append({"target_file": tfile, "op": "restore_issue", "row": copy.deepcopy(issues[iidx])})
                         issues.pop(iidx)
                         touched_files.add(tfile)
-                        change_log.append({"target_file": tfile, "issue_id": iid, "action": "delete"})
+                        change_log.append({"target_file": tfile, "issue_id": iid, "action": prune_action or "delete"})
                 else:
                     if iidx is not None:
                         inverse_ops.append({"target_file": tfile, "op": "restore_issue", "row": copy.deepcopy(issues[iidx])})
@@ -598,16 +1215,22 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                 row = p["row"]
                 ed = str(row["edition_id"])
                 ch = int(row["canonical_chapter"])
+                new_posted = str(row.get("posted", "false")).strip().lower() == "true"
                 cidx = next((i for i, r in enumerate(cmap) if r["edition_id"] == ed and int(r["canonical_chapter"]) == ch), None)
                 if cidx is not None:
                     old_r = cmap[cidx]
-                    if old_r["posted"].lower() == "true" and not args.ceo_override_posted:
+                    old_posted = old_r["posted"].lower() == "true"
+                    if old_posted and not args.ceo_override_posted:
                         for col in ("posted", "posted_reader_relpath", "chapter_byte_sha256"):
                             if row.get(col, "") != old_r.get(col, ""):
                                 raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_ROW_IMMUTABLE", f"Cannot mutate POSTED row ({ed}, {ch}) col {col!r}.")
+                    if new_posted and not old_posted and not args.ceo_override_posted:
+                        _verify_posted_row_byte_proof(nd, profile, row)
                     inverse_ops.append({"target_file": tfile, "op": "restore_cmap", "row": copy.deepcopy(old_r)})
                     cmap[cidx] = row
                 else:
+                    if new_posted and not args.ceo_override_posted:
+                        _verify_posted_row_byte_proof(nd, profile, row)
                     inverse_ops.append({"target_file": tfile, "op": "remove_cmap", "edition_id": ed, "canonical_chapter": ch})
                     cmap.append(row)
                 touched_files.add(tfile)
@@ -631,23 +1254,109 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                 else:
                     domain_md = updated
                 touched_files.add(tfile)
-                change_log.append({"target_file": tfile, "action": "update_md"})
+                ch_rec: dict[str, Any] = {"target_file": tfile, "action": "update_md"}
+                if args.stage_context == "preset-refresh":
+                    ch_rec.update(
+                        {
+                            "preset_relpath": p["preset_relpath"],
+                            "old_sha256": p.get("old_sha256"),
+                            "new_sha256": p["new_sha256"],
+                            "rule_action": p["rule_action"],
+                            "operator_approved": True,
+                        }
+                    )
+                change_log.append(ch_rec)
 
             elif tfile == "NOVEL_PROFILE.json":
                 if p.get("base_sha256") and c.sha256_file(nd / tfile) != p["base_sha256"]:
                     raise c.UNTWError(c.EXIT_CONFLICT, "BASE_SHA_MISMATCH", "base_sha256 mismatch for NOVEL_PROFILE.json")
                 updates = p.get("updates", {})
-                old_vals = {k: copy.deepcopy(profile.get(k)) for k in updates}
-                profile.update(updates)
+                if not isinstance(updates, dict) or not updates:
+                    raise c.UNTWError(c.EXIT_USAGE, "INVALID_PROFILE_UPDATES", "NOVEL_PROFILE.json delta requires non-empty updates object.")
+                if args.stage_context == "preset-refresh":
+                    if set(updates.keys()) != {"effective_config"} or not isinstance(updates.get("effective_config"), dict):
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "PRESET_REFRESH_PROFILE_SCOPE",
+                            "preset-refresh on NOVEL_PROFILE.json may ONLY update effective_config sub-keys.",
+                        )
+                    old_vals = {"effective_config": copy.deepcopy(profile.get("effective_config"))}
+                    missing_keys: list[str] = []
+                    merged_eff = copy.deepcopy(profile.get("effective_config", {}))
+                    for ek, ev in updates["effective_config"].items():
+                        merged_eff[ek] = ev
+                    profile["effective_config"] = merged_eff
+                else:
+                    old_vals = {k: copy.deepcopy(profile[k]) for k in updates if k in profile}
+                    missing_keys = [k for k in updates if k not in profile]
+                    profile.update(updates)
                 errs = vs.validate_document("NOVEL_PROFILE", profile)
                 if errs:
                     raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", errs[0])
-                inverse_ops.append({"target_file": tfile, "op": "restore_profile_keys", "old_vals": old_vals})
+                inverse_ops.append({"target_file": tfile, "op": "restore_profile_keys", "old_vals": old_vals, "missing_keys": missing_keys})
                 touched_files.add(tfile)
-                change_log.append({"target_file": tfile, "keys": sorted(updates)})
+                ch_rec = {"target_file": tfile, "keys": sorted(updates)}
+                if args.stage_context == "preset-refresh":
+                    ch_rec.update(
+                        {
+                            "preset_relpath": p["preset_relpath"],
+                            "old_sha256": p.get("old_sha256"),
+                            "new_sha256": p["new_sha256"],
+                            "rule_action": p["rule_action"],
+                            "operator_approved": True,
+                        }
+                    )
+                change_log.append(ch_rec)
 
         if not touched_files:
             return {"status": "NOOP", "authority_version": live_ver, "mutated_files": []}
+
+        # Atomically sync seeded_preset_snapshot/ + preset_snapshot_sha256 on preset-refresh!
+        snap_writes: list[tuple[Path, bytes]] = []
+        preset_refresh_after_sha: str | None = None
+        if args.stage_context == "preset-refresh" and preset_refresh_snap_dir is not None and preset_refresh_before_manifest is not None:
+            if "NOVEL_PROFILE.json" not in file_before_snapshots:
+                file_before_snapshots["NOVEL_PROFILE.json"] = c.read_utf8_strict(nd / "NOVEL_PROFILE.json")
+            if "NOVEL_PROFILE.json" not in touched_files:
+                inverse_ops.append(
+                    {
+                        "target_file": "NOVEL_PROFILE.json",
+                        "op": "restore_profile_keys",
+                        "old_vals": {"effective_config": copy.deepcopy(profile.get("effective_config"))},
+                        "missing_keys": [],
+                    }
+                )
+                touched_files.add("NOVEL_PROFILE.json")
+            new_manifest = copy.deepcopy(preset_refresh_before_manifest)
+            new_manifest_files = dict(new_manifest.get("files", {}))
+            for p_rel, (p_bytes, p_sha) in sorted(preset_refresh_snap_updates.items()):
+                snap_dest = c.assert_no_junction_escape(preset_refresh_snap_dir / p_rel, preset_refresh_snap_dir)
+                snap_writes.append((snap_dest, p_bytes))
+                new_manifest_files[p_rel] = {"sha256": p_sha, "bytes": len(p_bytes)}
+            # Compute deterministic new snapshot SHA using updated file bytes/SHAs
+            records = []
+            for rel_k in sorted(new_manifest_files):
+                if rel_k in preset_refresh_snap_updates:
+                    pb, psha = preset_refresh_snap_updates[rel_k]
+                    records.append([rel_k, psha, len(pb)])
+                else:
+                    records.append([rel_k, new_manifest_files[rel_k]["sha256"], int(new_manifest_files[rel_k]["bytes"])])
+            preset_refresh_after_sha = c.sha256_bytes(json.dumps(records, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+            new_manifest["files"] = new_manifest_files
+            new_manifest["preset_snapshot_sha256"] = preset_refresh_after_sha
+            new_manifest["updated_at"] = now
+            snap_writes.append(
+                (
+                    preset_refresh_snap_dir / "snapshot_manifest.json",
+                    (json.dumps(new_manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+                )
+            )
+            profile["effective_config"]["preset_snapshot_sha256"] = preset_refresh_after_sha
+            if isinstance(profile["effective_config"].get("seeded_from"), dict):
+                profile["effective_config"]["seeded_from"]["preset_snapshot_sha256"] = preset_refresh_after_sha
+            p_errs = vs.validate_document("NOVEL_PROFILE", profile)
+            if p_errs:
+                raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", p_errs[0])
 
         # Validate updated structured docs before writing
         mg_errs = vs.validate_document("MASTER_GLOSSARY", mg)
@@ -691,7 +1400,7 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
             b = (json.dumps(profile, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
             file_after_sha256["NOVEL_PROFILE.json"] = c.sha256_bytes(b)
             writes.append((nd / "NOVEL_PROFILE.json", b))
-        delta_rec = {
+        delta_rec: dict[str, Any] = {
             "schema_version": 1,
             "delta_id": delta_id,
             "kind": "tier2_commit",
@@ -704,11 +1413,32 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
             "mg_prev_updated_at": mg_prev_updated_at,
             "timestamp": now,
         }
+        if args.stage_context == "preset-refresh" and preset_refresh_before_manifest is not None:
+            delta_rec["preset_refresh_before_manifest"] = preset_refresh_before_manifest
+            delta_rec["preset_refresh_before_files"] = preset_refresh_before_files
+            delta_rec["preset_refresh_added_files"] = sorted(
+                k for k in preset_refresh_snap_updates if k not in preset_refresh_before_files
+            )
+            delta_rec["preset_refresh_after_sha256"] = preset_refresh_after_sha
+            writes.extend(snap_writes)
+        if args.stage_context == "new-adoption" and adoption_receipt_obj is not None:
+            consumed_doc = {
+                "schema_version": 1,
+                "novel_id": args.novel,
+                "delta_id": delta_id,
+                "input_manifest_sha256": adoption_receipt_obj["input_manifest_sha256"],
+                "deltas_sha256": deltas_sha,
+                "consumed_at": now,
+            }
+            writes.append((nd / "history" / "adoption_consumed.json", (json.dumps(consumed_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
         writes.append((nd / "history" / "authority_version.json", (json.dumps({"authority_version": new_ver, "updated_at": now}, indent=2) + "\n").encode("utf-8")))
         writes.append((nd / "history" / f"delta_{delta_id}.json", (json.dumps(delta_rec, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
 
         c.run_wal_transaction(nd, nd / "history", writes, op_name="commit_deltas")
-    return {"status": "OK", "delta_id": delta_id, "authority_version": new_ver, "mutated_files": sorted(touched_files)}
+    res_out: dict[str, Any] = {"status": "OK", "delta_id": delta_id, "authority_version": new_ver, "mutated_files": sorted(touched_files)}
+    if preset_refresh_after_sha:
+        res_out["preset_snapshot_sha256"] = preset_refresh_after_sha
+    return res_out
 
 
 # ---------------------------------------------------------------------------
@@ -748,7 +1478,15 @@ def cmd_rollback(args: Any, workspace: Path) -> dict[str, Any]:
                         ch = int(h["chapter_id"])
                         if ch in posted_chs and not args.ceo_override_posted:
                             raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_CHAPTER_PROTECTED", f"Cannot roll back POSTED chapter {ch}.")
-                        spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(bytes(buf), heading_re)}
+                        spans = {
+                            s.chapter_num: s
+                            for s in c.parse_chapters_from_bytes(
+                                bytes(buf),
+                                heading_re,
+                                dialogue_openers=c.get_dialogue_openers(profile),
+                                target_number_regex=c.get_target_number_regex(profile),
+                            )
+                        }
                         if ch not in spans:
                             raise c.UNTWError(c.EXIT_CONFLICT, "ROLLBACK_HUNK_OVERWRITTEN", f"Chapter {ch} missing during rollback.")
                         span = spans[ch]
@@ -813,10 +1551,32 @@ def cmd_rollback(args: Any, workspace: Path) -> dict[str, Any]:
             op = inv["op"]
             if tf == "MASTER_GLOSSARY.json":
                 if op == "remove_term":
-                    mg["terms"] = [t for t in mg["terms"] if not (t["source"] == inv["source"] and t["scope"] == inv["scope"])]
+                    inv_src_low = str(inv["source"]).strip().lower()
+                    mg["terms"] = [
+                        t
+                        for t in mg["terms"]
+                        if not (t["source"].strip().lower() == inv_src_low and t["scope"] == inv["scope"])
+                    ]
                 elif op == "restore_term":
                     term = inv["term"]
-                    mg["terms"] = [t for t in mg["terms"] if not (t["source"] == term["source"] and t["scope"] == term["scope"])]
+                    t_src_low = str(term["source"]).strip().lower()
+                    mg["terms"] = [
+                        t
+                        for t in mg["terms"]
+                        if not (t["source"].strip().lower() == t_src_low and t["scope"] == term["scope"])
+                    ]
+                    if term.get("decision_status") != "deprecated":
+                        new_aliases = {t_src_low} | {str(v).strip().lower() for v in term.get("source_variants", []) if v}
+                        for ot in mg["terms"]:
+                            if ot.get("decision_status") == "deprecated":
+                                continue
+                            ot_aliases = {ot["source"].strip().lower()} | {str(v).strip().lower() for v in ot.get("source_variants", []) if v}
+                            if new_aliases.intersection(ot_aliases) and ot["target"] != term["target"]:
+                                raise c.UNTWError(
+                                    c.EXIT_CONFLICT,
+                                    "ALIAS_COLLISION",
+                                    f"Rollback alias collision on {new_aliases.intersection(ot_aliases)}",
+                                )
                     mg["terms"].append(term)
                 touched.add(tf)
             elif tf == "NEGATIVE_KEEP.jsonl":
@@ -853,6 +1613,8 @@ def cmd_rollback(args: Any, workspace: Path) -> dict[str, Any]:
                         cmap.pop(cidx)
                 touched.add(tf)
             elif tf == "NOVEL_PROFILE.json" and op == "restore_profile_keys":
+                for mk in inv.get("missing_keys", []):
+                    profile.pop(mk, None)
                 profile.update(inv.get("old_vals", {}))
                 touched.add(tf)
             elif tf in {"CANON_STYLE.md", "DOMAIN_ERRORS_AND_LORE.md"} and op == "restore_full":
@@ -877,18 +1639,38 @@ def cmd_rollback(args: Any, workspace: Path) -> dict[str, Any]:
                     f"Cannot roll back {tf!r}: newer edits exist (live SHA differs from delta's after_sha256).",
                 )
 
+        # Validate ALL mutated structured documents BEFORE writing rollback!
+        if "MASTER_GLOSSARY.json" in touched:
+            mg["updated_at"] = rec.get("mg_prev_updated_at") or c.utc_now_iso()
+            mg_errs = vs.validate_document("MASTER_GLOSSARY", mg)
+            if mg_errs:
+                raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", f"Rollback MASTER_GLOSSARY invalid: {mg_errs[0]}")
+        if "NOVEL_PROFILE.json" in touched:
+            prof_errs = vs.validate_document("NOVEL_PROFILE", profile)
+            if prof_errs:
+                raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", f"Rollback NOVEL_PROFILE invalid: {prof_errs[0]}")
+        iss_rb_bytes = c.format_csv_bytes(vs.ISSUES_CSV_HEADER, issues)
+        if "ISSUES_AND_LESSONS.csv" in touched:
+            _ir, ierrs = vs.validate_issues_csv_text(iss_rb_bytes.decode("utf-8"))
+            if ierrs:
+                raise c.UNTWError(c.EXIT_USAGE, "ISSUES_CSV_INVALID", f"Rollback ISSUES_AND_LESSONS invalid: {ierrs[0]}")
+        cmap_rb_bytes = c.format_csv_bytes(vs.CHAPTER_MAP_HEADER, cmap)
+        if "CHAPTER_MAP.csv" in touched:
+            _cr, cerrs = vs.validate_chapter_map_csv_text(cmap_rb_bytes.decode("utf-8"))
+            if cerrs:
+                raise c.UNTWError(c.EXIT_USAGE, "CHAPTER_MAP_INVALID", f"Rollback CHAPTER_MAP invalid: {cerrs[0]}")
+
         live_ver = c.get_live_authority_version(nd) + 1
         now = c.utc_now_iso()
         writes: list[tuple[Path, bytes]] = []
         if "MASTER_GLOSSARY.json" in touched:
-            mg["updated_at"] = rec.get("mg_prev_updated_at") or now
             writes.append((nd / "MASTER_GLOSSARY.json", (json.dumps(mg, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
         if "NEGATIVE_KEEP.jsonl" in touched:
             writes.append((nd / "NEGATIVE_KEEP.jsonl", _format_jsonl_bytes(nk)))
         if "ISSUES_AND_LESSONS.csv" in touched:
-            writes.append((nd / "ISSUES_AND_LESSONS.csv", c.format_csv_bytes(vs.ISSUES_CSV_HEADER, issues)))
+            writes.append((nd / "ISSUES_AND_LESSONS.csv", iss_rb_bytes))
         if "CHAPTER_MAP.csv" in touched:
-            writes.append((nd / "CHAPTER_MAP.csv", c.format_csv_bytes(vs.CHAPTER_MAP_HEADER, cmap)))
+            writes.append((nd / "CHAPTER_MAP.csv", cmap_rb_bytes))
         if "NOVEL_PROFILE.json" in touched:
             writes.append((nd / "NOVEL_PROFILE.json", (json.dumps(profile, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
         restored_md: set[str] = set()
@@ -897,18 +1679,46 @@ def cmd_rollback(args: Any, workspace: Path) -> dict[str, Any]:
             if tf in {"CANON_STYLE.md", "DOMAIN_ERRORS_AND_LORE.md"} and inv["op"] == "restore_full" and tf not in restored_md:
                 restored_md.add(tf)
                 writes.append((nd / tf, str(inv["full_text"]).encode("utf-8")))
+
+        # Restore seeded_preset_snapshot/ atomically if rolling back a preset-refresh delta
+        unlink_after_wal: list[Path] = []
+        if rec.get("stage_context") == "preset-refresh" and isinstance(rec.get("preset_refresh_before_manifest"), dict):
+            snap_dir = nd / "staging" / "seeded_preset_snapshot"
+            before_mf = rec["preset_refresh_before_manifest"]
+            before_files = rec.get("preset_refresh_before_files") or {}
+            for rel_s, content_s in sorted(before_files.items()):
+                writes.append((c.assert_no_junction_escape(snap_dir / rel_s, snap_dir), str(content_s).encode("utf-8")))
+            writes.append(
+                (
+                    snap_dir / "snapshot_manifest.json",
+                    (json.dumps(before_mf, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+                )
+            )
+            for added_rel in rec.get("preset_refresh_added_files") or []:
+                ap = c.assert_no_junction_escape(snap_dir / str(added_rel), snap_dir)
+                if ap.is_file():
+                    unlink_after_wal.append(ap)
+
         rb_delta_id = f"rb_{uuid.uuid4().hex[:10]}"
         rb_changes: list[dict[str, Any]] = []
         cmap_rb_chs: set[int] = set()
+        mg_rb_sources: set[str] = set()
         for inv in rec.get("inverse_ops", []):
             if inv.get("target_file") == "CHAPTER_MAP.csv":
                 row_ch = (inv.get("row") or {}).get("canonical_chapter", inv.get("canonical_chapter"))
                 if row_ch is not None:
                     cmap_rb_chs.add(int(row_ch))
+            elif inv.get("target_file") == "MASTER_GLOSSARY.json":
+                src_v = (inv.get("term") or {}).get("source") or inv.get("source")
+                if src_v:
+                    mg_rb_sources.add(str(src_v))
         for tf in sorted(touched):
             if tf == "CHAPTER_MAP.csv" and cmap_rb_chs:
                 for ch_num in sorted(cmap_rb_chs):
                     rb_changes.append({"target_file": tf, "canonical_chapter": ch_num, "action": "rollback"})
+            elif tf == "MASTER_GLOSSARY.json" and mg_rb_sources:
+                for src_v in sorted(mg_rb_sources):
+                    rb_changes.append({"target_file": tf, "source": src_v, "action": "rollback"})
             else:
                 rb_changes.append({"target_file": tf, "action": "rollback"})
         rb_delta = {
@@ -924,6 +1734,16 @@ def cmd_rollback(args: Any, workspace: Path) -> dict[str, Any]:
         writes.append((nd / "history" / "authority_version.json", (json.dumps({"authority_version": live_ver, "updated_at": now}, indent=2) + "\n").encode("utf-8")))
         writes.append((nd / "history" / f"delta_{rb_delta_id}.json", (json.dumps(rb_delta, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
         c.run_wal_transaction(nd, nd / "history", writes, op_name="rollback")
+        for ap in unlink_after_wal:
+            try:
+                if ap.is_file():
+                    ap.unlink()
+            except OSError as exc:
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "ROLLBACK_CLEANUP_FAILED",
+                    f"Rollback restored authority files but failed to remove added snapshot file {ap.name!r}: {exc}",
+                ) from exc
     return {"status": "OK", "rolled_back_delta_id": delta_id, "authority_version": live_ver, "touched_files": sorted(touched)}
 
 
@@ -1240,6 +2060,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_ar.add_argument("--batch", required=True)
     p_ar.add_argument("--patch-file", required=True)
     p_ar.add_argument("--ceo-override-posted", action="store_true")
+    p_ar.add_argument("--ceo-lock-receipt", default=None)
     p_ar.add_argument("--override-protected-provenance", action="store_true")
 
     p_sm = sub.add_parser("sync-manual-edit")
@@ -1251,10 +2072,12 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_cd.add_argument("--novel", required=True)
     p_cd.add_argument("--batch", default=None)
     p_cd.add_argument("--deltas", required=True)
-    p_cd.add_argument("--stage-context", default="w4", choices=["w1", "w2", "w4", "w6"])
+    p_cd.add_argument("--stage-context", default="w4", choices=["w1", "w2", "w4", "w6", "new-adoption", "preset-refresh"])
+    p_cd.add_argument("--adoption-receipt", default=None)
     p_cd.add_argument("--gate1-approved", action="store_true")
     p_cd.add_argument("--no-promotion", action="store_true")
     p_cd.add_argument("--ceo-override-posted", action="store_true")
+    p_cd.add_argument("--ceo-lock-receipt", default=None)
 
     p_rb = sub.add_parser("rollback")
     p_rb.add_argument("--novel", required=True)

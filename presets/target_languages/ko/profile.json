@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "lang_code": "ko",
+  "display_name": "Korean",
+  "script_variants": ["ko-KR"],
+  "rtl": false,
+  "word_spaced": true,
+  "case_sensitive": false,
+  "inflected": true,
+  "density_factor": 0.7,
+  "min_ratio_chars": 65,
+  "toc_title": "목차",
+  "chapter_label": "화",
+  "chapter_heading_regex": "^(?:\\[[ \\t]*[0-9０-９]+[ \\t]*(?:화|장|편)[ \\t]*\\](?:$|[:：.\\-—– \\t].*)|[0-9０-９]+[ \\t]*(?:화|장|편)(?:$|[:：.\\-—–].*)|(?:제[ \\t]*[0-9０-９]+[ \\t]*(?:화|장|편)|프롤로그|에필로그|외전(?:[ \\t]*[0-9０-９]+)?)(?:$|[:：.\\-—–].*|[ \\t]+(?![^\\r\\n]*(?:다|요|까|네|지)[.?!][ \\t]*$)[^\\r\\n]{1,80}))$",
+  "chapter_number_regex": "^(?:\\[[ \\t]*([0-9０-９]+)[ \\t]*(?:화|장|편)[ \\t]*\\]|(?:제[ \\t]*)?([0-9０-９]+)[ \\t]*(?:화|장|편))",
+  "detection_markers": {
+    "script": "hangul",
+    "diacritic_chars": "",
+    "stopwords": ["의", "가", "이", "은", "는", "을", "를", "에", "에서", "와", "과", "도", "로", "으로", "그는", "그녀는", "그가", "그녀가", "그의", "그", "것", "수", "있다", "없다", "않았다", "이미", "다시", "모든", "하나", "그리고", "하지만", "그러나", "사이", "위로", "쪽으로"]
+  },
+  "pronoun_system_complexity": "very_high",
+  "requires_pairwise_pronoun_matrix": true,
+  "punctuation_policy": {
+    "flag_fullwidth_cjk_punct": true,
+    "flag_fullwidth_bracket_spacing": true,
+    "flag_fullwidth_ellipsis": true,
+    "flag_unusual_whitespace": true,
+    "flag_empty_parens": true,
+    "soft_em_dash_warning": true,
+    "allow_nbsp": false,
+    "allow_space_before_exclamation_question": false,
+    "dialogue_quote_styles": ["double_quotes", "corner_brackets"],
+    "dialogue_quote_style": "double_quotes",
+    "cldr_delimiters": {
+      "quotation_start": "“",
+      "quotation_end": "”",
+      "alt_start": "‘",
+      "alt_end": "’"
+    }
+  },
+  "capitalization_policy": {
+    "enabled": false,
+    "enforce_sentence_start": false,
+    "lowercase_prefix_mid_sentence": false,
+    "mid_sentence_prefix_regex": null
+  },
+  "magnitude_false_friends": {
+    "yi_false_friends": [],
+    "yi_valid_multipliers": ["억"],
+    "wan_false_friends": [],
+    "wan_valid_multipliers": ["만"]
+  },
+  "proper_noun_strategy_by_source": {
+    "zh": ["sino_korean_eumdok_for_wuxia_xianxia", "hangul_pinyin_for_modern"],
+    "ja": ["hangul_loanword_orthography_nikl"],
+    "en": ["hangul_loanword_orthography_nikl"],
+    "ko": ["preserve"]
+  }
+}

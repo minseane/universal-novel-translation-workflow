@@ -4,7 +4,7 @@
 
 **Translate long-form novels (`100` to `5,000+` chapters) with AI — without losing character names, pronouns, tone, or your own manual edits.**
 
-*A free, open-source, multi-language translation workflow and zero-dependency Python quality toolkit that works inside whichever AI coding assistant you already use — offline-first, crash-safe, and free of vendor lock-in.*
+*A free, open-source, multi-language translation workflow and zero-dependency Python quality toolkit that works inside whichever AI coding assistant you already use — local-first, crash-safe, and free of vendor lock-in.*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/minseane/universal-novel-translation-workflow/ci.yml?style=flat-square&label=CI)](https://github.com/minseane/universal-novel-translation-workflow/actions/workflows/ci.yml)
 ![Python 3.11–3.15](https://img.shields.io/badge/Python-3.11%E2%80%933.15%20stdlib-3776AB?style=flat-square&logo=python&logoColor=white)
@@ -22,7 +22,7 @@
 
 ```bash
 $ python -B tools/lint_harness.py --strict
-lint_harness: PASS (strict, 178 files, 0.45s)
+lint_harness: PASS (strict)
 ```
 
 ---
@@ -43,10 +43,10 @@ If you have ever tried translating a 500-chapter webnovel or light novel with AI
 | :--- | :--- |
 | Character names, skills, and genders drift across hundreds of chapters | Keeps one locked glossary per novel, automatically injects a **Character Gender Guide** into every batch, and tracks **pair-wise pronoun rules** (how Character A addresses Character B, including relationship changes by chapter). |
 | Dirty scraped e-books (`.epub`), Word files (`.docx`), or legacy CJK encodings break paragraphs | Safely detects encodings (`UTF-8`, `GB18030`, `CP932`, `CP949`), preserves LitRPG (role-playing game) stat tables and scene breaks, handles Japanese Ruby furigana, and stops immediately if font-obfuscated characters would cause guesswork. |
-| Locked into one translation tool or spending too much on API calls | Supports **both** external batch translation apps (*TranslateBooksWithLLMs, AiNiee, LinguaGacha, GalTransl, CSV/Markdown, or your own JSON format*) **and** direct translation inside your AI assistant — switch freely on any batch. |
-| Automated review overwrites your manual edits or already-published chapters | Remembers every sentence you edit by hand (`/save-edits`), locks published chapters with a cryptographic **SHA-256 fingerprint**, uses crash-safe **Write-Ahead Logging** (so interrupted saves never corrupt files), and freezes archived releases. |
+| Locked into one translation tool or spending too much on API calls | Supports **both** external batch translation apps (*TranslateBooksWithLLMs, AiNiee, LinguaGacha, GalTransl, CSV/Markdown, or your own JSON format*) **and** direct translation inside your AI assistant — switch freely before `RAW0` intake or on any batch, while keeping independent QA lean (`1` continuous reviewer by default, hard cap `<= 2`). |
+| Automated review overwrites your manual edits or already-published chapters | Remembers every sentence you edit by hand (`/save-edits`), locks published chapters, uses crash-safe **Write-Ahead Logging** (so interrupted saves never corrupt files), enforces fail-closed path boundaries (`F14`), and presents readable 2-tier gate reports (`/w4` `render-gate-report`) with full original/edited diffs. |
 | AI rate limits or context resets lose progress and repeat finished work | **Resume-First Recovery** checks active sessions, prior transcripts, and completed disk chunks before re-running anything — never re-translating finished chapters. |
-| Private manuscripts accidentally uploaded to the cloud | **100% offline by default.** Your novels stay in git-ignored `novels/`; optional cloud tools require an explicit per-novel consent file verified by SHA-256 before any upload. |
+| Private manuscripts accidentally uploaded to the cloud | **Local-First by default.** Your novels stay in git-ignored `novels/`; optional cloud tools require an explicit per-novel consent file before any upload. |
 
 ---
 
@@ -56,10 +56,10 @@ You never have to memorize terminal commands — just chat naturally with your A
 
 | Step | What Happens | What You Get |
 | :--- | :--- | :--- |
-| **1. Prepare Your Book** (`/new`, `/clean-source`, `/w1`) | UNTW checks your raw file (`.txt`, `.md`, `.epub`, `.docx`), detects chapters and encoding issues, and sets up a tailored preset for your **source language** (`Chinese`, `Japanese`, `Korean`, `English`), **target language** (`Vietnamese`, `English`, `Chinese`, or custom), and **genre**. | Clean, lossless source text and an exact chapter map — with zero dropped lines. |
-| **2. Lock Terms & Style** (`/w2`) | Scans upcoming chapters for new characters, places, factions, skills, and pronoun pairs, then asks you to approve only what is new or ambiguous. | Locked per-novel glossary, Character Gender Guide, and clean style brief ready for translation. |
-| **3. Translate Your Way** (`/w3` or External App) | Translate big batches (`500–5,000+` chapters) in your favorite external translation app, **or** let your AI assistant translate chunk by chunk directly inside the editor. | Consistent draft chapters with automatic recovery if a rate limit interrupts mid-batch. |
-| **4. Review, Polish & Publish** (`/w4`, `/w5`, `/w6`) | Runs fast automated checks (untranslated text, broken punctuation, number-scale slips like `1亿 = 100 million` vs `1 billion`, banned old terms) plus fresh-context AI reading, protects your manual edits, and exports clean **TXT, Markdown, or EPUB 3** e-books. | Publication-ready chapters, a spoiler-free character wiki (`/wiki`), and smarter rules for your next batch. |
+| **1. Prepare Your Book** (`/new`, `/clean-source`, `/w1`) | UNTW checks your raw file (`.txt`, `.md`, `.epub`, `.docx`), detects chapters and encoding issues, supports **adopting ongoing existing translations**, and sets up tailored 3D presets across **`4` source languages** (`zh`, `ja`, `ko`, `en`), **`16` target languages** (LTR & RTL), **`7` genres**, or your own custom user presets. | Clean, lossless source text and an exact chapter map — with zero dropped lines. |
+| **2. Lock Terms & Style** (`/w2`) | Scans upcoming chapters for new characters, places, factions, skills, and pronoun pairs with paginated lookup (`glossary-query`), then asks you to approve only what is new or ambiguous. | Locked per-novel glossary, Character Gender Guide, and clean style brief ready for translation. |
+| **3. Translate Your Way** (`/w3` or External App) | Translate big batches (`500–5,000+` chapters) in your favorite external translation app, **or** let your AI assistant translate chunk by chunk directly inside the editor with automated 8-script and language validation. | Consistent draft chapters with automatic recovery if a rate limit interrupts mid-batch. |
+| **4. Review, Polish & Publish** (`/w4`, `/w5`, `/w6`) | Runs fast automated checks (untranslated text, broken punctuation, number-scale slips like `1亿 = 100 million` vs `1 billion`, banned old terms) plus continuous fresh-context independent review (`<= 2` max concurrent), protects your manual edits, supports controlled opt-in preset refreshes, and exports clean **TXT**, **Markdown**, or validated LTR/RTL **EPUB 3** e-books. | Publication-ready chapters, a spoiler-free character wiki (`/wiki`), and smarter rules for your next batch. |
 
 ---
 

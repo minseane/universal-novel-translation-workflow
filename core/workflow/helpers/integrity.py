@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UNTW Integrity, Data-Egress Gate (P0-1), 2-Stage Verifier, Lane B Merge, Gate A51 & Tier-3 Quiescence (P0-3)."""
+"""UNTW Integrity, Data-Egress Gate (P0-1), 8-Script 2-Stage Verifier, Lane B F5/F6 & Hardened Tier-3 (P0-3)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -24,11 +25,29 @@ from core.workflow.helpers import _common as c  # noqa: E402
 from core.workflow.helpers import _os_lock  # noqa: E402
 from core.workflow.tests import validate_schemas as vs  # noqa: E402
 
-HAN_RE = re.compile(r"[\u4e00-\u9fff]")
-KANA_RE = re.compile(r"[\u3040-\u30ff]")
-HANGUL_RE = re.compile(r"[\uac00-\ud7af]")
-LATIN_RE = re.compile(r"[A-Za-z]")
+HAN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
+KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
+HANGUL_RE = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
+LATIN_RE = re.compile(r"[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]")
+CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+THAI_RE = re.compile(r"[\u0E00-\u0E7F]")
+ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
+DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+ARABIC_TASHKEEL_RE = re.compile(r"[\u064B-\u065F\u0670]")
 BRACKET_TAG_RE = re.compile(r"\[[^\]\n]{1,120}\]")
+
+_SCRIPT_TO_KEY = {
+    "cjk_han": "han",
+    "japanese": "kana",
+    "hangul": "hangul",
+    "latin": "latin",
+    "cyrillic": "cyrillic",
+    "thai": "thai",
+    "arabic": "arabic",
+    "devanagari": "devanagari",
+}
+
+_TIER3_STUB_RE = re.compile(r"(?:\[\[FILL:|\bTODO\s*:|\bFIXME\s*:|\bTBD\s*:)")
 
 
 # ---------------------------------------------------------------------------
@@ -48,7 +67,6 @@ def verify_egress_consent_for_files(
             "EGRESS_CONSENT_REQUIRED",
             f"Missing explicit Data-Egress consent receipt at {consent_path}. Cloud upload/staging blocked.",
         )
-    # Single atomic read of consent receipt so parsing and SHA-256 operate on identical bytes
     consent_raw = c.read_bytes_strict(consent_path)
     consent_sha = c.sha256_bytes(consent_raw)
     try:
@@ -93,7 +111,6 @@ def verify_egress_consent_for_files(
                 "EGRESS_SCOPE_MISMATCH",
                 f"File {rel!r} is NOT in allowed_files of egress_consent.json.",
             )
-        # Single atomic read of each source file: verify SHA and reuse exact bytes for staging
         raw_bytes = c.read_bytes_strict(resolved)
         live_sha = c.sha256_bytes(raw_bytes)
         if live_sha != allowed_map[rel]:
@@ -109,16 +126,15 @@ def verify_egress_consent_for_files(
 
 def cmd_check_egress_consent(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
-    targets = [Path(f).resolve() for f in args.files]
+    targets = [c.check_input_path(f, workspace, novel_id=args.novel, allowed_root=nd) for f in args.files]
     res, consent_sha, snapshots = verify_egress_consent_for_files(nd, args.novel, args.service, targets)
     if args.stage_chunks_dir:
-        chunks_dir = c.assert_no_junction_escape(Path(args.stage_chunks_dir).resolve(), nd / "staging")
+        chunks_dir = c.check_input_path(args.stage_chunks_dir, workspace, novel_id=args.novel, allowed_root=nd / "staging")
         chunks_dir.mkdir(parents=True, exist_ok=True)
         basenames = [Path(rel).name for rel, _raw, _sha in snapshots]
         has_dup_basename = len({b.lower() for b in basenames}) != len(basenames)
         staged_targets: list[str] = []
         for idx, (rel, raw_bytes, _sha) in enumerate(snapshots):
-            # Preserve relative path when multiple inputs share the same basename (prevents silent overwrite)
             rel_dest = Path(rel) if has_dup_basename else Path(Path(rel).name)
             dest = c.assert_no_junction_escape(chunks_dir / rel_dest, nd / "staging")
             c.atomic_write_bytes(dest, raw_bytes, allowed_root=nd)
@@ -128,7 +144,7 @@ def cmd_check_egress_consent(args: Any, workspace: Path) -> dict[str, Any]:
         res["staged_chunks_dir"] = str(chunks_dir)
         res["staged_files"] = staged_targets
     if args.write_binding:
-        bind_path = c.assert_no_junction_escape(Path(args.write_binding).resolve(), nd / "staging")
+        bind_path = c.check_input_path(args.write_binding, workspace, novel_id=args.novel, allowed_root=nd / "staging")
         binding_doc = {
             "schema_version": 1,
             "novel_id": args.novel,
@@ -164,12 +180,18 @@ def load_adapter(adapter_id: str) -> Any:
     return getattr(mod, cls_name)()
 
 
+def _style_priority_for_lane(w3_lane: str) -> tuple[str, ...]:
+    if w3_lane == "agent_direct":
+        return ("W3_DIRECT_BRIEF.md", "STYLE.yaml", "TRANSLATOR_BRIEF.md", "style_brief.md")
+    return ("STYLE.yaml", "W3_DIRECT_BRIEF.md", "TRANSLATOR_BRIEF.md", "style_brief.md")
+
+
 def cmd_verify_w2_delivery(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
-    out_dir = c.assert_no_junction_escape(Path(args.out_dir).resolve(), bd / "deliveries")
-    rcpt_path = Path(args.delivery_receipt).resolve()
-    dec_path = Path(args.w2_decisions).resolve()
+    out_dir = c.check_input_path(args.out_dir, workspace, novel_id=args.novel, allowed_root=bd / "deliveries")
+    rcpt_path = c.check_input_path(args.delivery_receipt, workspace, novel_id=args.novel, allowed_root=nd)
+    dec_path = c.check_input_path(args.w2_decisions, workspace, novel_id=args.novel, allowed_root=nd)
 
     with c.novel_commit_lock(nd, op="verify_w2_delivery"):
         profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
@@ -177,10 +199,38 @@ def cmd_verify_w2_delivery(args: Any, workspace: Path) -> dict[str, Any]:
         mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
         live_master_sha = c.sha256_file(nd / "MASTER_GLOSSARY.json")
 
+        if (
+            bstate.get("raw0_sha")
+            or bstate.get("raw0_origin")
+            or bstate.get("stage") in {"W4", "W5", "CLOSED"}
+            or bstate.get("lifecycle_flags", {}).get("posted")
+        ):
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "DELIVERY_POST_RAW0_FORBIDDEN",
+                f"Cannot verify or re-pin W2 delivery after stage {bstate.get('stage')!r} / RAW0 intake.",
+            )
+        active_gen = int(bstate.get("w3_lane_generation", 1))
+        if bstate["w3_lane"] == "agent_direct" and any(
+            int(ch.get("attempt_id", 0)) > 0 or ch.get("status") != "pending"
+            for ch in bstate.get("w3_chunks", [])
+        ):
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "DELIVERY_W3_ACTIVE",
+                "Cannot re-pin W2 delivery while agent_direct W3 chunks have active attempts.",
+            )
+
         rcpt = vs.strict_json_loads(c.read_utf8_strict(rcpt_path))
         decisions = vs.strict_json_loads(c.read_utf8_strict(dec_path))
         if rcpt.get("lineage_proven") is not True or rcpt.get("master_sha256") != live_master_sha:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "LINEAGE_UNPROVEN", "delivery_receipt must prove lineage against live master_sha256.")
+        if rcpt.get("lane_generation") is not None and int(rcpt["lane_generation"]) != active_gen:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "STALE_LANE_GENERATION",
+                f"delivery_receipt lane_generation {rcpt.get('lane_generation')} != active w3_lane_generation {active_gen}.",
+            )
 
         adapter = load_adapter(bstate["w3_adapter"])
         errs = adapter.verify_delivery(
@@ -192,16 +242,16 @@ def cmd_verify_w2_delivery(args: Any, workspace: Path) -> dict[str, Any]:
         if errs:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "W2_DELIVERY_INVALID", errs[0], {"errors": errs})
 
-        # Verify ONLY declared adapter files, reject symlinks/junctions, and pin SOURCE_CLEAN.txt to batch source_clean_sha
         declared_names = adapter.expected_delivery_files(out_dir)
-        declared_paths: list[Path] = []
+        declared_payloads: list[tuple[str, Path, bytes]] = []
         file_shas: dict[str, str] = {}
         for fname in declared_names:
             fp = c.assert_no_junction_escape(out_dir / fname, out_dir)
             if c.is_reparse_or_symlink(fp) or not fp.is_file():
                 raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Invalid delivery file: {fname!r}")
-            declared_paths.append(fp)
-            file_shas[fname] = c.sha256_file(fp)
+            raw_b = c.read_bytes_strict(fp)
+            declared_payloads.append((fp.name, fp, raw_b))
+            file_shas[fname] = c.sha256_bytes(raw_b)
 
         expected_src_sha = bstate.get("source_clean_sha")
         if expected_src_sha and "SOURCE_CLEAN.txt" in file_shas and file_shas["SOURCE_CLEAN.txt"] != expected_src_sha:
@@ -211,23 +261,113 @@ def cmd_verify_w2_delivery(args: Any, workspace: Path) -> dict[str, Any]:
                 f"Delivery SOURCE_CLEAN.txt SHA ({file_shas['SOURCE_CLEAN.txt']}) does not match locked batch source_clean_sha ({expected_src_sha}).",
             )
 
+        style_fname: str | None = None
+        for style_key in _style_priority_for_lane(bstate["w3_lane"]):
+            if style_key in file_shas:
+                style_fname = style_key
+                break
+        style_sha = file_shas[style_fname] if style_fname else None
+
+        bd_real = Path(os.path.realpath(bd))
+        out_real = Path(os.path.realpath(out_dir))
+        rcpt_real = Path(os.path.realpath(rcpt_path))
+        new_dir_rel = out_real.relative_to(bd_real).as_posix()
+        try:
+            new_rcpt_rel = rcpt_real.relative_to(bd_real).as_posix()
+        except ValueError:
+            new_rcpt_rel = rcpt_real.relative_to(Path(os.path.realpath(nd))).as_posix()
+        delivery_id = str(rcpt.get("delivery_id") or out_dir.name)
+
+        if rcpt.get("verified_pass") is True:
+            if (
+                rcpt.get("novel_id") != args.novel
+                or rcpt.get("batch_id") != args.batch
+                or str(rcpt.get("delivery_id") or delivery_id) != delivery_id
+                or rcpt.get("file_shas") != file_shas
+                or rcpt.get("style_projection_filename") != style_fname
+                or rcpt.get("style_projection_sha") != style_sha
+            ):
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "DELIVERY_PIN_DRIFT",
+                    f"Already-verified delivery_receipt for {delivery_id!r} does not match current delivery files/style projection.",
+                )
+
+        existing_did = bstate.get("delivery_id")
+        if existing_did:
+            if existing_did == delivery_id:
+                pin_drifted = False
+                if bstate.get("delivery_dir_relpath") and bstate["delivery_dir_relpath"] != new_dir_rel:
+                    pin_drifted = True
+                if bstate.get("style_projection_filename") and bstate.get("style_projection_sha"):
+                    if style_fname != bstate["style_projection_filename"] or style_sha != bstate["style_projection_sha"]:
+                        pin_drifted = True
+                if bstate.get("batch_glossary_sha") and "BATCH_GLOSSARY.json" in file_shas:
+                    if file_shas["BATCH_GLOSSARY.json"] != bstate["batch_glossary_sha"]:
+                        pin_drifted = True
+                if bstate.get("master_sha256") and bstate["master_sha256"] != live_master_sha:
+                    pin_drifted = True
+                if pin_drifted:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "DELIVERY_PIN_DRIFT",
+                        f"Re-verification of delivery {delivery_id!r} detected drift against existing pinned delivery/style hashes.",
+                    )
+            else:
+                prev_gen: int | None = None
+                prev_rcpt_rel = bstate.get("delivery_receipt_relpath")
+                if prev_rcpt_rel:
+                    cand_prev = bd / prev_rcpt_rel
+                    if not cand_prev.is_file():
+                        cand_prev = nd / prev_rcpt_rel
+                    if cand_prev.is_file():
+                        prev_obj = vs.strict_json_loads(c.read_utf8_strict(c.assert_no_junction_escape(cand_prev, nd)))
+                        if prev_obj.get("lane_generation") is not None:
+                            prev_gen = int(prev_obj["lane_generation"])
+                authority_bumped = bstate.get("master_sha256") != live_master_sha
+                lane_switched = prev_gen is not None and prev_gen != active_gen
+                if not (authority_bumped or lane_switched):
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "DELIVERY_ALREADY_PINNED",
+                        f"Batch already pinned delivery {existing_did!r} for current master_sha256 & w3_lane_generation {active_gen}.",
+                    )
+
+        zpath: Path | None = None
+        zip_bytes: bytes | None = None
         zip_sha: str | None = None
         if args.out_zip:
-            zpath = c.assert_no_junction_escape(Path(args.out_zip).resolve(), bd / "deliveries")
-            if zpath.resolve() in {p.resolve() for p in declared_paths}:
-                raise c.UNTWError(c.EXIT_CONFLICT, "ZIP_ALIAS_COLLISION", "--out-zip cannot alias a delivery file.")
-            tmp_zip = zpath.parent / f".{zpath.name}.{os.getpid()}.tmp"
-            with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for p in declared_paths:
-                    zf.write(p, arcname=p.name)
-            with zipfile.ZipFile(tmp_zip, "r") as zf:
-                if zf.testzip() is not None:
-                    raise c.UNTWError(c.EXIT_IO, "ZIP_CRC_FAIL", "W2 delivery ZIP CRC failed.")
-            c.atomic_replace(tmp_zip, zpath)
-            zip_sha = c.sha256_file(zpath)
+            zpath = c.check_input_path(args.out_zip, workspace, novel_id=args.novel, allowed_root=bd / "deliveries")
+            if (zpath.exists() or os.path.islink(zpath)) and c.is_reparse_or_symlink(zpath):
+                raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Cannot overwrite symlink/junction ZIP: {zpath}")
+            z_res = zpath.resolve()
+            out_res = out_dir.resolve()
+            deliv_conflicts = {p.resolve() for _arc, p, _raw in declared_payloads} | {
+                rcpt_path.resolve(),
+                dec_path.resolve(),
+                (bd / "BATCH_STATE.json").resolve(),
+            }
+            if (
+                zpath.is_dir()
+                or z_res == out_res
+                or z_res in out_res.parents
+                or any(z_res == cp or z_res in cp.parents or cp in z_res.parents for cp in deliv_conflicts)
+            ):
+                raise c.UNTWError(c.EXIT_CONFLICT, "ZIP_ALIAS_COLLISION", "--out-zip cannot alias a delivery directory, file, or receipt.")
+            zip_bytes, zip_sha = c.build_zip_bytes([(arc, raw_b) for arc, _fp, raw_b in declared_payloads])
+
+        if style_fname is not None:
+            bstate["style_projection_filename"] = style_fname
+            bstate["style_projection_sha"] = style_sha
+
+        bstate["delivery_dir_relpath"] = new_dir_rel
+        bstate["delivery_receipt_relpath"] = new_rcpt_rel
 
         rcpt["verified_pass"] = True
+        rcpt["lane_generation"] = active_gen
         rcpt["file_shas"] = file_shas
+        rcpt["style_projection_filename"] = style_fname
+        rcpt["style_projection_sha"] = bstate.get("style_projection_sha")
         rcpt["zip_sha256"] = zip_sha
         rcpt["novel_id"] = args.novel
         rcpt["edition_id"] = bstate["edition_id"]
@@ -236,46 +376,44 @@ def cmd_verify_w2_delivery(args: Any, workspace: Path) -> dict[str, Any]:
 
         bstate["master_sha256"] = live_master_sha
         bstate["lineage_proven"] = True
-        bstate["delivery_id"] = rcpt.get("delivery_id", out_dir.name)
+        bstate["delivery_id"] = delivery_id
         bstate["w4_watchlist"] = list(decisions.get("w4_watchlist", []))
         if "BATCH_GLOSSARY.json" in file_shas:
             bstate["batch_glossary_sha"] = file_shas["BATCH_GLOSSARY.json"]
-        for style_key in ("STYLE.yaml", "W3_DIRECT_BRIEF.md", "TRANSLATOR_BRIEF.md", "style_brief.md"):
-            if style_key in file_shas:
-                bstate["style_projection_sha"] = file_shas[style_key]
-                break
         bstate["stage"] = "W3_DIRECT" if bstate["w3_lane"] == "agent_direct" else "W3_EXTERNAL"
         bstate["current_gate"] = "W2_DELIVERED"
         bstate["lifecycle_flags"]["batch_effective"] = True
         bstate["updated_at"] = c.utc_now_iso()
 
+        wal_writes: list[tuple[Path, bytes]] = [
+            (rcpt_path, (json.dumps(rcpt, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+            (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+        ]
+        if zpath is not None and zip_bytes is not None:
+            wal_writes.append((zpath, zip_bytes))
         c.run_wal_transaction(
             nd,
             bd / "history",
-            [
-                (rcpt_path, (json.dumps(rcpt, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
-                (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
-            ],
+            wal_writes,
             op_name="verify_w2_delivery",
         )
     return {"status": "OK", "delivery_id": bstate["delivery_id"], "file_shas": file_shas, "zip_sha256": zip_sha}
 
 
 # ---------------------------------------------------------------------------
-# 2-Stage Zero-Dependency Language Verifier (Q4: Glossary + [...] Exemption + Kanji-in-JA)
+# 8-Script 2-Stage Zero-Dependency Language Verifier (NFC + Hangul Particles + INCONCLUSIVE)
 # ---------------------------------------------------------------------------
 
 def _strip_exemptions(text: str, master_terms: list[dict[str, Any]]) -> str:
-    cleaned = BRACKET_TAG_RE.sub(" ", text)
+    cleaned = BRACKET_TAG_RE.sub(" ", unicodedata.normalize("NFC", text))
     exempt_tokens: list[str] = []
     for t in master_terms:
         if t.get("decision_status") == "deprecated":
             continue
         for tok in [t.get("source", ""), t.get("target", "")] + list(t.get("source_variants", [])):
-            s = str(tok)
+            s = unicodedata.normalize("NFC", str(tok))
             if not s:
                 continue
-            # Allow 2+ char tokens AND 1-char non-ASCII/CJK/Kana/Hangul glossary tokens (e.g. preserved Han surnames)
             if len(s) >= 2 or (len(s) == 1 and ord(s) > 127):
                 exempt_tokens.append(s)
     for tok in sorted(set(exempt_tokens), key=len, reverse=True):
@@ -284,32 +422,160 @@ def _strip_exemptions(text: str, master_terms: list[dict[str, Any]]) -> str:
 
 
 def _script_profile(text: str) -> dict[str, float]:
-    chars = [ch for ch in text if not ch.isspace() and ch.isalnum()]
-    total = len(chars)
+    norm = unicodedata.normalize("NFC", text)
+    han = len(HAN_RE.findall(norm))
+    kana = len(KANA_RE.findall(norm))
+    hangul = len(HANGUL_RE.findall(norm))
+    latin = len(LATIN_RE.findall(norm))
+    cyrillic = len(CYRILLIC_RE.findall(norm))
+    thai = len(THAI_RE.findall(norm))
+    arabic = len(ARABIC_RE.findall(norm))
+    devanagari = len(DEVANAGARI_RE.findall(norm))
+    script_sum = han + kana + hangul + latin + cyrillic + thai + arabic + devanagari
+    alnum_total = sum(1 for ch in norm if not ch.isspace() and ch.isalnum())
+    total = max(script_sum, alnum_total)
     if total == 0:
-        return {"han": 0.0, "kana": 0.0, "hangul": 0.0, "latin": 0.0, "total": 0}
-    han = len(HAN_RE.findall(text))
-    kana = len(KANA_RE.findall(text))
-    hangul = len(HANGUL_RE.findall(text))
-    latin = len(LATIN_RE.findall(text))
+        return {
+            "han": 0.0,
+            "kana": 0.0,
+            "hangul": 0.0,
+            "latin": 0.0,
+            "cyrillic": 0.0,
+            "thai": 0.0,
+            "arabic": 0.0,
+            "devanagari": 0.0,
+            "total": 0,
+        }
     return {
         "han": han / total,
         "kana": kana / total,
         "hangul": hangul / total,
         "latin": latin / total,
+        "cyrillic": cyrillic / total,
+        "thai": thai / total,
+        "arabic": arabic / total,
+        "devanagari": devanagari / total,
         "total": total,
     }
 
 
-def _stopword_hits(text: str, markers: dict[str, Any]) -> int:
-    sws = [str(w).lower() for w in markers.get("stopwords", []) if w]
-    if not sws:
+def _fold_case_for_lang(text: str, lang: str = "") -> str:
+    norm = unicodedata.normalize("NFC", text)
+    base = lang.split("-", 1)[0].lower() if lang else ""
+    if base == "tr":
+        return norm.replace("İ", "i").replace("I", "ı").lower()
+    return norm.casefold()
+
+
+def _stopword_hits(text: str, markers: dict[str, Any], *, lang: str = "") -> int:
+    raw_sws = [unicodedata.normalize("NFC", str(w)).strip() for w in markers.get("stopwords", []) if str(w).strip()]
+    if not raw_sws:
         return 0
+    norm = unicodedata.normalize("NFC", text)
     script = str(markers.get("script", "latin")).lower()
+    word_spaced = markers.get("word_spaced")
+    if not isinstance(word_spaced, bool):
+        word_spaced = script not in {"cjk_han", "japanese", "thai"}
+
+    if script == "hangul":
+        tokens = re.findall(r"[\uac00-\ud7af]+", norm)
+        if not tokens:
+            return 0
+        hits = 0
+        for w in raw_sws:
+            if len(w) <= 2:
+                # Agglutinative Korean particles attach as suffixes onto stems (e.g., 그는 -> 는, 검을 -> 을, 으로)
+                hits += sum(1 for tok in tokens if tok == w or (len(tok) > len(w) and tok.endswith(w)))
+            else:
+                hits += sum(1 for tok in tokens if tok == w or tok.startswith(w))
+        return hits
+
     if script == "latin":
-        words = re.findall(r"[^\W\d_]+", text.lower(), re.UNICODE)
-        return sum(1 for w in words if w in set(sws))
-    return sum(text.count(w) for w in sws)
+        # Filter 1-char Latin stopwords that cross-interfere across en/es/pt/it/fr (a/i/o/e/y)
+        sw_set = {_fold_case_for_lang(w, lang) for w in raw_sws if len(w) >= 2}
+        if not sw_set:
+            return 0
+        words = re.findall(r"[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]+", _fold_case_for_lang(norm, lang))
+        return sum(1 for w in words if w in sw_set)
+
+    if word_spaced and script == "cyrillic":
+        sw_set = {w.casefold() for w in raw_sws}
+        words = re.findall(r"[\u0400-\u04FF]+", norm.casefold())
+        return sum(1 for w in words if w in sw_set)
+
+    if word_spaced and script == "arabic":
+        clean_norm = ARABIC_TASHKEEL_RE.sub("", norm)
+        sw_set = {ARABIC_TASHKEEL_RE.sub("", w) for w in raw_sws}
+        words = re.findall(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+", clean_norm)
+        return sum(1 for w in words if w in sw_set)
+
+    if word_spaced and script == "devanagari":
+        sw_set = set(raw_sws)
+        words = re.findall(r"[\u0900-\u097F]+", norm)
+        return sum(1 for w in words if w in sw_set)
+
+    # Unspaced scripts (cjk_han, japanese, thai)
+    return sum(norm.count(w) for w in raw_sws)
+
+
+def discriminate_latin_target(
+    text: str,
+    target_profiles: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Score candidate Latin target languages using stopword + NFC diacritic signals."""
+    norm = unicodedata.normalize("NFC", text)
+    scores: dict[str, float] = {}
+    details: dict[str, dict[str, int]] = {}
+    for lang_code, markers in sorted(target_profiles.items()):
+        sw_hits = _stopword_hits(norm, markers, lang=lang_code)
+        diac = unicodedata.normalize("NFC", str(markers.get("diacritic_chars", "")))
+        diac_hits = sum(1 for ch in norm if ch in diac) if diac else 0
+        scores[lang_code] = round(sw_hits * 3.0 + diac_hits * 0.8, 3)
+        details[lang_code] = {"stopword_hits": sw_hits, "diacritic_hits": diac_hits}
+    predicted = max(scores, key=lambda k: (scores[k], k)) if scores else ""
+    return {"predicted": predicted, "scores": scores, "details": details}
+
+
+def _infer_script_from_lang(lang: str, explicit_script: str | None) -> str:
+    if explicit_script:
+        s = str(explicit_script).strip().lower()
+        if s in _SCRIPT_TO_KEY:
+            return s
+    base = str(lang or "").split("-", 1)[0].lower()
+    return {
+        "zh": "cjk_han",
+        "ja": "japanese",
+        "ko": "hangul",
+        "ru": "cyrillic",
+        "th": "thai",
+        "ar": "arabic",
+        "hi": "devanagari",
+    }.get(base, "latin")
+
+
+_LATIN_PRESET_MARKERS_CACHE: dict[str, dict[str, Any]] | None = None
+
+
+def _load_latin_preset_markers() -> dict[str, dict[str, Any]]:
+    global _LATIN_PRESET_MARKERS_CACHE
+    if _LATIN_PRESET_MARKERS_CACHE is not None:
+        return _LATIN_PRESET_MARKERS_CACHE
+    loaded: dict[str, dict[str, Any]] = {}
+    tdir = _REPO_ROOT / "presets" / "target_languages"
+    if tdir.is_dir():
+        for prof_p in sorted(tdir.glob("*/profile.json")):
+            if prof_p.parent.name.startswith("_"):
+                continue
+            try:
+                obj = vs.strict_json_loads(c.read_utf8_strict(prof_p))
+            except Exception:
+                continue
+            dm = obj.get("detection_markers")
+            if isinstance(dm, dict) and str(dm.get("script", "")).lower() == "latin":
+                base = str(prof_p.parent.name).split("-", 1)[0].lower()
+                loaded[base] = dm
+    _LATIN_PRESET_MARKERS_CACHE = loaded
+    return loaded
 
 
 def verify_target_language_2stage(
@@ -323,42 +589,106 @@ def verify_target_language_2stage(
 ) -> tuple[bool, dict[str, Any]]:
     stripped = _strip_exemptions(text, master_terms)
     sp = _script_profile(stripped)
-    src_script = str(source_markers.get("script", "latin")).lower()
-    dst_script = str(target_markers.get("script", "latin")).lower()
+    src_script = _infer_script_from_lang(source_lang, source_markers.get("script"))
+    dst_script = _infer_script_from_lang(target_lang, target_markers.get("script"))
+    dst_base = str(target_lang or "").split("-", 1)[0].lower()
 
-    diag: dict[str, Any] = {"script_profile": sp, "source_lang": source_lang, "target_lang": target_lang}
+    diag: dict[str, Any] = {
+        "script_profile": sp,
+        "source_lang": source_lang,
+        "target_lang": target_lang,
+        "source_script": src_script,
+        "target_script": dst_script,
+    }
     if sp["total"] == 0:
-        return False, {**diag, "reason": "empty_after_stripping"}
+        return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "empty_after_stripping"}
 
-    # Stage 1: Script Signature (with explicit Kanji-in-JA and Hangul-in-KO handling!)
-    if target_lang == "ja" or dst_script == "japanese":
-        # Kanji is valid in Japanese when Hiragana/Katakana is present
+    # Check if a clear non-target script dominates (rejects untranslated source even on short snippets!)
+    non_target_checks = [
+        ("han", "source_cjk_dominant", 0.25),
+        ("kana", "source_japanese_dominant", 0.15),
+        ("hangul", "source_hangul_dominant", 0.25),
+        ("cyrillic", "non_target_cyrillic_dominant", 0.25),
+        ("thai", "non_target_thai_dominant", 0.25),
+        ("arabic", "non_target_arabic_dominant", 0.25),
+        ("devanagari", "non_target_devanagari_dominant", 0.25),
+    ]
+
+    # Stage 1: Positive Script Signature across all 8 supported scripts
+    if dst_base == "ja" or dst_script == "japanese":
         if sp["kana"] >= 0.08:
-            return True, {**diag, "stage": 1, "verdict": "japanese_kana_confirmed"}
-        return False, {**diag, "stage": 1, "reason": "missing_kana_for_japanese_target"}
+            return True, {**diag, "stage": 1, "verdict": "PASS", "detail": "japanese_kana_confirmed"}
+        if sp["total"] < 12 and sp["kana"] > 0:
+            return True, {**diag, "stage": 1, "verdict": "INCONCLUSIVE", "reason": "short_japanese_text"}
+        return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "missing_kana_for_japanese_target"}
 
-    if target_lang == "ko" or dst_script == "hangul":
+    if dst_base == "ko" or dst_script == "hangul":
         if sp["hangul"] >= 0.15:
-            return True, {**diag, "stage": 1, "verdict": "korean_hangul_confirmed"}
-        return False, {**diag, "stage": 1, "reason": "missing_hangul_for_korean_target"}
+            return True, {**diag, "stage": 1, "verdict": "PASS", "detail": "korean_hangul_confirmed"}
+        return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "missing_hangul_for_korean_target"}
 
-    if dst_script == "latin" and src_script in {"cjk_han", "japanese", "hangul"}:
-        if src_script == "cjk_han" and sp["han"] > 0.25 and sp["latin"] < 0.45:
-            return False, {**diag, "stage": 1, "reason": "source_cjk_dominant"}
-        if src_script == "hangul" and sp["hangul"] > 0.25 and sp["latin"] < 0.45:
-            return False, {**diag, "stage": 1, "reason": "source_hangul_dominant"}
-        if src_script == "japanese" and (sp["kana"] + sp["han"]) > 0.25 and sp["latin"] < 0.45:
-            return False, {**diag, "stage": 1, "reason": "source_japanese_dominant"}
+    if dst_script == "cyrillic":
+        if sp["cyrillic"] >= 0.25:
+            if src_script != dst_script:
+                return True, {**diag, "stage": 1, "verdict": "PASS", "detail": "cyrillic_confirmed"}
+        else:
+            if sp["total"] < 12 and sp["cyrillic"] == 0 and max(sp[k] for k in ("han", "kana", "hangul", "latin", "thai", "arabic", "devanagari")) < 0.25:
+                return True, {**diag, "stage": 1, "verdict": "INCONCLUSIVE", "reason": "insufficient_script_signal"}
+            return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "missing_cyrillic_for_target"}
 
-    if dst_script == "cjk_han" and src_script != "cjk_han":
+    if dst_script == "thai":
+        if sp["thai"] >= 0.25:
+            if src_script != dst_script:
+                return True, {**diag, "stage": 1, "verdict": "PASS", "detail": "thai_confirmed"}
+        else:
+            if sp["total"] < 12 and sp["thai"] == 0 and max(sp[k] for k in ("han", "kana", "hangul", "latin", "cyrillic", "arabic", "devanagari")) < 0.25:
+                return True, {**diag, "stage": 1, "verdict": "INCONCLUSIVE", "reason": "insufficient_script_signal"}
+            return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "missing_thai_for_target"}
+
+    if dst_script == "arabic":
+        if sp["arabic"] >= 0.25:
+            if src_script != dst_script:
+                return True, {**diag, "stage": 1, "verdict": "PASS", "detail": "arabic_confirmed"}
+        else:
+            if sp["total"] < 12 and sp["arabic"] == 0 and max(sp[k] for k in ("han", "kana", "hangul", "latin", "cyrillic", "thai", "devanagari")) < 0.25:
+                return True, {**diag, "stage": 1, "verdict": "INCONCLUSIVE", "reason": "insufficient_script_signal"}
+            return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "missing_arabic_for_target"}
+
+    if dst_script == "devanagari":
+        if sp["devanagari"] >= 0.25:
+            if src_script != dst_script:
+                return True, {**diag, "stage": 1, "verdict": "PASS", "detail": "devanagari_confirmed"}
+        else:
+            if sp["total"] < 12 and sp["devanagari"] == 0 and max(sp[k] for k in ("han", "kana", "hangul", "latin", "cyrillic", "thai", "arabic")) < 0.25:
+                return True, {**diag, "stage": 1, "verdict": "INCONCLUSIVE", "reason": "insufficient_script_signal"}
+            return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "missing_devanagari_for_target"}
+
+    if dst_script == "cjk_han":
+        if sp["kana"] >= 0.08:
+            return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "source_japanese_dominant"}
+        if sp["hangul"] >= 0.15:
+            return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "source_hangul_dominant"}
         if sp["han"] < 0.20:
-            return False, {**diag, "stage": 1, "reason": "missing_han_for_cjk_target"}
+            if sp["total"] < 12 and max(sp[k] for k in ("latin", "cyrillic", "thai", "arabic", "devanagari")) < 0.25:
+                return True, {**diag, "stage": 1, "verdict": "INCONCLUSIVE", "reason": "insufficient_script_signal"}
+            return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "missing_han_for_cjk_target"}
 
-    # Stage 2: Same-script / Diacritic + Stopword Scorer (e.g., en <-> vi, en <-> es)
+    if dst_script == "latin":
+        if src_script == "japanese" and (sp["kana"] + sp["han"]) > 0.25 and sp["latin"] < 0.45:
+            return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "source_japanese_dominant"}
+        for skey, reason, thresh in non_target_checks:
+            if sp[skey] > thresh and sp["latin"] < 0.45:
+                return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": reason}
+        if sp["latin"] < 0.45:
+            if sp["total"] < 12:
+                return True, {**diag, "stage": 1, "verdict": "INCONCLUSIVE", "reason": "insufficient_script_signal"}
+            return False, {**diag, "stage": 1, "verdict": "FAIL", "reason": "missing_latin_for_target"}
+
+    # Stage 2: Same-script / Diacritic + Stopword Scorer (e.g., en <-> vi, en <-> es, en <-> fr)
     if src_script == dst_script:
-        src_hits = _stopword_hits(stripped, source_markers)
-        dst_hits = _stopword_hits(stripped, target_markers)
-        diacritics = str(target_markers.get("diacritic_chars", ""))
+        src_hits = _stopword_hits(stripped, source_markers, lang=source_lang)
+        dst_hits = _stopword_hits(stripped, target_markers, lang=target_lang)
+        diacritics = unicodedata.normalize("NFC", str(target_markers.get("diacritic_chars", "")))
         diacritic_hits = sum(1 for ch in stripped if ch in diacritics) if diacritics else 0
         total_hits = src_hits + dst_hits + diacritic_hits
         diag.update({"src_stopword_hits": src_hits, "dst_stopword_hits": dst_hits, "dst_diacritic_hits": diacritic_hits})
@@ -367,12 +697,55 @@ def verify_target_language_2stage(
             dst_share = (dst_hits + diacritic_hits) / total_hits
             diag.update({"src_share": round(src_share, 4), "dst_share": round(dst_share, 4)})
             if src_share > 0.70 and dst_share < 0.10:
-                return False, {**diag, "stage": 2, "reason": "same_script_source_language_detected"}
+                return False, {**diag, "stage": 2, "verdict": "FAIL", "reason": "same_script_source_language_detected"}
+        elif dst_script != "latin":
+            return True, {**diag, "stage": 2, "verdict": "INCONCLUSIVE", "reason": "insufficient_same_script_markers"}
+
+    # Stage 2b: Cross-Language Latin Rival Scorer (strictly excludes dst_base from rivals; respects INCONCLUSIVE floor)
+    if dst_script == "latin":
+        latin_words = re.findall(r"[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]+", _fold_case_for_lang(stripped, target_lang))
+        latin_tok_cnt = len(latin_words)
+        diag["latin_token_count"] = latin_tok_cnt
+        if latin_tok_cnt < 15:
+            return True, {**diag, "stage": 2, "verdict": "INCONCLUSIVE", "reason": "insufficient_latin_tokens"}
+        dst_sw = _stopword_hits(stripped, target_markers, lang=target_lang)
+        dst_diac_chars = unicodedata.normalize("NFC", str(target_markers.get("diacritic_chars", "")))
+        dst_diac = sum(1 for ch in stripped if ch in dst_diac_chars) if dst_diac_chars else 0
+        dst_score = round(dst_sw * 3.0 + dst_diac * 0.8, 3)
+
+        rival_markers = {k: v for k, v in _load_latin_preset_markers().items() if k != dst_base}
+        if src_script == "latin":
+            src_base = str(source_lang or "").split("-", 1)[0].lower()
+            if src_base and src_base != dst_base and src_base not in rival_markers:
+                rival_markers[src_base] = source_markers
+        if rival_markers:
+            rival_res = discriminate_latin_target(stripped, rival_markers)
+            best_rival = rival_res["predicted"]
+            best_rival_score = rival_res["scores"].get(best_rival, 0.0) if best_rival else 0.0
+            best_rival_sw = rival_res["details"].get(best_rival, {}).get("stopword_hits", 0) if best_rival else 0
+            diag.update(
+                {
+                    "dst_latin_score": dst_score,
+                    "best_rival": best_rival,
+                    "best_rival_score": best_rival_score,
+                    "best_rival_sw": best_rival_sw,
+                }
+            )
+            if best_rival_sw >= 4 and best_rival_score > dst_score * 1.5 and (best_rival_score - dst_score) >= 6.0:
+                return False, {**diag, "stage": 2, "verdict": "FAIL", "reason": "wrong_latin_target_language"}
+            if dst_sw == 0 and dst_diac == 0 and best_rival_sw < 4:
+                return True, {**diag, "stage": 2, "verdict": "INCONCLUSIVE", "reason": "weak_latin_language_signal"}
+        elif dst_sw == 0 and dst_diac == 0:
+            return True, {**diag, "stage": 2, "verdict": "INCONCLUSIVE", "reason": "weak_latin_language_signal"}
+        return True, {**diag, "stage": 2, "verdict": "PASS"}
+
+    if sp["total"] < 12:
+        return True, {**diag, "stage": 1, "verdict": "INCONCLUSIVE", "reason": "short_text_length"}
     return True, {**diag, "stage": 2, "verdict": "PASS"}
 
 
 # ---------------------------------------------------------------------------
-# Lane B W3_DIRECT: validate-w3-chunk & merge-w3-direct
+# Lane B W3_DIRECT: validate-w3-chunk (F5) & merge-w3-direct (F1/F6)
 # ---------------------------------------------------------------------------
 
 def _parse_newterms_tsv(raw_text: str, label: str) -> list[tuple[str, str, str]]:
@@ -401,10 +774,51 @@ def _parse_newterms_tsv(raw_text: str, label: str) -> list[tuple[str, str, str]]
     return rows
 
 
-def _chunk_sort_key(chunk_obj: dict[str, Any]) -> tuple[int, str]:
+def _chunk_sort_key(chunk_obj: dict[str, Any]) -> tuple[int, str, str]:
     cid = str(chunk_obj.get("chunk_id", ""))
-    m = re.search(r"(\d+)$", cid)
-    return (int(m.group(1)) if m else 0, cid)
+    m = re.search(r"(\d+)([a-z]*)$", cid)
+    return (int(m.group(1)) if m else 0, m.group(2) if m else "", cid)
+
+
+def _max_consecutive_block_repeats(text: str, *, min_chars: int = 80) -> tuple[int, str]:
+    """Detect consecutive duplicated paragraphs/lines (>= min_chars) indicative of LLM repetition loops."""
+    blocks = [re.sub(r"\s+", " ", ln).strip() for ln in text.splitlines() if ln.strip()]
+    max_run = 1
+    sample = ""
+    i = 0
+    while i < len(blocks):
+        if len(blocks[i]) >= min_chars:
+            run = 1
+            while i + run < len(blocks) and blocks[i + run] == blocks[i]:
+                run += 1
+            if run > max_run:
+                max_run = run
+                sample = blocks[i][:120]
+            i += run
+        else:
+            i += 1
+    return max_run, sample
+
+
+def _source_slice_for_chunk(bd: Path, profile: dict[str, Any], chunk_obj: dict[str, Any]) -> str:
+    sc_path = bd / "SOURCE_CLEAN.txt"
+    if not sc_path.is_file():
+        return ""
+    sc_bytes = c.read_bytes_strict(sc_path)
+    sb = chunk_obj.get("split_byte_start")
+    eb = chunk_obj.get("split_byte_end")
+    if isinstance(sb, int) and isinstance(eb, int) and 0 <= sb < eb <= len(sc_bytes):
+        return sc_bytes[sb:eb].decode("utf-8", errors="strict")
+    spans = {
+        s.chapter_num: s.normalized_text
+        for s in c.parse_chapters_from_bytes(
+            sc_bytes,
+            profile["chapter_heading_regex"],
+            false_heading_guards=profile.get("false_heading_guards", []),
+            dialogue_openers=c.get_dialogue_openers(profile),
+        )
+    }
+    return "\n\n".join(spans.get(int(ch), "") for ch in chunk_obj.get("chapters", []) if int(ch) in spans)
 
 
 def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
@@ -417,6 +831,22 @@ def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
         chunk_obj = next((x for x in bstate.get("w3_chunks", []) if x["chunk_id"] == args.chunk), None)
         if not chunk_obj:
             raise c.UNTWError(c.EXIT_USAGE, "CHUNK_NOT_FOUND", f"Unknown chunk: {args.chunk!r}")
+
+        active_gen = int(bstate.get("w3_lane_generation", 1))
+        chunk_gen = int(chunk_obj.get("lane_generation", active_gen))
+        if chunk_gen != active_gen:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "STALE_LANE_GENERATION",
+                f"Chunk {args.chunk!r} belongs to lane generation {chunk_gen}, active generation is {active_gen}.",
+            )
+        req_gen = getattr(args, "lane_generation", None)
+        if req_gen is not None and int(req_gen) != active_gen:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "STALE_LANE_GENERATION",
+                f"Submitted lane_generation {req_gen} != active w3_lane_generation {active_gen}.",
+            )
 
         active_attempt = int(chunk_obj["attempt_id"])
         if chunk_obj.get("status") not in {"claimed", "validated"} or active_attempt < 1:
@@ -439,35 +869,191 @@ def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
             raise c.UNTWError(c.EXIT_IO, "CHUNK_OUTPUT_MISSING", f"Missing worker output: {out_file}")
 
         out_bytes = c.read_bytes_strict(out_file)
-        out_text = out_bytes.decode("utf-8", errors="strict")
+        try:
+            out_text = out_bytes.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise c.UNTWError(c.EXIT_IO, "UTF8_DECODE_ERROR", f"Invalid UTF-8 in chunk output: {exc}") from exc
+        if "\ufffd" in out_text:
+            raise c.UNTWError(c.EXIT_IO, "REPLACEMENT_CHAR_ERROR", "Chunk output contains U+FFFD replacement character.")
         if not out_text.strip():
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_EMPTY", "Translated chunk output is empty.")
 
-        # Verify language + chapter count + non-empty paragraph parity
+        warnings: list[str] = []
         eff = profile["effective_config"]
-        ok_lang, lang_diag = verify_target_language_2stage(
-            out_text,
-            source_lang=profile["source_language"],
-            target_lang=profile["target_language"],
-            source_markers=eff["source_detection_markers"],
-            target_markers=eff["target_detection_markers"],
-            master_terms=mg.get("terms", []),
+        dst_spans = c.parse_chapters_from_bytes(
+            out_bytes,
+            c.get_target_heading_regex(profile),
+            dialogue_openers=c.get_dialogue_openers(profile),
+            target_number_regex=c.get_target_number_regex(profile),
         )
-        if not ok_lang:
-            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_LANG_MISMATCH", f"Chunk failed 2-stage language check: {lang_diag}", lang_diag)
-
-        dst_spans = c.parse_chapters_from_bytes(out_bytes, c.get_target_heading_regex(profile))
         got_chs = [s.chapter_num for s in dst_spans]
         want_chs = list(chunk_obj["chapters"])
-        if got_chs != want_chs:
-            raise c.UNTWError(
-                c.EXIT_GATE_BLOCKED,
-                "CHUNK_CHAPTER_MISMATCH",
-                f"Chunk {args.chunk!r} expected chapters {want_chs}, got {got_chs}.",
+        sub_idx = chunk_obj.get("sub_chunk_index")
+        verified_title_only_set = (
+            {int(x) for x in bstate.get("verified_title_only_chapters", [])}
+            if (bstate.get("verified_title_only_source_sha") and bstate.get("verified_title_only_source_sha") == bstate.get("source_clean_sha"))
+            else set()
+        )
+        nk_items: list[dict[str, Any]] = []
+        nk_p = nd / "NEGATIVE_KEEP.jsonl"
+        if nk_p.is_file():
+            for ln in c.read_utf8_strict(nk_p).splitlines():
+                if ln.strip():
+                    nk_items.append(vs.strict_json_loads(ln))
+
+        def _nk_terms_for_ch(ch_id: int | None) -> list[dict[str, Any]]:
+            return [
+                {"source": item.get("source_exact", ""), "target": item.get("chosen_target", "")}
+                for item in nk_items
+                if item.get("chapter_id") is None or (ch_id is not None and int(item["chapter_id"]) == ch_id)
+            ]
+
+        def _check_leftover_script_for_ch(ch_id: int | None, text_body: str) -> None:
+            exempted = _strip_exemptions(text_body, list(mg.get("terms", [])) + _nk_terms_for_ch(ch_id))
+            src_base_l = str(profile["source_language"]).split("-", 1)[0].lower()
+            dst_base_l = str(profile["target_language"]).split("-", 1)[0].lower()
+            if src_base_l == "zh" and dst_base_l not in {"zh", "ja"}:
+                hits = HAN_RE.findall(exempted)
+                if hits:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_LEFTOVER_SOURCE_SCRIPT", f"Chapter {ch_id} contains unexempted leftover Han chars: {hits[:5]}")
+            elif src_base_l == "ko" and dst_base_l != "ko":
+                hits = HANGUL_RE.findall(exempted)
+                if hits:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_LEFTOVER_SOURCE_SCRIPT", f"Chapter {ch_id} contains unexempted leftover Hangul chars: {hits[:5]}")
+            elif src_base_l == "ja" and dst_base_l != "ja":
+                hits = KANA_RE.findall(exempted)
+                if hits:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_LEFTOVER_SOURCE_SCRIPT", f"Chapter {ch_id} contains unexempted leftover Kana chars: {hits[:5]}")
+
+        def _run_chunk_lang_check(lang_txt: str) -> tuple[bool, dict[str, Any]]:
+            return verify_target_language_2stage(
+                lang_txt,
+                source_lang=profile["source_language"],
+                target_lang=profile["target_language"],
+                source_markers=eff["source_detection_markers"],
+                target_markers=eff["target_detection_markers"],
+                master_terms=mg.get("terms", []),
             )
-        for sp in dst_spans:
-            if sp.body_nonempty_lines == 0:
-                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_EMPTY_CHAPTER", f"Chapter {sp.chapter_num} has empty body.")
+
+        language_warning: str | None = None
+        if sub_idx is not None and int(sub_idx) >= 2:
+            if got_chs:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "SUBCHUNK_DUPLICATE_HEADING",
+                    f"Continuation sub-chunk {args.chunk!r} (part {sub_idx}) must NOT repeat chapter heading {got_chs}.",
+                )
+            ch0 = want_chs[0] if want_chs else None
+            ok_lang, lang_diag = _run_chunk_lang_check(_strip_exemptions(out_text, _nk_terms_for_ch(ch0)))
+            if not ok_lang:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_LANG_MISMATCH", f"Chunk failed 2-stage language check: {lang_diag}", lang_diag)
+            if lang_diag.get("verdict") == "INCONCLUSIVE":
+                language_warning = f"INCONCLUSIVE_LANGUAGE_CHECK: {lang_diag.get('reason')}"
+                warnings.append(language_warning)
+        else:
+            if got_chs != want_chs:
+                if not got_chs:
+                    want_set = set(want_chs)
+                    chunk_wide_nk = [
+                        {"source": item.get("source_exact", ""), "target": item.get("chosen_target", "")}
+                        for item in nk_items
+                        if item.get("chapter_id") is None or int(item["chapter_id"]) in want_set
+                    ]
+                    ok_lang, lang_diag = _run_chunk_lang_check(_strip_exemptions(out_text, chunk_wide_nk))
+                    if not ok_lang:
+                        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_LANG_MISMATCH", f"Chunk failed 2-stage language check: {lang_diag}", lang_diag)
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "CHUNK_CHAPTER_MISMATCH",
+                    f"Chunk {args.chunk!r} expected chapters {want_chs}, got {got_chs}.",
+                )
+            non_title_parts: list[str] = []
+            for sp in dst_spans:
+                if sp.body_nonempty_lines == 0 and sp.chapter_num not in verified_title_only_set:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_EMPTY_CHAPTER", f"Chapter {sp.chapter_num} has empty body.")
+                if sp.chapter_num in verified_title_only_set and sp.body_nonempty_lines == 0:
+                    continue
+                non_title_parts.append(_strip_exemptions(sp.normalized_text, _nk_terms_for_ch(sp.chapter_num)))
+            if not non_title_parts:
+                ok_lang, lang_diag = True, {"stage": 1, "verdict": "INCONCLUSIVE", "reason": "verified_title_only_chunk"}
+            else:
+                ok_lang, lang_diag = _run_chunk_lang_check("\n\n".join(non_title_parts))
+            if not ok_lang:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_LANG_MISMATCH", f"Chunk failed 2-stage language check: {lang_diag}", lang_diag)
+            if lang_diag.get("verdict") == "INCONCLUSIVE":
+                language_warning = f"INCONCLUSIVE_LANGUAGE_CHECK: {lang_diag.get('reason')}"
+                warnings.append(language_warning)
+
+        def _check_ratio_pair(src_txt: str, dst_txt: str, label: str) -> None:
+            src_base_r = str(profile["source_language"]).split("-", 1)[0].lower()
+            dst_base_r = str(profile["target_language"]).split("-", 1)[0].lower()
+            min_ratio_chars = max(int(eff.get("min_ratio_chars", 80)), 200)
+            src_nws = len(re.sub(r"\s+", "", src_txt))
+            dst_nws = len(re.sub(r"\s+", "", dst_txt))
+            if src_base_r == "zh" and dst_base_r == "vi":
+                zh_han_cnt = len(HAN_RE.findall(src_txt))
+                if zh_han_cnt >= 300:
+                    zh_vi_ratio = len(dst_txt.strip()) / float(zh_han_cnt)
+                    if zh_vi_ratio < 2.15 or zh_vi_ratio > 4.90:
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "CHUNK_LENGTH_RATIO_OUT_OF_BOUNDS",
+                            f"{label} zh->vi ratio {zh_vi_ratio:.2f} outside hard bounds [2.15, 4.90] (src_han={zh_han_cnt}).",
+                        )
+                    if zh_vi_ratio < 2.55 or zh_vi_ratio > 4.15:
+                        warnings.append(f"CHUNK_LENGTH_RATIO_WARNING ({label}): zh->vi ratio {zh_vi_ratio:.2f} outside soft band [2.55, 4.15].")
+            elif src_nws >= min_ratio_chars:
+                expected_r = float(eff["target_density_factor"]) / max(0.1, float(eff["source_density_factor"]))
+                ratio = dst_nws / float(src_nws)
+                if ratio < expected_r * 0.30 or ratio > expected_r * 3.50:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "CHUNK_LENGTH_RATIO_OUT_OF_BOUNDS",
+                        f"{label} length ratio {ratio:.2f} outside density bounds around expected {expected_r:.2f}.",
+                    )
+                if ratio < expected_r * 0.50 or ratio > expected_r * 2.20:
+                    warnings.append(f"CHUNK_LENGTH_RATIO_WARNING ({label}): ratio {ratio:.2f} vs expected {expected_r:.2f}.")
+
+        src_ch_spans: dict[int, str] = {}
+        sc_p = bd / "SOURCE_CLEAN.txt"
+        if sc_p.is_file():
+            src_ch_spans = {
+                s.chapter_num: s.normalized_text
+                for s in c.parse_chapters_from_bytes(
+                    c.read_bytes_strict(sc_p),
+                    profile["chapter_heading_regex"],
+                    false_heading_guards=profile.get("false_heading_guards", []),
+                    dialogue_openers=c.get_dialogue_openers(profile),
+                )
+            }
+
+        src_slice = _source_slice_for_chunk(bd, profile, chunk_obj)
+        if sub_idx is not None and int(sub_idx) >= 2:
+            _check_leftover_script_for_ch(want_chs[0] if want_chs else None, out_text)
+            if src_slice:
+                _check_ratio_pair(src_slice, out_text, args.chunk)
+        else:
+            split_part1 = len(dst_spans) == 1 and int(chunk_obj.get("sub_chunk_total") or 1) > 1
+            for sp in dst_spans:
+                _check_leftover_script_for_ch(sp.chapter_num, sp.normalized_text)
+                if sp.chapter_num in verified_title_only_set and sp.body_nonempty_lines == 0:
+                    continue
+                ch_src_text = src_slice if (split_part1 and src_slice) else src_ch_spans.get(sp.chapter_num, "")
+                if ch_src_text:
+                    _check_ratio_pair(ch_src_text, sp.normalized_text, f"{args.chunk} ch.{sp.chapter_num}")
+
+        if src_slice:
+            dst_run, dst_sample = _max_consecutive_block_repeats(out_text, min_chars=80)
+            if dst_run >= 2:
+                src_run, _ = _max_consecutive_block_repeats(src_slice, min_chars=40)
+                if src_run < dst_run:
+                    if dst_run >= 3:
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "CHUNK_REPETITION_LOOP",
+                            f"Detected {dst_run}x consecutive duplicated block (>=80 chars) absent from source: {dst_sample!r}",
+                        )
+                    warnings.append(f"CHUNK_REPETITION_WARNING: {dst_run}x consecutive block repeat not matched in source.")
 
         # Optional newterms TSV check (strict 3-column schema + SHA lock)
         nt_file = c.assert_no_junction_escape(w3_dir / f"newterms_{args.chunk}_{active_attempt}.tsv", bd / "staging")
@@ -480,6 +1066,7 @@ def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
         chunk_obj["status"] = "validated"
         chunk_obj["output_sha256"] = c.sha256_bytes(out_bytes)
         chunk_obj["newterms_sha256"] = nt_sha
+        chunk_obj["lane_generation"] = active_gen
         bstate["updated_at"] = c.utc_now_iso()
 
         manifest_path = w3_dir / "W3_MANIFEST.json"
@@ -496,7 +1083,17 @@ def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
             ],
             op_name="validate_w3_chunk",
         )
-    return {"status": "OK", "chunk_id": args.chunk, "attempt_id": active_attempt, "output_sha256": chunk_obj["output_sha256"]}
+    res: dict[str, Any] = {
+        "status": "OK",
+        "chunk_id": args.chunk,
+        "attempt_id": active_attempt,
+        "lane_generation": active_gen,
+        "output_sha256": chunk_obj["output_sha256"],
+        "warnings": warnings,
+    }
+    if language_warning:
+        res["language_warning"] = language_warning
+    return res
 
 
 def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
@@ -504,6 +1101,9 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
     bd = c.get_batch_dir(nd, args.batch)
     with c.novel_commit_lock(nd, op="merge_w3_direct"):
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        if bstate["w3_lane"] != "agent_direct":
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "NOT_AGENT_DIRECT_LANE", f"Batch lane is {bstate['w3_lane']!r}, not 'agent_direct'.")
+        active_gen = int(bstate.get("w3_lane_generation", 1))
         chunks = sorted(bstate.get("w3_chunks", []), key=_chunk_sort_key)
         if not chunks:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "W3_NOT_PLANNED", "No w3_chunks planned.")
@@ -512,19 +1112,26 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
         seen_chapters: list[int] = []
         merged_parts: list[str] = []
         newterm_map: dict[str, set[str]] = {}
+        newterm_records: list[dict[str, Any]] = []
+        subchunk_groups: dict[str, list[dict[str, Any]]] = {}
 
+        # First pass: verify all chunks validated, generation matches, SHA intact, and gather sub-chunk groups
+        chunk_texts: dict[str, str] = {}
         for ch in chunks:
+            ch_gen = int(ch.get("lane_generation", active_gen))
+            if ch_gen != active_gen:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "STALE_LANE_GENERATION",
+                    f"Chunk {ch['chunk_id']!r} lane_generation {ch_gen} != active {active_gen}.",
+                )
             if ch["status"] != "validated" or not ch["output_sha256"]:
                 raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_NOT_VALIDATED", f"Chunk {ch['chunk_id']!r} is not validated (status={ch['status']!r}).")
-            for num in ch["chapters"]:
-                if num in seen_chapters:
-                    raise c.UNTWError(c.EXIT_CONFLICT, "DUPLICATE_CHUNK_CHAPTER", f"Duplicate chapter {num} across chunks.")
-                seen_chapters.append(num)
             ofile = c.assert_no_junction_escape(w3_dir / f"{ch['chunk_id']}_{ch['attempt_id']}.txt", bd / "staging")
             raw = c.read_bytes_strict(ofile)
             if c.sha256_bytes(raw) != ch["output_sha256"]:
                 raise c.UNTWError(c.EXIT_CONFLICT, "CHUNK_SHA_DRIFT", f"Chunk {ch['chunk_id']!r} modified after validation.")
-            merged_parts.append(raw.decode("utf-8", errors="strict").strip())
+            chunk_texts[ch["chunk_id"]] = raw.decode("utf-8", errors="strict").strip()
 
             nt_file = c.assert_no_junction_escape(w3_dir / f"newterms_{ch['chunk_id']}_{ch['attempt_id']}.tsv", bd / "staging")
             want_nt_sha = ch.get("newterms_sha256")
@@ -549,8 +1156,44 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
                         "NEWTERMS_SHA_DRIFT",
                         f"newterms TSV for chunk {ch['chunk_id']!r} modified after validation; re-run validate-w3-chunk.",
                     )
-                for src_t, dst_t, _cat_t in _parse_newterms_tsv(nt_raw.decode("utf-8", errors="strict"), nt_file.name):
+                for src_t, dst_t, cat_t in _parse_newterms_tsv(nt_raw.decode("utf-8", errors="strict"), nt_file.name):
                     newterm_map.setdefault(src_t, set()).add(dst_t)
+                    newterm_records.append(
+                        {"source": src_t, "target": dst_t, "category": cat_t, "chunk_id": ch["chunk_id"], "chapters": list(ch["chapters"])}
+                    )
+
+            p_id = ch.get("parent_chunk_id")
+            if p_id and ch.get("sub_chunk_index") is not None:
+                subchunk_groups.setdefault(str(p_id), []).append(ch)
+
+        emitted_groups: set[str] = set()
+        for ch in chunks:
+            p_id = ch.get("parent_chunk_id")
+            if p_id and ch.get("sub_chunk_index") is not None:
+                gp = str(p_id)
+                if gp in emitted_groups:
+                    continue
+                emitted_groups.add(gp)
+                grp = sorted(subchunk_groups[gp], key=lambda x: int(x["sub_chunk_index"]))
+                want_total = int(grp[0].get("sub_chunk_total") or len(grp))
+                got_indices = [int(x["sub_chunk_index"]) for x in grp]
+                if got_indices != list(range(1, want_total + 1)):
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "INCOMPLETE_MEGA_SUBCHUNKS",
+                        f"Sub-chunks for {gp!r} incomplete: got indices {got_indices}, expected 1..{want_total}.",
+                    )
+                for num in grp[0]["chapters"]:
+                    if num in seen_chapters:
+                        raise c.UNTWError(c.EXIT_CONFLICT, "DUPLICATE_CHUNK_CHAPTER", f"Duplicate chapter {num} across chunks.")
+                    seen_chapters.append(num)
+                merged_parts.append("\n\n".join(chunk_texts[x["chunk_id"]] for x in grp))
+            else:
+                for num in ch["chapters"]:
+                    if num in seen_chapters:
+                        raise c.UNTWError(c.EXIT_CONFLICT, "DUPLICATE_CHUNK_CHAPTER", f"Duplicate chapter {num} across chunks.")
+                    seen_chapters.append(num)
+                merged_parts.append(chunk_texts[ch["chunk_id"]])
 
         if sorted(seen_chapters) != sorted(bstate["active_chapters"]):
             raise c.UNTWError(
@@ -571,12 +1214,89 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
         merged_bytes = ("\n\n".join(merged_parts) + "\n").encode("utf-8")
         out_raw = c.assert_no_junction_escape(bd / "staging" / "W3_DIRECT_MERGED_RAW0.txt", bd / "staging")
         sha = c.atomic_write_bytes(out_raw, merged_bytes, allowed_root=nd)
+
+        # F6: Preserve collected W3 newterms to w3_newterms_merged.json & WORKFLOW_FEEDBACK_QUEUE.jsonl (idempotent!)
+        newterms_merged_path: str | None = None
+        feedback_items_added = 0
+        if newterm_records:
+            merged_nt_file = c.assert_no_junction_escape(bd / "staging" / "w3_newterms_merged.json", bd / "staging")
+            dedup_terms: list[dict[str, Any]] = []
+            seen_src: set[str] = set()
+            for rec in newterm_records:
+                if rec["source"] not in seen_src:
+                    seen_src.add(rec["source"])
+                    dedup_terms.append(rec)
+            c.atomic_write_json(
+                merged_nt_file,
+                {
+                    "schema_version": 1,
+                    "batch_id": args.batch,
+                    "lane_generation": active_gen,
+                    "collected_at": c.utc_now_iso(),
+                    "terms": dedup_terms,
+                },
+                allowed_root=nd,
+            )
+            newterms_merged_path = str(merged_nt_file)
+
+            qpath = c.assert_no_junction_escape(bd / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl", bd / "staging")
+            existing_ids: set[str] = set()
+            existing_lines: list[str] = []
+            if qpath.is_file():
+                for ln in c.read_utf8_strict(qpath).splitlines():
+                    if ln.strip():
+                        existing_lines.append(ln)
+                        try:
+                            obj = vs.strict_json_loads(ln)
+                            if isinstance(obj, dict) and obj.get("item_id"):
+                                existing_ids.add(str(obj["item_id"]))
+                        except Exception:
+                            pass
+            now = c.utc_now_iso()
+            for rec in dedup_terms:
+                item_id = f"w3_newterm:{args.batch}:g{active_gen}:{rec['chunk_id']}:{c.sha256_bytes(rec['source'].encode('utf-8'))[:10]}"
+                if item_id in existing_ids:
+                    continue
+                existing_ids.add(item_id)
+                existing_lines.append(
+                    json.dumps(
+                        {
+                            "item_id": item_id,
+                            "target_stage": "W4",
+                            "status": "PENDING",
+                            "kind": "w3_newterm_candidate",
+                            "source": rec["source"],
+                            "target": rec["target"],
+                            "category": rec["category"],
+                            "chunk_id": rec["chunk_id"],
+                            "chapters": rec["chapters"],
+                            "lane_generation": active_gen,
+                            "created_at": now,
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+                feedback_items_added += 1
+            if feedback_items_added > 0:
+                c.atomic_write_bytes(qpath, ("\n".join(existing_lines) + "\n").encode("utf-8"), allowed_root=nd)
+                for ch in chunks:
+                    if ch.get("newterms_sha256"):
+                        ch["feedback_emitted_gen"] = active_gen
+                bstate["updated_at"] = now
+                c.run_wal_transaction(
+                    nd,
+                    bd / "history",
+                    [(bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))],
+                    op_name="merge_w3_newterms",
+                )
     return {
         "status": "OK",
         "merged_raw0_path": str(out_raw),
         "sha256": sha,
         "chapters_merged": len(seen_chapters),
         "new_terms_collected": len(newterm_map),
+        "newterms_merged_path": newterms_merged_path,
+        "feedback_queue_items_added": feedback_items_added,
         "next_step": "Run integrity.py intake-raw0 -> radar.py scan -> independent W4 review.",
     }
 
@@ -588,7 +1308,7 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
 def cmd_intake_raw0(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
-    raw0_src = Path(args.raw0).resolve()
+    raw0_src = c.check_input_path(args.raw0, workspace, novel_id=args.novel, allow_external=True)
     raw_bytes = c.read_bytes_strict(raw0_src)
     try:
         raw_text = raw_bytes.decode("utf-8", errors="strict")
@@ -603,12 +1323,32 @@ def cmd_intake_raw0(args: Any, workspace: Path) -> dict[str, Any]:
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
         mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
 
-        # Verify delivery receipt for external lane (or delivery_id matching)
         if bstate["w3_lane"] == "external_adapter":
             if not bstate.get("delivery_id") or bstate["delivery_id"] != args.delivery_id:
                 raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_UNVERIFIED", f"Delivery {args.delivery_id!r} not verified for batch {args.batch!r}.")
+            pinned_rcpt_rel = bstate.get("delivery_receipt_relpath")
+            pinned_dir_rel = bstate.get("delivery_dir_relpath")
+            if pinned_rcpt_rel:
+                rcpt_cand = bd / pinned_rcpt_rel
+                if not rcpt_cand.is_file():
+                    rcpt_cand = nd / pinned_rcpt_rel
+                if not rcpt_cand.is_file():
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_UNVERIFIED", f"Pinned W2 delivery receipt missing: {pinned_rcpt_rel!r}.")
+                pinned_rcpt = vs.strict_json_loads(c.read_utf8_strict(c.assert_no_junction_escape(rcpt_cand, nd)))
+                live_master_sha = c.sha256_file(nd / "MASTER_GLOSSARY.json")
+                if (
+                    pinned_rcpt.get("verified_pass") is not True
+                    or pinned_rcpt.get("delivery_id", bstate.get("delivery_id")) != args.delivery_id
+                    or pinned_rcpt.get("master_sha256") != live_master_sha
+                ):
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_UNVERIFIED", "Pinned W2 delivery receipt failed lineage/delivery verification.")
+            pinned_style_name = bstate.get("style_projection_filename")
+            pinned_style_sha = bstate.get("style_projection_sha")
+            if pinned_dir_rel and pinned_style_name and pinned_style_sha:
+                style_p = c.assert_no_junction_escape(bd / pinned_dir_rel / pinned_style_name, bd / "deliveries")
+                if not style_p.is_file() or c.sha256_file(style_p) != pinned_style_sha:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_STYLE_DRIFT", "Pinned W2 delivery style projection modified or missing.")
 
-        # Idempotency check
         if bstate.get("raw0_sha"):
             if bstate["raw0_sha"] == raw_sha and (bstate.get("delivery_id") == args.delivery_id or bstate["w3_lane"] == "agent_direct"):
                 return {"status": "NOOP", "raw0_sha": raw_sha, "delivery_id": args.delivery_id}
@@ -631,7 +1371,12 @@ def cmd_intake_raw0(args: Any, workspace: Path) -> dict[str, Any]:
                 lang_diag,
             )
 
-        spans = c.parse_chapters_from_bytes(raw_bytes, c.get_target_heading_regex(profile))
+        spans = c.parse_chapters_from_bytes(
+            raw_bytes,
+            c.get_target_heading_regex(profile),
+            dialogue_openers=c.get_dialogue_openers(profile),
+            target_number_regex=c.get_target_number_regex(profile),
+        )
         got_chs = [s.chapter_num for s in spans]
         if sorted(got_chs) != sorted(bstate["active_chapters"]):
             raise c.UNTWError(
@@ -641,6 +1386,8 @@ def cmd_intake_raw0(args: Any, workspace: Path) -> dict[str, Any]:
             )
 
         bstate["raw0_sha"] = raw_sha
+        bstate["raw0_origin"] = "w3_direct" if bstate["w3_lane"] == "agent_direct" else "external_adapter"
+        bstate["lifecycle_flags"]["gui_imported"] = bstate["w3_lane"] == "external_adapter"
         bstate["reader_current_sha"] = raw_sha
         bstate["delivery_id"] = args.delivery_id
         bstate["style_projection_sha_at_raw0"] = bstate.get("style_projection_sha")
@@ -657,7 +1404,10 @@ def cmd_intake_raw0(args: Any, workspace: Path) -> dict[str, Any]:
             (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
         ]
         c.run_wal_transaction(nd, bd / "history", writes, op_name="intake_raw0")
-    return {"status": "OK", "raw0_sha": raw_sha, "language_check": lang_diag}
+    out: dict[str, Any] = {"status": "OK", "raw0_sha": raw_sha, "raw0_origin": bstate["raw0_origin"], "language_check": lang_diag}
+    if lang_diag.get("verdict") == "INCONCLUSIVE":
+        out["language_warning"] = f"INCONCLUSIVE_LANGUAGE_CHECK: {lang_diag.get('reason')}"
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -695,10 +1445,9 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
         if bstate["contamination_flag"] == "CONTAMINATED":
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "BLIND_CONTEXT_CONTAMINATED", "Batch is permanently marked CONTAMINATED.")
 
-        if bstate["last_diffed_authority_version"] != live_ver:
+        if int(bstate.get("authority_version", 0)) != live_ver or int(bstate.get("last_diffed_authority_version", 0)) != live_ver:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "AUTHORITY_DIFF_STALE", "Run batch.py diff-master before check-a51.")
 
-        # Parse QA_LEDGER.jsonl
         ledger_entries: list[dict[str, Any]] = []
         ledger_path = bd / "QA_LEDGER.jsonl"
         if ledger_path.is_file():
@@ -711,7 +1460,6 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     raise c.UNTWError(c.EXIT_USAGE, "QA_LEDGER_INVALID", f"Line {idx}: {errs[0]}")
                 ledger_entries.append(obj)
 
-        # Sticky contamination detection in ledger
         if any(e["review_mode"] == "BLIND_CONTEXT_CONTAMINATED" for e in ledger_entries):
             bstate["contamination_flag"] = "CONTAMINATED"
             bstate["updated_at"] = c.utc_now_iso()
@@ -723,11 +1471,17 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             )
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "BLIND_CONTEXT_CONTAMINATED", "BLIND_CONTEXT_CONTAMINATED entry found; batch marked CONTAMINATED.")
 
-        # Check open warnings & Blocking Independent PASS (fail closed if Reader_CURRENT.txt is missing!)
         reader_path = bd / "Reader_CURRENT.txt"
         if not reader_path.is_file():
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "READER_MISSING", f"Missing Reader_CURRENT.txt in batch {args.batch!r}.")
         live_reader_sha = c.sha256_file(reader_path)
+        pinned_rdr = bstate.get("reader_current_sha")
+        if not isinstance(pinned_rdr, str) or not pinned_rdr or pinned_rdr != live_reader_sha:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "UNSYNCED_MANUAL_EDIT",
+                "Reader_CURRENT.txt SHA missing or differs from BATCH_STATE.json; run 'guarded_patch.py sync-manual-edit' (/save-edits) first.",
+            )
 
         releasable = list(bstate["releasable_chapters"])
         radar_done_chs = {
@@ -737,44 +1491,104 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             and e["chapter_id"] is not None
             and (e.get("input_sha256") == live_reader_sha or e.get("reader_readback_sha") == live_reader_sha)
         }
+        latest_sem_by_key: dict[tuple[int, str], dict[str, Any]] = {}
+        sem_sessions_by_ch: dict[tuple[int, str], dict[str, str]] = {}
+        for e in ledger_entries:
+            ch_id = e["chapter_id"]
+            if (
+                e["state"] == "semantic_reviewed"
+                and ch_id is not None
+                and e.get("review_mode") not in {"BLIND_READER", "RADAR", "BLIND_CONTEXT_CONTAMINATED"}
+                and (e.get("input_sha256") == live_reader_sha or e.get("reader_readback_sha") == live_reader_sha)
+            ):
+                k = (int(ch_id), live_reader_sha)
+                latest_sem_by_key[k] = e
+                sem_sessions_by_ch.setdefault(k, {})[str(e.get("session_id", ""))] = str(e.get("verdict", ""))
+
         sem_done_chs = {
-            e["chapter_id"]
-            for e in ledger_entries
-            if e["state"] == "semantic_reviewed"
-            and e["chapter_id"] is not None
-            and e.get("review_mode") not in {"BLIND_READER", "RADAR", "BLIND_CONTEXT_CONTAMINATED"}
-            and e.get("verdict") == "PASS"
-            and (e.get("input_sha256") == live_reader_sha or e.get("reader_readback_sha") == live_reader_sha)
+            ch_id
+            for (ch_id, _rsha), last_e in latest_sem_by_key.items()
+            if last_e.get("verdict") == "PASS"
+            and all(v == "PASS" for v in sem_sessions_by_ch.get((ch_id, live_reader_sha), {}).values())
         }
         has_summary = any(e["state"] == "summary" and e["action_status"] == "SUMMARY" for e in ledger_entries)
         if not has_summary:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "MISSING_W1_W4_SUMMARY", "QA_LEDGER.jsonl missing W1-W4 summary record.")
 
-        indep_pass_findings = {
-            e["finding_id"]
-            for e in ledger_entries
-            if e["review_mode"] == "INDEPENDENT"
-            and e["verdict"] == "PASS"
-            and e["finding_id"]
-            and e["reader_readback_sha"] == live_reader_sha
-        }
+        live_finding_sessions: dict[tuple[str, str], dict[str, Any]] = {}
+        live_unresolved_sessions: dict[tuple[str, str], dict[str, Any]] = {}
+        indep_sessions_live: dict[tuple[str, str], dict[str, str]] = {}
+        anon_entries: list[dict[str, Any]] = []
         for e in ledger_entries:
             ch = e["chapter_id"]
             if ch is None or ch not in releasable:
                 continue
+            fid = e.get("finding_id")
+            if not fid:
+                anon_entries.append(e)
+                continue
+            fid_s = str(fid)
+            sid = str(e.get("session_id", ""))
+            rsha = e.get("reader_readback_sha")
+            isha = e.get("input_sha256")
+            if rsha == live_reader_sha:
+                live_finding_sessions[(fid_s, sid)] = e
+                live_unresolved_sessions[(fid_s, sid)] = e
+                if e["review_mode"] == "INDEPENDENT":
+                    indep_sessions_live.setdefault((fid_s, live_reader_sha), {})[sid] = str(e.get("verdict", ""))
+            elif rsha is None and isha == live_reader_sha and e["action_status"] != "KEEP":
+                live_unresolved_sessions[(fid_s, sid)] = e
+
+        for e in anon_entries:
+            ch = e["chapter_id"]
             if e["action_status"] == "OPEN":
-                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "OPEN_WARNING_REMAINS", f"Open finding {e['finding_id']} on chapter {ch}.")
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "OPEN_WARNING_REMAINS", f"Open finding None on chapter {ch}.")
             if e["blocking_level"] in {"A", "B"} and e["action_status"] != "KEEP":
-                if e["finding_id"] not in indep_pass_findings:
-                    raise c.UNTWError(
-                        c.EXIT_GATE_BLOCKED,
-                        "INDEPENDENT_PASS_REQUIRED",
-                        f"Blocking finding {e['finding_id']!r} on chapter {ch} lacks current INDEPENDENT PASS.",
-                    )
+                if not (e["review_mode"] == "INDEPENDENT" and e["verdict"] == "PASS" and e["reader_readback_sha"] == live_reader_sha):
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INDEPENDENT_PASS_REQUIRED", f"Blocking finding on chapter {ch} lacks current INDEPENDENT PASS.")
             if e["fix_loop_count"] >= 2 and e["verdict"] != "PASS":
                 raise c.UNTWError(c.EXIT_GATE_BLOCKED, "FIX_LOOP_CAP_REACHED", f"Unresolved fix_loop_count>=2 on chapter {ch}.")
 
-        # Check chapter states & SPOT_CHECKED vs SEMANTIC_VERIFIED contract (Q7)
+        live_fids = sorted({f for (f, _s) in live_finding_sessions} | {f for (f, _s) in live_unresolved_sessions})
+        for fid_s in live_fids:
+            sess_unres = [(sid, e) for (f, sid), e in live_unresolved_sessions.items() if f == fid_s]
+            sess_live = [(sid, e) for (f, sid), e in live_finding_sessions.items() if f == fid_s]
+            for sid, e in sess_unres:
+                ch = e["chapter_id"]
+                if e["action_status"] == "OPEN":
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "OPEN_WARNING_REMAINS", f"Open finding {fid_s} on chapter {ch} (session {sid!r}).")
+            for sid, e in sess_unres:
+                ch = e["chapter_id"]
+                if int(e["fix_loop_count"]) >= 2 and e["verdict"] != "PASS":
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "FIX_LOOP_CAP_REACHED", f"Unresolved fix_loop_count>=2 on finding {fid_s} chapter {ch}.")
+            has_blocking_keep = any(
+                e["blocking_level"] in {"A", "B"} and e["action_status"] == "KEEP"
+                for _sid, e in sess_live
+            )
+            has_other_fail = any(
+                e["action_status"] != "KEEP" and e.get("verdict") != "PASS"
+                for _sid, e in sess_unres
+            )
+            if has_blocking_keep and has_other_fail:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "INDEPENDENT_PASS_REQUIRED",
+                    f"Cross-session conflict on blocking finding {fid_s!r}: KEEP cannot override unresolved session failure.",
+                )
+            has_blocking_non_keep = any(
+                e["blocking_level"] in {"A", "B"} and e["action_status"] != "KEEP"
+                for _sid, e in sess_unres
+            )
+            if has_blocking_non_keep:
+                sess_verdicts = indep_sessions_live.get((fid_s, live_reader_sha), {})
+                if not sess_verdicts or any(v != "PASS" for v in sess_verdicts.values()):
+                    ch_lbl = (sess_live or sess_unres)[-1][1]["chapter_id"]
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "INDEPENDENT_PASS_REQUIRED",
+                        f"Blocking finding {fid_s!r} on chapter {ch_lbl} lacks unanimous current INDEPENDENT PASS on live Reader SHA.",
+                    )
+
         spot_mode = bstate["qa_mode"] == "light_mode" and bstate["review_scope"] == "flagged_only"
         any_spot_ch = False
         for ch in releasable:
@@ -813,7 +1627,6 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     "SPOT_CHECK_SAMPLE_TOO_SMALL",
                     f"SPOT_CHECKED requires >= 10% audited chapters ({min_sample}), got {len(audited.intersection(releasable))}.",
                 )
-            # Every chapter containing a w4_watchlist term MUST be in audited_chapters (fail-closed if SOURCE_CLEAN missing!)
             if bstate.get("w4_watchlist"):
                 src_clean_p = bd / "SOURCE_CLEAN.txt"
                 if not src_clean_p.is_file():
@@ -825,7 +1638,12 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
                 src_spans = {
                     s.chapter_num: s.normalized_text
-                    for s in c.parse_chapters_from_bytes(c.read_bytes_strict(src_clean_p), profile["chapter_heading_regex"])
+                    for s in c.parse_chapters_from_bytes(
+                        c.read_bytes_strict(src_clean_p),
+                        profile["chapter_heading_regex"],
+                        false_heading_guards=profile.get("false_heading_guards", []),
+                        dialogue_openers=c.get_dialogue_openers(profile),
+                    )
                 }
                 for ch in releasable:
                     if ch not in src_spans:
@@ -850,7 +1668,6 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             bstate["lifecycle_flags"]["semantic_verified"] = True
             verification_level = "SEMANTIC_VERIFIED"
 
-        # 0 PENDING W4 feedback queue check across BOTH batch & novel queues
         pending_w4 = _check_feedback_queue_zero_pending(bd / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl", "W4")
         pending_w4 += _check_feedback_queue_zero_pending(nd / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl", "W4")
         if pending_w4:
@@ -881,8 +1698,54 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# P0-3: Tier-3 Quiescence, Protected Evaluators & System Patching
+# P0-3: Hardened Tier-3 Preset Self-Evolution, Surface Policy & TOCTOU Defense
 # ---------------------------------------------------------------------------
+
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    """Convert POSIX path glob (supporting **, *, trailing / prefix) to case-insensitive regex."""
+    pat = pattern.replace("\\", "/").strip()
+    if pat.endswith("/"):
+        pat = pat + "**"
+    out: list[str] = ["^"]
+    i = 0
+    n = len(pat)
+    while i < n:
+        if pat[i : i + 3] == "**/":
+            out.append("(?:.*/)?")
+            i += 3
+        elif pat[i : i + 2] == "**":
+            out.append(".*")
+            i += 2
+        elif pat[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pat[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pat[i]))
+            i += 1
+    out.append("$")
+    return re.compile("".join(out), re.IGNORECASE)
+
+
+def _matches_any_surface(relpath: str, patterns: list[str]) -> bool:
+    norm = relpath.replace("\\", "/")
+    return any(_glob_to_regex(p).match(norm) for p in patterns)
+
+
+def _load_harness_surfaces(workspace: Path) -> dict[str, Any]:
+    sf = workspace / "harness_surfaces.json"
+    if not sf.is_file():
+        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "HARNESS_SURFACES_MISSING", f"Missing harness_surfaces.json at {sf}")
+    try:
+        obj = vs.strict_json_loads(c.read_utf8_strict(sf))
+    except Exception as exc:
+        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "HARNESS_SURFACES_INVALID", f"Invalid harness_surfaces.json: {exc}") from exc
+    if not isinstance(obj, dict) or not isinstance(obj.get("surfaces"), dict):
+        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "HARNESS_SURFACES_INVALID", "harness_surfaces.json missing surfaces object.")
+    return obj
+
 
 def _normalize_tier3_relpath(raw_rel: str) -> str:
     """Strictly normalize and validate a Tier-3 relative Core path (rejects absolute/drive/traversal/novel paths)."""
@@ -921,87 +1784,484 @@ def _is_protected_or_code(relpath: str) -> bool:
     return False
 
 
+def _classify_tier3_target(relpath: str, surfaces_doc: dict[str, Any]) -> tuple[str, bool]:
+    """Return (surface_class, requires_human_review). Hard-blocks LOCKED / protected_evaluators."""
+    surfaces = surfaces_doc.get("surfaces", {})
+    locked = list(surfaces.get("LOCKED", []))
+    protected = list(surfaces_doc.get("protected_evaluators", []))
+    governance = list(surfaces.get("GOVERNANCE", []))
+
+    if _matches_any_surface(relpath, locked) or _matches_any_surface(relpath, protected):
+        raise c.UNTWError(
+            c.EXIT_GATE_BLOCKED,
+            "TIER3_LOCKED_SURFACE_FORBIDDEN",
+            f"Tier-3 target {relpath!r} lies on a LOCKED / protected_evaluator surface and is hard-blocked.",
+        )
+    norm_l = relpath.lower()
+    if norm_l.startswith("presets/"):
+        if not (norm_l.endswith(".md") or norm_l.endswith(".json")):
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "TIER3_PRESET_EXT_FORBIDDEN",
+                f"Preset target {relpath!r} must be .md or .json.",
+            )
+        return "PRESET", True
+    if _matches_any_surface(relpath, governance) or _is_protected_or_code(relpath):
+        return "GOVERNANCE", True
+    return "MUTABLE", False
+
+
+def _resolve_tier3_candidate(workspace: Path, raw_cand: str) -> tuple[str, Path]:
+    """Resolve candidate_relpath strictly relative to workspace inside core/shared/system_patches/staging/."""
+    raw = str(raw_cand or "").replace("\\", "/").strip()
+    if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw) or Path(raw).is_absolute():
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "CANDIDATE_PATH_FORBIDDEN",
+            f"candidate_relpath must be a workspace-relative path inside core/shared/system_patches/staging/: {raw_cand!r}",
+        )
+    while raw.startswith("./"):
+        raw = raw[2:]
+    parts = [p for p in raw.split("/") if p]
+    if not parts or any(p in {".", ".."} for p in parts):
+        raise c.UNTWError(c.EXIT_CONFLICT, "CANDIDATE_PATH_FORBIDDEN", f"Unsafe candidate_relpath: {raw_cand!r}")
+    norm = "/".join(parts)
+    staging_root = workspace / "core" / "shared" / "system_patches" / "staging"
+    staging_root.mkdir(parents=True, exist_ok=True)
+    resolved = c.assert_no_junction_escape(workspace / norm, staging_root)
+    if not resolved.is_file():
+        raise c.UNTWError(c.EXIT_IO, "CANDIDATE_MISSING", f"Candidate file missing: {norm!r}")
+    return norm, resolved
+
+
+def _compute_candidate_bundle_sha256(changes: list[dict[str, Any]]) -> str:
+    """Compute canonical digest binding all (target_relpath, op, base_sha256, result_sha256)."""
+    rows = sorted(
+        [
+            [
+                str(chg["target_relpath"]),
+                str(chg.get("op") or "replace"),
+                chg.get("base_sha256"),
+                str(chg["result_sha256"]),
+            ]
+            for chg in changes
+        ],
+        key=lambda x: x[0],
+    )
+    return c.sha256_bytes(json.dumps(rows, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+
+def _validate_preset_create_path(relpath: str) -> None:
+    parts = relpath.split("/")
+    if len(parts) < 3 or parts[0] != "presets":
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_PRESET_PATH", f"Preset create path must be under presets/<kind>/...: {relpath!r}")
+    kind = parts[1]
+    if kind == "source_languages" and len(parts) == 4:
+        c.validate_bcp47_tag(parts[2], "source_language")
+        if parts[3] not in {"hygiene_patterns.json", "qa_guide.md"}:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_PRESET_FILE", f"Unexpected source preset filename: {parts[3]!r}")
+    elif kind == "target_languages" and len(parts) == 4:
+        c.validate_bcp47_tag(parts[2], "target_language")
+        if not (parts[3] in {"profile.json", "style_guide.md"} or parts[3].endswith(".json")):
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_PRESET_FILE", f"Unexpected target preset filename: {parts[3]!r}")
+    elif kind == "genres" and len(parts) == 3 and parts[2].endswith(".md"):
+        c.validate_preset_slug(parts[2][:-3], "genre")
+    else:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_PRESET_PATH", f"Disallowed preset create path: {relpath!r}")
+
+
+def _has_disk_case_collision(dest: Path) -> bool:
+    parent = dest.parent
+    if not parent.is_dir():
+        return False
+    low = dest.name.lower()
+    for entry in parent.iterdir():
+        if entry.name.lower() == low:
+            return True
+    return False
+
+
 def _compute_core_manifest(workspace: Path) -> dict[str, dict[str, Any]]:
     tracked: dict[str, dict[str, Any]] = {}
     for root_rel in c.CORE_TRACKED_ROOTS:
         p = workspace / root_rel
+        if not p.exists():
+            continue
+        c.assert_no_junction_escape(p, workspace)
         if p.is_file():
-            data = p.read_bytes()
+            data = c.read_bytes_strict(p)
             tracked[root_rel] = {"sha256": c.sha256_bytes(data), "bytes": len(data)}
         elif p.is_dir():
             for fp in sorted(p.rglob("*")):
                 if fp.is_file() and "__pycache__" not in fp.parts and fp.suffix != ".pyc":
+                    c.assert_no_junction_escape(fp, workspace)
                     rel = fp.relative_to(workspace).as_posix()
                     if rel.startswith("core/shared/system_patches/"):
                         continue
-                    data = fp.read_bytes()
+                    data = c.read_bytes_strict(fp)
                     tracked[rel] = {"sha256": c.sha256_bytes(data), "bytes": len(data)}
     return tracked
 
 
+def _extract_preset_regex_items(rel: str, obj: dict[str, Any]) -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    if rel.startswith("presets/source_languages/") and rel.endswith("hygiene_patterns.json"):
+        if obj.get("heading_regex"):
+            items.append((f"{rel}:heading_regex", str(obj["heading_regex"])))
+        for idx, pat in enumerate(obj.get("noise_line_patterns") or []):
+            items.append((f"{rel}:noise[{idx}]", str(pat)))
+        for idx, pat in enumerate(obj.get("author_note_patterns") or []):
+            items.append((f"{rel}:author_note[{idx}]", str(pat)))
+    elif rel.startswith("presets/target_languages/") and rel.endswith("profile.json"):
+        if obj.get("chapter_heading_regex"):
+            items.append((f"{rel}:chapter_heading_regex", str(obj["chapter_heading_regex"])))
+        elif obj.get("heading_regex"):
+            items.append((f"{rel}:heading_regex", str(obj["heading_regex"])))
+        if obj.get("chapter_number_regex"):
+            items.append((f"{rel}:chapter_number_regex", str(obj["chapter_number_regex"])))
+        cp = obj.get("capitalization_policy")
+        if isinstance(cp, dict) and cp.get("mid_sentence_prefix_regex"):
+            items.append((f"{rel}:mid_sentence_prefix_regex", str(cp["mid_sentence_prefix_regex"])))
+    return items
+
+
+def _check_staged_retention_zero_fp(workspace: Path, rel: str, src_obj: dict[str, Any]) -> list[str]:
+    """Run 0% FP retention check on staged source hygiene regexes against multilang retention fixtures."""
+    fix_path = workspace / "core" / "workflow" / "tests" / "fixtures" / "multilang" / "source_retention_fixtures.json"
+    if not fix_path.is_file():
+        return []
+    fixtures = vs.strict_json_loads(c.read_utf8_strict(fix_path))
+    lang_code = str(src_obj.get("lang_code", "")).split("-", 1)[0].lower()
+    lang_block = fixtures.get("languages", {}).get(lang_code) if isinstance(fixtures, dict) else None
+    if not isinstance(lang_block, dict):
+        return []
+    openers = tuple(src_obj.get("dialogue_quote_openers") or ["“", "「", "『", '"'])
+    all_res = [re.compile(p) for p in list(src_obj.get("noise_line_patterns") or []) + list(src_obj.get("author_note_patterns") or [])]
+    errs: list[str] = []
+    prose_items = lang_block.get("clean_prose_must_not_match_noise_or_author") or lang_block.get("retain_must_not_strip") or []
+    for item in prose_items:
+        line = str(item.get("line", "")) if isinstance(item, dict) else str(item)
+        if not c.is_hygiene_candidate_line(line, openers, position_zone="boundary"):
+            continue
+        for nr in all_res:
+            if nr.search(line.strip()):
+                errs.append(f"RETENTION_FP [{rel}]: pattern {nr.pattern!r} matched retained prose {line[:60]!r}")
+                break
+    return errs
+
+
+def _check_candidate_leaks(workspace: Path, rel: str, text: str) -> list[str]:
+    from tools import lint_harness  # noqa: E402
+
+    errs: list[str] = []
+    lint_harness._check_tokens_for_leaks(f"tier3_candidate:{rel}", text, errs)
+    if _TIER3_STUB_RE.search(text):
+        errs.append(f"STAGING_STUB: unresolved stub marker in {rel}")
+    # Scan for private local novel IDs (skip short <= 3 char names to avoid false hits)
+    novels_root = workspace / "novels"
+    if novels_root.is_dir():
+        for nd in novels_root.iterdir():
+            if not nd.is_dir() or nd.name == "_template" or c.is_reparse_or_symlink(nd):
+                continue
+            if len(nd.name) >= 5 and nd.name.lower() in text.lower():
+                errs.append(f"STAGING_LOCAL_NOVEL_LEAK: local novel id {nd.name!r} leaked into {rel}")
+    return errs
+
+
+def _copy_workspace_for_tier3_staging(workspace: Path, stage_root: Path) -> None:
+    skip_dirs = {".git", "__pycache__", "build", "dist", ".pytest_cache"}
+    for entry in sorted(workspace.iterdir()):
+        name = entry.name
+        if name in skip_dirs or name.endswith(".egg-info") or c.is_reparse_or_symlink(entry):
+            continue
+        dest = stage_root / name
+        if name == "novels":
+            tpl = entry / "_template"
+            if tpl.is_dir():
+                shutil.copytree(tpl, dest / "_template", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        elif name == "user_config":
+            dest.mkdir(parents=True, exist_ok=True)
+            gk = entry / ".gitkeep"
+            if gk.is_file():
+                shutil.copy2(gk, dest / ".gitkeep")
+        elif entry.is_dir():
+            def _ign(cur_dir: str, names: list[str]) -> set[str]:
+                p = Path(cur_dir)
+                out = {n for n in names if n == "__pycache__" or n.endswith(".pyc") or n.endswith(".lock")}
+                if p.name == "system_patches" and p.parent.name == "shared":
+                    out.update({"backups", "pending", "applied", "staging", c.SYSTEM_LOCK_NAME, c.ACTIVE_HELPERS_NAME, c.TIER3_SWAP_JOURNAL_NAME})
+                return out
+            shutil.copytree(entry, dest, ignore=_ign)
+            if name == "core":
+                for sub_d in ("backups", "pending", "applied", "staging"):
+                    (dest / "shared" / "system_patches" / sub_d).mkdir(parents=True, exist_ok=True)
+        elif entry.is_file():
+            shutil.copy2(entry, dest)
+
+
+def _verify_live_tracked_manifest(workspace: Path, sv: dict[str, Any]) -> None:
+    """Verify 100% of tracked_files in SYSTEM_VERSIONS.json match live workspace bytes before dry-run/swap."""
+    tracked = sv.get("tracked_files", {})
+    for rel, meta in tracked.items():
+        fp = c.assert_no_junction_escape(workspace / rel, workspace)
+        if not fp.is_file():
+            raise c.UNTWError(c.EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"Tracked file missing in live workspace: {rel}")
+        live_sha = c.sha256_file(fp)
+        if live_sha != meta.get("sha256"):
+            raise c.UNTWError(c.EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"SYSTEM_VERSIONS.json out of sync for {rel}.")
+    live_manifest = _compute_core_manifest(workspace)
+    untracked = sorted(set(live_manifest) - set(tracked))
+    if untracked:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "SYSTEM_MANIFEST_DRIFT",
+            f"Untracked core files not registered in SYSTEM_VERSIONS.json: {untracked[:5]}",
+        )
+
+
+def _run_tier3_staging_dry_run(
+    workspace: Path,
+    norm_changes: list[dict[str, Any]],
+    *,
+    in_memory_candidates: dict[str, bytes] | None = None,
+) -> None:
+    """Validate UTF-8, preset schemas, Anti-ReDoS, Retention 0% FP, leak scan, lint, bridges, and unittest in temp staging."""
+    preset_regexes: list[tuple[str, str]] = []
+    staged_source_presets: list[tuple[str, dict[str, Any]]] = []
+    cand_bytes_map: dict[str, bytes] = {}
+
+    for chg in norm_changes:
+        rel = chg["target_relpath"]
+        if in_memory_candidates is not None and rel in in_memory_candidates:
+            new_bytes = in_memory_candidates[rel]
+        else:
+            _c_norm, cand = _resolve_tier3_candidate(workspace, chg["candidate_relpath"])
+            new_bytes = c.read_bytes_strict(cand)
+        if c.sha256_bytes(new_bytes) != chg["result_sha256"]:
+            raise c.UNTWError(c.EXIT_CONFLICT, "CANDIDATE_SHA_MISMATCH", f"Candidate SHA mismatch for {rel}")
+        cand_bytes_map[rel] = new_bytes
+
+        try:
+            text = new_bytes.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_UTF8_ERROR", f"Staged file invalid UTF-8 for {rel}: {exc}") from exc
+        if "\ufffd" in text:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_REPLACEMENT_CHAR", f"U+FFFD found in staged {rel}")
+
+        leak_errs = _check_candidate_leaks(workspace, rel, text)
+        if leak_errs:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_LEAK_DETECTED", leak_errs[0], {"errors": leak_errs})
+
+        if rel.lower().endswith(".json"):
+            try:
+                parsed = vs.strict_json_loads(text)
+            except Exception as exc:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_JSON_INVALID", f"Staged JSON invalid for {rel}: {exc}") from exc
+            if rel.startswith("presets/source_languages/") and rel.endswith("hygiene_patterns.json"):
+                errs = vs.validate_document("PRESET_SOURCE_LANGUAGE", parsed, apply_defaults=False)
+                if errs:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_PRESET_SCHEMA_INVALID", errs[0], {"errors": errs})
+                preset_regexes.extend(_extract_preset_regex_items(rel, parsed))
+                staged_source_presets.append((rel, parsed))
+            elif rel.startswith("presets/target_languages/") and rel.endswith("profile.json"):
+                errs = vs.validate_document("PRESET_TARGET_LANGUAGE", parsed, apply_defaults=False)
+                if errs:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_PRESET_SCHEMA_INVALID", errs[0], {"errors": errs})
+                preset_regexes.extend(_extract_preset_regex_items(rel, parsed))
+        elif rel.lower().endswith(".py"):
+            try:
+                compile(text, rel, "exec")
+            except SyntaxError as exc:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_SYNTAX_ERROR", f"Staged Python syntax error in {rel}: {exc}") from exc
+
+    # OS-enforced Anti-ReDoS gate BEFORE retention corpus execution
+    if preset_regexes:
+        redos_errs = c.run_regex_redos_gate(preset_regexes)
+        if redos_errs:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_REDOS_FAILED", redos_errs[0], {"errors": redos_errs})
+
+    # 0% FP Retention check for source presets
+    for rel, src_obj in staged_source_presets:
+        ret_errs = _check_staged_retention_zero_fp(workspace, rel, src_obj)
+        if ret_errs:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_RETENTION_FAILED", ret_errs[0], {"errors": ret_errs})
+
+    # Full isolated staging dry-run: lint_harness --strict + sync_agent_bridges --check + unittest
+    with tempfile.TemporaryDirectory(prefix="untw_tier3_stage_") as tmp_stage:
+        stage_root = Path(tmp_stage)
+        _copy_workspace_for_tier3_staging(workspace, stage_root)
+        for rel, new_bytes in cand_bytes_map.items():
+            st_dest = c.assert_no_junction_escape(stage_root / rel, stage_root)
+            st_dest.parent.mkdir(parents=True, exist_ok=True)
+            st_dest.write_bytes(new_bytes)
+        stage_sv_p = stage_root / "core" / "shared" / "system_patches" / "SYSTEM_VERSIONS.json"
+        if stage_sv_p.is_file():
+            stage_sv = vs.strict_json_loads(c.read_utf8_strict(stage_sv_p))
+            tf = stage_sv.get("tracked_files")
+            if isinstance(tf, dict):
+                for rel, new_bytes in cand_bytes_map.items():
+                    tf[rel] = {"sha256": c.sha256_bytes(new_bytes), "bytes": len(new_bytes)}
+                stage_sv_p.write_text(json.dumps(stage_sv, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+        # Run lint_harness --strict & sync_agent_bridges --check on staged tree
+        from tools import lint_harness, sync_agent_bridges  # noqa: E402
+
+        l_rc, l_errs, _l_sum = lint_harness.run_lint(stage_root, strict=True)
+        if l_rc != 0:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_LINT_FAILED", f"lint_harness --strict failed: {l_errs[0]}", {"errors": l_errs})
+        b_rc, b_errs = sync_agent_bridges.sync_bridges(stage_root, apply=False, check_root_bridges=True)
+        if b_rc != 0:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_BRIDGE_DRIFT", f"sync_agent_bridges --check failed: {b_errs[0]}", {"errors": b_errs})
+
+        # Run unittest in isolated subprocess (guarded against recursion when invoked from within unittest!)
+        if os.environ.get("UNTW_TIER3_DRY_RUN") != "1" and (stage_root / "core" / "workflow" / "tests").is_dir():
+            sub_env = dict(os.environ)
+            sub_env["UNTW_TIER3_DRY_RUN"] = "1"
+            sub_env["UNTW_ROOT"] = str(stage_root)
+            proc = subprocess.run(
+                [sys.executable, "-B", "-m", "unittest", "discover", "-s", "core/workflow/tests", "-t", "."],
+                cwd=str(stage_root),
+                env=sub_env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                shell=False,
+            )
+            if proc.returncode != 0:
+                tail = (proc.stderr or proc.stdout or "")[-800:]
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "STAGING_UNITTEST_FAILED",
+                    f"Staging dry-run unittest failed (exit {proc.returncode}).",
+                    {"output_tail": tail},
+                )
+
+
 def cmd_system_stage(args: Any, workspace: Path) -> dict[str, Any]:
-    prop_path = Path(args.proposal).resolve()
+    prop_path = c.check_input_path(args.proposal, workspace, allowed_root=workspace)
     prop = vs.strict_json_loads(c.read_utf8_strict(prop_path))
     patch_id = c.validate_safe_id(str(prop.get("patch_id", "")), "patch_id")
     changes = prop.get("changes", [])
     if not isinstance(changes, list) or not changes:
         raise c.UNTWError(c.EXIT_USAGE, "EMPTY_CHANGES", "Tier-3 proposal must include non-empty changes[].")
 
-    # Enforce P0-3 quiescence check on active batches across ALL novels
-    active_batches = c.any_novel_has_active_batch(workspace)
-    if active_batches:
-        raise c.UNTWError(
-            c.EXIT_GATE_BLOCKED,
-            "TIER3_NOT_QUIESCENT",
-            f"Tier-3 staging blocked while batches are active: {active_batches}",
-            {"active_batches": active_batches},
-        )
-
     sys_dir = workspace / "core" / "shared" / "system_patches"
-    sv_path = sys_dir / "SYSTEM_VERSIONS.json"
-    sv = c.load_json_validated(sv_path, "SYSTEM_VERSIONS", apply_defaults=False)
-
-    requires_human_review = False
-    human_reasons: list[str] = []
-    normalized_changes: list[dict[str, Any]] = []
-    tracked_lower_to_canon = {k.lower(): k for k in sv.get("tracked_files", {})}
-    for chg in changes:
-        rel = _normalize_tier3_relpath(str(chg.get("target_relpath", "")))
-        canon = tracked_lower_to_canon.get(rel.lower())
-        if canon is not None and canon != rel:
-            raise c.UNTWError(
-                c.EXIT_CONFLICT,
-                "TIER3_CASE_MISMATCH",
-                f"Target path case mismatch: {rel!r} != canonical {canon!r}.",
-            )
-        dest = c.assert_no_junction_escape(workspace / rel, workspace)
-        if not dest.is_file():
-            raise c.UNTWError(c.EXIT_IO, "TARGET_MISSING", f"Tier-3 target missing: {rel}")
-        live_sha = c.sha256_file(dest)
-        if live_sha != chg.get("base_sha256"):
-            raise c.UNTWError(c.EXIT_CONFLICT, "BASE_SHA_MISMATCH", f"Target {rel} base_sha256 mismatch.")
-        if rel in sv.get("tracked_files", {}) and sv["tracked_files"][rel]["sha256"] != live_sha:
-            raise c.UNTWError(c.EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"SYSTEM_VERSIONS.json out of sync for {rel}.")
-        if _is_protected_or_code(rel):
-            requires_human_review = True
-            human_reasons.append(rel)
-        normalized_changes.append({**chg, "target_relpath": rel})
-
-    status = "QUEUED_FOR_HUMAN_REVIEW" if requires_human_review else "STAGED_MUTABLE_DOC"
+    lock_path = sys_dir / c.SYSTEM_LOCK_NAME
     pending_dir = sys_dir / "pending"
-    pending_dir.mkdir(parents=True, exist_ok=True)
-    record = {
-        "schema_version": 1,
-        "patch_id": patch_id,
+    applied_dir = sys_dir / "applied"
+    try:
+        with _os_lock.acquire_stable_lock(lock_path, op=f"system_stage:{patch_id}"):
+            journal_path = pending_dir / c.TIER3_SWAP_JOURNAL_NAME
+            if journal_path.exists():
+                raise c.UNTWError(
+                    c.EXIT_LOCK_BUSY,
+                    "TIER3_RECOVERY_PENDING",
+                    "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' before staging another patch.",
+                )
+            active_batches = c.any_novel_has_active_batch(workspace)
+            if active_batches:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "TIER3_NOT_QUIESCENT",
+                    f"Tier-3 staging blocked while batches are active: {active_batches}",
+                    {"active_batches": active_batches},
+                )
+
+            if (pending_dir / f"{patch_id}.json").exists() or (applied_dir / f"{patch_id}.json").exists():
+                raise c.UNTWError(c.EXIT_CONFLICT, "PATCH_ID_ALREADY_EXISTS", f"Patch {patch_id!r} already exists in pending/ or applied/.")
+
+            surfaces_doc = _load_harness_surfaces(workspace)
+            sv_path = sys_dir / "SYSTEM_VERSIONS.json"
+            sv = c.load_json_validated(sv_path, "SYSTEM_VERSIONS", apply_defaults=False)
+
+            requires_human_review = False
+            human_reasons: list[str] = []
+            normalized_changes: list[dict[str, Any]] = []
+            tracked_lower_to_canon = {k.lower(): k for k in sv.get("tracked_files", {})}
+            seen_targets_lower: set[str] = set()
+
+            for chg in changes:
+                rel = _normalize_tier3_relpath(str(chg.get("target_relpath", "")))
+                if rel.lower() in seen_targets_lower:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_DUPLICATE_TARGET", f"Duplicate target_relpath in proposal: {rel!r}")
+                seen_targets_lower.add(rel.lower())
+
+                op = str(chg.get("op") or "replace").strip().lower()
+                if op not in {"replace", "create"}:
+                    raise c.UNTWError(c.EXIT_USAGE, "INVALID_TIER3_OP", f"Unsupported Tier-3 op {op!r}; allowed: replace, create.")
+
+                _surf_cls, needs_hr = _classify_tier3_target(rel, surfaces_doc)
+                if needs_hr:
+                    requires_human_review = True
+                    human_reasons.append(rel)
+
+                cand_rel, cand_path = _resolve_tier3_candidate(workspace, str(chg.get("candidate_relpath", "")))
+                cand_sha = c.sha256_file(cand_path)
+                if cand_sha != chg.get("result_sha256"):
+                    raise c.UNTWError(c.EXIT_CONFLICT, "CANDIDATE_SHA_MISMATCH", f"Candidate SHA mismatch for {rel!r}.")
+
+                dest = c.assert_no_junction_escape(workspace / rel, workspace)
+                if op == "create":
+                    if not rel.startswith("presets/"):
+                        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "TIER3_CREATE_ONLY_PRESETS", f"op='create' is only permitted under presets/: {rel!r}")
+                    _validate_preset_create_path(rel)
+                    if chg.get("base_sha256") is not None:
+                        raise c.UNTWError(c.EXIT_USAGE, "CREATE_BASE_SHA_MUST_BE_NULL", f"op='create' requires base_sha256=null for {rel!r}.")
+                    if dest.exists() or rel.lower() in tracked_lower_to_canon or _has_disk_case_collision(dest):
+                        raise c.UNTWError(c.EXIT_CONFLICT, "CREATE_TARGET_EXISTS", f"Create target already exists or case-collides: {rel!r}")
+                else:
+                    canon = tracked_lower_to_canon.get(rel.lower())
+                    if canon is not None and canon != rel:
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "TIER3_CASE_MISMATCH",
+                            f"Target path case mismatch: {rel!r} != canonical {canon!r}.",
+                        )
+                    if not dest.is_file():
+                        raise c.UNTWError(c.EXIT_IO, "TARGET_MISSING", f"Tier-3 target missing: {rel}")
+                    live_sha = c.sha256_file(dest)
+                    if live_sha != chg.get("base_sha256"):
+                        raise c.UNTWError(c.EXIT_CONFLICT, "BASE_SHA_MISMATCH", f"Target {rel} base_sha256 mismatch.")
+                    if rel in sv.get("tracked_files", {}) and sv["tracked_files"][rel]["sha256"] != live_sha:
+                        raise c.UNTWError(c.EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"SYSTEM_VERSIONS.json out of sync for {rel}.")
+
+                normalized_changes.append(
+                    {
+                        "op": op,
+                        "target_relpath": rel,
+                        "base_sha256": None if op == "create" else chg.get("base_sha256"),
+                        "result_sha256": cand_sha,
+                        "candidate_relpath": cand_rel,
+                    }
+                )
+
+            bundle_sha = _compute_candidate_bundle_sha256(normalized_changes)
+            status = "QUEUED_FOR_HUMAN_REVIEW" if requires_human_review else "STAGED_MUTABLE_DOC"
+            pending_dir.mkdir(parents=True, exist_ok=True)
+            record = {
+                "schema_version": 1,
+                "patch_id": patch_id,
+                "status": status,
+                "requires_human_review": requires_human_review,
+                "protected_targets": human_reasons,
+                "candidate_bundle_sha256": bundle_sha,
+                "changes": normalized_changes,
+                "staged_at": c.utc_now_iso(),
+            }
+            out_p = c.assert_no_junction_escape(pending_dir / f"{patch_id}.json", pending_dir)
+            c.atomic_write_json(out_p, record, allowed_root=workspace)
+    except _os_lock.LockBusyError as exc:
+        raise c.UNTWError(c.EXIT_LOCK_BUSY, "SYSTEM_LOCK_BUSY", str(exc)) from exc
+    return {
         "status": status,
+        "patch_id": patch_id,
         "requires_human_review": requires_human_review,
         "protected_targets": human_reasons,
-        "changes": normalized_changes,
-        "staged_at": c.utc_now_iso(),
+        "candidate_bundle_sha256": bundle_sha,
     }
-    out_p = c.assert_no_junction_escape(pending_dir / f"{patch_id}.json", pending_dir)
-    c.atomic_write_json(out_p, record, allowed_root=workspace)
-    return {"status": status, "patch_id": patch_id, "requires_human_review": requires_human_review, "protected_targets": human_reasons}
 
 
 def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
@@ -1011,56 +2271,88 @@ def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
     if not pending_file.is_file():
         raise c.UNTWError(c.EXIT_IO, "PATCH_NOT_STAGED", f"Staged patch not found: {patch_id}")
     record = vs.strict_json_loads(c.read_utf8_strict(pending_file))
+    surfaces_doc = _load_harness_surfaces(workspace)
 
-    # Re-normalize & independently recompute Protected Evaluator gate (never blindly trust record flags)
-    recomputed_protected: list[str] = []
+    # Re-normalize & independently recompute surface policy (never trust record flags blindly)
+    recomputed_hr: list[str] = []
     norm_changes: list[dict[str, Any]] = []
+    seen_targets_lower: set[str] = set()
     for chg in record.get("changes", []):
         rel = _normalize_tier3_relpath(str(chg.get("target_relpath", "")))
-        if _is_protected_or_code(rel):
-            recomputed_protected.append(rel)
-        norm_changes.append({**chg, "target_relpath": rel})
+        if rel.lower() in seen_targets_lower:
+            raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_DUPLICATE_TARGET", f"Duplicate target_relpath in staged patch: {rel!r}")
+        seen_targets_lower.add(rel.lower())
+        op = str(chg.get("op") or "replace").strip().lower()
+        if op not in {"replace", "create"}:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_TIER3_OP", f"Unsupported Tier-3 op {op!r}.")
+        _surf_cls, needs_hr = _classify_tier3_target(rel, surfaces_doc)
+        if needs_hr:
+            recomputed_hr.append(rel)
+        if op == "create":
+            if not rel.startswith("presets/"):
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "TIER3_CREATE_ONLY_PRESETS", f"op='create' only allowed under presets/: {rel!r}")
+            _validate_preset_create_path(rel)
+        cand_rel, _cand_path = _resolve_tier3_candidate(workspace, str(chg.get("candidate_relpath", "")))
+        norm_changes.append(
+            {
+                "op": op,
+                "target_relpath": rel,
+                "base_sha256": None if op == "create" else chg.get("base_sha256"),
+                "result_sha256": str(chg.get("result_sha256", "")),
+                "candidate_relpath": cand_rel,
+            }
+        )
 
-    needs_human = bool(record.get("requires_human_review") or recomputed_protected)
+    expected_bundle_sha = _compute_candidate_bundle_sha256(norm_changes)
+    if record.get("candidate_bundle_sha256") and record["candidate_bundle_sha256"] != expected_bundle_sha:
+        raise c.UNTWError(c.EXIT_CONFLICT, "BUNDLE_SHA_DRIFT", "Staged candidate_bundle_sha256 does not match changes[].")
+
+    needs_human = bool(record.get("requires_human_review") or recomputed_hr)
+    hrcpt: dict[str, Any] | None = None
     if needs_human:
         if not args.human_review_receipt:
             raise c.UNTWError(
                 c.EXIT_GATE_BLOCKED,
                 "QUEUED_FOR_HUMAN_REVIEW",
-                f"Patch {patch_id!r} touches .py/schema/Protected Evaluators {recomputed_protected or record.get('protected_targets')} and requires --human-review-receipt.",
+                f"Patch {patch_id!r} touches GOVERNANCE/code/presets {recomputed_hr or record.get('protected_targets')} and requires --human-review-receipt.",
             )
-        hrcpt = vs.strict_json_loads(c.read_utf8_strict(Path(args.human_review_receipt).resolve()))
-        if hrcpt.get("approved") is not True or hrcpt.get("patch_id") != patch_id:
-            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INVALID_HUMAN_REVIEW_RECEIPT", "Human review receipt invalid.")
+        hrcpt_p = c.check_input_path(args.human_review_receipt, workspace, allowed_root=workspace)
+        hrcpt = vs.strict_json_loads(c.read_utf8_strict(hrcpt_p))
+        if (
+            hrcpt.get("approved") is not True
+            or hrcpt.get("patch_id") != patch_id
+            or hrcpt.get("candidate_bundle_sha256") != expected_bundle_sha
+        ):
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "INVALID_HUMAN_REVIEW_RECEIPT",
+                "Human review receipt must have approved=true and bind exact patch_id + candidate_bundle_sha256.",
+            )
 
-    qa_rcpt = vs.strict_json_loads(c.read_utf8_strict(Path(args.qa_receipt).resolve()))
-    if qa_rcpt.get("verdict") != "PASS" or qa_rcpt.get("review_mode") not in {"INDEPENDENT", "SELF_REVIEW"} or qa_rcpt.get("patch_id") != patch_id:
-        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "QA_RECEIPT_INVALID", f"QA receipt must bind patch_id={patch_id!r} with verdict PASS.")
-    if qa_rcpt.get("review_mode") == "SELF_REVIEW" and not qa_rcpt.get("ceo_fallback_signoff_ref"):
-        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "SELF_REVIEW_SIGNOFF_REQUIRED", "SELF_REVIEW fallback requires ceo_fallback_signoff_ref.")
-
-    # Isolated staging dry-run verification strictly inside temp stage_root BEFORE acquiring .system.lock
-    with tempfile.TemporaryDirectory(prefix="untw_tier3_stage_") as tmp_stage:
-        stage_root = Path(tmp_stage)
-        for chg in norm_changes:
-            rel = chg["target_relpath"]
-            cand = c.assert_no_junction_escape(Path(chg["candidate_relpath"]).resolve(), workspace)
-            new_bytes = c.read_bytes_strict(cand)
-            if c.sha256_bytes(new_bytes) != chg["result_sha256"]:
-                raise c.UNTWError(c.EXIT_CONFLICT, "CANDIDATE_SHA_MISMATCH", f"Candidate SHA mismatch for {rel}")
-            st_dest = c.assert_no_junction_escape(stage_root / rel, stage_root)
-            st_dest.parent.mkdir(parents=True, exist_ok=True)
-            st_dest.write_bytes(new_bytes)
-            if rel.lower().endswith(".json"):
-                try:
-                    vs.strict_json_loads(new_bytes.decode("utf-8", errors="strict"))
-                except Exception as exc:
-                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_JSON_INVALID", f"Staged JSON invalid for {rel}: {exc}") from exc
-            elif rel.lower().endswith(".py"):
-                try:
-                    compile(new_bytes.decode("utf-8", errors="strict"), rel, "exec")
-                except SyntaxError as exc:
-                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_SYNTAX_ERROR", f"Staged Python syntax error in {rel}: {exc}") from exc
+    qa_p = c.check_input_path(args.qa_receipt, workspace, allowed_root=workspace)
+    qa_rcpt = vs.strict_json_loads(c.read_utf8_strict(qa_p))
+    if (
+        qa_rcpt.get("verdict") != "PASS"
+        or qa_rcpt.get("review_mode") not in {"INDEPENDENT", "SELF_REVIEW"}
+        or qa_rcpt.get("patch_id") != patch_id
+        or qa_rcpt.get("candidate_bundle_sha256") != expected_bundle_sha
+    ):
+        raise c.UNTWError(
+            c.EXIT_GATE_BLOCKED,
+            "QA_RECEIPT_INVALID",
+            f"QA receipt must bind patch_id={patch_id!r} + candidate_bundle_sha256 with verdict PASS.",
+        )
+    if qa_rcpt.get("review_mode") == "SELF_REVIEW":
+        signoff_ref = str(qa_rcpt.get("ceo_fallback_signoff_ref") or "").strip()
+        if not signoff_ref:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "SELF_REVIEW_SIGNOFF_REQUIRED", "SELF_REVIEW fallback requires ceo_fallback_signoff_ref.")
+        signoff_p = c.assert_no_junction_escape(workspace / signoff_ref, workspace)
+        if not signoff_p.is_file() or signoff_p.stat().st_size == 0:
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "SELF_REVIEW_SIGNOFF_MISSING",
+                f"ceo_fallback_signoff_ref {signoff_ref!r} must resolve to a non-empty file inside workspace.",
+            )
 
     lock_path = sys_dir / c.SYSTEM_LOCK_NAME
     try:
@@ -1082,64 +2374,130 @@ def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
             sv_path = sys_dir / "SYSTEM_VERSIONS.json"
             sv_raw_before = c.read_bytes_strict(sv_path)
             sv = c.load_json_validated(sv_path, "SYSTEM_VERSIONS", apply_defaults=False)
+            _verify_live_tracked_manifest(workspace, sv)
             tracked_lower_to_canon = {k.lower(): k for k in sv.get("tracked_files", {})}
+
+            # Close TOCTOU (Astra P1-5): read ALL candidates into memory ONCE under lock & re-verify bundle digest
+            in_memory_candidates: dict[str, bytes] = {}
+            live_digest_rows: list[dict[str, Any]] = []
             for chg in norm_changes:
                 rel = chg["target_relpath"]
-                canon = tracked_lower_to_canon.get(rel.lower())
-                if canon is not None and canon != rel:
-                    raise c.UNTWError(
-                        c.EXIT_CONFLICT,
-                        "TIER3_CASE_MISMATCH",
-                        f"Target path case mismatch: {rel!r} != canonical {canon!r}.",
-                    )
+                _cn, cand = _resolve_tier3_candidate(workspace, chg["candidate_relpath"])
+                cand_bytes = c.read_bytes_strict(cand)
+                live_csha = c.sha256_bytes(cand_bytes)
+                if live_csha != chg["result_sha256"]:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "TOCTOU_CANDIDATE_MISMATCH", f"Candidate bytes drifted under lock for {rel!r}.")
+                in_memory_candidates[rel] = cand_bytes
+                live_digest_rows.append({**chg, "result_sha256": live_csha})
 
+            live_bundle_sha = _compute_candidate_bundle_sha256(live_digest_rows)
+            if live_bundle_sha != qa_rcpt.get("candidate_bundle_sha256") or (
+                hrcpt is not None and live_bundle_sha != hrcpt.get("candidate_bundle_sha256")
+            ):
+                raise c.UNTWError(c.EXIT_CONFLICT, "TOCTOU_BUNDLE_DIGEST_MISMATCH", "In-memory candidate bundle digest failed receipt binding under lock.")
+
+            # Preflight 100% of targets BEFORE dry-run, backups, or live swap
+            preflight_targets: list[tuple[dict[str, Any], Path, bytes | None]] = []
+            for chg in norm_changes:
+                rel = chg["target_relpath"]
+                op = chg["op"]
+                dest = c.assert_no_junction_escape(workspace / rel, workspace)
+                if op == "create":
+                    if dest.exists() or rel.lower() in tracked_lower_to_canon or _has_disk_case_collision(dest):
+                        raise c.UNTWError(c.EXIT_CONFLICT, "CREATE_TARGET_EXISTS", f"Create target appeared/collided under lock: {rel!r}")
+                    preflight_targets.append((chg, dest, None))
+                else:
+                    canon = tracked_lower_to_canon.get(rel.lower())
+                    if canon is not None and canon != rel:
+                        raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_CASE_MISMATCH", f"Target path case mismatch: {rel!r} != canonical {canon!r}.")
+                    if not dest.is_file():
+                        raise c.UNTWError(c.EXIT_IO, "TARGET_MISSING", f"Tier-3 target missing under lock: {rel!r}")
+                    cur_bytes = c.read_bytes_strict(dest)
+                    cur_sha = c.sha256_bytes(cur_bytes)
+                    if cur_sha != chg["base_sha256"]:
+                        raise c.UNTWError(c.EXIT_CONFLICT, "TOCTOU_BASE_MISMATCH", f"Live file drifted for {rel!r}")
+                    if rel in sv.get("tracked_files", {}) and sv["tracked_files"][rel]["sha256"] != cur_sha:
+                        raise c.UNTWError(c.EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"SYSTEM_VERSIONS.json drifted for {rel!r}")
+                    preflight_targets.append((chg, dest, cur_bytes))
+
+            # Run full isolated staging dry-run INSIDE .system.lock using exact in-memory candidates
+            _run_tier3_staging_dry_run(workspace, norm_changes, in_memory_candidates=in_memory_candidates)
+
+            # Backup loop BEFORE journal + BEFORE swap loop
             backup_dir = sys_dir / "backups" / patch_id
             backup_dir.mkdir(parents=True, exist_ok=True)
             c.atomic_write_bytes(backup_dir / "SYSTEM_VERSIONS.json.bak", sv_raw_before, allowed_root=workspace)
             journal_changes: list[dict[str, Any]] = []
-            for chg in norm_changes:
+            for chg, _dest, cur_bytes in preflight_targets:
                 rel = chg["target_relpath"]
-                bname = f"{c.sha256_bytes(rel.encode('utf-8'))[:16]}__{Path(rel).name}.bak"
-                journal_changes.append({**chg, "backup_name": bname})
+                op = chg["op"]
+                bname: str | None = None
+                if op == "replace":
+                    bname = f"{c.sha256_bytes(rel.encode('utf-8'))[:16]}__{Path(rel).name}.bak"
+                    assert cur_bytes is not None
+                    c.atomic_write_bytes(backup_dir / bname, cur_bytes, allowed_root=workspace)
+                journal_changes.append(
+                    {
+                        **chg,
+                        "created_new": op == "create",
+                        "backup_name": bname,
+                    }
+                )
+
+            applied_at = c.utc_now_iso()
+            next_rules_ver = int(sv["rules_version"]) + 1
+            sv_after = {
+                **sv,
+                "rules_version": next_rules_ver,
+                "updated_at": applied_at,
+                "tracked_files": dict(sv.get("tracked_files", {})),
+            }
+            for chg, _dest, _cur_bytes in preflight_targets:
+                rel = chg["target_relpath"]
+                sv_after["tracked_files"][rel] = {
+                    "sha256": chg["result_sha256"],
+                    "bytes": len(in_memory_candidates[rel]),
+                }
+            sv_after_bytes = (json.dumps(sv_after, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            sv_result_sha = c.sha256_bytes(sv_after_bytes)
+
             journal = {
                 "patch_id": patch_id,
                 "status": "APPLYING",
+                "rules_version": next_rules_ver,
                 "sv_base_sha256": c.sha256_bytes(sv_raw_before),
+                "sv_result_sha256": sv_result_sha,
+                "candidate_bundle_sha256": live_bundle_sha,
                 "changes": journal_changes,
-                "started_at": c.utc_now_iso(),
+                "started_at": applied_at,
+                "applied_at": applied_at,
             }
             c.atomic_write_json(journal_path, journal, allowed_root=workspace)
 
-            for chg in journal_changes:
+            # Atomic swap loop using exact in-memory bytes
+            for chg, dest, _cur_bytes in preflight_targets:
                 rel = chg["target_relpath"]
-                dest = c.assert_no_junction_escape(workspace / rel, workspace)
-                cand = c.assert_no_junction_escape(Path(chg["candidate_relpath"]).resolve(), workspace)
-                if c.sha256_file(dest) != chg["base_sha256"]:
-                    raise c.UNTWError(c.EXIT_CONFLICT, "TOCTOU_BASE_MISMATCH", f"Live file drifted for {rel}")
-                new_bytes = c.read_bytes_strict(cand)
-                if c.sha256_bytes(new_bytes) != chg["result_sha256"]:
-                    raise c.UNTWError(c.EXIT_CONFLICT, "CANDIDATE_SHA_MISMATCH", f"Candidate SHA mismatch for {rel}")
-                c.atomic_write_bytes(backup_dir / chg["backup_name"], c.read_bytes_strict(dest), allowed_root=workspace)
-                c.atomic_write_bytes(dest, new_bytes, allowed_root=workspace)
-                sv["tracked_files"][rel] = {"sha256": chg["result_sha256"], "bytes": len(new_bytes)}
+                c.atomic_write_bytes(dest, in_memory_candidates[rel], allowed_root=workspace)
 
-            sv["rules_version"] = int(sv["rules_version"]) + 1
-            sv["updated_at"] = c.utc_now_iso()
-            c.atomic_write_json(sv_path, sv, allowed_root=workspace)
-            # Mark 2-phase journal COMMITTED so recovery finishes post-commit cleanup without rolling back committed Core
+            c.atomic_write_bytes(sv_path, sv_after_bytes, allowed_root=workspace)
+            sv = sv_after
+
             journal["status"] = "COMMITTED"
-            journal["rules_version"] = sv["rules_version"]
-            journal["applied_at"] = sv["updated_at"]
             c.atomic_write_json(journal_path, journal, allowed_root=workspace)
+
             with (sys_dir / "CHANGELOG.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(json.dumps({"patch_id": patch_id, "rules_version": sv["rules_version"], "applied_at": sv["updated_at"]}) + "\n")
-            c.atomic_write_json(sys_dir / "applied" / f"{patch_id}.json", {**record, "changes": norm_changes, "status": "APPLIED", "applied_at": sv["updated_at"]}, allowed_root=workspace)
+            c.atomic_write_json(
+                sys_dir / "applied" / f"{patch_id}.json",
+                {**record, "changes": norm_changes, "candidate_bundle_sha256": live_bundle_sha, "status": "APPLIED", "applied_at": sv["updated_at"]},
+                allowed_root=workspace,
+            )
             if pending_file.exists():
                 pending_file.unlink()
             journal_path.unlink()
     except _os_lock.LockBusyError as exc:
         raise c.UNTWError(c.EXIT_LOCK_BUSY, "SYSTEM_LOCK_BUSY", str(exc)) from exc
-    return {"status": "OK", "patch_id": patch_id, "rules_version": sv["rules_version"]}
+    return {"status": "OK", "patch_id": patch_id, "rules_version": sv["rules_version"], "candidate_bundle_sha256": expected_bundle_sha}
 
 
 def cmd_system_recover(args: Any, workspace: Path) -> dict[str, Any]:
@@ -1151,22 +2509,67 @@ def cmd_system_recover(args: Any, workspace: Path) -> dict[str, Any]:
         if not journal_path.is_file():
             return {"status": "NOOP", "message": "No pending Tier-3 swap journal."}
         journal = vs.strict_json_loads(c.read_utf8_strict(journal_path))
-        pid = journal.get("patch_id", "unknown")
-        if journal.get("status") == "COMMITTED":
-            # Forward-complete post-commit audit/cleanup without reverting committed SYSTEM_VERSIONS.json
+        pid = str(journal.get("patch_id", "unknown"))
+        if getattr(args, "patch_id", None) and args.patch_id != pid:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "PATCH_ID_MISMATCH",
+                f"Active swap journal belongs to patch_id={pid!r}, not requested {args.patch_id!r}.",
+            )
+
+        j_status = journal.get("status")
+        hex64_re = re.compile(r"^[0-9a-f]{64}$")
+        if j_status == "COMMITTED":
+            raw_changes = journal.get("changes")
+            if not isinstance(raw_changes, list):
+                raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_JOURNAL_INVALID", "Committed swap journal changes must be a list.")
+            sv_res_sha = str(journal.get("sv_result_sha256") or "")
+            if not hex64_re.fullmatch(sv_res_sha):
+                raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_JOURNAL_INVALID", "Committed swap journal missing valid sv_result_sha256.")
+            for chg in raw_changes:
+                if not isinstance(chg, dict):
+                    raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_JOURNAL_INVALID", "Committed swap journal change entry must be an object.")
+                rel = _normalize_tier3_relpath(str(chg.get("target_relpath", "")))
+                dest = c.assert_no_junction_escape(workspace / rel, workspace)
+                want_res_sha = str(chg.get("result_sha256") or "")
+                if not hex64_re.fullmatch(want_res_sha):
+                    raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_JOURNAL_INVALID", f"Committed swap journal entry for {rel!r} missing valid result_sha256.")
+                if c.is_reparse_or_symlink(dest) or not dest.is_file() or c.sha256_file(dest) != want_res_sha:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "TIER3_COMMITTED_STATE_DRIFT",
+                        f"Committed Tier-3 target {rel!r} missing or drifted from result_sha256.",
+                    )
+            if c.is_reparse_or_symlink(sv_path) or not sv_path.is_file() or c.sha256_file(sv_path) != sv_res_sha:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "TIER3_COMMITTED_STATE_DRIFT",
+                    "Committed SYSTEM_VERSIONS.json missing or drifted from sv_result_sha256.",
+                )
+
             applied_p = sys_dir / "applied" / f"{pid}.json"
             pending_p = sys_dir / "pending" / f"{pid}.json"
             changelog_p = sys_dir / "CHANGELOG.jsonl"
             already_logged = False
             if changelog_p.is_file():
-                for ln in c.read_utf8_strict(changelog_p).splitlines():
-                    if ln.strip():
-                        try:
-                            if vs.strict_json_loads(ln).get("patch_id") == pid:
-                                already_logged = True
-                                break
-                        except Exception:
-                            pass
+                raw_lines = changelog_p.read_bytes().splitlines(keepends=True)
+                valid_lines: list[bytes] = []
+                truncated_tail = False
+                for idx, rl in enumerate(raw_lines):
+                    if not rl.strip():
+                        continue
+                    try:
+                        parsed = vs.strict_json_loads(rl.decode("utf-8", errors="strict"))
+                        valid_lines.append(rl if rl.endswith(b"\n") else rl + b"\n")
+                        if isinstance(parsed, dict) and parsed.get("patch_id") == pid:
+                            already_logged = True
+                    except Exception:
+                        if idx == len(raw_lines) - 1:
+                            truncated_tail = True
+                        else:
+                            raise c.UNTWError(c.EXIT_IO, "CHANGELOG_CORRUPT", f"Corrupt mid-file line {idx + 1} in CHANGELOG.jsonl")
+                if truncated_tail:
+                    c.atomic_write_bytes(changelog_p, b"".join(valid_lines), allowed_root=workspace)
             if not already_logged:
                 with changelog_p.open("a", encoding="utf-8", newline="\n") as fh:
                     fh.write(
@@ -1191,41 +2594,113 @@ def cmd_system_recover(args: Any, workspace: Path) -> dict[str, Any]:
             journal_path.unlink()
             return {"status": "OK", "recovered_patch_id": pid, "mode": "forward_committed", "restored_files": []}
 
-        backup_dir = sys_dir / "backups" / pid
-        restored: list[str] = []
-        for chg in journal.get("changes", []):
+        if j_status != "APPLYING":
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "TIER3_JOURNAL_INVALID",
+                f"Unsupported or missing Tier-3 swap journal status: {j_status!r}.",
+            )
+
+        backup_dir = c.assert_no_junction_escape(sys_dir / "backups" / pid, sys_dir / "backups")
+        planned_unlinks: list[tuple[str, Path]] = []
+        planned_restores: list[tuple[str, Path, bytes]] = []
+
+        # Phase 1: Preflight 100% of targets, backups, and SYSTEM_VERSIONS.json before mutating anything
+        raw_changes = journal.get("changes", [])
+        if not isinstance(raw_changes, list):
+            raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_JOURNAL_INVALID", "Swap journal changes must be a list.")
+        for chg in raw_changes:
+            if not isinstance(chg, dict):
+                raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_JOURNAL_INVALID", "Swap journal change entry must be an object.")
             rel = _normalize_tier3_relpath(str(chg["target_relpath"]))
+            dest = c.assert_no_junction_escape(workspace / rel, workspace)
+            if chg.get("created_new") or chg.get("op") == "create":
+                if dest.exists() or os.path.islink(dest):
+                    if c.is_reparse_or_symlink(dest) or not dest.is_file():
+                        raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Created target is not a regular file: {rel!r}")
+                    want_res_sha = str(chg.get("result_sha256") or "")
+                    live_sha = c.sha256_file(dest)
+                    if not hex64_re.fullmatch(want_res_sha) or live_sha != want_res_sha:
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "CREATED_FILE_MODIFIED_SINCE_APPLY",
+                            f"Refusing to unlink created file {rel!r}: live SHA ({live_sha}) != journal result_sha256 ({want_res_sha}).",
+                        )
+                    planned_unlinks.append((rel, dest))
+                continue
+
+            base_sha = str(chg.get("base_sha256") or "")
+            res_sha = str(chg.get("result_sha256") or "")
+            if not hex64_re.fullmatch(base_sha) or not hex64_re.fullmatch(res_sha):
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "TIER3_JOURNAL_INVALID",
+                    f"Swap journal entry for {rel!r} missing valid base_sha256/result_sha256.",
+                )
+            if dest.exists() or os.path.islink(dest):
+                if c.is_reparse_or_symlink(dest) or not dest.is_file():
+                    raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Recovery target is not a regular file: {rel!r}")
+                live_sha = c.sha256_file(dest)
+                if live_sha == base_sha:
+                    continue
+                if live_sha != res_sha:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "TARGET_MODIFIED_SINCE_APPLY",
+                        f"Refusing to overwrite {rel!r}: live SHA ({live_sha}) matches neither base_sha256 nor result_sha256.",
+                    )
+
             bname = chg.get("backup_name") or f"{c.sha256_bytes(rel.encode('utf-8'))[:16]}__{Path(rel).name}.bak"
-            bak = backup_dir / bname
+            bak = c.assert_no_junction_escape(backup_dir / bname, backup_dir)
             if not bak.is_file():
-                legacy_bak = backup_dir / (rel.replace("/", "__") + ".bak")
+                legacy_bak = c.assert_no_junction_escape(backup_dir / (rel.replace("/", "__") + ".bak"), backup_dir)
                 if legacy_bak.is_file():
                     bak = legacy_bak
-            dest = c.assert_no_junction_escape(workspace / rel, workspace)
-            base_sha = chg.get("base_sha256")
-            if bak.is_file():
-                bak_bytes = c.read_bytes_strict(bak)
-                if base_sha and c.sha256_bytes(bak_bytes) != base_sha:
-                    raise c.UNTWError(
-                        c.EXIT_IO,
-                        "TIER3_BACKUP_CORRUPT",
-                        f"Cannot recover {rel!r}: backup {bak.name!r} SHA does not match base_sha256.",
-                    )
-                c.atomic_write_bytes(dest, bak_bytes, allowed_root=workspace)
-                restored.append(rel)
-            else:
-                if not dest.is_file() or not base_sha or c.sha256_file(dest) != base_sha:
-                    raise c.UNTWError(
-                        c.EXIT_IO,
-                        "TIER3_BACKUP_MISSING",
-                        f"Cannot recover {rel!r}: backup {bak.name!r} missing and live file does not match base_sha256.",
-                    )
-        # Keep SYSTEM_VERSIONS.json 100% in sync with restored Core files (verify backup integrity first!)
-        sv_bak = backup_dir / "SYSTEM_VERSIONS.json.bak"
-        if sv_bak.is_file():
+            if not bak.is_file() or c.is_reparse_or_symlink(bak):
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "TIER3_BACKUP_MISSING",
+                    f"Cannot recover {rel!r}: backup {bak.name!r} missing and live file does not match base_sha256.",
+                )
+            bak_bytes = c.read_bytes_strict(bak)
+            if c.sha256_bytes(bak_bytes) != base_sha:
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "TIER3_BACKUP_CORRUPT",
+                    f"Cannot recover {rel!r}: backup {bak.name!r} SHA does not match base_sha256.",
+                )
+            planned_restores.append((rel, dest, bak_bytes))
+
+        sv_base_sha = str(journal.get("sv_base_sha256") or "")
+        sv_result_sha = str(journal.get("sv_result_sha256") or "")
+        if not hex64_re.fullmatch(sv_base_sha) or not hex64_re.fullmatch(sv_result_sha):
+            raise c.UNTWError(c.EXIT_CONFLICT, "TIER3_JOURNAL_INVALID", "Swap journal missing valid sv_base_sha256/sv_result_sha256.")
+
+        sv_need_restore = True
+        if sv_path.exists() or os.path.islink(sv_path):
+            if c.is_reparse_or_symlink(sv_path) or not sv_path.is_file():
+                raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", "Live SYSTEM_VERSIONS.json is not a regular file.")
+            live_sv_sha = c.sha256_file(sv_path)
+            if live_sv_sha == sv_base_sha:
+                sv_need_restore = False
+            elif live_sv_sha != sv_result_sha:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "TARGET_MODIFIED_SINCE_APPLY",
+                    f"Refusing to overwrite SYSTEM_VERSIONS.json: live SHA ({live_sv_sha}) matches neither sv_base_sha256 nor sv_result_sha256.",
+                )
+
+        sv_restore_bytes: bytes | None = None
+        if sv_need_restore:
+            sv_bak = c.assert_no_junction_escape(backup_dir / "SYSTEM_VERSIONS.json.bak", backup_dir)
+            if not sv_bak.is_file() or c.is_reparse_or_symlink(sv_bak):
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "TIER3_BACKUP_MISSING",
+                    "Cannot recover SYSTEM_VERSIONS.json: backup missing and live file does not match sv_base_sha256.",
+                )
             sv_bak_bytes = c.read_bytes_strict(sv_bak)
-            sv_base_sha = journal.get("sv_base_sha256")
-            if sv_base_sha and c.sha256_bytes(sv_bak_bytes) != sv_base_sha:
+            if c.sha256_bytes(sv_bak_bytes) != sv_base_sha:
                 raise c.UNTWError(
                     c.EXIT_IO,
                     "TIER3_BACKUP_CORRUPT",
@@ -1242,13 +2717,19 @@ def cmd_system_recover(args: Any, workspace: Path) -> dict[str, Any]:
                     "TIER3_BACKUP_CORRUPT",
                     f"Cannot recover SYSTEM_VERSIONS.json: backup is corrupt JSON/schema ({exc}).",
                 ) from exc
-            c.atomic_write_bytes(sv_path, sv_bak_bytes, allowed_root=workspace)
+            sv_restore_bytes = sv_bak_bytes
+
+        # Phase 2: All preflight checks passed; restore atomically & remove swap journal
+        restored: list[str] = []
+        for rel, dest in planned_unlinks:
+            dest.unlink()
+            restored.append(f"unlinked:{rel}")
+        for rel, dest, bak_bytes in planned_restores:
+            c.atomic_write_bytes(dest, bak_bytes, allowed_root=workspace)
+            restored.append(rel)
+        if sv_restore_bytes is not None:
+            c.atomic_write_bytes(sv_path, sv_restore_bytes, allowed_root=workspace)
             restored.append("core/shared/system_patches/SYSTEM_VERSIONS.json")
-        elif sv_path.is_file():
-            sv = c.load_json_validated(sv_path, "SYSTEM_VERSIONS", apply_defaults=False)
-            sv["tracked_files"] = _compute_core_manifest(workspace)
-            sv["updated_at"] = c.utc_now_iso()
-            c.atomic_write_json(sv_path, sv, allowed_root=workspace)
         journal_path.unlink()
     return {"status": "OK", "recovered_patch_id": pid, "restored_files": restored}
 
@@ -1289,6 +2770,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_vc.add_argument("--batch", required=True)
     p_vc.add_argument("--chunk", required=True)
     p_vc.add_argument("--attempt-id", type=int, default=None)
+    p_vc.add_argument("--lane-generation", type=int, default=None)
 
     p_mw = sub.add_parser("merge-w3-direct")
     p_mw.add_argument("--novel", required=True)
@@ -1321,7 +2803,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
 
     with c.helper_lease(workspace, op=f"integrity:{args.subcmd}", role=role):
         if args.subcmd == "sha256":
-            got = c.sha256_file(Path(args.file).resolve())
+            got = c.sha256_file(c.check_input_path(args.file, workspace, allow_external=True))
             if args.expect and got.lower() != args.expect.lower():
                 raise c.UNTWError(c.EXIT_IO, "SHA_MISMATCH", f"Expected {args.expect}, got {got}")
             res = {"status": "OK", "sha256": got}
@@ -1332,7 +2814,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             if profile["source_authority_state"] == "UNRESOLVED":
                 if not args.bridge_receipt:
                     raise c.UNTWError(c.EXIT_GATE_BLOCKED, "BRIDGE_GUARD_BLOCKED", "UNRESOLVED source authority requires --bridge-receipt.")
-                rcpt = vs.strict_json_loads(c.read_utf8_strict(Path(args.bridge_receipt).resolve()))
+                br_p = c.check_input_path(args.bridge_receipt, workspace, novel_id=args.novel, allowed_root=nd)
+                rcpt = vs.strict_json_loads(c.read_utf8_strict(br_p))
                 if rcpt.get("approved") is not True or rcpt.get("novel_id") != args.novel or rcpt.get("edition_id") != ed:
                     raise c.UNTWError(c.EXIT_GATE_BLOCKED, "BRIDGE_RECEIPT_MISMATCH", "Bridge receipt mismatch.")
             res = {"status": "OK", "novel_id": args.novel, "edition_id": ed, "source_authority_state": profile["source_authority_state"]}

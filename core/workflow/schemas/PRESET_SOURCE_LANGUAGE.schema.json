@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "PRESET_SOURCE_LANGUAGE.schema.json",
+  "title": "UNTW Source Language Preset Hygiene Patterns",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "lang_code",
+    "display_name",
+    "density_factor",
+    "encoding_fallbacks",
+    "detection_markers",
+    "heading_regex",
+    "noise_line_patterns",
+    "dialogue_quote_openers",
+    "two_in_one_markers",
+    "ocr_digit_map",
+    "author_note_patterns"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "lang_code": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
+    },
+    "display_name": { "type": "string", "minLength": 1 },
+    "density_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 5.0 },
+    "encoding_fallbacks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "utf-8-sig", "utf-8", "utf-16", "utf-32",
+          "gb18030", "big5", "cp932", "euc_jp",
+          "cp949", "euc_kr", "cp1252", "latin-1",
+          "cp1251", "cp874", "cp1256", "cp1254"
+        ]
+      }
+    },
+    "detection_markers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["script", "stopwords"],
+      "properties": {
+        "script": {
+          "type": "string",
+          "enum": ["cjk_han", "japanese", "hangul", "latin", "cyrillic", "thai", "arabic", "devanagari"]
+        },
+        "kana_required": { "type": "boolean" },
+        "stopwords": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "heading_regex": { "type": "string", "minLength": 1 },
+    "noise_line_patterns": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "dialogue_quote_openers": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1, "maxLength": 4 }
+    },
+    "two_in_one_markers": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "ocr_digit_map": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^[0-9]$" }
+    },
+    "author_note_patterns": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "false_heading_hints": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

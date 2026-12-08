@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "PRESET_TARGET_LANGUAGE.schema.json",
+  "title": "UNTW Target Language Preset Profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "lang_code",
+    "display_name",
+    "script_variants",
+    "rtl",
+    "word_spaced",
+    "case_sensitive",
+    "inflected",
+    "density_factor",
+    "min_ratio_chars",
+    "toc_title",
+    "chapter_label",
+    "chapter_heading_regex",
+    "chapter_number_regex",
+    "detection_markers",
+    "pronoun_system_complexity",
+    "requires_pairwise_pronoun_matrix",
+    "punctuation_policy",
+    "capitalization_policy",
+    "magnitude_false_friends",
+    "proper_noun_strategy_by_source"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "lang_code": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
+    },
+    "display_name": { "type": "string", "minLength": 1 },
+    "script_variants": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$" }
+    },
+    "rtl": { "type": "boolean" },
+    "word_spaced": { "type": "boolean" },
+    "case_sensitive": { "type": "boolean" },
+    "inflected": { "type": "boolean" },
+    "density_factor": { "type": "number", "exclusiveMinimum": 0, "maximum": 5.0 },
+    "min_ratio_chars": { "type": "integer", "minimum": 20, "maximum": 500 },
+    "toc_title": { "type": "string", "minLength": 1 },
+    "chapter_label": { "type": "string", "minLength": 1 },
+    "chapter_heading_regex": { "type": "string", "minLength": 1 },
+    "chapter_number_regex": { "type": "string", "minLength": 1 },
+    "detection_markers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["script", "diacritic_chars", "stopwords"],
+      "properties": {
+        "script": {
+          "type": "string",
+          "enum": ["cjk_han", "japanese", "hangul", "latin", "cyrillic", "thai", "arabic", "devanagari"]
+        },
+        "kana_required": { "type": "boolean" },
+        "diacritic_chars": { "type": "string" },
+        "stopwords": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "pronoun_system_complexity": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "very_high"]
+    },
+    "requires_pairwise_pronoun_matrix": { "type": "boolean" },
+    "punctuation_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "flag_fullwidth_cjk_punct",
+        "flag_fullwidth_bracket_spacing",
+        "flag_fullwidth_ellipsis",
+        "flag_unusual_whitespace",
+        "flag_empty_parens",
+        "soft_em_dash_warning",
+        "allow_nbsp",
+        "allow_space_before_exclamation_question",
+        "dialogue_quote_styles",
+        "dialogue_quote_style"
+      ],
+      "properties": {
+        "flag_fullwidth_cjk_punct": { "type": "boolean" },
+        "flag_fullwidth_bracket_spacing": { "type": "boolean" },
+        "flag_fullwidth_ellipsis": { "type": "boolean" },
+        "flag_unusual_whitespace": { "type": "boolean" },
+        "flag_empty_parens": { "type": "boolean" },
+        "soft_em_dash_warning": { "type": "boolean" },
+        "allow_nbsp": { "type": "boolean" },
+        "allow_space_before_exclamation_question": { "type": "boolean" },
+        "omit_period_before_closing_bracket": { "type": "boolean" },
+        "dialogue_quote_styles": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "dialogue_quote_style": { "type": "string", "minLength": 1 },
+        "cldr_delimiters": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "quotation_start": { "type": "string" },
+            "quotation_end": { "type": "string" },
+            "alt_start": { "type": "string" },
+            "alt_end": { "type": "string" }
+          }
+        }
+      }
+    },
+    "capitalization_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "enforce_sentence_start", "lowercase_prefix_mid_sentence"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "enforce_sentence_start": { "type": "boolean" },
+        "lowercase_prefix_mid_sentence": { "type": "boolean" },
+        "mid_sentence_prefix_regex": { "type": ["string", "null"] }
+      }
+    },
+    "magnitude_false_friends": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["yi_false_friends", "yi_valid_multipliers", "wan_false_friends", "wan_valid_multipliers"],
+      "properties": {
+        "yi_false_friends": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "yi_valid_multipliers": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "wan_false_friends": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "wan_valid_multipliers": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "proper_noun_strategy_by_source": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

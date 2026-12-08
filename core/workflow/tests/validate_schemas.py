@@ -52,6 +52,8 @@ CHAPTER_MAP_HEADER = [
 
 SAFE_ID_RE = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?\Z")
 SAFE_EDITION_RE = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9_-])?\Z")
+SAFE_SLUG_RE = re.compile(r"\A[a-z0-9](?:[a-z0-9_-]{0,48}[a-z0-9])?\Z")
+BCP47_TAG_RE = re.compile(r"\A[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*\Z")
 HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 WIN_RESERVED_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL"}
@@ -214,15 +216,32 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         out.setdefault("notes", "")
         if isinstance(out.get("export_profile"), dict):
             out["export_profile"].setdefault("custom_template_path", None)
+        if isinstance(out.get("effective_config"), dict):
+            ec = out["effective_config"]
+            dst_script = str((ec.get("target_detection_markers") or {}).get("script", "latin")).lower()
+            ec.setdefault("target_rtl", dst_script == "arabic")
+            ec.setdefault("target_word_spaced", dst_script not in {"cjk_han", "japanese", "thai"})
+            ec.setdefault("preset_origin", {"source_language": "tracked", "target_language": "tracked", "primary_genre": "tracked", "secondary_mixins": {}})
+            ec.setdefault("preset_snapshot_sha256", None)
+            ec.setdefault("preset_release_version", None)
     elif kind == "BATCH_STATE":
         out.setdefault("w3_lane", "external_adapter")
+        out.setdefault("w3_lane_generation", 1)
         out.setdefault("w3_adapter", "tbl")
+        out.setdefault("raw0_origin", None)
+        out.setdefault("w3_translator_sessions", [])
         out.setdefault("qa_mode", "full_mode")
         out.setdefault("review_scope", "all")
         out.setdefault("contamination_flag", "CLEAN")
         out.setdefault("spot_checked", False)
         out.setdefault("audited_chapters", [])
         out.setdefault("w3_chunks", [])
+        out.setdefault("delivery_dir_relpath", None)
+        out.setdefault("delivery_receipt_relpath", None)
+        out.setdefault("style_projection_filename", None)
+        out.setdefault("verified_title_only_chapters", [])
+        out.setdefault("verified_title_only_source_sha", None)
+        out.setdefault("early_close_reason", None)
     elif kind == "MASTER_GLOSSARY":
         terms = out.get("terms")
         if isinstance(terms, list):
@@ -239,6 +258,10 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         out.setdefault("language_proficiency", {})
         out.setdefault("level_nudge_shown", False)
         out.setdefault("session_habit", "recommended")
+        out.setdefault("host_environment", None)
+        out.setdefault("external_ai_assist", False)
+        out.setdefault("external_ai_tools", [])
+        out.setdefault("onboarding_env_captured", False)
     return out
 
 
@@ -388,10 +411,15 @@ def validate_chapter_map_csv_text(text: str) -> tuple[list[dict[str, str]], list
             errors.append(f"line {line_no}: duplicate (edition_id, canonical_chapter)={key}")
         seen_keys.add(key)
         posted_val = row["posted"].strip().lower()
+        row_status = row["status"].strip()
         if posted_val not in {"true", "false"}:
             errors.append(f"line {line_no}: posted must be true/false")
-        elif posted_val == "true" and not HEX64_RE.fullmatch(row["chapter_byte_sha256"]):
-            errors.append(f"line {line_no}: posted=true requires valid 64-hex chapter_byte_sha256")
+        elif posted_val == "true":
+            if row_status == "ADOPTED_EXTERNAL_POSTED":
+                if row["chapter_byte_sha256"] != "":
+                    errors.append(f"line {line_no}: ADOPTED_EXTERNAL_POSTED requires empty chapter_byte_sha256")
+            elif not HEX64_RE.fullmatch(row["chapter_byte_sha256"]):
+                errors.append(f"line {line_no}: posted=true requires valid 64-hex chapter_byte_sha256")
         parsed.append(row)
     return parsed, errors
 

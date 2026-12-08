@@ -22,6 +22,10 @@
       "additionalProperties": { "enum": ["none", "basic", "strong"] }
     },
     "level_nudge_shown": { "type": "boolean" },
-    "session_habit": { "enum": ["recommended", "per_stage", "freeform"] }
+    "session_habit": { "enum": ["recommended", "per_stage", "freeform"] },
+    "host_environment": { "type": ["string", "null"] },
+    "external_ai_assist": { "type": "boolean" },
+    "external_ai_tools": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "onboarding_env_captured": { "type": "boolean" }
   }
 }

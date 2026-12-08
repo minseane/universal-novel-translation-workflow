@@ -28,6 +28,10 @@ body {
   margin: 1.2em;
   font-family: Georgia, "Times New Roman", serif;
 }
+html[dir="rtl"] body {
+  direction: rtl;
+  text-align: right;
+}
 h1, h2 {
   text-align: center;
   margin: 1.4em 0 1em 0;
@@ -46,8 +50,43 @@ hr.scene-break {
 }
 """
 
-TOC_TITLE_BY_LANG = {"vi": "Mục Lục", "en": "Table of Contents", "zh": "目录", "ja": "目次", "ko": "목차"}
+TOC_TITLE_BY_LANG = {
+    "vi": "Mục Lục",
+    "en": "Table of Contents",
+    "zh": "目录",
+    "ja": "目次",
+    "ko": "목차",
+    "es": "Índice",
+    "id": "Daftar Isi",
+    "pt": "Sumário",
+    "ru": "Содержание",
+    "th": "สารบัญ",
+    "fr": "Table des matières",
+    "de": "Inhaltsverzeichnis",
+    "ar": "فهرس الفصول",
+    "tr": "İçindekiler",
+    "it": "Indice",
+    "hi": "विषय-सूची",
+}
 SCENE_BREAK_RE = re.compile(r"^\s*(?:\*{3,}|-{3,}|\*\s+\*\s+\*|＊\s*＊\s*＊)\s*$")
+_HEADING_SUBTITLE_SPLIT_RE = re.compile(
+    r"^(?:\*{0,3}\s*)?(?:(?:Chapter|Ch\.|Chương|Chuong|Hồi|Hoi|Chapitre|Capítulo|Capitulo|Kapitel|Глава|Bab|Bölüm|Bolum|Capitolo|ตอนที่|บทที่|الفصل|अध्याय)\s*[0-9\uff10-\uff19\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u0e50-\u0e59IVXLCDM]+(?:\.[0-9]+)?"
+    r"|第[0-9\uff10-\uff19一二三四五六七八九十百千万萬两兩零〇]+[章话話回节節卷集幕部編]"
+    r"|(?:제\s*)?[0-9\uff10-\uff19]+\s*[화장話])"
+    r"\s*(?:[:：.\-—–|]|\u3000|\s+)\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
+def _extract_heading_subtitle(heading: str) -> str:
+    s = heading.strip()
+    m = _HEADING_SUBTITLE_SPLIT_RE.match(s)
+    if m:
+        return m.group(1).strip()
+    for sep in (":", "：", "—", "–", "\u3000"):
+        if sep in s:
+            return s.split(sep, 1)[1].strip()
+    return ""
 
 
 def _strip_author_notes(text: str, policy: dict[str, Any]) -> str:
@@ -70,9 +109,13 @@ def _build_epub3_bytes(
     lang: str,
     book_uuid: str,
     chapters: list[tuple[int, str, str]],
+    toc_title: str | None = None,
+    rtl: bool = False,
 ) -> bytes:
-    """Build valid EPUB 3 archive (uncompressed mimetype first, OPF, nav.xhtml, toc.ncx, dark-safe CSS)."""
-    toc_title = TOC_TITLE_BY_LANG.get(lang.split("-", 1)[0].lower(), "Table of Contents")
+    """Build valid EPUB 3 archive (uncompressed mimetype first, OPF, nav.xhtml, toc.ncx, RTL support, dark-safe CSS)."""
+    resolved_toc = (toc_title or "").strip() or TOC_TITLE_BY_LANG.get(lang.split("-", 1)[0].lower(), "Table of Contents")
+    dir_attr = ' dir="rtl"' if rtl else ""
+    spine_dir_attr = ' page-progression-direction="rtl"' if rtl else ""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         # 1. mimetype MUST be first, uncompressed ZIP_STORED, no extra field
@@ -124,7 +167,7 @@ def _build_epub3_bytes(
             ch_xhtml = (
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<!DOCTYPE html>\n'
-                f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{html.escape(lang)}" lang="{html.escape(lang)}">\n'
+                f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{html.escape(lang)}" lang="{html.escape(lang)}"{dir_attr}>\n'
                 f'<head><meta charset="utf-8"/><title>{esc_h}</title>'
                 '<link rel="stylesheet" type="text/css" href="style.css"/></head>\n'
                 f'<body>\n  <h1>{esc_h}</h1>\n'
@@ -136,9 +179,9 @@ def _build_epub3_bytes(
         nav_xhtml = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<!DOCTYPE html>\n'
-            f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{html.escape(lang)}" lang="{html.escape(lang)}">\n'
-            f'<head><meta charset="utf-8"/><title>{html.escape(toc_title)}</title></head>\n'
-            f'<body><nav epub:type="toc" id="toc"><h1>{html.escape(toc_title)}</h1><ol>\n'
+            f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{html.escape(lang)}" lang="{html.escape(lang)}"{dir_attr}>\n'
+            f'<head><meta charset="utf-8"/><title>{html.escape(resolved_toc)}</title></head>\n'
+            f'<body><nav epub:type="toc" id="toc"><h1>{html.escape(resolved_toc)}</h1><ol>\n'
             + "\n".join(nav_lis)
             + "\n</ol></nav></body>\n</html>\n"
         )
@@ -167,7 +210,7 @@ def _build_epub3_bytes(
             '  <manifest>\n'
             + "\n".join(manifest_items)
             + "\n  </manifest>\n"
-            '  <spine toc="ncx">\n'
+            f'  <spine toc="ncx"{spine_dir_attr}>\n'
             + "\n".join(spine_items)
             + "\n  </spine>\n"
             '</package>\n'
@@ -181,8 +224,10 @@ def verify_epub3_export_gate(
     expected_lang: str,
     expected_chapter_count: int,
     expected_chapters: list[tuple[int, str, str]] | None = None,
+    *,
+    expected_rtl: bool = False,
 ) -> None:
-    """EPUB 3 Export Gate verifying mimetype position/storage, OPF/nav/ncx 1:1 unique spine parity, xml:lang, CSS & ordered readback."""
+    """EPUB 3 Export Gate verifying mimetype position/storage, OPF/nav/ncx 1:1 spine parity, xml:lang/dir/RTL on all XHTMLs & ordered readback."""
     with zipfile.ZipFile(io.BytesIO(epub_bytes), "r") as zf:
         infos = zf.infolist()
         if not infos or infos[0].filename != "mimetype" or infos[0].compress_type != zipfile.ZIP_STORED:
@@ -198,6 +243,18 @@ def verify_epub3_export_gate(
         lang_elems = [e.text for e in opf.iter() if e.tag.endswith("language") and e.text]
         if expected_lang not in lang_elems:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "EPUB3_LANG_MISMATCH", f"OPF dc:language {lang_elems} != {expected_lang}")
+
+        spine_elem = next((e for e in opf.iter() if e.tag.endswith("spine")), None)
+        spine_ppd = spine_elem.attrib.get("page-progression-direction") if spine_elem is not None else None
+        if expected_rtl:
+            if spine_ppd != "rtl":
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "EPUB3_RTL_SPINE_MISSING",
+                    "RTL EPUB 3 requires page-progression-direction='rtl' on <spine>.",
+                )
+        elif spine_ppd == "rtl":
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "EPUB3_UNEXPECTED_RTL_SPINE", "LTR EPUB 3 must not declare page-progression-direction='rtl'.")
 
         manifest_hrefs: dict[str, str] = {}
         for elem in opf.iter():
@@ -221,6 +278,10 @@ def verify_epub3_export_gate(
         xml_lang = nav_root.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") or nav_root.attrib.get("lang")
         if xml_lang != expected_lang:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "EPUB3_NAV_LANG_MISMATCH", f"nav.xhtml xml:lang {xml_lang!r} != {expected_lang!r}")
+        if expected_rtl and nav_root.attrib.get("dir") != "rtl":
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "EPUB3_RTL_NAV_MISSING", "RTL EPUB 3 requires dir='rtl' on nav.xhtml <html>.")
+        if not expected_rtl and nav_root.attrib.get("dir") == "rtl":
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "EPUB3_UNEXPECTED_RTL_NAV", "LTR EPUB 3 must not declare dir='rtl' on nav.xhtml.")
         nav_hrefs = [a.attrib.get("href", "") for a in nav_root.iter() if a.tag.endswith("}a") or a.tag == "a"]
         if nav_hrefs != spine_hrefs:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "EPUB3_NAV_SPINE_MISMATCH", f"nav.xhtml links {nav_hrefs} != spine {spine_hrefs}")
@@ -230,10 +291,31 @@ def verify_epub3_export_gate(
         if ncx_srcs != spine_hrefs:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "EPUB3_NCX_MISMATCH", f"toc.ncx targets {ncx_srcs} != spine {spine_hrefs}")
 
-        if expected_chapters:
-            for href, (_ch, heading, body_text) in zip(spine_hrefs, expected_chapters):
-                xhtml_raw = zf.read(f"OEBPS/{href}").decode("utf-8")
-                root = ET.fromstring(xhtml_raw)
+        # Always verify xml:lang & dir on EVERY chapter XHTML (plus ordered readback when expected_chapters supplied)
+        for idx, href in enumerate(spine_hrefs):
+            xhtml_raw = zf.read(f"OEBPS/{href}").decode("utf-8")
+            root = ET.fromstring(xhtml_raw)
+            ch_lang = root.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") or root.attrib.get("lang")
+            if ch_lang != expected_lang:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "EPUB3_CHAPTER_LANG_MISMATCH",
+                    f"{href} xml:lang {ch_lang!r} != {expected_lang!r}",
+                )
+            if expected_rtl and root.attrib.get("dir") != "rtl":
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "EPUB3_RTL_CHAPTER_MISSING",
+                    f"RTL EPUB 3 requires dir='rtl' on chapter {href} <html>.",
+                )
+            if not expected_rtl and root.attrib.get("dir") == "rtl":
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "EPUB3_UNEXPECTED_RTL_CHAPTER",
+                    f"LTR EPUB 3 must not declare dir='rtl' on chapter {href}.",
+                )
+            if expected_chapters:
+                _ch, heading, body_text = expected_chapters[idx]
                 h1s = ["".join(e.itertext()) for e in root.iter() if e.tag.endswith("}h1") or e.tag == "h1"]
                 if len(h1s) != 1 or h1s[0] != heading:
                     raise c.UNTWError(c.EXIT_GATE_BLOCKED, "EPUB3_READBACK_MISMATCH", f"Heading mismatch in {href} readback")
@@ -310,12 +392,22 @@ def cmd_freeze_exports(args: Any, workspace: Path) -> dict[str, Any]:
     return {"status": "OK", "frozen_exports": frozen}
 
 
+RESERVED_EXPORT_META_LOWER = frozenset({"export_receipt.json", ".frozen_export.json", ".frozen_exports.json"})
+
+
 def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
     exports_root = bd / "exports"
     exports_root.mkdir(parents=True, exist_ok=True)
-    out_dir = c.assert_no_junction_escape(Path(args.out_dir).resolve(), exports_root)
+    out_dir = c.check_input_path(args.out_dir, workspace, novel_id=args.novel, allowed_root=exports_root)
+    out_rel = Path(os.path.realpath(out_dir)).relative_to(Path(os.path.realpath(exports_root)))
+    if len(out_rel.parts) > 1:
+        raise c.UNTWError(
+            c.EXIT_USAGE,
+            "EXPORT_DIR_DEPTH_EXCEEDED",
+            f"--out-dir must be exports/ or a direct child directory under exports/: got {out_rel.as_posix()!r}.",
+        )
     s_ch, e_ch = c.parse_range_expr(args.publish_range)
 
     with c.novel_commit_lock(nd, op="w5_export"):
@@ -323,15 +415,23 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
         cmap = c.load_chapter_map(nd)
 
-        if args.maintenance_tier == "canon_revision":
-            _freeze_existing_exports(exports_root, nd, "Auto-freeze on Level-3 canon_revision")
-
         frozen_dirs = _load_frozen_registry(exports_root)
-        if _is_frozen_export_path(out_dir, exports_root, frozen_dirs):
+        planned_freeze_subs: list[Path] = []
+        if args.maintenance_tier == "canon_revision":
+            for sub in sorted(exports_root.iterdir()):
+                if (
+                    sub.is_dir()
+                    and not c.is_reparse_or_symlink(sub)
+                    and (sub / "export_receipt.json").is_file()
+                    and sub.name not in frozen_dirs
+                ):
+                    planned_freeze_subs.append(sub)
+        effective_frozen_dirs = frozen_dirs | {sub.name for sub in planned_freeze_subs}
+        if _is_frozen_export_path(out_dir, exports_root, effective_frozen_dirs):
             raise c.UNTWError(c.EXIT_CONFLICT, "FROZEN_EXPORT_IMMUTABLE", f"Export bundle {out_dir.name!r} is frozen.")
         if args.out_zip:
-            zpath_pre = c.assert_no_junction_escape(Path(args.out_zip).resolve(), exports_root)
-            if _is_frozen_export_path(zpath_pre, exports_root, frozen_dirs):
+            zpath_pre = c.check_input_path(args.out_zip, workspace, novel_id=args.novel, allowed_root=exports_root)
+            if _is_frozen_export_path(zpath_pre, exports_root, effective_frozen_dirs):
                 raise c.UNTWError(
                     c.EXIT_CONFLICT,
                     "FROZEN_EXPORT_IMMUTABLE",
@@ -341,31 +441,45 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
         if not bstate["lifecycle_flags"]["release_ready"]:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "A51_NOT_PASSED", "Pass integrity.py check-a51 before w5-export.")
 
-        rdr_bytes = c.read_bytes_strict(bd / "Reader_CURRENT.txt")
+        rdr_path = bd / "Reader_CURRENT.txt"
+        if not rdr_path.is_file():
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "READER_MISSING", f"Missing Reader_CURRENT.txt in batch {args.batch!r}.")
+        rdr_bytes = c.read_bytes_strict(rdr_path)
         live_rdr_sha = c.sha256_bytes(rdr_bytes)
-        if bstate.get("reader_current_sha") and bstate["reader_current_sha"] != live_rdr_sha:
-            raise c.UNTWError(
-                c.EXIT_CONFLICT,
-                "UNSYNCED_MANUAL_EDIT",
-                "Reader_CURRENT.txt SHA differs from BATCH_STATE.json; run 'guarded_patch.py sync-manual-edit' (/save-edits) first.",
-            )
+        c.assert_release_ready_binding(nd, bstate, live_rdr_sha, caller="w5-export")
 
-        spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(rdr_bytes, c.get_target_heading_regex(profile))}
-        posted_rows = {
-            int(r["canonical_chapter"]): r
-            for r in cmap
-            if r["edition_id"] == bstate["edition_id"] and r["posted"].lower() == "true"
+        spans = {
+            s.chapter_num: s
+            for s in c.parse_chapters_from_bytes(
+                rdr_bytes,
+                c.get_target_heading_regex(profile),
+                dialogue_openers=c.get_dialogue_openers(profile),
+                target_number_regex=c.get_target_number_regex(profile),
+            )
         }
+        posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
 
         republish_ok = False
         if args.ceo_republish_receipt:
-            rr = vs.strict_json_loads(c.read_utf8_strict(Path(args.ceo_republish_receipt).resolve()))
+            rep_p = c.check_input_path(args.ceo_republish_receipt, workspace, novel_id=args.novel, allowed_root=nd)
+            rr = vs.strict_json_loads(c.read_utf8_strict(rep_p))
             if rr.get("approved") is True and rr.get("batch_id") == args.batch:
                 republish_ok = True
 
-        # Verify POSTED chapter_byte_sha256 in FULL_Reader
+        # Verify POSTED chapter_byte_sha256 in FULL_Reader (fail closed if active POSTED chapter vanishes!)
+        active_set = set(bstate["active_chapters"])
         for ch, row in posted_rows.items():
-            if ch in spans and spans[ch].byte_sha256 != row["chapter_byte_sha256"]:
+            if row.get("status") == "ADOPTED_EXTERNAL_POSTED" and not row.get("chapter_byte_sha256"):
+                continue
+            if ch not in spans:
+                if ch in active_set and not (args.ceo_override_posted and republish_ok):
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "POSTED_SHA_DRIFT",
+                        f"POSTED chapter {ch} vanished from Reader_CURRENT.txt; requires BOTH --ceo-override-posted AND --ceo-republish-receipt.",
+                    )
+                continue
+            if spans[ch].byte_sha256 != row["chapter_byte_sha256"]:
                 if not (args.ceo_override_posted and republish_ok):
                     raise c.UNTWError(
                         c.EXIT_CONFLICT,
@@ -396,13 +510,27 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
         )
         verification_level = "SEMANTIC_VERIFIED" if all_sem_verified else "SPOT_CHECKED"
 
-        out_dir.mkdir(parents=True, exist_ok=True)
-        written_files: dict[str, str] = {}
-        written_files["FULL_Reader.txt"] = c.atomic_write_bytes(out_dir / "FULL_Reader.txt", rdr_bytes, allowed_root=nd)
+        hold_set = {int(hch) for hch in bstate.get("chapters_hold", [])}
+        full_reader_chs = [ch for ch in sorted(spans) if ch not in hold_set]
+        if not full_reader_chs:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "HOLD_EXCLUDED_ALL_CHAPTERS", "All chapters in Reader_CURRENT.txt are excluded by HOLD.")
+        full_rdr_bytes = b"".join(spans[ch].raw_bytes for ch in full_reader_chs) if hold_set else rdr_bytes
+
+        # Build and validate ALL export payloads & paths in memory BEFORE modifying/unlinking out_dir
+        reserved_lower = RESERVED_EXPORT_META_LOWER
+        planned_writes: list[tuple[str, bytes]] = [("FULL_Reader.txt", full_rdr_bytes)]
+        seen_lower: set[str] = {"full_reader.txt"}
+
+        def _stage_write(fname: str, payload: bytes) -> None:
+            low = fname.lower()
+            if not fname or low in seen_lower or low in reserved_lower:
+                raise c.UNTWError(c.EXIT_CONFLICT, "EXPORT_FILENAME_COLLISION", f"Export filename collision or reserved name: {fname!r}")
+            seen_lower.add(low)
+            planned_writes.append((fname, payload))
 
         if pub_fmt == "plain_txt":
             pub_bytes = ("\n\n".join(t[2].strip() for t in pub_tuples) + "\n").encode("utf-8")
-            written_files["PUBLISH.txt"] = c.atomic_write_bytes(out_dir / "PUBLISH.txt", pub_bytes, allowed_root=nd)
+            _stage_write("PUBLISH.txt", pub_bytes)
         elif pub_fmt == "markdown":
             md_blocks: list[str] = []
             for _ch, heading, body in pub_tuples:
@@ -410,28 +538,40 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                 rest = "\n\n".join(ln.strip() for ln in lines[1:] if ln.strip())
                 md_blocks.append(f"# {heading}\n\n{rest}")
             pub_bytes = ("\n\n---\n\n".join(md_blocks) + "\n").encode("utf-8")
-            written_files["PUBLISH.md"] = c.atomic_write_bytes(out_dir / "PUBLISH.md", pub_bytes, allowed_root=nd)
+            _stage_write("PUBLISH.md", pub_bytes)
         elif pub_fmt == "epub":
+            eff = profile.get("effective_config", {})
+            toc_title = eff.get("target_toc_title")
+            rtl = bool(eff.get("target_rtl", False))
             book_uid = f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_DNS, f'untw.{args.novel}.{args.batch}')}"
             epub_bytes = _build_epub3_bytes(
                 title=profile["display_title"],
                 lang=profile["target_language"],
                 book_uuid=book_uid,
                 chapters=pub_tuples,
+                toc_title=toc_title,
+                rtl=rtl,
             )
-            verify_epub3_export_gate(epub_bytes, profile["target_language"], len(pub_tuples), expected_chapters=pub_tuples)
-            written_files["PUBLISH.epub"] = c.atomic_write_bytes(out_dir / "PUBLISH.epub", epub_bytes, allowed_root=nd)
+            verify_epub3_export_gate(epub_bytes, profile["target_language"], len(pub_tuples), expected_chapters=pub_tuples, expected_rtl=rtl)
+            _stage_write("PUBLISH.epub", epub_bytes)
         elif pub_fmt == "custom":
             tpl_rel = args.custom_template or profile["export_profile"].get("custom_template_path")
             if not tpl_rel:
                 raise c.UNTWError(c.EXIT_USAGE, "CUSTOM_TEMPLATE_REQUIRED", "publish_format='custom' requires --custom-template or export_profile.custom_template_path.")
-            tpl_p = c.assert_no_junction_escape(Path(tpl_rel) if Path(tpl_rel).is_absolute() else (workspace / tpl_rel), workspace)
+            tpl_p = c.check_input_path(
+                tpl_rel,
+                workspace,
+                novel_id=args.novel,
+                allowed_roots=(nd, workspace / "user_config", workspace / "presets", workspace / "novels" / "_template"),
+            )
             if tpl_p.suffix.lower() != ".json":
                 raise c.UNTWError(c.EXIT_CONFLICT, "CUSTOM_TEMPLATE_JSON_ONLY", "Declarative custom export template must be .json (executable scripts forbidden).")
             tpl = vs.strict_json_loads(c.read_utf8_strict(tpl_p))
             split_mode = tpl.get("split_mode", "single_file")
-            hdr_tpl = str(tpl.get("chapter_header_template", "Chapter {chapter}: {title}"))
-            hdr_no_title_tpl = str(tpl.get("chapter_header_no_title_template", "Chapter {chapter}"))
+            eff = profile.get("effective_config", {})
+            default_ch_label = str(eff.get("target_chapter_label") or "Chapter")
+            hdr_tpl = str(tpl.get("chapter_header_template", f"{default_ch_label} {{chapter}}: {{title}}"))
+            hdr_no_title_tpl = str(tpl.get("chapter_header_no_title_template", f"{default_ch_label} {{chapter}}"))
             sb_repl = str(tpl.get("scene_break_replacement", "* * *"))
             p_sep = str(tpl.get("paragraph_separator", "\n\n"))
             ext = str(tpl.get("file_extension", ".txt"))
@@ -439,7 +579,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                 raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_EXT", f"Invalid extension {ext!r}")
             rendered_list: list[tuple[int, str]] = []
             for ch, heading, body in pub_tuples:
-                title_part = heading.split(":", 1)[1].strip() if ":" in heading else ""
+                title_part = _extract_heading_subtitle(heading)
                 header_line = hdr_tpl.format(chapter=ch, title=title_part) if title_part else hdr_no_title_tpl.format(chapter=ch)
                 body_lines = [sb_repl if SCENE_BREAK_RE.match(ln) else ln.strip() for ln in body.splitlines()[1:] if ln.strip()]
                 rendered_list.append((ch, header_line + p_sep + p_sep.join(body_lines) + "\n"))
@@ -451,9 +591,6 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                         "INVALID_TEMPLATE_FILENAME",
                         f"per_chapter chapter_filename_template {fn_tpl!r} must include a {{chapter}} placeholder.",
                     )
-                reserved_lower = {"full_reader.txt", "full_reader.md", "full_reader.epub", "export_receipt.json", ".frozen_export.json"}
-                planned_files: list[tuple[str, bytes]] = []
-                seen_lower: set[str] = {k.lower() for k in written_files}
                 for ch, content in rendered_list:
                     try:
                         raw_fname = fn_tpl.format(chapter=ch)
@@ -464,49 +601,95 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                             f"Invalid per_chapter chapter_filename_template {fn_tpl!r}: {exc}",
                         ) from exc
                     fname = Path(raw_fname).name
-                    if not fname or fname.lower() in seen_lower or fname.lower() in reserved_lower:
+                    if not fname or fname.lower() in seen_lower or fname.lower() in reserved_lower or fname.lower() in {"full_reader.md", "full_reader.epub"}:
                         raise c.UNTWError(
                             c.EXIT_CONFLICT,
                             "EXPORT_FILENAME_COLLISION",
                             f"per_chapter template filename {fname!r} collides with an existing or reserved export file.",
                         )
-                    seen_lower.add(fname.lower())
-                    planned_files.append((fname, content.encode("utf-8")))
-                for fname, payload in planned_files:
-                    written_files[fname] = c.atomic_write_bytes(out_dir / fname, payload, allowed_root=nd)
+                    _stage_write(fname, content.encode("utf-8"))
             else:
                 fname = f"PUBLISH{ext}"
-                if fname in written_files:
-                    raise c.UNTWError(c.EXIT_CONFLICT, "EXPORT_FILENAME_COLLISION", f"Export filename collision: {fname!r}")
-                written_files[fname] = c.atomic_write_bytes(out_dir / fname, "\n\n".join(x[1] for x in rendered_list).encode("utf-8"), allowed_root=nd)
+                _stage_write(fname, "\n\n".join(x[1] for x in rendered_list).encode("utf-8"))
 
-        # Optional 3rd companion FULL_Reader (.md or .epub)
+        # Optional 3rd companion FULL_Reader (.md or .epub) filtered by HOLD
         rdr_fmt = args.reader_format or profile["export_profile"].get("full_reader_format", "plain_txt")
         if rdr_fmt == "markdown":
-            full_md_blocks = [f"# {spans[ch].heading_line}\n\n" + "\n\n".join(ln.strip() for ln in spans[ch].normalized_text.splitlines()[1:] if ln.strip()) for ch in sorted(spans)]
-            written_files["FULL_Reader.md"] = c.atomic_write_bytes(out_dir / "FULL_Reader.md", ("\n\n---\n\n".join(full_md_blocks) + "\n").encode("utf-8"), allowed_root=nd)
+            full_md_blocks = [f"# {spans[ch].heading_line}\n\n" + "\n\n".join(ln.strip() for ln in spans[ch].normalized_text.splitlines()[1:] if ln.strip()) for ch in full_reader_chs]
+            _stage_write("FULL_Reader.md", ("\n\n---\n\n".join(full_md_blocks) + "\n").encode("utf-8"))
         elif rdr_fmt == "epub":
-            full_tuples = [(ch, spans[ch].heading_line, spans[ch].normalized_text) for ch in sorted(spans)]
+            eff = profile.get("effective_config", {})
+            toc_title = eff.get("target_toc_title")
+            rtl = bool(eff.get("target_rtl", False))
+            full_tuples = [(ch, spans[ch].heading_line, spans[ch].normalized_text) for ch in full_reader_chs]
             f_uid = f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_DNS, f'untw.{args.novel}.{args.batch}.full')}"
-            f_epub = _build_epub3_bytes(title=f"{profile['display_title']} (Full Reader)", lang=profile["target_language"], book_uuid=f_uid, chapters=full_tuples)
-            verify_epub3_export_gate(f_epub, profile["target_language"], len(full_tuples), expected_chapters=full_tuples)
-            written_files["FULL_Reader.epub"] = c.atomic_write_bytes(out_dir / "FULL_Reader.epub", f_epub, allowed_root=nd)
+            f_epub = _build_epub3_bytes(
+                title=f"{profile['display_title']} (Full Reader)",
+                lang=profile["target_language"],
+                book_uuid=f_uid,
+                chapters=full_tuples,
+                toc_title=toc_title,
+                rtl=rtl,
+            )
+            verify_epub3_export_gate(f_epub, profile["target_language"], len(full_tuples), expected_chapters=full_tuples, expected_rtl=rtl)
+            _stage_write("FULL_Reader.epub", f_epub)
 
+        if out_dir.exists() and (c.is_reparse_or_symlink(out_dir) or not out_dir.is_dir()):
+            raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Export target directory is invalid or symlink/junction: {out_dir}")
+
+        freeze_wal_writes: list[tuple[Path, bytes]] = []
+        if args.maintenance_tier == "canon_revision":
+            freeze_ts = c.utc_now_iso()
+            freeze_payload = (
+                json.dumps(
+                    {"frozen": True, "reason": "Auto-freeze on Level-3 canon_revision", "frozen_at": freeze_ts},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n"
+            ).encode("utf-8")
+            for sub in planned_freeze_subs:
+                freeze_wal_writes.append((sub / ".frozen_export.json", freeze_payload))
+            freg_payload = (
+                json.dumps(
+                    {"schema_version": 1, "frozen_dirs": sorted(effective_frozen_dirs), "updated_at": freeze_ts},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n"
+            ).encode("utf-8")
+            freeze_wal_writes.append((exports_root / ".frozen_exports.json", freg_payload))
+
+        zpath: Path | None = None
+        zip_bytes: bytes | None = None
         zip_sha: str | None = None
         if args.out_zip:
-            zpath = c.assert_no_junction_escape(Path(args.out_zip).resolve(), exports_root)
-            if zpath.resolve() in {(out_dir / fn).resolve() for fn in written_files}:
-                raise c.UNTWError(c.EXIT_CONFLICT, "ZIP_ALIAS_COLLISION", "--out-zip cannot alias an exported file.")
-            tmp_z = zpath.parent / f".{zpath.name}.{os.getpid()}.tmp"
-            with zipfile.ZipFile(tmp_z, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for fn in sorted(written_files):
-                    zf.write(out_dir / fn, arcname=fn)
-            with zipfile.ZipFile(tmp_z, "r") as zf:
-                if zf.testzip() is not None:
-                    raise c.UNTWError(c.EXIT_IO, "ZIP_CRC_FAIL", "Export ZIP CRC verification failed.")
-            c.atomic_replace(tmp_z, zpath)
-            zip_sha = c.sha256_file(zpath)
+            zpath = c.check_input_path(args.out_zip, workspace, novel_id=args.novel, allowed_root=exports_root)
+            if (zpath.exists() or os.path.islink(zpath)) and c.is_reparse_or_symlink(zpath):
+                raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Cannot overwrite symlink/junction ZIP: {zpath}")
+            out_res = out_dir.resolve()
+            z_res = zpath.resolve()
+            conflict_paths = (
+                {(out_dir / fn).resolve() for fn, _ in planned_writes}
+                | {p.resolve() for p, _ in freeze_wal_writes}
+                | {
+                    (out_dir / "export_receipt.json").resolve(),
+                    (out_dir / ".frozen_export.json").resolve(),
+                    (out_dir / ".frozen_exports.json").resolve(),
+                    (exports_root / ".frozen_exports.json").resolve(),
+                }
+            )
+            zip_collides = (
+                zpath.is_dir()
+                or z_res == out_res
+                or z_res in out_res.parents
+                or any(z_res == cp or z_res in cp.parents or cp in z_res.parents for cp in conflict_paths)
+            )
+            if zip_collides:
+                raise c.UNTWError(c.EXIT_CONFLICT, "ZIP_ALIAS_COLLISION", "--out-zip collides with export directory, payload file, or receipt.")
+            zip_bytes, zip_sha = c.build_zip_bytes([(fn, payload) for fn, payload in sorted(planned_writes, key=lambda x: x[0])])
 
+        written_files = {fname: c.sha256_bytes(payload) for fname, payload in planned_writes}
         receipt = {
             "schema_version": 1,
             "novel_id": args.novel,
@@ -516,11 +699,64 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             "verification_level": verification_level,
             "semantic_verified": all_sem_verified,
             "audited_chapters": list(bstate.get("audited_chapters", [])),
+            "reader_current_sha": live_rdr_sha,
+            "excluded_hold_chapters": sorted(ch for ch in hold_set if ch in spans),
             "files": written_files,
             "zip_sha256": zip_sha,
             "exported_at": c.utc_now_iso(),
         }
-        c.atomic_write_json(out_dir / "export_receipt.json", receipt, allowed_root=nd)
+        receipt_bytes = (json.dumps(receipt, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+        wal_writes: list[tuple[Path, bytes]] = list(freeze_wal_writes)
+        wal_writes.extend((out_dir / fname, payload) for fname, payload in planned_writes)
+        if zpath is not None and zip_bytes is not None:
+            wal_writes.append((zpath, zip_bytes))
+        wal_writes.append((out_dir / "export_receipt.json", receipt_bytes))
+
+        new_resolved = {p.resolve() for p, _payload in wal_writes}
+        stale_deletes: list[Path] = []
+        if out_dir.is_dir():
+            prev_rcpt_p = out_dir / "export_receipt.json"
+            if prev_rcpt_p.exists() or os.path.islink(prev_rcpt_p):
+                if c.is_reparse_or_symlink(prev_rcpt_p) or not prev_rcpt_p.is_file():
+                    raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Prior export_receipt.json is invalid or symlink/junction: {prev_rcpt_p}")
+                try:
+                    prev_rcpt = vs.strict_json_loads(c.read_utf8_strict(prev_rcpt_p))
+                except Exception as exc:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_PRIOR_EXPORT_RECEIPT", f"Cannot parse prior export_receipt.json cleanly: {exc}") from exc
+                if not isinstance(prev_rcpt, dict) or not isinstance(prev_rcpt.get("files"), dict):
+                    raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_PRIOR_EXPORT_RECEIPT", "Prior export_receipt.json must be an object with files{}.")
+                hex64_re = re.compile(r"^[0-9a-f]{64}$")
+                for stale_fname, expected_sha in prev_rcpt["files"].items():
+                    if (
+                        not isinstance(stale_fname, str)
+                        or not stale_fname
+                        or "/" in stale_fname
+                        or "\\" in stale_fname
+                        or stale_fname in {".", ".."}
+                        or stale_fname.lower() in RESERVED_EXPORT_META_LOWER
+                    ):
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "INVALID_PRIOR_EXPORT_RECEIPT",
+                            f"Invalid or reserved file key in prior export_receipt.json: {stale_fname!r}",
+                        )
+                    sp_old = c.assert_no_junction_escape(out_dir / stale_fname, out_dir)
+                    if sp_old.resolve() in new_resolved:
+                        continue
+                    if sp_old.exists() or os.path.islink(sp_old):
+                        if c.is_reparse_or_symlink(sp_old) or not sp_old.is_file():
+                            raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Prior export artifact is invalid or symlink/junction: {sp_old}")
+                        if not isinstance(expected_sha, str) or not hex64_re.fullmatch(expected_sha) or c.sha256_file(sp_old) != expected_sha:
+                            raise c.UNTWError(
+                                c.EXIT_CONFLICT,
+                                "EXPORT_STALE_ARTIFACT_MODIFIED",
+                                f"Refusing to delete modified prior export artifact {stale_fname!r} in {out_dir.name!r}.",
+                            )
+                        stale_deletes.append(sp_old)
+
+        # Single atomic WAL transaction: stage 100% -> commit intent -> write payloads/ZIP/receipt/freeze -> unlink verified stale files
+        c.run_wal_transaction(nd, bd / "history", wal_writes, deletes=stale_deletes, op_name="w5_export")
     return {"status": "OK", **receipt}
 
 
@@ -536,11 +772,24 @@ def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
         cutoff = max((int(r["canonical_chapter"]) for r in cmap if r["posted"].lower() == "true"), default=0)
 
     public_entries: list[dict[str, Any]] = []
+    legacy_missing_first_use: list[dict[str, Any]] = []
     for t in mg.get("terms", []):
         if t.get("decision_status") == "deprecated":
             continue
         fu = t.get("first_use")
+        prov_str = str(t.get("provenance", "")).strip().lower()
+        is_adopted_legacy = prov_str.startswith("adopted_") or str(t.get("remark", "")).strip().lower().startswith("adopted_from:")
         if fu is None or not vs.is_strict_int(fu) or fu < 1:
+            if is_adopted_legacy:
+                legacy_missing_first_use.append(
+                    {
+                        "source": t["source"],
+                        "target": t["target"],
+                        "category": t["category"],
+                        "canonical_id": t["canonical_id"],
+                    }
+                )
+                continue
             raise c.UNTWError(
                 c.EXIT_GATE_BLOCKED,
                 "AMBIGUOUS_FIRST_USE",
@@ -584,12 +833,24 @@ def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
             lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, Ch. {e['first_use']}]: {e['summary']}")
         rendered = "\n".join(lines) + "\n"
 
+    if legacy_missing_first_use and getattr(args, "include_legacy_unnumbered", False):
+        if args.format == "md":
+            rendered += "\n## Adopted Legacy Terms (First Appearance Unassigned)\n\n| Term | Original | Category |\n|---|---|---|\n"
+            for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
+                rendered += f"| {e['target']} | {e['source']} | `{e['category']}` |\n"
+        else:
+            rendered += "\nAdopted Legacy Terms (First Appearance Unassigned)\n"
+            for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
+                rendered += f"- {e['target']} ({e['source']}) [{e['category']}]\n"
+
     out_str: str | None = None
     if args.out:
-        out_p = c.assert_no_junction_escape(Path(args.out).resolve(), nd)
+        out_p = c.assert_safe_report_output(
+            c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=nd),
+            nd,
+        )
         rel_out = out_p.relative_to(Path(os.path.realpath(nd))).as_posix()
-        protected_names = set(c.TIER2_FILES) | {"ACTIVE_BATCHES.json", "BATCH_STATE.json", "RAW0.txt", "Reader_CURRENT.txt", "SOURCE_CLEAN.txt", "QA_LEDGER.jsonl"}
-        if rel_out.startswith(("batches/", "SOURCE/", "history/")) or out_p.name in protected_names:
+        if rel_out.startswith("batches/"):
             raise c.UNTWError(
                 c.EXIT_CONFLICT,
                 "FORBIDDEN_OUTPUT_PATH",
@@ -597,7 +858,14 @@ def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
             )
         c.atomic_write_bytes(out_p, rendered.encode("utf-8"), allowed_root=nd)
         out_str = str(out_p)
-    return {"status": "OK", "up_to_chapter": cutoff, "exported_terms": len(public_entries), "out_path": out_str, "content": rendered}
+    return {
+        "status": "OK",
+        "up_to_chapter": cutoff,
+        "exported_terms": len(public_entries),
+        "legacy_terms_missing_first_use": len(legacy_missing_first_use),
+        "out_path": out_str,
+        "content": rendered,
+    }
 
 
 def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
@@ -629,6 +897,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_gl.add_argument("--up-to-chapter", type=int, default=None)
     p_gl.add_argument("--format", default="md", choices=["md", "txt"])
     p_gl.add_argument("--out", default=None)
+    p_gl.add_argument("--include-legacy-unnumbered", action="store_true")
 
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)

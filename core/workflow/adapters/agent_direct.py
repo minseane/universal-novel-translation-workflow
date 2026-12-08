@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block
+from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block, build_target_language_guidance
 from core.workflow.tests.validate_schemas import strict_json_loads
 
 
@@ -33,15 +33,17 @@ class AgentDirectAdapter(BaseAdapter):
 
         terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
         cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
-        dest_brief = out_dir / "W3_DIRECT_BRIEF.md"
-        dest_brief.write_text(
+        target_guidance = build_target_language_guidance(novel_profile)
+        parts = [
             f"# Lane B W3_DIRECT Brief ({novel_profile['novel_id']} / {batch_id})\n"
             f"- Worker Role: `w3-chunk-translator` (single role, single integrator)\n"
-            f"- Active Terms: {len(terms)}\n\n"
-            f"{style_text.strip()}\n\n{cast_block.strip()}\n",
-            encoding="utf-8",
-            newline="\n",
-        )
+            f"- Active Terms: {len(terms)}",
+            style_text.strip(),
+            target_guidance,
+            cast_block.strip(),
+        ]
+        dest_brief = out_dir / "W3_DIRECT_BRIEF.md"
+        dest_brief.write_text("\n\n".join(p for p in parts if p) + "\n", encoding="utf-8", newline="\n")
         dest_meta = out_dir / "lane_b_contract.json"
         dest_meta.write_text(
             json.dumps(

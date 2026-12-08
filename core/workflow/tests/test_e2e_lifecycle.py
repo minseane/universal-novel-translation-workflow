@@ -53,10 +53,12 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         # 3. CLI_INTERFACE.md documents every subcommand exposed by all 5 helpers + lint & bridges
         cli_doc = (REPO_ROOT / "core" / "workflow" / "helpers" / "CLI_INTERFACE.md").read_text(encoding="utf-8")
         expected_subcmds = [
-            "init-novel", "prefs-get", "prefs-set", "probe-source", "convert-source", "clean-source",
-            "glossary-query", "estimate", "diff-view", "parse-range", "start", "resume", "close",
+            "init-novel", "init-preset-snapshot", "preset-list", "preset-scaffold",
+            "scan-adoption-inputs", "prefs-get", "prefs-set", "probe-source", "convert-source",
+            "clean-source", "glossary-query", "estimate", "diff-view", "parse-range",
+            "start", "switch-w3-lane", "resume", "close",
             "check-source", "pending-terms", "w3-plan", "w3-next", "slice-window", "diff-master",
-            "mark-reviewed", "mark-hold", "mark-posted",
+            "mark-reviewed", "mark-hold", "unhold", "render-gate-report", "mark-posted",
             "sha256", "bridge-guard", "check-egress-consent", "verify-w2-delivery",
             "validate-w3-chunk", "merge-w3-direct", "intake-raw0", "check-a51",
             "system-stage", "system-apply", "system-recover",
@@ -75,12 +77,14 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp) / "ws"
             ws.mkdir()
-            for rel in ("core", "presets", "tools", ".agents"):
-                shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            for rel in ("core", "presets", "tools", "assets", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
+                if (REPO_ROOT / rel).exists():
+                    shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
             (ws / "user_config").mkdir()
-            for rf in ("AGENTS.md", "CLAUDE.md", "untw.py", "harness_surfaces.json"):
-                shutil.copy2(REPO_ROOT / rf, ws / rf)
+            for rf in ("AGENTS.md", "CLAUDE.md", "untw.py", "harness_surfaces.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.json", "THIRD_PARTY_LICENSES.md", "README.md", "START_HERE.md", "UPGRADE.md", "CONTRIBUTING.md", "CHANGELOG.md", "pyproject.toml", ".gitignore", ".gitattributes"):
+                if (REPO_ROOT / rf).exists():
+                    shutil.copy2(REPO_ROOT / rf, ws / rf)
 
             # Onboard zh -> vi novel using neutral custom Vietnamese webnovel split template + Lane B
             self.assertEqual(
@@ -172,9 +176,16 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             self.assertTrue(exp2.is_dir())  # Newest export preserved!
 
             # Tier-3 MUTABLE .md doc patch succeeds through system-stage -> system-apply when quiescent
-            target_rel = "presets/genres/generic_prose.md"
-            cand_md = ws / "user_config" / "cand_generic.md"
+            target_rel = "core/workflow/stages/W1_SOURCE.md"
+            cand_dir = ws / "core" / "shared" / "system_patches" / "staging"
+            cand_dir.mkdir(parents=True, exist_ok=True)
+            cand_md = cand_dir / "cand_w1_stage.md"
             cand_md.write_text((ws / target_rel).read_text(encoding="utf-8") + "- Added verified community tip.\n", encoding="utf-8")
+            base_s = c.sha256_file(ws / target_rel)
+            res_s = c.sha256_file(cand_md)
+            bundle_s = integrity._compute_candidate_bundle_sha256(
+                [{"target_relpath": target_rel, "op": "replace", "base_sha256": base_s, "result_sha256": res_s}]
+            )
             prop = ws / "user_config" / "prop_doc.json"
             prop.write_text(
                 json.dumps(
@@ -183,9 +194,9 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
                         "changes": [
                             {
                                 "target_relpath": target_rel,
-                                "base_sha256": c.sha256_file(ws / target_rel),
-                                "result_sha256": c.sha256_file(cand_md),
-                                "candidate_relpath": str(cand_md),
+                                "base_sha256": base_s,
+                                "result_sha256": res_s,
+                                "candidate_relpath": "core/shared/system_patches/staging/cand_w1_stage.md",
                             }
                         ],
                     }
@@ -193,18 +204,54 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
                 encoding="utf-8",
             )
             qa_r = ws / "user_config" / "qa_pass.json"
-            qa_r.write_text(json.dumps({"patch_id": "doc_patch_01", "review_mode": "INDEPENDENT", "verdict": "PASS"}), encoding="utf-8")
+            qa_r.write_text(
+                json.dumps(
+                    {
+                        "patch_id": "doc_patch_01",
+                        "review_mode": "INDEPENDENT",
+                        "verdict": "PASS",
+                        "candidate_bundle_sha256": bundle_s,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pre_apply_target_bytes = (ws / target_rel).read_bytes()
+            pre_apply_sv_bytes = (ws / "core" / "shared" / "system_patches" / "SYSTEM_VERSIONS.json").read_bytes()
             self.assertEqual(integrity.main(["--workspace", str(ws), "system-stage", "--proposal", str(prop)]), 0)
             self.assertEqual(integrity.main(["--workspace", str(ws), "system-apply", "--patch-id", "doc_patch_01", "--qa-receipt", str(qa_r)]), 0)
             self.assertIn("Added verified community tip.", (ws / target_rel).read_text(encoding="utf-8"))
+            post_apply_sv_sha = c.sha256_file(ws / "core" / "shared" / "system_patches" / "SYSTEM_VERSIONS.json")
 
-            # Verify system-recover cleanly handles a simulated interrupted journal
+            # Verify system-recover cleanly handles a simulated interrupted APPLYING journal & restores exact bytes
+            bname = f"{c.sha256_bytes(target_rel.encode('utf-8'))[:16]}__{Path(target_rel).name}.bak"
             jpath = ws / "core" / "shared" / "system_patches" / "pending" / c.TIER3_SWAP_JOURNAL_NAME
-            jpath.write_text(json.dumps({"patch_id": "doc_patch_01", "changes": [{"target_relpath": target_rel}]}), encoding="utf-8")
+            jpath.write_text(
+                json.dumps(
+                    {
+                        "patch_id": "doc_patch_01",
+                        "status": "APPLYING",
+                        "sv_base_sha256": c.sha256_bytes(pre_apply_sv_bytes),
+                        "sv_result_sha256": post_apply_sv_sha,
+                        "changes": [
+                            {
+                                "op": "replace",
+                                "target_relpath": target_rel,
+                                "base_sha256": base_s,
+                                "result_sha256": res_s,
+                                "backup_name": bname,
+                                "created_new": False,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
             # Normal helper fails closed with EXIT_LOCK_BUSY (4) while journal exists
             self.assertEqual(batch.main(["--workspace", str(ws), "prefs-get"]), c.EXIT_LOCK_BUSY)
-            # system-recover restores backup and unblocks normal helpers
+            # system-recover restores backup + SYSTEM_VERSIONS.json and unblocks normal helpers
             self.assertEqual(integrity.main(["--workspace", str(ws), "system-recover"]), 0)
+            self.assertEqual((ws / target_rel).read_bytes(), pre_apply_target_bytes)
+            self.assertEqual((ws / "core" / "shared" / "system_patches" / "SYSTEM_VERSIONS.json").read_bytes(), pre_apply_sv_bytes)
             self.assertEqual(batch.main(["--workspace", str(ws), "prefs-get"]), 0)
 
     def test_blind_qa_invariant_and_security_regressions(self) -> None:
@@ -315,12 +362,14 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp) / "ws"
             ws.mkdir()
-            for rel in ("core", "presets", "tools", ".agents"):
-                shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            for rel in ("core", "presets", "tools", "assets", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
+                if (REPO_ROOT / rel).exists():
+                    shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
             (ws / "user_config").mkdir()
-            for rf in ("AGENTS.md", "CLAUDE.md", "untw.py", "harness_surfaces.json"):
-                shutil.copy2(REPO_ROOT / rf, ws / rf)
+            for rf in ("AGENTS.md", "CLAUDE.md", "untw.py", "harness_surfaces.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.json", "THIRD_PARTY_LICENSES.md", "README.md", "START_HERE.md", "UPGRADE.md", "CONTRIBUTING.md", "CHANGELOG.md", "pyproject.toml", ".gitignore", ".gitattributes"):
+                if (REPO_ROOT / rf).exists():
+                    shutil.copy2(REPO_ROOT / rf, ws / rf)
 
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "reg_n", "--source-lang", "zh", "--target-lang", "en", "--source-encoding", "big5"]), 0)
             nd = ws / "novels" / "reg_n"
@@ -336,7 +385,62 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             (bd / "RAW0.txt").write_text(rdr_init, encoding="utf-8")
             (bd / "Reader_CURRENT.txt").write_text(rdr_init, encoding="utf-8")
             (bd / "history" / "Reader_LAST_COMMITTED.txt").write_text(rdr_init, encoding="utf-8")
-            # Mark Ch 1 POSTED
+            rsha_reg = c.sha256_file(bd / "Reader_CURRENT.txt")
+            bs_reg = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+            bs_reg["reader_current_sha"] = rsha_reg
+            (bd / "BATCH_STATE.json").write_text(json.dumps(bs_reg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "reg_n", "--batch", "C1_2", "--chapters", "1-2", "--input-sha", rsha_reg]), 0)
+            (bd / "QA_LEDGER.jsonl").write_text(
+                "\n".join(
+                    json.dumps(x)
+                    for x in [
+                        {
+                            "operation_id": "op_r1", "pass_id": "p1", "chapter_id": 1, "state": "radar_done", "input_sha256": rsha_reg,
+                            "coord_mode": "nonempty_index", "action": "radar", "family_id": None, "finding_id": None, "root_issue_id": None,
+                            "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY", "consumer": "Reader_CURRENT.txt", "action_status": "FIX",
+                            "review_mode": "RADAR", "verdict": "PASS", "review_package_sha256": None, "reader_readback_sha": rsha_reg,
+                            "blocking_level": "NONE", "fix_loop_count": 0, "scope_expansion_reason": None, "evidence_ref": None,
+                            "readback_sha": rsha_reg, "session_id": "s1", "timestamp": c.utc_now_iso(),
+                        },
+                        {
+                            "operation_id": "op_r2", "pass_id": "p1", "chapter_id": 2, "state": "radar_done", "input_sha256": rsha_reg,
+                            "coord_mode": "nonempty_index", "action": "radar", "family_id": None, "finding_id": None, "root_issue_id": None,
+                            "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY", "consumer": "Reader_CURRENT.txt", "action_status": "FIX",
+                            "review_mode": "RADAR", "verdict": "PASS", "review_package_sha256": None, "reader_readback_sha": rsha_reg,
+                            "blocking_level": "NONE", "fix_loop_count": 0, "scope_expansion_reason": None, "evidence_ref": None,
+                            "readback_sha": rsha_reg, "session_id": "s1", "timestamp": c.utc_now_iso(),
+                        },
+                        {
+                            "operation_id": "op_s1", "pass_id": "p1", "chapter_id": 1, "state": "semantic_reviewed", "input_sha256": rsha_reg,
+                            "coord_mode": "nonempty_index", "action": "review", "family_id": None, "finding_id": None, "root_issue_id": None,
+                            "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY", "consumer": "Reader_CURRENT.txt", "action_status": "FIX",
+                            "review_mode": "INDEPENDENT", "verdict": "PASS", "review_package_sha256": None, "reader_readback_sha": rsha_reg,
+                            "blocking_level": "NONE", "fix_loop_count": 0, "scope_expansion_reason": None, "evidence_ref": None,
+                            "readback_sha": rsha_reg, "session_id": "s1", "timestamp": c.utc_now_iso(),
+                        },
+                        {
+                            "operation_id": "op_s2", "pass_id": "p1", "chapter_id": 2, "state": "semantic_reviewed", "input_sha256": rsha_reg,
+                            "coord_mode": "nonempty_index", "action": "review", "family_id": None, "finding_id": None, "root_issue_id": None,
+                            "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY", "consumer": "Reader_CURRENT.txt", "action_status": "FIX",
+                            "review_mode": "INDEPENDENT", "verdict": "PASS", "review_package_sha256": None, "reader_readback_sha": rsha_reg,
+                            "blocking_level": "NONE", "fix_loop_count": 0, "scope_expansion_reason": None, "evidence_ref": None,
+                            "readback_sha": rsha_reg, "session_id": "s1", "timestamp": c.utc_now_iso(),
+                        },
+                        {
+                            "operation_id": "op_sum", "pass_id": "p1", "chapter_id": None, "state": "summary", "input_sha256": rsha_reg,
+                            "coord_mode": "nonempty_index", "action": "summary", "family_id": None, "finding_id": None, "root_issue_id": None,
+                            "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY", "consumer": "QA_LEDGER.jsonl", "action_status": "SUMMARY",
+                            "review_mode": "INDEPENDENT", "verdict": "PASS", "review_package_sha256": None, "reader_readback_sha": rsha_reg,
+                            "blocking_level": "NONE", "fix_loop_count": 0, "scope_expansion_reason": None, "evidence_ref": None,
+                            "readback_sha": rsha_reg, "session_id": "s1", "timestamp": c.utc_now_iso(),
+                        },
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(integrity.main(["--workspace", str(ws), "check-a51", "--novel", "reg_n", "--batch", "C1_2"]), 0)
+            # Mark Ch 1 POSTED (strictly post-A51)
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-posted", "--novel", "reg_n", "--batch", "C1_2", "--range", "1-1", "--reader", str(bd / "Reader_CURRENT.txt")]), 0)
             # Patch identical sentence in Ch 2 ONLY -> Ch 1 MUST stay byte-identical!
             pf = bd / "staging" / "p_ch2.json"
@@ -528,12 +632,14 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             # frozen --out-zip guard, multiline /wiki spoiler strip, case-insensitive .PY Tier-3 guard, system-recover missing .bak
             ws = troot / "ws"
             ws.mkdir()
-            for rel in ("core", "presets", "tools", ".agents"):
-                shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            for rel in ("core", "presets", "tools", "assets", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
+                if (REPO_ROOT / rel).exists():
+                    shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
             (ws / "user_config").mkdir()
-            for rf in ("AGENTS.md", "CLAUDE.md", "untw.py", "harness_surfaces.json"):
-                shutil.copy2(REPO_ROOT / rf, ws / rf)
+            for rf in ("AGENTS.md", "CLAUDE.md", "untw.py", "harness_surfaces.json", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.json", "THIRD_PARTY_LICENSES.md", "README.md", "START_HERE.md", "UPGRADE.md", "CONTRIBUTING.md", "CHANGELOG.md", "pyproject.toml", ".gitignore", ".gitattributes"):
+                if (REPO_ROOT / rf).exists():
+                    shutil.copy2(REPO_ROOT / rf, ws / rf)
 
             # Corrupt .active_helpers.json fails closed instead of clobbering
             ah = ws / "core" / "shared" / "system_patches" / c.ACTIVE_HELPERS_NAME
@@ -693,9 +799,28 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
                 self.assertTrue(any("S05_PRIVATE_DATA_TRACKED" in e for e in errs_leak))
 
             # system-recover fails closed when .bak is missing and live file != base_sha256!
+            gp_rel = "presets/genres/generic_prose.md"
+            sv_live_sha = c.sha256_file(ws / "core" / "shared" / "system_patches" / "SYSTEM_VERSIONS.json")
             jpath = ws / "core" / "shared" / "system_patches" / "pending" / c.TIER3_SWAP_JOURNAL_NAME
+            jpath.parent.mkdir(parents=True, exist_ok=True)
             jpath.write_text(
-                json.dumps({"patch_id": "missing_bak_01", "changes": [{"target_relpath": "presets/genres/generic_prose.md", "base_sha256": "0" * 64}]}),
+                json.dumps(
+                    {
+                        "patch_id": "missing_bak_01",
+                        "status": "APPLYING",
+                        "sv_base_sha256": sv_live_sha,
+                        "sv_result_sha256": sv_live_sha,
+                        "changes": [
+                            {
+                                "op": "replace",
+                                "target_relpath": gp_rel,
+                                "base_sha256": "0" * 64,
+                                "result_sha256": c.sha256_file(ws / gp_rel),
+                                "created_new": False,
+                            }
+                        ],
+                    }
+                ),
                 encoding="utf-8",
             )
             self.assertEqual(integrity.main(["--workspace", str(ws), "system-recover"]), c.EXIT_IO)

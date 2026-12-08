@@ -2,16 +2,21 @@
   "schema_version": 1,
   "lang_code": "zh",
   "display_name": "Chinese",
-  "script_variants": ["zh-Hans", "zh-Hant"],
+  "script_variants": ["zh-Hans", "zh-Hant", "zh-Hans-CN", "zh-Hant-TW", "zh-Hant-HK"],
+  "rtl": false,
+  "word_spaced": false,
+  "case_sensitive": false,
   "inflected": false,
   "density_factor": 0.5,
   "min_ratio_chars": 60,
   "toc_title": "目录",
   "chapter_label": "章",
+  "chapter_heading_regex": "^(?:第[0-9０-９一二三四五六七八九十百千万两兩零〇]+[章话話回节節]|序章|楔子|尾声|番外[0-9０-９]*)(?:\\s|$|[　:：.\\-—–\\s].*)$",
+  "chapter_number_regex": "^第([0-9０-９]+)[章话話回节節]",
   "detection_markers": {
     "script": "cjk_han",
     "diacritic_chars": "",
-    "stopwords": ["的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "他", "她", "这", "那", "也", "说", "着", "上"]
+    "stopwords": ["的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "他", "她", "这", "那", "也", "说", "着", "上", "个", "到", "为", "会", "对"]
   },
   "pronoun_system_complexity": "medium",
   "requires_pairwise_pronoun_matrix": false,
@@ -22,17 +27,33 @@
     "flag_unusual_whitespace": true,
     "flag_empty_parens": true,
     "soft_em_dash_warning": false,
+    "allow_nbsp": false,
+    "allow_space_before_exclamation_question": false,
     "dialogue_quote_styles": ["cjk_double_quotes", "corner_brackets"],
-    "dialogue_quote_style": "cjk_double_quotes"
+    "dialogue_quote_style": "cjk_double_quotes",
+    "cldr_delimiters": {
+      "quotation_start": "“",
+      "quotation_end": "”",
+      "alt_start": "‘",
+      "alt_end": "’"
+    }
   },
   "capitalization_policy": {
     "enabled": false,
     "enforce_sentence_start": false,
-    "lowercase_prefix_mid_sentence": false
+    "lowercase_prefix_mid_sentence": false,
+    "mid_sentence_prefix_regex": null
+  },
+  "magnitude_false_friends": {
+    "yi_false_friends": [],
+    "yi_valid_multipliers": ["亿", "億"],
+    "wan_false_friends": [],
+    "wan_valid_multipliers": ["万", "萬"]
   },
   "proper_noun_strategy_by_source": {
-    "en": ["transliterate_standard", "keep_latin_for_code"],
+    "en": ["transliterate_standard", "keep_latin_for_code_or_ui"],
     "ja": ["keep_kanji_transliterate_kana"],
-    "ko": ["hanja_or_transliterate"]
+    "ko": ["restore_verified_hanja_or_transliterate"],
+    "zh": ["preserve"]
   }
 }

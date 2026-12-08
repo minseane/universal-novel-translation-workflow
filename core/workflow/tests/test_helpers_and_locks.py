@@ -33,6 +33,8 @@ def _make_isolated_workspace(tmp_root: Path) -> Path:
     (ws / "AGENTS.md").write_text("# AGENTS\n", encoding="utf-8")
     (ws / "tools").mkdir()
     shutil.copy2(REPO_ROOT / "tools" / "lint_harness.py", ws / "tools" / "lint_harness.py")
+    shutil.copy2(REPO_ROOT / "tools" / "sync_agent_bridges.py", ws / "tools" / "sync_agent_bridges.py")
+    shutil.copy2(REPO_ROOT / "harness_surfaces.json", ws / "harness_surfaces.json")
     (ws / ".agents" / "rules").mkdir(parents=True)
     (ws / ".agents" / "rules" / "untw-safety-invariants.md").write_text("# Rules\n", encoding="utf-8")
     return ws
@@ -315,8 +317,34 @@ class TestHelpersAndLocks(unittest.TestCase):
             self.assertEqual(rc_w4_ok, 0)
 
             # Tier-3 system-stage blocked while batch is active
-            cand_py = ws / "user_config" / "cand_lint.py"
-            cand_py.write_text("# modified\n", encoding="utf-8")
+            cand_dir = ws / "core" / "shared" / "system_patches" / "staging"
+            cand_dir.mkdir(parents=True, exist_ok=True)
+            cand_locked = cand_dir / "cand_lint.py"
+            cand_locked.write_text("# modified\n", encoding="utf-8")
+            prop_locked = ws / "user_config" / "prop_locked.json"
+            prop_locked.write_text(
+                json.dumps(
+                    {
+                        "patch_id": "patch_locked_01",
+                        "changes": [
+                            {
+                                "target_relpath": "tools/lint_harness.py",
+                                "base_sha256": c.sha256_file(ws / "tools" / "lint_harness.py"),
+                                "result_sha256": c.sha256_file(cand_locked),
+                                "candidate_relpath": "core/shared/system_patches/staging/cand_lint.py",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cand_py = cand_dir / "cand_bridges.py"
+            cand_py.write_text((ws / "tools" / "sync_agent_bridges.py").read_text(encoding="utf-8") + "\n# modified\n", encoding="utf-8")
+            res_s = c.sha256_file(cand_py)
+            base_s = c.sha256_file(ws / "tools" / "sync_agent_bridges.py")
+            bundle_s = integrity._compute_candidate_bundle_sha256(
+                [{"target_relpath": "tools/sync_agent_bridges.py", "op": "replace", "base_sha256": base_s, "result_sha256": res_s}]
+            )
             prop = ws / "user_config" / "prop.json"
             prop.write_text(
                 json.dumps(
@@ -324,10 +352,10 @@ class TestHelpersAndLocks(unittest.TestCase):
                         "patch_id": "patch_eval_01",
                         "changes": [
                             {
-                                "target_relpath": "tools/lint_harness.py",
-                                "base_sha256": c.sha256_file(ws / "tools" / "lint_harness.py"),
-                                "result_sha256": c.sha256_file(cand_py),
-                                "candidate_relpath": str(cand_py),
+                                "target_relpath": "tools/sync_agent_bridges.py",
+                                "base_sha256": base_s,
+                                "result_sha256": res_s,
+                                "candidate_relpath": "core/shared/system_patches/staging/cand_bridges.py",
                             }
                         ],
                     }
@@ -336,13 +364,14 @@ class TestHelpersAndLocks(unittest.TestCase):
             )
             self.assertEqual(integrity.main(["--workspace", str(ws), "system-stage", "--proposal", str(prop)]), c.EXIT_GATE_BLOCKED)
 
-            # Close batch (abandoned) -> now quiescent, but Protected Evaluator .py MUST stop at QUEUED_FOR_HUMAN_REVIEW!
+            # Close batch (abandoned) -> now quiescent; LOCKED surface still hard-blocked, GOVERNANCE .py MUST stop at QUEUED_FOR_HUMAN_REVIEW!
             self.assertEqual(batch.main(["--workspace", str(ws), "close", "--novel", "p03_demo", "--batch", "C1_1", "--session", "s1", "--force-abandon"]), 0)
+            self.assertEqual(integrity.main(["--workspace", str(ws), "system-stage", "--proposal", str(prop_locked)]), c.EXIT_GATE_BLOCKED)
             self.assertEqual(integrity.main(["--workspace", str(ws), "system-stage", "--proposal", str(prop)]), 0)
             staged = vs.strict_json_loads((ws / "core" / "shared" / "system_patches" / "pending" / "patch_eval_01.json").read_text(encoding="utf-8"))
             self.assertEqual(staged["status"], "QUEUED_FOR_HUMAN_REVIEW")
             qa_r = ws / "user_config" / "qa.json"
-            qa_r.write_text(json.dumps({"patch_id": "patch_eval_01", "review_mode": "INDEPENDENT", "verdict": "PASS"}), encoding="utf-8")
+            qa_r.write_text(json.dumps({"patch_id": "patch_eval_01", "review_mode": "INDEPENDENT", "verdict": "PASS", "candidate_bundle_sha256": bundle_s}), encoding="utf-8")
             # Applying without --human-review-receipt MUST fail closed!
             self.assertEqual(integrity.main(["--workspace", str(ws), "system-apply", "--patch-id", "patch_eval_01", "--qa-receipt", str(qa_r)]), c.EXIT_GATE_BLOCKED)
 

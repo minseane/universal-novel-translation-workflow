@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block
+from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block, build_target_language_guidance
 from core.workflow.helpers import _common as c
 from core.workflow.tests.validate_schemas import strict_json_loads
 
@@ -142,7 +142,9 @@ class CustomDeclarativeAdapter(BaseAdapter):
         include_cast = bool(adapter_config.get("include_cast_gender_md", True))
         if include_style:
             ds = c.assert_no_junction_escape(out_dir / "style_brief.md", out_dir)
-            c.atomic_write_bytes(ds, (style_text.strip() + "\n").encode("utf-8"), allowed_root=out_dir)
+            target_guidance = build_target_language_guidance(novel_profile)
+            s_body = "\n\n".join(p for p in (style_text.strip(), target_guidance) if p) + "\n"
+            c.atomic_write_bytes(ds, s_body.encode("utf-8"), allowed_root=out_dir)
             written["style_brief"] = ds
         if include_cast:
             dc = c.assert_no_junction_escape(out_dir / "cast_gender.md", out_dir)

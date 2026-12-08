@@ -7,6 +7,7 @@ import difflib
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -19,19 +20,21 @@ from core.workflow.tests import validate_schemas as vs  # noqa: E402
 
 RUNAWAY_RE = re.compile(r"(.)\1{20,}")
 FW_CJK_PUNCT_RE = re.compile(r"[，。！？；：、]")
-FW_BRACKET_SPACE_RE = re.compile(r"(?:[【「『\[]\s+|\s+[】」』\]]|\s+[!?！？])")
+FW_BRACKET_ONLY_SPACE_RE = re.compile(r"(?:[【「『\[]\s+|\s+[】」』\]])")
+FW_BRACKET_AND_PUNCT_SPACE_RE = re.compile(r"(?:[【「『\[]\s+|\s+[】」』\]]|[ \t]+[!?！？])")
 FW_ELLIPSIS_RE = re.compile(r"……")
-UNUSUAL_WS_RE = re.compile(r"(?:[\u3000\u2003\u00a0]|  +)")
-EMPTY_PARENS_RE = re.compile(r"(?<!\w)\(\s*\)")
+UNUSUAL_WS_NO_NBSP_RE = re.compile(r"(?:[\u3000\u2003\u00a0\u200b\u200c\u200d\ufeff]|  +)")
+UNUSUAL_WS_ALLOW_NBSP_RE = re.compile(r"(?:[\u3000\u2003\u200b\u200c\u200d\ufeff]|  +)")
+EMPTY_PARENS_RE = re.compile(r"(?:(?<!\w)\(\s*\)|（\s*）|(?<!\w)\[\s*\])")
 EM_DASH_NESTED_RE = re.compile(r"—[^—\n]{2,120}—")
 EM_DASH_GLUED_RE = re.compile(r"[^\s—]—[^\s—]")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 MARKUP_RE = re.compile(r"(?:<[^>]+>|\[[^\]\n]{1,120}\])")
-HAN_RE = re.compile(r"[\u4e00-\u9fff]+")
-KANA_RE = re.compile(r"[\u3040-\u30ff]+")
-HANGUL_RE = re.compile(r"[\uac00-\ud7af]+")
-# Two-tier Latin capitalization checks (warning only, zero blind replace)
-CAP_START_RE = re.compile(r'(?:^|[.!?…]\s+|[“"«(【「『\[]\s*)([a-zàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ])')
+HAN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]+")
+KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff\uff66-\uff9f]+")
+HANGUL_RE = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+")
+DEVANAGARI_ASCII_PERIOD_RE = re.compile(r"[\u0900-\u097f]\.")
+
 MID_SENTENCE_PREFIX_VI_RE = re.compile(
     r"(?<=[a-zàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ,;]\s)"
     r"(Thành\s+phố|Học\s+viện|Đội\s+trưởng|Trưởng\s+lão|Hội\s+trưởng|Thủ\s+lĩnh|Giáo\s+sư|Tiến\s+sĩ|Quận|Phường|Tỉnh|Sông|Núi)\s+[A-ZĐÂĂÊÔƠƯ]"
@@ -39,12 +42,40 @@ MID_SENTENCE_PREFIX_VI_RE = re.compile(
 MID_SENTENCE_PREFIX_EN_RE = re.compile(
     r"(?<=[a-z,;]\s)(City\s+of|District\s+of|Province\s+of|Kingdom\s+of)\s+[A-Z]"
 )
-ARINASHI_PAIRS = (("“", "”"), ("「", "」"), ("『", "』"), ("【", "】"), ("[", "]"), ("(", ")"))
+
+# Count-aware & clause-aligned CJK/Korean magnitude patterns
+_SUB_BILLION_YI_RE = re.compile(r"(?<![0-9一二两兩三四五六七八九十百千万萬零〇])[1-9一二两兩三四五六七八九数數几幾]\s*[亿億억]")
+_TEN_PLUS_YI_RE = re.compile(r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[一二两兩三四五六七八九]?[十拾百佰千仟万萬][0-9一二两兩三四五六七八九零〇十百千万萬点點.]*)\s*[亿億억]")
+_SMALL_WAN_RE = re.compile(r"(?<![0-9一二两兩三四五六七八九十百千零〇])[1-9一二两兩三四五六七八九数數几幾]\s*[万萬만]")
+_BIG_WAN_RE = re.compile(r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[一二两兩三四五六七八九]?[十拾百佰千仟][0-9一二两兩三四五六七八九零〇十百千点點.]*)\s*[万萬만]")
+_CLAUSE_SPLIT_RE = re.compile(r"[，,；;。\n]+")
+
+_CASELESS_SCRIPTS = frozenset({"cjk_han", "japanese", "hangul", "thai", "arabic", "devanagari"})
+_SENTENCE_BOUNDARY_RE = re.compile(
+    r'(?:^(?:[“"«„(【「『\[]\s*)?|[.!?…]\s+(?:[“"«„(【「『\[]\s*)?)([^\W\d_])',
+    re.UNICODE,
+)
+
+_LEGACY_MAGNITUDE_FALLBACK: dict[str, list[str]] = {
+    "yi_false_friends": ["tỷ", "tỉ", "ty", "billion", "billions"],
+    "yi_valid_multipliers": ["trăm triệu", "hundred million"],
+    "wan_false_friends": ["million", "millions", "triệu"],
+    "wan_valid_multipliers": ["vạn", "mười nghìn", "ten thousand", "thousand"],
+}
 
 
 def _normalized_unicode_char_count(text: str) -> int:
-    stripped = MARKUP_RE.sub("", text)
+    nfc = unicodedata.normalize("NFC", text)
+    stripped = MARKUP_RE.sub("", nfc)
     return len(re.sub(r"\s+", "", stripped))
+
+
+def _fold_for_lang(text: str, lang_tag: str) -> str:
+    nfc = unicodedata.normalize("NFC", text)
+    base = lang_tag.split("-", 1)[0].lower()
+    if base == "tr":
+        nfc = nfc.replace("İ", "i").replace("I", "ı")
+    return nfc.casefold()
 
 
 def _strip_exemptions_for_strays(text: str, master_terms: list[dict[str, Any]]) -> str:
@@ -54,7 +85,7 @@ def _strip_exemptions_for_strays(text: str, master_terms: list[dict[str, Any]]) 
         if t.get("decision_status") == "deprecated":
             continue
         for tok in [t.get("source", ""), t.get("target", "")] + list(t.get("source_variants", [])):
-            s = str(tok)
+            s = unicodedata.normalize("NFC", str(tok))
             if not s:
                 continue
             if len(s) >= 2 or (len(s) == 1 and ord(s) > 127):
@@ -62,6 +93,47 @@ def _strip_exemptions_for_strays(text: str, master_terms: list[dict[str, Any]]) 
     for tok in sorted(set(tokens), key=len, reverse=True):
         cleaned = cleaned.replace(tok, " ")
     return cleaned
+
+
+def _count_terms(low_text: str, terms: list[str], word_spaced: bool) -> int:
+    if not terms:
+        return 0
+    uniq = sorted({unicodedata.normalize("NFC", t).casefold() for t in terms if t}, key=len, reverse=True)
+    if not uniq:
+        return 0
+    if word_spaced:
+        rx = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in uniq) + r")(?!\w)", re.UNICODE)
+    else:
+        rx = re.compile("(?:" + "|".join(re.escape(t) for t in uniq) + ")", re.UNICODE)
+    return len(rx.findall(low_text))
+
+
+def _check_yi_pair(src_span: str, dst_low: str, yi_ff: list[str], word_spaced: bool) -> bool:
+    src_sub = len(_SUB_BILLION_YI_RE.findall(src_span))
+    if src_sub <= 0:
+        return False
+    src_ten_plus = len(_TEN_PLUS_YI_RE.findall(src_span))
+    dst_ff = _count_terms(dst_low, yi_ff, word_spaced)
+    return dst_ff > src_ten_plus
+
+
+def _find_lowercase_sentence_start(line: str) -> str | None:
+    for m in _SENTENCE_BOUNDARY_RE.finditer(line):
+        ch = m.group(1)
+        if ch.islower() and ch.upper() != ch:
+            return m.group(0)
+    return None
+
+
+def _get_arinashi_pairs(punct: dict[str, Any], eff: dict[str, Any], dst_base: str, dst_body: str) -> tuple[tuple[str, str], ...]:
+    cldr = punct.get("cldr_delimiters") or eff.get("target_cldr_delimiters") or {}
+    use_german_quotes = (
+        (isinstance(cldr, dict) and cldr.get("quotation_start") == "„" and cldr.get("quotation_end") == "“")
+        or (dst_base == "de" and "„" in dst_body)
+        or punct.get("dialogue_quote_style") in {"german_low_high", "low_high_double"}
+    )
+    quote_pair = ("„", "“") if use_german_quotes else ("“", "”")
+    return (quote_pair, ("«", "»"), ("「", "」"), ("『", "』"), ("【", "】"), ("[", "]"), ("(", ")"))
 
 
 def scan_chapter_pair(
@@ -76,11 +148,20 @@ def scan_chapter_pair(
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     eff = profile["effective_config"]
-    src_lang = profile["source_language"]
-    dst_lang = profile["target_language"]
-    punct = eff.get("punctuation_policy", {})
-    cap_pol = eff.get("capitalization_policy", {})
+    src_lang = str(profile["source_language"])
+    dst_lang = str(profile["target_language"])
+    src_base = src_lang.split("-", 1)[0].lower()
+    dst_base = dst_lang.split("-", 1)[0].lower()
+    punct = eff.get("punctuation_policy", {}) or {}
+    cap_pol = eff.get("capitalization_policy", {}) or {}
+    dst_markers = eff.get("target_detection_markers", {}) or {}
+    dst_script = str(dst_markers.get("script", "latin")).lower()
+    word_spaced = bool(eff.get("target_word_spaced", dst_script not in {"cjk_han", "japanese", "thai"}))
     min_ratio_chars = int(eff.get("min_ratio_chars", 80))
+
+    src_nfc = unicodedata.normalize("NFC", source_text)
+    rdr_nfc = unicodedata.normalize("NFC", reader_text)
+    raw0_nfc = unicodedata.normalize("NFC", raw0_text) if raw0_text is not None else None
 
     def _add(check: str, severity: str, detail: str, snippet: str = "") -> None:
         findings.append(
@@ -93,9 +174,9 @@ def scan_chapter_pair(
             }
         )
 
-    # 1. Dynamic Unicode density_factor length ratio (with min_ratio_chars floor)
-    src_body = "\n".join(source_text.splitlines()[1:])
-    dst_body = "\n".join(reader_text.splitlines()[1:])
+    # 1. Dynamic Unicode density_factor length ratio (NFC normalized, with min_ratio_chars floor)
+    src_body = "\n".join(src_nfc.splitlines()[1:])
+    dst_body = "\n".join(rdr_nfc.splitlines()[1:])
     src_len = _normalized_unicode_char_count(src_body)
     dst_len = _normalized_unicode_char_count(dst_body)
     if src_len >= min_ratio_chars:
@@ -109,122 +190,182 @@ def scan_chapter_pair(
     # 2. Runaway repeated char > 20x
     m_run = RUNAWAY_RE.search(dst_body)
     if m_run:
-        _add("runaway_repeated_char", "blocking", f"Character repeated >20x", m_run.group(0)[:40])
+        _add("runaway_repeated_char", "blocking", "Character repeated >20x", m_run.group(0)[:40])
 
-    # 3. Arinashi bracket/quote parity & control chars
+    # 3. Arinashi bracket/quote parity & control chars (German „...“ and French/Russian «...» aware)
     if CONTROL_CHAR_RE.search(dst_body):
         _add("control_char", "blocking", "Unexpected ASCII control character in Reader text")
-    for op, cl in ARINASHI_PAIRS:
+    for op, cl in _get_arinashi_pairs(punct, eff, dst_base, dst_body):
         c_op, c_cl = dst_body.count(op), dst_body.count(cl)
         if c_op != c_cl:
             _add("arinashi_pair_mismatch", "warning", f"Unbalanced {op}/{cl}: open={c_op}, close={c_cl}")
 
-    # 4. Punctuation checks driven by effective_config.punctuation_policy
-    if dst_lang not in {"zh", "ja"}:
-        if punct.get("flag_fullwidth_cjk_punct", True):
-            fw_hits = FW_CJK_PUNCT_RE.findall(dst_body)
-            if fw_hits:
-                _add("fullwidth_cjk_punct", "warning", f"{len(fw_hits)} fullwidth CJK punctuation char(s): {''.join(fw_hits[:8])}")
-        if punct.get("flag_fullwidth_bracket_spacing", True) and FW_BRACKET_SPACE_RE.search(dst_body):
-            _add("fullwidth_bracket_spacing", "warning", "Stray whitespace inside brackets or before !/?", FW_BRACKET_SPACE_RE.search(dst_body).group(0))  # type: ignore[union-attr]
-        if punct.get("flag_fullwidth_ellipsis", True) and FW_ELLIPSIS_RE.search(dst_body):
-            _add("fullwidth_ellipsis", "warning", "Fullwidth ellipsis '……' detected; prefer '...'")
-        if not profile.get("preserve_fullwidth_lenticular_brackets", False) and ("【" in dst_body or "】" in dst_body):
-            _add("fullwidth_lenticular_bracket", "warning", "Fullwidth '【】' detected while preserve_fullwidth_lenticular_brackets=false")
+    # 4. Punctuation checks driven strictly by effective_config.punctuation_policy
+    default_flag_cjk = dst_base not in {"zh", "ja"}
+    if punct.get("flag_fullwidth_cjk_punct", default_flag_cjk):
+        fw_hits = FW_CJK_PUNCT_RE.findall(rdr_nfc)
+        if fw_hits:
+            _add("fullwidth_cjk_punct", "warning", f"{len(fw_hits)} fullwidth CJK punctuation char(s): {''.join(fw_hits[:8])}")
 
-    if punct.get("flag_unusual_whitespace", True) and UNUSUAL_WS_RE.search(dst_body):
-        _add("unusual_whitespace", "warning", "Unusual whitespace (U+3000/U+2003/U+00A0 or double space) detected")
+    if punct.get("flag_fullwidth_bracket_spacing", default_flag_cjk):
+        allow_sp_excl = bool(punct.get("allow_space_before_exclamation_question", False))
+        br_rx = FW_BRACKET_ONLY_SPACE_RE if allow_sp_excl else FW_BRACKET_AND_PUNCT_SPACE_RE
+        m_br = br_rx.search(dst_body)
+        if m_br:
+            _add("fullwidth_bracket_spacing", "warning", "Stray whitespace inside brackets or before !/?", m_br.group(0))
+
+    if punct.get("flag_fullwidth_ellipsis", default_flag_cjk) and FW_ELLIPSIS_RE.search(dst_body):
+        _add("fullwidth_ellipsis", "warning", "Fullwidth ellipsis '……' detected; prefer '...'")
+
+    if dst_base not in {"zh", "ja"} and not profile.get("preserve_fullwidth_lenticular_brackets", False) and ("【" in dst_body or "】" in dst_body):
+        _add("fullwidth_lenticular_bracket", "warning", "Fullwidth '【】' detected while preserve_fullwidth_lenticular_brackets=false")
+
+    ws_rx = UNUSUAL_WS_ALLOW_NBSP_RE if punct.get("allow_nbsp", False) else UNUSUAL_WS_NO_NBSP_RE
+    if punct.get("flag_unusual_whitespace", True) and ws_rx.search(dst_body):
+        _add("unusual_whitespace", "warning", "Unusual whitespace detected")
+
     if punct.get("flag_empty_parens", True) and EMPTY_PARENS_RE.search(dst_body):
-        _add("empty_parens_artifact", "warning", "Empty parentheses artifact '()' detected")
+        _add("empty_parens_artifact", "warning", "Empty parentheses artifact '()'/'（）'/'[]' detected")
+
     if punct.get("soft_em_dash_warning", True):
         src_dashes = src_body.count("——") + src_body.count("--")
         dst_em = dst_body.count("—")
         if EM_DASH_NESTED_RE.search(dst_body) or EM_DASH_GLUED_RE.search(dst_body) or dst_em > src_dashes + 2:
             _add("em_dash_overuse", "info", f"Soft em-dash warning (count={dst_em}, src_double_dash={src_dashes})")
 
-    # 5. Leftover source-script strays (exempting MASTER_GLOSSARY & [...], and allowing Kanji in ja target!)
-    exempt_dst = _strip_exemptions_for_strays(dst_body, master_terms)
-    if src_lang == "zh" and dst_lang not in {"zh", "ja"}:
+    # Policy-driven language-specific orthographic checks (never unconditional when [STYLE_OPTION] applies)
+    if dst_base == "ja" and punct.get("omit_period_before_closing_bracket", False) and "。」" in dst_body:
+        _add("ja_period_before_closing_bracket", "warning", "Sentence-final '。' before closing '」' violates omit_period_before_closing_bracket=true")
+    if dst_base == "ar" and "?" in MARKUP_RE.sub(" ", dst_body):
+        _add("arabic_latin_question_mark", "warning", "ASCII '?' detected in Arabic prose; prefer Arabic question mark '؟'")
+    if dst_base == "hi" and DEVANAGARI_ASCII_PERIOD_RE.search(dst_body):
+        _add("hindi_ascii_period", "warning", "ASCII '.' after Devanagari word; prefer purna viram (danda) '।'")
+
+    # 5. Leftover source-script strays across FULL chapter text (heading + body, exempting MASTER_GLOSSARY & [...], allowing Kanji in ja target)
+    exempt_dst = _strip_exemptions_for_strays(rdr_nfc, master_terms)
+    if src_base == "zh" and dst_base not in {"zh", "ja"}:
         leftover = HAN_RE.findall(exempt_dst)
         if leftover:
             _add("leftover_source_script", "blocking", f"Leftover Han characters: {leftover[:5]}")
-    elif src_lang == "ko" and dst_lang != "ko":
+    elif src_base == "ko" and dst_base != "ko":
         leftover = HANGUL_RE.findall(exempt_dst)
         if leftover:
             _add("leftover_source_script", "blocking", f"Leftover Hangul characters: {leftover[:5]}")
-    elif src_lang == "ja" and dst_lang != "ja":
+    elif src_base == "ja" and dst_base != "ja":
         leftover = KANA_RE.findall(exempt_dst)
         if leftover:
             _add("leftover_source_script", "blocking", f"Leftover Kana characters: {leftover[:5]}")
 
-    # 6. Two-Tier Latin Capitalization Check (honors enforce_sentence_start & lowercase_prefix_mid_sentence; warning only)
-    if cap_pol.get("enabled", True) and dst_lang not in {"zh", "ja", "ko"}:
+    # 6. Unicode Capitalization Check (strictly respects capitalization_policy.enabled & skips caseless scripts)
+    cap_enabled = bool(cap_pol.get("enabled", dst_script not in _CASELESS_SCRIPTS)) and (dst_script not in _CASELESS_SCRIPTS)
+    if cap_enabled:
         if cap_pol.get("enforce_sentence_start", True):
             for ln in dst_body.splitlines():
                 s = ln.strip()
                 if not s:
                     continue
-                m_cap = CAP_START_RE.search(s)
-                if m_cap:
-                    _add("latin_capitalization_check", "warning", f"Lowercase start after sentence/quote boundary: {m_cap.group(0)!r}", s)
+                bad_tok = _find_lowercase_sentence_start(s)
+                if bad_tok is not None:
+                    _add("latin_capitalization_check", "warning", f"Lowercase start after sentence/quote boundary: {bad_tok!r}", s)
                     break
         if cap_pol.get("lowercase_prefix_mid_sentence", False):
-            pref_re = MID_SENTENCE_PREFIX_VI_RE if dst_lang == "vi" else MID_SENTENCE_PREFIX_EN_RE
-            for ln in dst_body.splitlines():
-                s = ln.strip()
-                if not s:
-                    continue
-                m_pref = pref_re.search(s)
-                if m_pref:
-                    _add("mid_sentence_prefix_capitalization", "warning", f"Check mid-sentence capitalized generic prefix: {m_pref.group(0)!r}", s)
-                    break
+            custom_pref_pat = cap_pol.get("mid_sentence_prefix_regex")
+            pref_re: re.Pattern[str] | None = None
+            if isinstance(custom_pref_pat, str) and custom_pref_pat.strip():
+                pref_re = re.compile(custom_pref_pat)
+            elif not custom_pref_pat:
+                if dst_base == "vi":
+                    pref_re = MID_SENTENCE_PREFIX_VI_RE
+                elif dst_base == "en":
+                    pref_re = MID_SENTENCE_PREFIX_EN_RE
+            if pref_re is not None:
+                for ln in dst_body.splitlines():
+                    s = ln.strip()
+                    if not s:
+                        continue
+                    m_pref = pref_re.search(s)
+                    if m_pref:
+                        _add("mid_sentence_prefix_capitalization", "warning", f"Check mid-sentence capitalized generic prefix: {m_pref.group(0)!r}", s)
+                        break
 
-    # Paragraph alignment (used by CJK Magnitude & Source-Pair Stale Error Gate)
+    # Paragraph alignment (used by Magnitude & Source-Pair Stale Error Gate)
     src_paras = [ln.strip() for ln in src_body.splitlines() if ln.strip()]
     dst_paras = [ln.strip() for ln in dst_body.splitlines() if ln.strip()]
     aligned_pairs = list(zip(src_paras, dst_paras)) if src_paras and len(src_paras) == len(dst_paras) else None
 
-    # 7. CJK Magnitude Mismatch (1亿..9亿 / 一亿 = 100M != billion/tỷ; 1万..99万 = 10k..990k != million/triệu)
-    # Evaluates per aligned paragraph when parity holds so a valid 10亿 in another paragraph never hides an unscaled 1亿.
-    if src_lang in {"zh", "ja"}:
+    # 7. Count-Aware & Clause-Aligned CJK/KO Magnitude Mismatch (亿/億/억 & 万/萬/만 across all 16 targets)
+    if src_base in {"zh", "ja", "ko"} or any(ch in src_body for ch in ("亿", "億", "억", "万", "萬", "만")):
+        mag_cfg = eff.get("target_magnitude_false_friends")
+        if not isinstance(mag_cfg, dict):
+            mag_cfg = _LEGACY_MAGNITUDE_FALLBACK if dst_base in {"en", "vi"} else {}
+        yi_ff = list(mag_cfg.get("yi_false_friends", []) or [])
+        wan_ff = list(mag_cfg.get("wan_false_friends", []) or [])
+        wan_ok = list(mag_cfg.get("wan_valid_multipliers", []) or [])
         mag_pairs = aligned_pairs if aligned_pairs is not None else [(src_body, dst_body)]
-        unscaled_yi_re = re.compile(r"(?<![0-9十百千万萬亿億])[1-9一二三四五六七八九两兩数數几幾]\s*[亿億]")
-        scaled_yi_re = re.compile(r"(?:[1-9]\d+(?:\.\d+)?|[十拾百佰千仟万萬][0-9一二三四五六七八九十零〇两兩点點.]*)\s*[亿億]")
-        unscaled_wan_re = re.compile(r"(?<![0-9百千万萬亿億])(?:[1-9]\d?|[一二三四五六七八九十两兩数數几幾])\s*[万萬]")
         yi_flagged = False
         wan_flagged = False
         for seg_src, seg_dst in mag_pairs:
-            if not yi_flagged and unscaled_yi_re.search(seg_src):
-                if re.search(r"(?i)\b(?:tỷ|ty|billion)\b", seg_dst):
-                    legitimate_billion_with_scaled_yi = bool(scaled_yi_re.search(seg_src)) and bool(
-                        re.search(r"(?i)(?:trăm\s+triệu|hundred\s+million|\b[1-9]00\s+million\b|\b[1-9]00\s+triệu\b)", seg_dst)
+            seg_dst_low = _fold_for_lang(seg_dst, dst_lang)
+            if not yi_flagged and yi_ff:
+                yi_hit = _check_yi_pair(seg_src, seg_dst_low, yi_ff, word_spaced)
+                if not yi_hit:
+                    src_clauses = [cl.strip() for cl in _CLAUSE_SPLIT_RE.split(seg_src) if cl.strip()]
+                    dst_clauses = [cl.strip() for cl in _CLAUSE_SPLIT_RE.split(seg_dst_low) if cl.strip()]
+                    if len(src_clauses) == len(dst_clauses) and len(src_clauses) > 1:
+                        for sc, dc in zip(src_clauses, dst_clauses):
+                            if _check_yi_pair(sc, dc, yi_ff, word_spaced):
+                                yi_hit = True
+                                break
+                if yi_hit:
+                    _add(
+                        "cjk_magnitude_mismatch",
+                        "blocking",
+                        f"Source uses 亿/億/억 (100M) with insufficient >=10x count, but target uses magnitude false friend ({yi_ff[:3]})",
+                        seg_dst,
                     )
-                    if not legitimate_billion_with_scaled_yi:
-                        _add("cjk_magnitude_mismatch", "blocking", "Source uses 亿/億 (100 million) without >=10x multiplier, but target uses tỷ/billion", seg_dst)
-                        yi_flagged = True
-            if not wan_flagged and unscaled_wan_re.search(seg_src):
-                if re.search(r"(?i)\b(?:million|triệu)\b", seg_dst) and not re.search(r"(?i)(?:vạn|mười\s+nghìn|ten\s+thousand|thousand)", seg_dst):
-                    _add("cjk_magnitude_mismatch", "warning", "Source uses 万/萬 (10,000) without >=100x multiplier, verify million/triệu scaling", seg_dst)
-                    wan_flagged = True
+                    yi_flagged = True
+            if not wan_flagged and wan_ff:
+                src_small_wan = len(_SMALL_WAN_RE.findall(seg_src))
+                if src_small_wan > 0:
+                    src_big_wan = len(_BIG_WAN_RE.findall(seg_src))
+                    dst_wan_ff = _count_terms(seg_dst_low, wan_ff, word_spaced)
+                    dst_wan_ok = _count_terms(seg_dst_low, wan_ok, word_spaced)
+                    if dst_wan_ff > src_big_wan and dst_wan_ok < src_small_wan:
+                        _add(
+                            "cjk_magnitude_mismatch",
+                            "warning",
+                            f"Source uses 万/萬/만 (10,000) without >=100x multiplier; verify target scale ({wan_ff[:3]})",
+                            seg_dst,
+                        )
+                        wan_flagged = True
 
-    # 8. Source-Pair Stale Error Gate (paragraph-aligned when parity holds, chapter fallback otherwise) & Locked Branch-A Term Check
-
+    # 8. Source-Pair Stale Error Gate & Locked Branch-A Term Check (casefold + tr İ/ı + inflected info downgrade)
+    dst_body_folded = _fold_for_lang(dst_body, dst_lang)
+    target_inflected = bool(eff.get("target_inflected", False))
     for term in master_terms:
         if term.get("decision_status") == "approved" and term.get("target_lock") == "ceo_lock":
-            src_t = str(term.get("source", ""))
-            dst_t = str(term.get("target", ""))
-            if src_t and dst_t and src_t in src_body and dst_t.lower() not in dst_body.lower():
-                _add("locked_glossary_term_missing", "warning", f"Locked term {src_t!r} -> {dst_t!r} missing in Reader chapter")
+            src_t = unicodedata.normalize("NFC", str(term.get("source", "")))
+            dst_t = unicodedata.normalize("NFC", str(term.get("target", "")))
+            if src_t and dst_t and src_t in src_body and _fold_for_lang(dst_t, dst_lang) not in dst_body_folded:
+                if target_inflected:
+                    _add(
+                        "locked_glossary_term_missing",
+                        "info",
+                        f"Locked term {src_t!r} -> {dst_t!r} exact lemma missing (inflected target language: verify declined/conjugated form)",
+                    )
+                else:
+                    _add("locked_glossary_term_missing", "warning", f"Locked term {src_t!r} -> {dst_t!r} missing in Reader chapter")
         for dep in term.get("deprecated_targets", []) or []:
-            stale_t = str(dep["stale_target"])
-            src_exact = str(dep["source_exact"])
-            if not stale_t or stale_t.lower() not in dst_body.lower():
+            stale_t = unicodedata.normalize("NFC", str(dep["stale_target"]))
+            src_exact = unicodedata.normalize("NFC", str(dep["source_exact"]))
+            stale_folded = _fold_for_lang(stale_t, dst_lang)
+            if not stale_t or stale_folded not in dst_body_folded:
                 continue
             if aligned_pairs is not None:
                 found_blocking = False
                 found_exception = False
                 for sp_ln, dp_ln in aligned_pairs:
-                    if stale_t.lower() in dp_ln.lower():
+                    if stale_folded in _fold_for_lang(dp_ln, dst_lang):
                         if src_exact in sp_ln:
                             found_blocking = True
                         else:
@@ -257,12 +398,12 @@ def scan_chapter_pair(
 
     # 9. W4 Watchlist triggers
     for w in watchlist:
-        if w["term_source"] in src_body:
+        if unicodedata.normalize("NFC", str(w["term_source"])) in src_body:
             _add("w4_watchlist_hit", "warning", f"Branch {w['branch']} term {w['term_source']!r} -> verify {w['expected_target']!r}")
 
     # 10. Intra-lingual RAW0 <-> Reader alignment safety check
-    if raw0_text is not None:
-        r0_paras = [ln.strip() for ln in raw0_text.splitlines()[1:] if ln.strip()]
+    if raw0_nfc is not None:
+        r0_paras = [ln.strip() for ln in raw0_nfc.splitlines()[1:] if ln.strip()]
         rd_paras = [ln.strip() for ln in dst_body.splitlines() if ln.strip()]
         if r0_paras and rd_paras:
             sim = difflib.SequenceMatcher(None, "\n".join(r0_paras), "\n".join(rd_paras)).ratio()
@@ -275,7 +416,7 @@ def scan_chapter_pair(
 def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
-    out_p = c.assert_no_junction_escape(Path(args.out).resolve(), bd / "staging")
+    out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd / "staging")
 
     profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
     bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
@@ -287,9 +428,34 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
         raise c.UNTWError(c.EXIT_IO, "EMPTY_RADAR_INPUT", "SOURCE_CLEAN.txt or Reader_CURRENT.txt is empty.")
     raw0_bytes = c.read_bytes_strict(bd / "RAW0.txt") if (bd / "RAW0.txt").is_file() else None
 
-    src_spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(src_bytes, profile["chapter_heading_regex"])}
-    rdr_spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(rdr_bytes, c.get_target_heading_regex(profile))}
-    r0_spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(raw0_bytes, c.get_target_heading_regex(profile))} if raw0_bytes else {}
+    openers = c.get_dialogue_openers(profile)
+    tgt_re = c.get_target_heading_regex(profile)
+    tgt_num_re = c.get_target_number_regex(profile)
+    src_spans = {
+        s.chapter_num: s
+        for s in c.parse_chapters_from_bytes(
+            src_bytes,
+            profile["chapter_heading_regex"],
+            false_heading_guards=profile.get("false_heading_guards", []),
+            dialogue_openers=openers,
+        )
+    }
+    rdr_spans = {
+        s.chapter_num: s
+        for s in c.parse_chapters_from_bytes(
+            rdr_bytes, tgt_re, dialogue_openers=openers, target_number_regex=tgt_num_re
+        )
+    }
+    r0_spans = (
+        {
+            s.chapter_num: s
+            for s in c.parse_chapters_from_bytes(
+                raw0_bytes, tgt_re, dialogue_openers=openers, target_number_regex=tgt_num_re
+            )
+        }
+        if raw0_bytes
+        else {}
+    )
 
     all_findings: list[dict[str, Any]] = []
     for ch in bstate["active_chapters"]:
@@ -320,26 +486,197 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
     }
 
 
+def _compile_sweep_patterns(pat_obj: dict[str, Any], pat_path: Path) -> tuple[str, list[tuple[str, re.Pattern[str]]], list[tuple[str, re.Pattern[str]]], str]:
+    family_id = str(pat_obj.get("family_id") or pat_path.stem)
+    direction = str(pat_obj.get("direction") or pat_obj.get("mode") or "target")
+
+    def _compile_list(raw_items: Any, prefix: str) -> list[tuple[str, re.Pattern[str]]]:
+        if raw_items is None:
+            return []
+        if not isinstance(raw_items, list):
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"{prefix} must be a list in {pat_path}")
+        compiled: list[tuple[str, re.Pattern[str]]] = []
+        for idx, item in enumerate(raw_items):
+            if isinstance(item, str):
+                pid = f"{prefix}_{idx + 1}"
+                raw_rx = item
+                flags = re.IGNORECASE
+            elif isinstance(item, dict):
+                pid = str(item.get("pattern_id") or item.get("id") or f"{prefix}_{idx + 1}")
+                raw_rx = str(item.get("regex") or item.get("pattern") or "")
+                flags = 0 if bool(item.get("case_sensitive", False)) else re.IGNORECASE
+            else:
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Invalid pattern entry at {prefix}[{idx}]")
+            if not raw_rx:
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Empty regex at {prefix}[{idx}]")
+            try:
+                rx = re.compile(raw_rx, flags)
+            except re.error as exc:
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Invalid regex in {pid!r}: {exc}") from exc
+            if rx.search("") is not None:
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Zero-width sweep pattern forbidden ({pid!r}): {raw_rx!r}")
+            compiled.append((pid, rx))
+        return compiled
+
+    patterns = _compile_list(pat_obj.get("patterns", []), "pat")
+    src_patterns = _compile_list(pat_obj.get("source_patterns", []), "src_pat")
+    return family_id, patterns, src_patterns, direction
+
+
 def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
-    out_p = c.assert_no_junction_escape(Path(args.out).resolve(), bd / "staging")
-    pat_obj = vs.strict_json_loads(c.read_utf8_strict(Path(args.pattern_file).resolve()))
-    patterns = [re.compile(p, re.IGNORECASE) for p in pat_obj.get("patterns", [])]
+    out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd / "staging")
+    pat_p = c.check_input_path(
+        args.pattern_file,
+        workspace,
+        novel_id=args.novel,
+        allowed_roots=(nd, workspace / "user_config", _REPO_ROOT / "presets"),
+    )
+    pat_obj = vs.strict_json_loads(c.read_utf8_strict(pat_p))
+    if not isinstance(pat_obj, dict):
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", "Pattern file must contain a JSON object.")
+    family_id, patterns, src_patterns, pat_direction = _compile_sweep_patterns(pat_obj, pat_p)
+    direction = str(getattr(args, "direction", None) or pat_direction or "target")
+    if direction not in {"target", "target_to_source_reverse"}:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_DIRECTION", f"Unsupported sweep direction: {direction!r}")
+
     profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-    rdr_spans = c.parse_chapters_from_bytes(c.read_bytes_strict(bd / "Reader_CURRENT.txt"), c.get_target_heading_regex(profile))
+    openers = c.get_dialogue_openers(profile)
+    rdr_spans = c.parse_chapters_from_bytes(
+        c.read_bytes_strict(bd / "Reader_CURRENT.txt"),
+        c.get_target_heading_regex(profile),
+        dialogue_openers=openers,
+        target_number_regex=c.get_target_number_regex(profile),
+    )
+    src_spans: dict[int, c.ChapterSpan] = {}
+    src_clean_p = bd / "SOURCE_CLEAN.txt"
+    if src_clean_p.is_file():
+        src_spans = {
+            s.chapter_num: s
+            for s in c.parse_chapters_from_bytes(
+                c.read_bytes_strict(src_clean_p),
+                profile["chapter_heading_regex"],
+                false_heading_guards=profile.get("false_heading_guards", []),
+                dialogue_openers=openers,
+            )
+        }
+    elif direction == "target_to_source_reverse":
+        raise c.UNTWError(
+            c.EXIT_GATE_BLOCKED,
+            "SOURCE_CLEAN_MISSING",
+            f"Reverse family sweep requires SOURCE_CLEAN.txt in batch {args.batch!r}.",
+        )
+
+    def _nonempty_map(lines: list[str]) -> tuple[list[int], list[str]]:
+        idx_map: list[int] = []
+        nonempty_lines: list[str] = []
+        cursor = 0
+        for ln in lines:
+            if ln.strip():
+                cursor += 1
+                idx_map.append(cursor)
+                nonempty_lines.append(ln.strip())
+            else:
+                idx_map.append(0)
+        return idx_map, nonempty_lines
+
+    def _aligned_ctx(src_sp: c.ChapterSpan | None, cur_nonempty: int, rdr_ne_count: int, line_idx: int) -> tuple[str, bool]:
+        if src_sp is None:
+            return "", False
+        s_lines = src_sp.normalized_text.splitlines()
+        s_ne = [sln.strip() for sln in s_lines if sln.strip()]
+        if s_ne and len(s_ne) == rdr_ne_count and cur_nonempty >= 1:
+            return s_ne[cur_nonempty - 1], True
+        if s_lines:
+            approx = min(len(s_lines) - 1, max(0, line_idx if line_idx < len(s_lines) else cur_nonempty - 1))
+            return s_lines[approx].strip(), False
+        return "", False
 
     hits: list[dict[str, Any]] = []
-    for sp in rdr_spans:
-        lines = sp.normalized_text.splitlines()
-        for idx, ln in enumerate(lines):
-            for pat in patterns:
-                if pat.search(ln):
-                    ctx = "\n".join(lines[max(0, idx - 1) : min(len(lines), idx + 2)])
-                    hits.append({"chapter_id": sp.chapter_num, "line_index": idx + 1, "pattern": pat.pattern, "context": ctx})
-                    break
+    scan_source_reverse = direction == "target_to_source_reverse" and not patterns and bool(src_patterns)
+    if scan_source_reverse:
+        rdr_by_ch = {s.chapter_num: s for s in rdr_spans}
+        for ch_num in sorted(src_spans):
+            s_sp = src_spans[ch_num]
+            s_lines = s_sp.normalized_text.splitlines()
+            s_ne_map, s_ne_lines = _nonempty_map(s_lines)
+            r_sp = rdr_by_ch.get(ch_num)
+            r_lines = r_sp.normalized_text.splitlines() if r_sp else []
+            r_ne = [rln.strip() for rln in r_lines if rln.strip()]
+            for idx, ln in enumerate(s_lines):
+                cur_ne = s_ne_map[idx]
+                tgt_ctx = ""
+                aligned = False
+                if r_lines:
+                    if r_ne and len(r_ne) == len(s_ne_lines) and cur_ne >= 1:
+                        tgt_ctx = r_ne[cur_ne - 1]
+                        aligned = True
+                    else:
+                        approx = min(len(r_lines) - 1, max(0, idx if idx < len(r_lines) else cur_ne - 1))
+                        tgt_ctx = r_lines[approx].strip()
+                ctx = "\n".join(s_lines[max(0, idx - 1) : min(len(s_lines), idx + 2)])
+                for pid, pat in src_patterns:
+                    for m in pat.finditer(ln):
+                        if m.start() == m.end():
+                            raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Zero-width match forbidden ({pid!r})")
+                        hits.append(
+                            {
+                                "hit_id": f"sweep_{len(hits) + 1:04d}",
+                                "family_id": family_id,
+                                "pattern_id": pid,
+                                "chapter_id": ch_num,
+                                "line_index": idx + 1,
+                                "abs_line": s_sp.start_line + idx,
+                                "nonempty_idx": cur_ne,
+                                "span": [m.start(), m.end()],
+                                "matched_text": m.group(0),
+                                "pattern": pat.pattern,
+                                "context": ctx,
+                                "source_context": ln.strip(),
+                                "target_context": tgt_ctx,
+                                "source_context_aligned": aligned,
+                                "direction": direction,
+                            }
+                        )
+    else:
+        for sp in rdr_spans:
+            lines = sp.normalized_text.splitlines()
+            ne_map, ne_lines = _nonempty_map(lines)
+            src_sp = src_spans.get(sp.chapter_num)
+            for idx, ln in enumerate(lines):
+                cur_ne = ne_map[idx]
+                src_ctx, src_aligned = _aligned_ctx(src_sp, cur_ne, len(ne_lines), idx)
+                ctx = "\n".join(lines[max(0, idx - 1) : min(len(lines), idx + 2)])
+                for pid, pat in patterns:
+                    for m in pat.finditer(ln):
+                        if m.start() == m.end():
+                            raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Zero-width match forbidden ({pid!r})")
+                        hit: dict[str, Any] = {
+                            "hit_id": f"sweep_{len(hits) + 1:04d}",
+                            "family_id": family_id,
+                            "pattern_id": pid,
+                            "chapter_id": sp.chapter_num,
+                            "line_index": idx + 1,
+                            "abs_line": sp.start_line + idx,
+                            "nonempty_idx": cur_ne,
+                            "span": [m.start(), m.end()],
+                            "matched_text": m.group(0),
+                            "pattern": pat.pattern,
+                            "context": ctx,
+                            "source_context": src_ctx,
+                            "source_context_aligned": src_aligned,
+                        }
+                        if direction == "target_to_source_reverse":
+                            hit["direction"] = direction
+                            if src_patterns:
+                                hit["source_pattern_hits"] = [
+                                    spid for spid, srx in src_patterns if src_ctx and srx.search(src_ctx)
+                                ]
+                        hits.append(hit)
+
     c.atomic_write_bytes(out_p, ("\n".join(json.dumps(h, ensure_ascii=False) for h in hits) + ("\n" if hits else "")).encode("utf-8"), allowed_root=nd)
-    return {"status": "OK", "hits": len(hits), "out_path": str(out_p)}
+    return {"status": "OK", "family_id": family_id, "direction": direction, "hits": len(hits), "out_path": str(out_p)}
 
 
 def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
@@ -358,6 +695,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_sw.add_argument("--batch", required=True)
     p_sw.add_argument("--pattern-file", required=True)
     p_sw.add_argument("--out", required=True)
+    p_sw.add_argument("--direction", choices=("target", "target_to_source_reverse"), default=None)
 
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)

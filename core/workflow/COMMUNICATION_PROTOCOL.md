@@ -6,9 +6,11 @@
 3. **3-Level Calibrated Pushback + Steelmanning:** Flag subtle traps lightly, explain concrete consequences on risky shortcuts, and hard-stop on safety/data-loss invariants (`POSTED`, `Data-Egress`, `E_reverts_fix`).
 4. **Language-Mirroring Rule:** Always reply, ask `grilling` questions, and summarize findings in the **operator's active chat language** while preserving exact CLI flags, JSON schema keys, file paths, and status tokens.
 5. **Action-Ready Lock-In (`grilling`):** Every decision gate labels one concrete **`[Recommended Default]`** with plain-language rationale so `"OK, proceed with defaults"` maps deterministically without AI self-approval.
+6. **Two-Tier Clean-Front Transparency (`G09`):** Human-facing gate reviews and reports (generated via `batch.py render-gate-report`) keep the front Markdown clean (`0` raw 64-hex SHA-256 hashes, `0` raw byte counts, `0` truncated `before`/`after`/`reason` strings, clickable `file://` links to machine-verified JSON sidecars/manifests). Preserve every veto right (`reject`, `approve`, `hold`) and never auto-approve silent AI rewrites.
+7. **Scoped Retry Hygiene (`Fix-Loop Cap = 2`) & `1 W / 1-Session`:** `Fix-Loop Cap = 2` counts ONLY non-progressing defect-fix loops evaluated against the latest effective state for `(finding_id, live_reader_sha)`, excluding technical transient retries. Long batches default cleanly to **`1 Workflow Stage / 1 Session`** + fresh `/new` resets (while honoring `session_habit: recommended | per_stage | freeform`).
 
-## Adaptive Guidance Levels (`user_config/USER_PREFERENCES.json`)
-Switch anytime via natural chat or `/level <beginner|standard|veteran|off|on>` (`batch.py prefs-set`, never mutating `NOVEL_PROFILE.json`):
+## Adaptive Guidance Levels & Runtime Context (`user_config/USER_PREFERENCES.json`)
+Switch anytime via natural chat or `/level <beginner|standard|veteran|off|on>` (`batch.py prefs-set`, capturing optional `host_environment`, `external_ai_assist`, `external_ai_tools`, and `onboarding_env_captured` without mutating `NOVEL_PROFILE.json` or locking runtime to paid vendor CLIs):
 
 | `guidance_level` | Explanation Depth | Gate Presentation | Technical Details |
 |---|---|---|---|

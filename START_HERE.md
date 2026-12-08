@@ -32,8 +32,8 @@ You can also paste everything in one message — including an existing glossary,
 > `/new "Chronicles of Dawn" (zh -> vi, fantasy_xianxia_xuanhuan + scifi_mystery_thriller), source at ./novels/dawn/SOURCE/ORIGINAL/raw.txt, Lane A TBL, EPUB + Markdown export.`
 
 ### Two-Stop Onboarding Rhythm
-- **Stop 1:** Reviews encoding/EOL/PUA probe results, chooses W3 lane (`Lane A` external tool vs `Lane B` `agent_direct`), QA mode (`full_mode` vs `light_mode`), export format, and confirms your novel stays **100% offline by default** (`Data-Egress Gate`).
-- **Stop 2:** Confirms the generated `novels/<id>/` folder (1-time frozen preset seed, `MASTER_GLOSSARY.json` starting clean at `terms: []`), gives external tool tips matched to your `/level`, and hands off to `/clean-source` or `/w1`.
+- **Stop 1:** Reviews encoding/EOL/PUA probe results (or existing files during **Project Adoption**), selects from `4` source + `16` target + `7` genre 3D presets (or custom presets in `user_config/presets/`), chooses W3 lane (`Lane A` external tool vs `Lane B` `agent_direct`), QA mode (`full_mode` vs `light_mode`), export format, and confirms your novel stays **Local-First by default** (`Data-Egress Gate`).
+- **Stop 2:** Confirms the generated `novels/<id>/` folder (1-time frozen preset seed + preset snapshot for safe future `/upgrade` refreshes, `MASTER_GLOSSARY.json` clean or populated via `new-adoption`), gives external tool tips matched to your `/level`, and hands off to `/clean-source` or `/w1`.
 
 ---
 
@@ -66,8 +66,9 @@ Switch lanes anytime per batch by saying *"Run this batch with Lane B direct tra
 ## 5. Adaptive Guidance (`/level`) & Optional External Tools
 
 - **Adaptive Guidance:** Say *"Switch to veteran mode"* or `/level beginner|standard|veteran|off|on` anytime. Preferences live in git-ignored `user_config/USER_PREFERENCES.json` and never weaken safety invariants.
-- **PDF Inputs (Optional External Tool):** UNTW's stdlib core handles `.txt`, `.md`, `.epub`, and `.docx` natively (XHTML round-trip planned for `v1.1+`). For `.pdf` manuscripts, install an optional external `markitdown-mcp` server in your ADE to convert PDF -> Markdown before `/new`.
-- **Large Lore / Wiki Query (Optional `nlm` CLI behind `Data-Egress Gate`):** Private novels stay **100% offline by default**. UNTW never auto-runs `nlm login` or uploads files silently. To opt in for a specific novel, create and approve `novels/<id>/staging/egress_consent.json` listing exact allowed files and SHA-256 digests, verified by `python -B untw.py integrity check-egress-consent --novel <novel_id> --service <service_name> --files <relpath>`.
+- **PDF & Rich Format Inputs:** UNTW's stdlib core handles `.txt`, `.md`, `.epub`, and `.docx` natively (`batch.py convert-source --preview-scope`). For `.pdf` manuscripts, install an optional external `markitdown-mcp` server in your ADE to convert PDF -> Markdown before `/new`.
+- **Large Lore / Wiki Query (Optional `nlm` CLI behind `Data-Egress Gate`):** Private novels stay **Local-First by default**. UNTW never auto-runs `nlm login` or uploads files silently. To opt in for a specific novel, create and approve `novels/<id>/staging/egress_consent.json` verified by `python -B untw.py integrity check-egress-consent --novel <id> --service <service_name> --files <relpath>`.
+- **Clean-Front Independent Review (`W4`):** Gate reports (`batch.py render-gate-report`) keep human-readable Markdown clean (`100%` of finding IDs and full original/revised wording preserved; technical verification manifests stored separately in JSON). Independent QA defaults to `1` continuous reviewer (hard cap `<= 2`) to eliminate burst rate limits while preserving `100%` coverage.
 
 ---
 

@@ -1,5 +1,12 @@
 # Genre Seed — Template
 
-Copy this file to `presets/genres/<slug>.md` to add a community genre seed:
-- Keep guidance concise, actionable, and free of private novel references.
-- Specify voice/register defaults, terminology priorities, and recurring QA traps.
+Copy this file to `user_config/presets/genres/<slug>.md` (personal reusable preset) or propose via Tier-3 human-reviewed PR to `presets/genres/<slug>.md`:
+
+- **Language-Neutral Mandate:** Keep all genre guidance 100% language-neutral across all UNTW source and target languages (put language-pair specifics under `target_languages/<dst>/style_guide.md#Source-Specific-Pitfalls`, never hardcode one target language here!).
+- **Required Craft Sections:**
+  1. Scope, sub-registers & terminology priorities (`[HARD] / [DEFAULT] / [STYLE_OPTION] / [EXCEPTION]`)
+  2. Voice, register contrast & hierarchy/addressing guidance
+  3. 3D interaction notes (`Source × Target × Genre` & Hybrid Mixin behavior)
+  4. Recurring genre AI-TL failure families, concrete Right/Wrong patterns, `[EXCEPTION]` Counter-Example, and Ambiguous Case
+  5. Practical `W2` / `W4` Verification Checklist
+- **Privacy & Provenance:** Zero private novel titles, character names, personal paths, or platform-specific export hacks.

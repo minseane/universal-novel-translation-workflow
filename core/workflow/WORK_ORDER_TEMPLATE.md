@@ -10,6 +10,7 @@
 ## Dynamic Bottom (Task Slice)
 - Work Order ID: `WO_<stage>_<batch>_<slice>`
 - Execution Mode: `read_only_transcript | staging_write | external_cli`
+- Concurrency Cap & Wave: `max 2 concurrent (default 1 continuous warm-cache) | wave <k/N>`
 - Session / Resume Handle: `<native subagent or external CLI session ID — preserve across compaction for RESUME FIRST>`
 - Novel / Batch / Authority Version: `<novel_id> / <batch_id> / v<N>`
 - Covered Scope: `<exact chapters / chunk_id / QA stream role — never assume peer stream coverage>`

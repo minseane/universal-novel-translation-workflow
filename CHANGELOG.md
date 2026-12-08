@@ -5,6 +5,19 @@ UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.
 
+## [1.1.0] - 2026-12-08
+
+### Added
+- **Full 3D Multi-Language Preset Matrix (`4 × 16 × 7`):** Shipped verified `4` flagship source packs (`zh`, `ja`, `ko`, `en`), `16` deep target language packs (`en`, `vi`, `zh`, `ja`, `ko`, `es`, `id`, `pt`, `ru`, `th`, `fr`, `de`, `ar`, `tr`, `it`, `hi`), and `7` language-neutral genres (including `mythology_horror_supernatural`), with OS-timeout ReDoS validation, Cold-Shelf on-demand lookup, and custom user preset scaffolding (`batch.py preset-list`, `preset-scaffold --scope user`).
+- **Legacy Project Adoption & Controlled Preset Refresh:** Added `batch.py scan-adoption-inputs` and `guarded_patch.py commit-deltas --stage-context new-adoption` for onboarding in-progress external translations, plus `batch.py init-preset-snapshot` and rollback-safe `--stage-context preset-refresh` for future-only preset evolution.
+- **8-Script Verification, Cross-Latin Discrimination & RTL EPUB 3:** Added Unicode `_script_profile`, Stage 2b sibling Latin target discrimination with `INCONCLUSIVE` short-text guard, per-chapter `NEGATIVE_KEEP` CJK allowlists in `validate-w3-chunk`, full LTR/RTL EPUB 3 validation in `export.py` and `diff-view`, and `HOLD` chapter filtering on `FULL_Reader` outputs after `POSTED` byte verification.
+- **Clean-Front Gate Transparency & Guarded Operations:** Added `batch.py render-gate-report` separating readable human Markdown (`100%` finding IDs and full original/edited quotes) from machine verification manifests; added `batch.py unhold`, `switch-w3-lane`, paginated `glossary-query` cursors with drift protection, `check-source` duplicate-heading & multilingual VIP stub gates, `apply-reader` exact locus disambiguation & heading/lock guards, `radar.py sweep-family` multi-match alignment, and fail-closed `check_input_path` path containment separating internal workspace paths from user-authorized external inputs.
+- **Lean Continuous W4 Independent QA & `1W / 1-Session` Hygiene:** Capped concurrent independent QA reviewers at `<= 2` with `1` continuous warm-cache reviewer as the default (5-factor workload trigger matrix, lossless `raw0_identical` context deduplication retaining `100%` of unchanged items, per-wave JSONL flush, and `2 -> 1` rate-limit fallback); captured optional workflow/assist preferences in `USER_PREFERENCES.json`; kept unattended cross-stage continuous chaining experimental (`v1.2.0` pending multi-language benchmark).
+- **Hardened Tier-3 Core Evolution:** Added `harness_surfaces.json` protection tiers (`LOCKED`, `REVIEW_REQUIRED`, `MUTABLE`) with temp-workspace dry-run validation under `.system.lock`.
+
+### Fixed
+- Refined regexes in `radar.py` (sentence boundary vs dialogue attribution tags, custom `mid_sentence_prefix_regex: null` fallback, full heading+body CJK check) and updated `mid_sentence_prefix_regex` across `en`, `vi`, `es`, `fr`, `id`, `it`, `pt`, `ru`, and `tr` target presets; removed unmeasured prose percentage thresholds in favor of empirical checks; updated `check-a51` to evaluate latest effective finding state and detect cross-session pending conflicts while keeping `Fix-Loop Cap = 2` scoped strictly to non-progressing defect loops.
+
 ## [1.0.0] - 2026-12-07
 
 ### Added

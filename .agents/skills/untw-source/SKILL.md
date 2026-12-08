@@ -7,7 +7,7 @@ license: AGPL-3.0-only
 # `untw-source`
 
 Follow `core/workflow/stages/NEW.md`, `core/workflow/stages/CLEAN_SOURCE.md`, and `core/workflow/stages/W1_SOURCE.md`:
-1. Always run Step 0 Triage (`batch.py init-novel --novel <id> --check-only --json`) before writing files; forbid overwriting existing novels (`EXISTING_NOVEL_DISPATCH`).
-2. Freeze 3D presets once at `/new` (`Source > user choice > preset`, zero live-link); keep `MASTER_GLOSSARY.json#terms = []`.
-3. Stop immediately on PUA font obfuscation (`PUA_OBFUSCATION_DETECTED`, exit `3`), `> 3%` retention drop (`RETENTION_DROP_EXCEEDED`), or unresolved `BODY_MISSING`.
-4. Never mutate `SOURCE/ORIGINAL/`, `SOURCE/WITNESSES/`, or chapters `<= max_posted_ch`.
+1. Always run Step 0 Triage (`batch.py --json init-novel --novel <id> --check-only`) before writing files; forbid overwriting existing novels (`EXISTING_NOVEL_DISPATCH`). Use `scan-adoption-inputs` + `commit-deltas --stage-context new-adoption` when onboarding existing legacy translations.
+2. Discover `4/16/7` 3D presets or custom user overrides via `preset-list` / `preset-scaffold --scope user`, freeze once at `/new` (`Source > user choice > preset`, zero live-link), keep `MASTER_GLOSSARY.json#terms = []`, and support `init-preset-snapshot` for legacy pre-`v1.1.0` novels.
+3. Stop immediately on PUA font obfuscation (`PUA_OBFUSCATION_DETECTED`, exit `3`), `> 3%` retention drop (`RETENTION_DROP_EXCEEDED`), `DUPLICATE_CHAPTER_HEADING`, or unresolved `TITLE_ONLY_GATE` / `BODY_MISSING`.
+4. Never mutate `SOURCE/ORIGINAL/`, `SOURCE/WITNESSES/`, or chapters `<= max_posted_ch`; enforce `F14` path containment across internal vs external user-authorized inputs.

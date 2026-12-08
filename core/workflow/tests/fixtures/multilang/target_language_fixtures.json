@@ -1,0 +1,198 @@
+{
+  "schema_version": 1,
+  "description": "Authentic verification fixture pairs (clean literary passage + deterministic trap passage + heading extraction + EPUB 3 metadata expectations) for all 16 UNTW Target Language presets. Zero private novel data.",
+  "languages": {
+    "en": {
+      "expected_script": "latin",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Chapter 12: The Silent Harbor", "expected_num": 12 },
+        { "line": "Chapter 105 - Echoes of Iron", "expected_num": 105 },
+        { "line": "Prologue", "expected_num": null }
+      ],
+      "clean_passage": "Chapter 12: The Silent Harbor\n\nRain hammered against the narrow windows of the watchtower while the tide crept over the lower stones. Arthur stood by the table and studied the faded map that had been left for him by the elder before dawn. \"Do you think they will cross the ridge tonight?\" she asked softly, resting her hand on the hilt of her blade. He shook his head and glanced toward the dark harbor, where not a single lantern moved across the water. The auction had already cost two hundred million spirit stones, and neither of them could afford another mistake before sunrise.",
+      "trap_passage": "Chapter 12： The Silent Harbor\n\nHe gasped when the elixir sold for three billion spirit stones【source had 三亿灵石】 。\"Wait !\" he yelled.",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "vi": {
+      "expected_script": "latin",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Chương 12: Bến Cảng Tĩnh Lặng", "expected_num": 12 },
+        { "line": "Chương 248 - Hồi Âm Của Kiếm", "expected_num": 248 },
+        { "line": "Lời Mở Đầu", "expected_num": null }
+      ],
+      "clean_passage": "Chương 12: Bến Cảng Tĩnh Lặng\n\nMưa rơi lộp độp lên khung cửa sổ hẹp của tháp canh khi thủy triều dâng chậm rãi qua bậc đá cũ. Lâm Thanh đứng bên bàn gỗ, cúi nhìn tấm bản đồ phai màu mà vị trưởng lão đã để lại cho anh từ trước lúc bình minh. “Huynh nghĩ bọn họ sẽ vượt qua sườn núi trong đêm nay sao?” cô khẽ hỏi, bàn tay đặt hờ lên chuôi kiếm. Anh lắc đầu rồi hướng mắt về phía bến cảng tối đen, nơi không một ánh đèn nào còn lay động trên mặt nước. Viên linh đan ấy đã tốn tới hai trăm triệu linh thạch, và cả hai người đều không thể phạm thêm sai lầm nào nữa trước khi trời sáng.",
+      "trap_passage": "Chương 12： Bến Cảng Tĩnh Lặng\n\nHắn kinh hãi khi viên đan dược có giá ba tỷ linh thạch【nguồn là 三亿灵石】 。\"Đợi đã !\" hắn hét lên.",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "zh": {
+      "expected_script": "cjk_han",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "第12章 寂静的港口", "expected_num": 12 },
+        { "line": "第１０８章 铁与灰", "expected_num": 108 },
+        { "line": "序章", "expected_num": null }
+      ],
+      "clean_passage": "第12章 寂静的港口\n\n细雨敲打着瞭望塔狭窄的窗棂，潮水正悄然漫过低处的石阶。林清站在木桌旁，低头端详着长老在黎明前留下的泛黄地图。“你觉得他们今晚会翻过山脊吗？”她轻声问道，手指搭在冰冷的剑柄上。他摇了摇头，望向漆黑的海港，水面上连一盏灯火也没有晃动。那枚丹药已经花去两亿灵石，天亮之前，他们谁都承受不起新的失误。",
+      "trap_passage": "第12章 寂静的港口\n\n他低头看着空括号（），说道：\"怎么可能...\" ",
+      "expected_trap_kinds": ["empty_parens"]
+    },
+    "ja": {
+      "expected_script": "japanese",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "第12話　静かな港", "expected_num": 12 },
+        { "line": "第１０８話　鉄と灰", "expected_num": 108 },
+        { "line": "プロローグ", "expected_num": null }
+      ],
+      "clean_passage": "第12話　静かな港\n\n雨が監視塔の狭い窓を叩き、潮が低い石段へと静かに満ちていく。少年は木の机の前に立ち、夜明け前に長老が残していった古びた地図をじっと見つめていた。「今夜、連中は尾根を越えてくると思うか」と彼女が低く尋ね、冷たい剣の柄に指を添える。彼は首を振り、暗い港の方角へ視線を向けた。水面上には明かり一つ揺れていない。あの霊薬にはすでに二億もの霊石を費やしており、夜が明けるまでにもう一度の失敗も許されなかった。",
+      "trap_passage": "第12話　静かな港\n\n彼は空の括弧（）を見て、「本当に大丈夫か。」と呟いた。",
+      "expected_trap_kinds": ["empty_parens", "ja_period_before_closing_bracket"]
+    },
+    "ko": {
+      "expected_script": "hangul",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "12화. 고요한 항구", "expected_num": 12 },
+        { "line": "제108장 철과 재", "expected_num": 108 },
+        { "line": "프롤로그", "expected_num": null }
+      ],
+      "clean_passage": "12화. 고요한 항구\n\n빗줄기가 망루의 좁은 창문을 두드리는 사이 밀물이 낮은 돌계단 위로 조용히 차올랐다. 서진은 나무 탁자 앞에 서서 새벽녘 장로가 남기고 간 빛바랜 지도를 유심히 들여다보았다. \"그들이 오늘 밤 능선을 넘어올 거라고 생각하나?\" 그녀가 나직하게 물으며 차가운 검자루에 손을 얹었다. 그는 고개를 저으며 어두운 항구 쪽으로 시선을 돌렸다. 수면 위에는 등불 하나 흔들리지 않았다. 그 영약에 이미 이억 원이 넘는 비용을 들였으니 날이 밝기 전까지 단 한 번의 실수도 용납되지 않았다.",
+      "trap_passage": "12화： 고요한 항구\n\n그는 어두운 골목을 바라보며 중얼거렸다。\"잠깐 !\"（）",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "empty_parens", "space_before_punct"]
+    },
+    "es": {
+      "expected_script": "latin",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Capítulo 12: El puerto silencioso", "expected_num": 12 },
+        { "line": "Capitulo 108 - Cenizas y hierro", "expected_num": 108 },
+        { "line": "Prólogo", "expected_num": null }
+      ],
+      "clean_passage": "Capítulo 12: El puerto silencioso\n\nLa lluvia golpeaba contra las ventanas estrechas de la torre mientras la marea subía despacio por los escalones de piedra. Junto a la mesa de madera, estudiaba el mapa descolorido que el anciano había dejado antes del alba. —¿Crees que cruzarán la cresta esta noche? —preguntó ella en voz baja, con la mano apoyada en la empuñadura de su espada. Negó con la cabeza y miró hacia el puerto oscuro, donde ni una sola linterna se movía sobre el agua. Aquel elixir ya había costado doscientos millones de piedras espirituales y ninguno de los dos podía permitirse otro error antes del amanecer.",
+      "trap_passage": "Capítulo 12： El puerto silencioso\n\nAquel elixir costó tres billones de piedras espirituales。\"Espera !\" dijo.",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "id": {
+      "expected_script": "latin",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Bab 12: Pelabuhan yang Sunyi", "expected_num": 12 },
+        { "line": "Bab 108 - Abu dan Besi", "expected_num": 108 },
+        { "line": "Prolog", "expected_num": null }
+      ],
+      "clean_passage": "Bab 12: Pelabuhan yang Sunyi\n\nHujan deras menghantam jendela sempit menara pengawas saat air pasang naik perlahan melewati tangga batu di bawah sana. Ia berdiri di dekat meja kayu dan memeriksa peta pudar yang telah ditinggalkan oleh sang tetua sebelum fajar. \"Apakah kamu yakin mereka akan menyeberangi punggung bukit malam ini?\" tanyanya pelan sambil meletakkan tangan di gagang pedangnya. Dia menggelengkan kepala lalu menatap ke arah pelabuhan gelap yang tidak lagi diterangi satu pun lentera di atas air. Ramuan itu sudah menelan biaya dua ratus juta batu roh, dan mereka tidak bisa melakukan kesalahan lagi sebelum matahari terbit.",
+      "trap_passage": "Bab 12： Pelabuhan yang Sunyi\n\nRamuan itu berharga tiga miliar batu roh【sumber 三亿】 。\"Tunggu !\" serunya.",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "pt": {
+      "expected_script": "latin",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Capítulo 12: O Porto Silencioso", "expected_num": 12 },
+        { "line": "Capitulo 108 - Cinzas e Ferro", "expected_num": 108 },
+        { "line": "Prólogo", "expected_num": null }
+      ],
+      "clean_passage": "Capítulo 12: O Porto Silencioso\n\nA chuva batia forte contra as janelas estreitas da torre enquanto a maré subia devagar pelos degraus de pedra. Parado junto à mesa de madeira, ele estudava o mapa desbotado que o ancião havia deixado antes do amanhecer. — Você acha que eles vão atravessar a crista esta noite? — perguntou ela em voz baixa, apoiando a mão no cabo da espada. Ele balançou a cabeça e olhou para o porto escuro, onde nenhuma lanterna se movia sobre a água. Aquele elixir já havia custado duzentos milhões de pedras espirituais, e nenhum dos dois podia cometer outro erro antes de o sol nascer.",
+      "trap_passage": "Capítulo 12： O Porto Silencioso\n\nO elixir custou três bilhões de pedras espirituais。\"Espere !\" gritou.",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "ru": {
+      "expected_script": "cyrillic",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Глава 12. Тихая гавань", "expected_num": 12 },
+        { "line": "Глава 108 — Пепел и железо", "expected_num": 108 },
+        { "line": "Пролог", "expected_num": null }
+      ],
+      "clean_passage": "Глава 12. Тихая гавань\n\nДождь хлестал в узкие окна сторожевой башни, пока прилив медленно заливал нижние каменные ступени. Линь Цин стоял у деревянного стола и вглядывался в выцветшую карту, которую старейшина оставил ему перед рассветом. — Думаешь, они перейдут через хребет этой ночью? — тихо спросила она, положив ладонь на рукоять меча. Он покачал головой и посмотрел на тёмную гавань, где над водой не качался ни один фонарь. Этот эликсир уже обошёлся им в двести миллионов духовных камней, и до рассвета никто из них не имел права на новую ошибку.",
+      "trap_passage": "Глава 12： Тихая гавань\n\nЭликсир стоил три миллиарда духовных камней。「Стой !」 — крикнул он.",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "th": {
+      "expected_script": "thai",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "ตอนที่ 12 ท่าเรืออันเงียบสงัด", "expected_num": 12 },
+        { "line": "บทที่ ๑๐๘ เถ้าถ่านและเหล็กกล้า", "expected_num": 108 },
+        { "line": "บทนำ", "expected_num": null }
+      ],
+      "clean_passage": "ตอนที่ 12 ท่าเรืออันเงียบสงัด\n\nสายฝนโปรยปรายกระทบหน้าต่างแคบของหอสังเกตการณ์ขณะที่น้ำทะเลค่อย ๆ เอ่อล้นขั้นบันไดหินเบื้องล่าง ชายหนุ่มยืนอยู่ข้างโต๊ะไม้และจ้องมองแผนที่สีซีดซึ่งผู้อาวุโสทิ้งไว้ให้เขาก่อนรุ่งสาง \"เจ้าคิดว่าพวกนั้นจะข้ามสันเขามาในคืนนี้หรือไม่\" นางเอ่ยถามเบา ๆ พลางวางมือลงบนด้ามกระบี่เย็นเฉียบ เขาส่ายหน้าแล้วทอดสายตาไปยังท่าเรืออันมืดมิดที่ไม่มีแสงโคมไฟไหววูบอยู่บนผิวน้ำเลยสักดวง โอสถเม็ดนั้นมีราคาสูงถึงสองร้อยล้านศิลาวิญญาณ และพวกเขาไม่อาจก่อความผิดพลาดได้อีกก่อนฟ้าสาง",
+      "trap_passage": "ตอนที่ 12： ท่าเรืออันเงียบสงัด\n\nโอสถเม็ดนั้นมีราคาสามพันล้านศิลาวิญญาณ【三亿】 。\"หยุด !\"",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "fr": {
+      "expected_script": "latin",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Chapitre 12 : Le port silencieux", "expected_num": 12 },
+        { "line": "Chapitre 108 — Cendres et fer", "expected_num": 108 },
+        { "line": "Épilogue", "expected_num": null }
+      ],
+      "clean_passage": "Chapitre 12\u00A0: Le port silencieux\n\nLa pluie fouettait les fenêtres étroites de la tour de guet tandis que la marée recouvrait lentement les marches de pierre. Debout près de la table en bois, il examinait la carte jaunie que le doyen lui avait laissée avant l'aube. «\u00A0Crois-tu qu'ils franchiront la crête cette nuit\u00A0?\u00A0» murmura-t-elle en posant la main sur la garde de son épée. Il secoua la tête et tourna le regard vers le port obscur, où pas une seule lanterne ne vacillait sur l'eau. Cet élixir leur avait déjà coûté deux cents millions de pierres spirituelles\u00A0; avant le lever du jour, aucune erreur n'était plus permise.",
+      "trap_passage": "Chapitre 12： Le port silencieux\n\nCet élixir coûtait trois milliards de pierres spirituelles。",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi"]
+    },
+    "de": {
+      "expected_script": "latin",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Kapitel 12: Der stille Hafen", "expected_num": 12 },
+        { "line": "Kapitel 108 – Asche und Eisen", "expected_num": 108 },
+        { "line": "Prolog", "expected_num": null }
+      ],
+      "clean_passage": "Kapitel 12: Der stille Hafen\n\nDer Regen prasselte gegen die schmalen Fenster des Wachturms, während die Flut langsam über die unteren Steinstufen kroch. Neben dem Holztisch stand der junge Mann und betrachtete die verblasste Karte, die der Älteste ihm vor dem Morgengrauen hinterlassen hatte. „Glaubst du, dass sie heute Nacht den Grat überqueren?“, fragte sie leise und legte die Hand auf den Griff ihres Schwertes. Er schüttelte den Kopf und blickte hinab zum dunklen Hafen, wo keine einzige Laterne über dem Wasser schimmerte. Das Elixier hatte bereits zweihundert Millionen Geistersteine gekostet, und vor Sonnenaufgang durfte ihnen kein Fehler mehr unterlaufen.",
+      "trap_passage": "Kapitel 12： Der stille Hafen\n\nDas Elixier kostete drei Milliarden Geistersteine。\"Warte !\" rief er.",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "ar": {
+      "expected_script": "arabic",
+      "expected_rtl": true,
+      "heading_samples": [
+        { "line": "الفصل 12: الميناء الصامت", "expected_num": 12 },
+        { "line": "الفصل ١٠٨ - الرماد والحديد", "expected_num": 108 },
+        { "line": "المقدمة", "expected_num": null }
+      ],
+      "clean_passage": "الفصل 12: الميناء الصامت\n\nانهمر المطر على النوافذ الضيقة لبرج المراقبة بينما كان المد يزحف ببطء فوق الدرجات الحجرية السفلى. وقف الشاب عند الطاولة الخشبية وتأمل الخريطة الباهتة التي تركها له الشيخ قبل الفجر. سألته بصوت خافت وهي تضع يدها على مقبض سيفها: «أتظن أنهم سيعبرون القمة هذه الليلة؟» هز رأسه ونظر نحو الميناء المظلم، حيث لم يتحرك مصباح واحد فوق صفحة الماء. لقد كلفهما ذلك الإكسير مئتي مليون حجر روحي بالفعل، ولم يعد في وسعهما ارتكاب أي خطأ آخر قبل شروق الشمس.",
+      "trap_passage": "الفصل 12： الميناء الصامت\n\nكلف الإكسير ثلاثة مليارات حجر روحي، هل أنت متأكد?。",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "arabic_latin_question_mark"]
+    },
+    "tr": {
+      "expected_script": "latin",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Bölüm 12: Sessiz Liman", "expected_num": 12 },
+        { "line": "108. Bölüm - Kül ve Demir", "expected_num": 108 },
+        { "line": "Önsöz", "expected_num": null }
+      ],
+      "clean_passage": "Bölüm 12: Sessiz Liman\n\nYağmur gözetleme kulesinin dar pencerelerine vururken gelgit yavaşça alt taş basamakları kaplıyordu. Ahşap masanın yanında duran genç adam, ustanın şafaktan önce bıraktığı solgun haritayı dikkatle inceliyordu. “Bu gece sırtı aşacaklarını mı düşünüyorsun?” diye fısıldadı kız, elini kılıcının kabzasına koyarak. Başını salladı ve suyun üzerinde tek bir fenerin bile titreşmediği karanlık limana baktı. O iksir için şimdiden iki yüz milyon ruh taşı harcanmıştı ve gün doğmadan önce yeni bir hata yapmaya hiç tahammülleri yoktu.",
+      "trap_passage": "Bölüm 12： Sessiz Liman\n\nİksir üç milyar ruh taşına satıldı。\"Bekle !\" diye bağırdı.",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "it": {
+      "expected_script": "latin",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "Capitolo 12: Il porto silenzioso", "expected_num": 12 },
+        { "line": "Capitolo 108 - Cenere e ferro", "expected_num": 108 },
+        { "line": "Prologo", "expected_num": null }
+      ],
+      "clean_passage": "Capitolo 12: Il porto silenzioso\n\nLa pioggia batteva contro le finestre strette della torre di guardia mentre la marea saliva piano sui gradini di pietra. Accanto al tavolo di legno, il giovane studiava la mappa sbiadita che l'anziano gli aveva lasciato prima dell'alba. «Credi che oltrepasseranno il crinale stanotte?» chiese lei sottovoce, posando la mano sull'elsa della spada. Scosse il capo e guardò verso il porto buio, dove neppure una lanterna tremolava sull'acqua. Quell'elisir era già costato duecento milioni di pietre spirituali e prima del sorgere del sole nessuno dei due poteva permettersi un altro errore.",
+      "trap_passage": "Capitolo 12： Il porto silenzioso\n\nL'elisir costava tre miliardi di pietre spirituali。\"Aspetta !\" disse.",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct"]
+    },
+    "hi": {
+      "expected_script": "devanagari",
+      "expected_rtl": false,
+      "heading_samples": [
+        { "line": "अध्याय 12: शांत बंदरगाह", "expected_num": 12 },
+        { "line": "अध्याय १०८ - राख और लोहा", "expected_num": 108 },
+        { "line": "प्रस्तावना", "expected_num": null }
+      ],
+      "clean_passage": "अध्याय 12: शांत बंदरगाह\n\nनिगरानी मीनार की संकरी खिड़कियों पर बारिश की बूँदें बरस रही थीं और ज्वार धीरे-धीरे नीचे की पत्थर की सीढ़ियों को ढक रहा था। लकड़ी की मेज़ के पास खड़ा वह युवक उस फीके नक्शे को ध्यान से देख रहा था जिसे गुरुजी भोर से पहले उसके लिए छोड़ गए थे। “क्या तुम्हें लगता है कि वे आज रात पहाड़ी पार करेंगे?” उसने धीमे स्वर में पूछा और अपना हाथ तलवार की मूठ पर रख दिया। उसने सिर हिलाया और अंधेरे बंदरगाह की ओर देखा, जहाँ पानी के ऊपर एक भी लालटेन नहीं हिल रही थी। उस अमृत की कीमत पहले ही बीस करोड़ आध्यात्मिक पत्थर थी, और सूर्योदय से पहले वे कोई नई गलती नहीं कर सकते थे।",
+      "trap_passage": "अध्याय 12： शांत बंदरगाह\n\nउस अमृत की कीमत तीन अरब आध्यात्मिक पत्थर थी. \"रुको !\"",
+      "expected_trap_kinds": ["fullwidth_cjk_punct", "magnitude_false_friend_yi", "space_before_punct", "hindi_ascii_period"]
+    }
+  }
+}

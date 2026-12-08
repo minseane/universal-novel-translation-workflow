@@ -70,6 +70,34 @@ def active_projected_terms(
     return selected
 
 
+def build_target_language_guidance(novel_profile: dict[str, Any] | None) -> str:
+    """Build deterministic target-language grammar/RTL/punctuation guidance shared by all 7 adapters and Lane B."""
+    if not isinstance(novel_profile, dict):
+        return ""
+    eff = novel_profile.get("effective_config")
+    if not isinstance(eff, dict):
+        return ""
+    hints: list[str] = []
+    if eff.get("target_inflected"):
+        hints.append(
+            "Inflected target language: inflect glossary nouns, titles, and declinable names grammatically to fit sentence case."
+        )
+    if eff.get("target_rtl"):
+        hints.append(
+            "RTL target language (dir=rtl): preserve right-to-left script direction, native punctuation, and clean bidi isolation for Latin/numeric tags."
+        )
+    pp = eff.get("punctuation_policy")
+    if isinstance(pp, dict):
+        qstyle = str(pp.get("dialogue_quote_style") or "").strip()
+        if qstyle:
+            hints.append(f"Dialogue punctuation style: {qstyle}.")
+        if pp.get("allow_nbsp"):
+            hints.append("Preserve required non-breaking spaces (U+00A0 / U+202F) around guillemets and double punctuation.")
+        if pp.get("omit_period_before_closing_bracket") is True:
+            hints.append("Omit sentence-final period immediately before closing Japanese dialogue bracket (」).")
+    return "\n".join(hints)
+
+
 class BaseAdapter(abc.ABC):
     """Thin file-contract serializer & delivery verifier for W3 tools."""
 

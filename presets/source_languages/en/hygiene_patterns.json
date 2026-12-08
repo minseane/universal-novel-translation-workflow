@@ -6,15 +6,27 @@
   "encoding_fallbacks": ["utf-8-sig", "utf-8", "cp1252", "latin-1"],
   "detection_markers": {
     "script": "latin",
-    "stopwords": ["the", "and", "of", "to", "in", "a", "was", "that", "he", "she", "with", "for", "his", "her", "it", "as", "had", "not", "but", "they"]
+    "stopwords": ["the", "and", "of", "to", "that", "was", "with", "for", "his", "her", "from", "had", "not", "but", "they", "this", "which", "have", "were", "their", "she", "him", "there", "would", "could"]
   },
-  "heading_regex": "^(?:Chapter\\s+(?:[0-9]+|[IVXLCDM]+)|Prologue|Epilogue|Interlude\\s+[0-9.]+)(?:\\s|$|[:.\\-—–\\s].*)$",
+  "heading_regex": "^(?:Chapter[ \\t]+(?:[0-9]+|[VXLCDM][IVXLCDM]*|I[IVXLCDM]+|I(?=$|[:.\\-—–]))|Chapter[ \\t]+(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)(?=$|[:.\\-—–])|Prologue|Epilogue|Interlude(?:[ \\t]+[0-9]+(?:\\.[0-9]+)?)?|Side[ \\t]+Story(?:[ \\t]+[0-9]+(?:\\.[0-9]+)?)?|Act[ \\t]+(?:[0-9]+|[IVXLCDM]+)(?=$|[:.\\-—–])|Part[ \\t]+(?:[0-9]+|[IVXLCDM]+)(?=$|[:.\\-—–]))(?:$|[:.\\-—–][ \\t]*.*|[ \\t]+(?:[—–\\-:][ \\t]*.*|[A-Z0-9][^\\r\\n]{0,80}))$",
   "noise_line_patterns": [
-    "^\\s*(?:Next|Previous)\\s+Chapter\\s*$",
-    "^\\s*Support\\s+on\\s+(?:Patreon|Ko-fi).*$"
+    "^[ \\t]*(?:Next|Previous|Prev)[ \\t]+Chapter(?:[ \\t]*[<>«»→←]+)?[ \\t]*$",
+    "^[ \\t]*Table[ \\t]+of[ \\t]+Contents[ \\t]*$",
+    "^[ \\t]*(?:Support[ \\t]+(?:me|this[ \\t]+story|the[ \\t]+author)[ \\t]+on|Read[ \\t]+(?:ahead|[0-9]+[ \\t]+chapters[ \\t]+ahead)[ \\t]+on)[ \\t]+(?:Patreon|Ko-fi|Subscribestar).*$",
+    "^[ \\t]*(?:Join[ \\t]+(?:my|our|the)[ \\t]+Discord|Follow[ \\t]+on[ \\t]+Royal[ \\t]*Road).*$",
+    "^[ \\t]*(?:Advertisement|Sponsored[ \\t]+Content|Report[ \\t]+Chapter)[ \\t]*$",
+    "^[ \\t]*This[ \\t]+(?:story|novel|chapter)[ \\t]+(?:has[ \\t]+been[ \\t]+stolen|was[ \\t]+originally[ \\t]+published[ \\t]+on[ \\t]+Royal[ \\t]*Road).*$"
   ],
   "dialogue_quote_openers": ["\"", "“", "'", "‘"],
-  "two_in_one_markers": [],
+  "two_in_one_markers": ["Double Chapter", "Combined Chapter", "Mega Chapter", "Bonus Chapter"],
   "ocr_digit_map": {},
-  "author_note_patterns": ["^\\s*(?:Author'?s?\\s+Note|A/N[:\\s])"]
+  "author_note_patterns": [
+    "^\\s*(?:Author'?s?\\s+Note|A/N|AN[:\\s]|Before\\s+the\\s+Chapter|After\\s+the\\s+Chapter|Editor'?s?\\s+Note)\\b"
+  ],
+  "false_heading_hints": [
+    "Dialogue mentioning a chapter or act: \"Chapter One was only the beginning.\"",
+    "In-prose book/story reference: Part of him knew better / Act like nothing happened",
+    "RoyalRoad anti-piracy hidden watermark sentences inserted mid-chapter",
+    "LitRPG HTML stat table headers (Status, Skills, Inventory) or <hr/> dividers mistaken for chapters"
+  ]
 }
