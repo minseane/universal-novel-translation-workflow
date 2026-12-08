@@ -660,15 +660,38 @@ def cmd_init_preset_snapshot(args: Any, workspace: Path) -> dict[str, Any]:
 
 def cmd_preset_list(args: Any, workspace: Path) -> dict[str, Any]:
     kind_filter = getattr(args, "kind", "all") or "all"
+    presets_root_cand = workspace / "presets"
+    if not presets_root_cand.is_dir():
+        raise c.UNTWError(
+            c.EXIT_USAGE,
+            "MISSING_PRESETS_DIR",
+            "Workspace is missing required 'presets/' directory. "
+            "Point UNTW_ROOT or --workspace to a full UNTW workspace (git clone or extracted source ZIP).",
+        )
+    presets_root = c.assert_no_junction_escape(presets_root_cand, workspace)
 
     def _scan_lang(sub: str, req_file: str) -> list[dict[str, Any]]:
-        tracked_dir = workspace / "presets" / sub
+        tracked_cand = presets_root / sub
+        if not tracked_cand.is_dir():
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "MISSING_PRESETS_DIR",
+                f"Workspace is missing required preset directory 'presets/{sub}'. "
+                "Point UNTW_ROOT or --workspace to a full UNTW workspace.",
+            )
+        tracked_dir = c.assert_no_junction_escape(tracked_cand, presets_root)
         user_dir = workspace / "user_config" / "presets" / sub
-        tracked_set = (
-            {p.name for p in tracked_dir.iterdir() if p.is_dir() and (p / req_file).is_file() and not c.is_reparse_or_symlink(p)}
-            if tracked_dir.is_dir()
-            else set()
-        )
+        tracked_set = {
+            p.name
+            for p in tracked_dir.iterdir()
+            if p.is_dir() and (p / req_file).is_file() and not c.is_reparse_or_symlink(p)
+        }
+        if not tracked_set:
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "EMPTY_PRESETS_DIR",
+                f"Workspace preset directory 'presets/{sub}' contains no valid preset definitions.",
+            )
         user_set = (
             {p.name for p in user_dir.iterdir() if p.is_dir() and (p / req_file).is_file() and not c.is_reparse_or_symlink(p)}
             if user_dir.is_dir()
@@ -681,13 +704,27 @@ def cmd_preset_list(args: Any, workspace: Path) -> dict[str, Any]:
         return out
 
     def _scan_genre() -> list[dict[str, Any]]:
-        tracked_dir = workspace / "presets" / "genres"
+        tracked_cand = presets_root / "genres"
+        if not tracked_cand.is_dir():
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "MISSING_PRESETS_DIR",
+                "Workspace is missing required preset directory 'presets/genres'. "
+                "Point UNTW_ROOT or --workspace to a full UNTW workspace.",
+            )
+        tracked_dir = c.assert_no_junction_escape(tracked_cand, presets_root)
         user_dir = workspace / "user_config" / "presets" / "genres"
-        tracked_set = (
-            {p.stem for p in tracked_dir.glob("*.md") if p.is_file() and not c.is_reparse_or_symlink(p)}
-            if tracked_dir.is_dir()
-            else set()
-        )
+        tracked_set = {
+            p.stem
+            for p in tracked_dir.glob("*.md")
+            if p.is_file() and not c.is_reparse_or_symlink(p)
+        }
+        if not tracked_set:
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "EMPTY_PRESETS_DIR",
+                "Workspace preset directory 'presets/genres' contains no valid preset definitions.",
+            )
         user_set = (
             {p.stem for p in user_dir.glob("*.md") if p.is_file() and not c.is_reparse_or_symlink(p)}
             if user_dir.is_dir()

@@ -38,7 +38,7 @@ Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
 
 ## Path B — Release ZIP Upgrade (No Git)
 
-1. Download and verify the release ZIP + checksum sidecar.
+1. Download the complete **`source.zip`** archive and `SHA256SUMS.txt` from GitHub Releases and verify checksums (optional wheel builds are local-only for advanced CLI usage via `UNTW_ROOT`/`--workspace`).
 2. **Clean Sibling-Folder Upgrade (Recommended — prevents stale removed upstream files from lingering):**
    - Extract the new release ZIP into a fresh sibling folder (e.g., `UNTW_vNext/`).
    - Move or copy your protected `novels/<your_novel_id>/` directories and `user_config/` files into the fresh folder.

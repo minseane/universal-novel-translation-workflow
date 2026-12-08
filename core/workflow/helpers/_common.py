@@ -214,6 +214,11 @@ def is_reparse_or_symlink(path: Path) -> bool:
     return False
 
 
+def is_site_packages_path(path: Path) -> bool:
+    """Return True if path resides inside Python site-packages or dist-packages."""
+    return any(part.lower() in {"site-packages", "dist-packages"} for part in path.parts)
+
+
 def assert_safe_report_output(
     out_path: Path,
     novel_dir: Path,
@@ -1441,8 +1446,22 @@ def resolve_workspace(workspace_arg: str | None) -> Path:
     else:
         env_root = os.environ.get("UNTW_ROOT", "").strip()
         ws = Path(env_root).resolve() if env_root else _REPO_ROOT
-    if not (ws.is_dir() and (ws / "core" / "WORKSPACE.json").is_file()):
-        raise UNTWError(EXIT_USAGE, "INVALID_WORKSPACE", f"Not a valid UNTW workspace: {ws}")
+    ws_real = Path(os.path.realpath(ws))
+    if is_site_packages_path(ws) or is_site_packages_path(ws_real):
+        raise UNTWError(
+            EXIT_USAGE,
+            "SITE_PACKAGES_WORKSPACE_FORBIDDEN",
+            f"Refusing to treat Python site-packages as a UNTW workspace: {ws}. "
+            "Pass --workspace <path> or set UNTW_ROOT=<path> pointing to a full UNTW workspace.",
+        )
+    ws_marker = ws / "core" / "WORKSPACE.json"
+    if not (ws.is_dir() and ws_marker.is_file() and not is_reparse_or_symlink(ws_marker)):
+        raise UNTWError(
+            EXIT_USAGE,
+            "INVALID_WORKSPACE",
+            f"Not a valid UNTW workspace (missing core/WORKSPACE.json): {ws}. "
+            "Point UNTW_ROOT or --workspace to a full UNTW workspace (git clone or extracted source ZIP).",
+        )
     return ws
 
 

@@ -37,6 +37,11 @@ jobs:
         run: |
           python -m pip install --upgrade "setuptools>=77" build
           python -B -m build --wheel --no-isolation --outdir dist
+          python -B -c "
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              assert 'core/WORKSPACE.json' not in zf.namelist(), 'core/WORKSPACE.json must not ship inside wheel'
+          " dist/*.whl
           python -B tools/lint_harness.py --strict --scan-archive dist/*.whl
           SMOKE_VENV="${RUNNER_TEMP:-/tmp}/untw-wheel-smoke"
           rm -rf "$SMOKE_VENV"
@@ -56,6 +61,16 @@ jobs:
             "$VENV_UNTW" lint --help
             "$VENV_UNTW" bridges --help
             "$VENV_UNTW" batch --help
+            set +e
+            "$VENV_UNTW" batch --json preset-list >/dev/null 2>&1
+            no_ws_rc=$?
+            "$VENV_UNTW" lint --strict >/dev/null 2>&1
+            no_root_rc=$?
+            set -e
+            test "$no_ws_rc" -eq 2 || { echo "Expected exit 2 without workspace, got $no_ws_rc"; exit 1; }
+            test "$no_root_rc" -eq 2 || { echo "Expected exit 2 without root, got $no_root_rc"; exit 1; }
             UNTW_ROOT="$GITHUB_WORKSPACE" "$VENV_UNTW" lint --strict
             UNTW_ROOT="$GITHUB_WORKSPACE" "$VENV_UNTW" bridges --check
+            UNTW_ROOT="$GITHUB_WORKSPACE" "$VENV_UNTW" batch --json preset-list | python -c "import json,sys; d=json.load(sys.stdin); assert d['status']=='OK' and d['source_languages'] and d['target_languages'] and d['genres'], d"
+            "$VENV_UNTW" batch --workspace "$GITHUB_WORKSPACE" --json preset-list | python -c "import json,sys; d=json.load(sys.stdin); assert d['status']=='OK' and d['source_languages'] and d['target_languages'] and d['genres'], d"
           )

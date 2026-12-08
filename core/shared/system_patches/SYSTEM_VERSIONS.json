@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "rules_version": 1,
-  "updated_at": "2026-12-08T07:23:22Z",
+  "updated_at": "2026-12-08T09:04:01Z",
   "tracked_files": {
     "AGENTS.md": {
       "sha256": "47b5b171a95f3b0f35a1ac22b78ce2e61b026776db9fb196d214a1eb471352c1",
@@ -12,8 +12,8 @@
       "bytes": 725
     },
     "untw.py": {
-      "sha256": "c245e4ccfaba0bc90e41f3896a122eb687d0d22a9fac6db48b98573fc7eccfe6",
-      "bytes": 5283
+      "sha256": "274cdd91ab378a2270f645ed6ecc657b72184db47a9da30b35016c9d98661d93",
+      "bytes": 8711
     },
     "harness_surfaces.json": {
       "sha256": "c7265aaf65a6eb924fd7b87b9583a21dc2a57416756060c48e122ab3d3a4403c",
@@ -168,8 +168,8 @@
       "bytes": 681
     },
     ".github/workflows/ci.yml": {
-      "sha256": "cd1a9739e0a1dd1f12b28f37a7b31aa2aa9e3dee6f8ad1fec86578f011596e0b",
-      "bytes": 2155
+      "sha256": "47248bcc95d3be371f1243f2a40d28a3f18d4ff4b1ab89b0466be055db9dc321",
+      "bytes": 3284
     },
     ".opencode/agents/independent-qa-reviewer.md": {
       "sha256": "ccba1b7a4f24c4fa9a9683eb2c6c9141367f09703304a62aaddad8f9e70d06ca",
@@ -256,20 +256,20 @@
       "bytes": 49
     },
     "core/workflow/helpers/_common.py": {
-      "sha256": "0cee4b5099053477dc37c24db8b9e1ae7709490286b2c064ab6b9f24d00da7c4",
-      "bytes": 67061
+      "sha256": "e83f2fd556fc37c3341fed4b98c9fabb169e58ce3c95f30016759ca203d1eb46",
+      "bytes": 67932
     },
     "core/workflow/helpers/_os_lock.py": {
       "sha256": "ca4f2852e6c06cac3ea21ad7862d3ba3e58611fd270da8c3939ce3fe7cb4c001",
       "bytes": 9175
     },
     "core/workflow/helpers/batch.py": {
-      "sha256": "88052af8e21bffaf6e3fb3bd798d28dc518d01ea12fc9f211fadc4dce6448690",
-      "bytes": 201478
+      "sha256": "b270bb9497173f6d5a4cbe2708c4bb7a03f26758a4e603795237ecf3fbda285a",
+      "bytes": 203085
     },
     "core/workflow/helpers/CLI_INTERFACE.md": {
-      "sha256": "df9abca4186f9a8fef285edc83958dacbd4e21c5dc70c66749bf67127d6ef0fc",
-      "bytes": 15101
+      "sha256": "9051af741dacc63d5b2f4f6f112796d63f368109af78ab7160307d0e3b4a3a16",
+      "bytes": 15403
     },
     "core/workflow/helpers/export.py": {
       "sha256": "9f258335dad93d3b8925859dac3e55fea52eb38b0327b2897b9671e8f9a597b7",
@@ -476,8 +476,8 @@
       "bytes": 36280
     },
     "core/workflow/tests/test_v110_r15_regressions.py": {
-      "sha256": "51542419e5a3a5f36c6e45508834d4e29c155bdc3c7a78dbadab785f8045194b",
-      "bytes": 86367
+      "sha256": "ea0ff9a039eec7819c2ae4b976ea78ba0fa4b10dcd045eb51145c7190568b33c",
+      "bytes": 91870
     },
     "core/workflow/tests/validate_schemas.py": {
       "sha256": "aa733b9cbf0fa03c99751b67921b1ee469dba9727f98e4acc096fc4a237fa3ab",
@@ -488,7 +488,7 @@
       "bytes": 1560
     },
     "core/WORKSPACE.json": {
-      "sha256": "a6f74d7bb6cabab84fcf160a37ab22a9a0b44fd9d621efee2bf353f3ee966114",
+      "sha256": "d01534884061b0febc9269d2cff2f7af28d5442ef34de2eaf080e40be5d2c1b6",
       "bytes": 2399
     },
     "presets/genres/_template.md": {

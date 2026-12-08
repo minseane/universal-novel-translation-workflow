@@ -15,9 +15,42 @@ from pathlib import Path
 
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
+SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
+
+
+def _is_site_packages_path(candidate: Path) -> bool:
+    return any(part.lower() in SITE_PACKAGES_PARTS for part in candidate.parts)
+
+
+def _extract_cli_path_arg(rest: list[str], flag: str) -> str | None:
+    prefix = f"{flag}="
+    for idx, tok in enumerate(rest):
+        if tok == "--":
+            break
+        if tok == flag:
+            return rest[idx + 1] if idx + 1 < len(rest) else ""
+        if tok.startswith(prefix):
+            return tok[len(prefix) :]
+    return None
+
+
+def _has_cli_flag(rest: list[str], flag: str) -> bool:
+    prefix = f"{flag}="
+    for tok in rest:
+        if tok == "--":
+            break
+        if tok == flag or tok.startswith(prefix):
+            return True
+    return False
 
 
 def _validate_workspace_marker(candidate: Path, label: str) -> None:
+    if _is_site_packages_path(candidate):
+        sys.stderr.write(
+            f"ERROR: {label} resolves to Python site-packages, not a full UNTW workspace. "
+            "Pass --workspace <path> or set UNTW_ROOT=<path> pointing to a git clone or extracted source ZIP.\n"
+        )
+        raise SystemExit(2)
     marker = candidate / "core" / "WORKSPACE.json"
     if not (candidate.is_dir() and marker.is_file()):
         sys.stderr.write(f"ERROR: {label} is not a valid UNTW workspace (missing core/WORKSPACE.json).\n")
@@ -44,6 +77,12 @@ def resolve_untw_root() -> Path:
         candidate = Path(env_val).resolve()
         _validate_workspace_marker(candidate, f"UNTW_ROOT={env_val!r}")
         return candidate
+    if _is_site_packages_path(DEFAULT_ROOT):
+        sys.stderr.write(
+            f"ERROR: UNTW installation root {DEFAULT_ROOT} is inside Python site-packages, not a full UNTW workspace. "
+            "Pass --workspace <path> or set UNTW_ROOT=<path> pointing to a git clone or extracted source ZIP.\n"
+        )
+        raise SystemExit(2)
     _validate_workspace_marker(DEFAULT_ROOT, f"UNTW installation root {DEFAULT_ROOT}")
     return DEFAULT_ROOT
 
@@ -60,7 +99,7 @@ def warn_if_long_windows_path(root: Path) -> None:
 
 def _print_help() -> None:
     sys.stdout.write(
-        "Universal Novel Translation Workflow (UNTW v1.1.0)\n"
+        "Universal Novel Translation Workflow (UNTW v1.1.1)\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
         "Usage:\n"
         "  python -B untw.py <group> [args...]\n\n"
@@ -85,36 +124,23 @@ def main(argv: list[str] | None = None) -> int:
                 pass
 
     os.environ["GIT_TERMINAL_PROMPT"] = "0"
-    root = resolve_untw_root()
-    warn_if_long_windows_path(root)
-
-    root_str = str(root)
-    if not sys.path or sys.path[0] != root_str:
-        sys.path.insert(0, root_str)
+    env_val = os.environ.get("UNTW_ROOT")
+    env_root: Path | None = None
+    if env_val is not None and env_val != "":
+        env_root = Path(env_val).resolve()
+        _validate_workspace_marker(env_root, f"UNTW_ROOT={env_val!r}")
 
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in {"-h", "--help", "help"}:
         _print_help()
         return 0
     if args[0] in {"-V", "--version", "version"}:
-        sys.stdout.write("untw 1.1.0\n")
+        sys.stdout.write("untw 1.1.1\n")
         return 0
 
     group = args[0]
     rest = args[1:]
-
-    if group == "lint":
-        from tools import lint_harness  # noqa: PLC0415
-
-        if "--root" not in rest and "-h" not in rest and "--help" not in rest:
-            rest = ["--root", str(root)] + rest
-        return int(lint_harness.main(rest))
-    if group == "bridges":
-        from tools import sync_agent_bridges  # noqa: PLC0415
-
-        if "--root" not in rest and "-h" not in rest and "--help" not in rest:
-            rest = ["--root", str(root)] + rest
-        return int(sync_agent_bridges.main(rest))
+    is_sub_help = "-h" in rest or "--help" in rest
 
     helper_map = {
         "batch": "core.workflow.helpers.batch",
@@ -123,12 +149,72 @@ def main(argv: list[str] | None = None) -> int:
         "export": "core.workflow.helpers.export",
         "radar": "core.workflow.helpers.radar",
     }
-    mod_name = helper_map.get(group)
-    if not mod_name:
+    if group not in {"lint", "bridges"} and group not in helper_map:
         sys.stderr.write(f"ERROR: Unknown UNTW command group {group!r}. Run 'python untw.py --help'.\n")
         return 2
 
-    if "--workspace" not in rest and "-h" not in rest and "--help" not in rest:
+    root: Path | None
+    if env_root is not None:
+        root = env_root
+    elif is_sub_help:
+        root = None
+    elif group in {"lint", "bridges"}:
+        explicit_root = _extract_cli_path_arg(rest, "--root")
+        if explicit_root is not None:
+            if not explicit_root.strip():
+                sys.stderr.write("ERROR: --root requires a non-empty workspace path.\n")
+                return 2
+            cand = Path(explicit_root).resolve()
+            if _is_site_packages_path(cand):
+                sys.stderr.write(
+                    f"ERROR: --root={explicit_root!r} resolves to Python site-packages, not a full UNTW workspace.\n"
+                )
+                return 2
+            root = cand
+        else:
+            root = resolve_untw_root()
+    else:
+        explicit_ws = _extract_cli_path_arg(rest, "--workspace")
+        if explicit_ws is not None:
+            if not explicit_ws.strip():
+                sys.stderr.write("ERROR: --workspace requires a non-empty workspace path.\n")
+                return 2
+            cand = Path(explicit_ws).resolve()
+            if _is_site_packages_path(cand):
+                sys.stderr.write(
+                    f"ERROR: --workspace={explicit_ws!r} resolves to Python site-packages, not a full UNTW workspace.\n"
+                )
+                return 2
+            root = cand if cand.is_dir() else None
+        else:
+            root = resolve_untw_root()
+
+    if root is not None:
+        warn_if_long_windows_path(root)
+
+    default_str = str(DEFAULT_ROOT)
+    if not sys.path or sys.path[0] != default_str:
+        sys.path.insert(0, default_str)
+    if root is not None and (root / "core" / "workflow").is_dir():
+        root_str = str(root)
+        if sys.path[0] != root_str:
+            sys.path.insert(0, root_str)
+
+    if group == "lint":
+        from tools import lint_harness  # noqa: PLC0415
+
+        if root is not None and not _has_cli_flag(rest, "--root") and not is_sub_help:
+            rest = ["--root", str(root)] + rest
+        return int(lint_harness.main(rest))
+    if group == "bridges":
+        from tools import sync_agent_bridges  # noqa: PLC0415
+
+        if root is not None and not _has_cli_flag(rest, "--root") and not is_sub_help:
+            rest = ["--root", str(root)] + rest
+        return int(sync_agent_bridges.main(rest))
+
+    mod_name = helper_map[group]
+    if root is not None and not _has_cli_flag(rest, "--workspace") and not is_sub_help:
         rest = ["--workspace", str(root)] + rest
 
     import importlib  # noqa: PLC0415

@@ -5,6 +5,16 @@ UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.
 
+## [1.1.1] - 2026-12-08
+
+### Fixed
+- **Prevented False `site-packages` Workspaces in Standalone Wheel Installs:** Removed `core/WORKSPACE.json` from `pyproject.toml` wheel package data and added explicit `site-packages` / `dist-packages` rejection across `untw.py` and `core/workflow/helpers/_common.py#resolve_workspace` (`SITE_PACKAGES_WORKSPACE_FORBIDDEN`, `exit 2`). Operational commands from an installed wheel now require `UNTW_ROOT` or `--workspace` (`--root` for `lint`/`bridges`) pointing to a real workspace, preventing accidental `novels/` or `user_config/` writes into `site-packages/` while keeping `--help`, `--version`, and subcommand `--help` working anywhere.
+- **Fail-Closed `preset-list` Guard:** `batch.py preset-list` now raises `MISSING_PRESETS_DIR` / `EMPTY_PRESETS_DIR` (`exit 2`) instead of returning `status: "OK"` with empty preset arrays when `presets/` or any tracked preset folder is missing or empty.
+- **CI Wheel Negative & Positive Matrix Verification:** Added explicit `.github/workflows/ci.yml` assertions ensuring `core/WORKSPACE.json` is omitted from built wheels, standalone `untw` fails closed (`exit 2`) without a workspace, and both `UNTW_ROOT` and `--workspace` succeed cleanly.
+
+### Changed
+- **Source-First GitHub Releases:** GitHub Releases (`v1.1.1+`) publish the complete workspace `source.zip` and `SHA256SUMS.txt` so users never mistake a Python CLI wheel or sdist for the full AI Editor Workspace; PEP 517 wheel/sdist build compatibility (`pyproject.toml`, local `pip install --no-deps .`, and 3-OS CI verification) remains intact for advanced users. Updated `README.md`, `START_HERE.md`, `UPGRADE.md`, and `CLI_INTERFACE.md` to document this clearly.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

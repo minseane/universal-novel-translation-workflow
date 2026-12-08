@@ -1,12 +1,12 @@
-# UNTW CLI Interface & Exit-Code Contract (`v1.1.0`)
+# UNTW CLI Interface & Exit-Code Contract (`v1.1.1`)
 
 All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–3.15 stdlib only** (`0` third-party runtime dependencies). Internal workspace/novel/receipt paths enforce fail-closed containment (`check_input_path`), rejecting traversal (`..`), symlinks, UNC escapes, NTFS ADS, and cross-novel writes while allowing explicitly authorized user-external inputs (`allow_external=True` for external source files, custom templates, adoption scan folders, and W5 export targets).
 
 ## Root Launcher (`untw.py`)
 `python -B untw.py <group> [args...]` (or installed wheel entrypoint `UNTW_ROOT=/path/to/workspace untw <group> [args...]`)
 - Groups: `batch`, `integrity`, `patch`, `export`, `radar`, `lint`, `bridges`, `--version`, `--help`.
-- Validates `UNTW_ROOT` and `core/WORKSPACE.json` schema fail-closed (`exit 2` when missing or invalid), pins repo root on `sys.path[0]`, sets `GIT_TERMINAL_PROMPT=0`, and warns softly on Windows when workspace path length exceeds `120` chars.
-- **Wheel vs Workspace Contract:** Installing the wheel exposes the `untw` CLI entrypoint and `core`/`tools` Python modules; full translation workspaces (containing `presets/`, `.agents/`, `novels/`, and `user_config/`) are operated from a Git checkout or Release ZIP pointed to via `UNTW_ROOT` or `--workspace`.
+- Validates `UNTW_ROOT` (or explicit `--workspace`/`--root`) and `core/WORKSPACE.json` schema fail-closed (`exit 2`, `SITE_PACKAGES_WORKSPACE_FORBIDDEN` / `INVALID_WORKSPACE`), pins the workspace root on `sys.path[0]`, sets `GIT_TERMINAL_PROMPT=0`, and warns softly on Windows when workspace path length exceeds `120` chars.
+- **Wheel vs Workspace Contract:** Installing a locally built wheel exposes the `untw` CLI entrypoint and `core`/`tools` Python modules; `untw --help`, `untw --version`, and subcommand `--help` work anywhere, while operational commands require `UNTW_ROOT` or `--workspace` (`--root` for `lint`/`bridges`) pointing to a full workspace (`git clone` or extracted `source.zip`) and refuse to run inside Python `site-packages/`.
 
 ## Standard Exit Codes
 - `0` — `OK / NOOP`
@@ -24,7 +24,7 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 |---|---|---|
 | `init-novel` | `--novel --title --source-lang --target-lang --primary-genre --secondary-mixin --source-encoding --w3-lane --w3-adapter --qa-mode --review-scope --publish-format --reader-format --source-input-format --custom-template-path --post-w4-mode --author-note-policy --ruby-policy --check-only --register-local` | Step 0 triage (`EXISTING_NOVEL_DISPATCH`), 1-time frozen `effective_config` seed into `NOVEL_PROFILE.json`, `staging/seeded_preset_snapshot/`, `MASTER_GLOSSARY.terms=[]`. |
 | `init-preset-snapshot` | `--novel [--source-lang --target-lang --primary-genre --secondary-mixin]` | Seeds `staging/seeded_preset_snapshot/` baseline for legacy pre-`v1.1.0` novels before `preset-refresh`. |
-| `preset-list` | `[--kind source_language\|target_language\|genre\|all]` | Lists available user overrides (`user_config/presets/`) and tracked `presets/` (`4` source, `16` target, `7` genre). |
+| `preset-list` | `[--kind source_language\|target_language\|genre\|all]` | Lists available user overrides (`user_config/presets/`) and tracked `presets/` (`4` source, `16` target, `7` genre); fails closed (`exit 2`, `MISSING_PRESETS_DIR` / `EMPTY_PRESETS_DIR`) if tracked presets are missing or empty. |
 | `preset-scaffold` | `--kind <source_language\|target_language\|genre> --slug <id> --scope user [--from <base_slug> --display-name <label>]` | Scaffolds custom user presets strictly into `user_config/presets/` (never mutates tracked `presets/`). |
 | `scan-adoption-inputs` | `--paths <file_or_dir ...>` | Pruned traversal detecting existing source/glossary/reader files for Project Adoption (`new-adoption`). |
 | `prefs-get` / `prefs-set` | `--language --adaptive-level --guidance-level --session-habit --lang-prof --host-environment --external-ai-assist --external-ai-tools --onboarding-env-captured --mark-nudge-shown` | Reads/updates `user_config/USER_PREFERENCES.json` without bumping `authority_version`. |

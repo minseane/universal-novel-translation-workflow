@@ -93,6 +93,8 @@ Open this folder in **any AI coding editor** (*Antigravity, Claude Code, Codex C
 /new
 ```
 
+*No Git?* Download and unzip the complete **`source.zip`** archive from [GitHub Releases](https://github.com/minseane/universal-novel-translation-workflow/releases) instead.
+
 Your AI assistant replies in **your language**, asks a few simple questions about your novel and source file, and guides you through every step with sensible defaults. Want a full walkthrough? See **[START_HERE.md](START_HERE.md)**.
 
 ---
@@ -138,6 +140,7 @@ Talk naturally in your own language — or type any of these shortcuts:
 <summary><strong>🛠️ For Developers & Power Users (CLI Reference, Schemas & Verification)</strong></summary>
 
 - **Full CLI Reference:** [core/workflow/helpers/CLI_INTERFACE.md](core/workflow/helpers/CLI_INTERFACE.md)
+- **Optional Local Wheel Install:** `pip install --no-deps .` exposes the `untw` CLI, which requires `UNTW_ROOT` or `--workspace` pointing to a full UNTW workspace (`git clone` or extracted `source.zip`).
 - **Schema & Consumer Matrix:** [core/workflow/schemas/SCHEMA_CONSUMER_MATRIX.md](core/workflow/schemas/SCHEMA_CONSUMER_MATRIX.md)
 - **Agent Contract & Safety Rules:** [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
 

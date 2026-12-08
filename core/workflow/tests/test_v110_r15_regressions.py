@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1078,6 +1079,110 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertEqual(integrity.main(["--workspace", str(ws), "system-recover"]), 0)
             self.assertEqual(c.sha256_file(ws / target_m), bs_w1)
             self.assertEqual((ws / "core" / "shared" / "system_patches" / "SYSTEM_VERSIONS.json").read_bytes(), pre_sv_b)
+
+    def test_13_wheel_false_workspace_guard_and_preset_list_fail_closed(self) -> None:
+        pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertNotIn('"WORKSPACE.json"', pyproject_txt)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            ws = _make_ws(troot)
+
+            # 1. _common.resolve_workspace rejects site-packages/dist-packages even if WORKSPACE.json is planted
+            for pkg_dir_name in ("site-packages", "dist-packages"):
+                sp_ws = troot / "venv" / "Lib" / pkg_dir_name / "untw"
+                (sp_ws / "core").mkdir(parents=True)
+                shutil.copy2(REPO_ROOT / "core" / "WORKSPACE.json", sp_ws / "core" / "WORKSPACE.json")
+                with self.assertRaises(c.UNTWError) as ctx:
+                    c.resolve_workspace(str(sp_ws))
+                self.assertEqual(ctx.exception.code, "SITE_PACKAGES_WORKSPACE_FORBIDDEN")
+                self.assertEqual(ctx.exception.exit_code, c.EXIT_USAGE)
+
+            # 2. batch preset-list fails closed (exit 2) when presets/ or any tracked preset subfolder is missing/empty
+            ws_no_presets = troot / "ws_no_presets"
+            ws_no_presets.mkdir()
+            (ws_no_presets / "core").mkdir()
+            shutil.copy2(REPO_ROOT / "core" / "WORKSPACE.json", ws_no_presets / "core" / "WORKSPACE.json")
+            self.assertEqual(batch.main(["--workspace", str(ws_no_presets), "preset-list"]), c.EXIT_USAGE)
+
+            ws_empty_genre = troot / "ws_empty_genre"
+            (ws_empty_genre / "core").mkdir(parents=True)
+            shutil.copy2(REPO_ROOT / "core" / "WORKSPACE.json", ws_empty_genre / "core" / "WORKSPACE.json")
+            shutil.copytree(REPO_ROOT / "presets", ws_empty_genre / "presets")
+            for md in (ws_empty_genre / "presets" / "genres").glob("*.md"):
+                md.unlink()
+            self.assertEqual(batch.main(["--workspace", str(ws_empty_genre), "preset-list"]), c.EXIT_USAGE)
+
+            # 3. Simulated site-packages launcher: --help/--version work without workspace; operational cmds fail closed;
+            # valid UNTW_ROOT and --workspace succeed and never write novels/ or user_config/ into site-packages
+            sp_root = troot / "venv2" / "Lib" / "site-packages"
+            sp_root.mkdir(parents=True)
+            sp_launcher = sp_root / "untw.py"
+            shutil.copy2(REPO_ROOT / "untw.py", sp_launcher)
+            clean_env = {"PATH": "", "PYTHONPATH": str(REPO_ROOT)}
+            for arg_set in (["--help"], ["--version"], ["batch", "--help"], ["lint", "--help"], ["bridges", "--help"]):
+                proc_ok = subprocess.run(
+                    [sys.executable, "-B", str(sp_launcher), *arg_set],
+                    cwd=str(troot),
+                    env=clean_env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc_ok.returncode, 0, f"{arg_set} failed: {proc_ok.stderr}")
+                if arg_set == ["--version"]:
+                    self.assertEqual(proc_ok.stdout.strip(), "untw 1.1.1")
+
+            for denied_args in (
+                ["batch", "--json", "preset-list"],
+                ["lint", "--strict"],
+                ["batch", "--json", "init-novel", "--novel", "oops", "--check-only"],
+            ):
+                proc_deny = subprocess.run(
+                    [sys.executable, "-B", str(sp_launcher), *denied_args],
+                    cwd=str(troot),
+                    env=clean_env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc_deny.returncode, 2, f"Expected exit 2 for {denied_args}, got {proc_deny.returncode}")
+                self.assertIn("site-packages", proc_deny.stderr)
+
+            self.assertFalse((sp_root / "novels").exists())
+            self.assertFalse((sp_root / "user_config").exists())
+
+            proc_env = subprocess.run(
+                [sys.executable, "-B", str(sp_launcher), "batch", "--json", "preset-list"],
+                cwd=str(troot),
+                env={**clean_env, "UNTW_ROOT": str(ws)},
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_env.returncode, 0, proc_env.stderr)
+            d_env = json.loads(proc_env.stdout)
+            self.assertEqual(d_env["status"], "OK")
+            self.assertTrue(d_env["source_languages"] and d_env["target_languages"] and d_env["genres"])
+
+            proc_flag = subprocess.run(
+                [sys.executable, "-B", str(sp_launcher), "batch", "--workspace", str(ws), "--json", "preset-list"],
+                cwd=str(troot),
+                env=clean_env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_flag.returncode, 0, proc_flag.stderr)
+            d_flag = json.loads(proc_flag.stdout)
+            self.assertEqual(d_flag["status"], "OK")
+            self.assertEqual(len(d_flag["source_languages"]), 5)
+            self.assertEqual(len(d_flag["target_languages"]), 17)
+            self.assertEqual(len(d_flag["genres"]), 8)
 
 
 if __name__ == "__main__":

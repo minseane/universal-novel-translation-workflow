@@ -14,7 +14,7 @@ python -B tools/lint_harness.py --strict
 python -B tools/sync_agent_bridges.py --check
 ```
 
-All three commands require **zero pip packages** and work identically on Windows, macOS, and Linux.
+All three commands require **zero pip packages** and work identically on Windows, macOS, and Linux. Always run from a full UNTW workspace (`git clone` or extracted Release `source.zip`); if you optionally install the Python package locally (`pip install --no-deps .`), pass `UNTW_ROOT=<workspace>` or `--workspace <workspace>`.
 
 ---
 
