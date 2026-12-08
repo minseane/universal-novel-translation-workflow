@@ -44,7 +44,7 @@ If you have ever tried translating a 500-chapter webnovel or light novel with AI
 | Character names, skills, and genders drift across hundreds of chapters | Keeps one locked glossary per novel, automatically injects a **Character Gender Guide** into every batch, and tracks **pair-wise pronoun rules** (how Character A addresses Character B, including relationship changes by chapter). |
 | Dirty scraped e-books (`.epub`), Word files (`.docx`), or legacy CJK encodings break paragraphs | Safely detects encodings (`UTF-8`, `GB18030`, `CP932`, `CP949`), preserves LitRPG (role-playing game) stat tables and scene breaks, handles Japanese Ruby furigana, and stops immediately if font-obfuscated characters would cause guesswork. |
 | Locked into one translation tool or spending too much on API calls | Supports **both** external batch translation apps (*TranslateBooksWithLLMs, AiNiee, LinguaGacha, GalTransl, CSV/Markdown, or your own JSON format*) **and** direct translation inside your AI assistant — switch freely before `RAW0` intake or on any batch, while keeping independent QA lean (`1` continuous reviewer by default, hard cap `<= 2`). |
-| Automated review overwrites your manual edits or already-published chapters | Remembers every sentence you edit by hand (`/save-edits`), locks published chapters, uses crash-safe **Write-Ahead Logging** (so interrupted saves never corrupt files), enforces fail-closed path boundaries (`F14`), and presents readable 2-tier gate reports (`/w4` `render-gate-report`) with full original/edited diffs. |
+| Automated review overwrites your manual edits or already-published chapters | Remembers every sentence you edit by hand (`/save-edits`), locks published chapters, uses crash-safe **Write-Ahead Logging** (so interrupted saves never corrupt files), enforces fail-closed workspace path boundaries, and presents readable 2-tier gate reports (`/w4` `render-gate-report`) with full original/edited diffs. |
 | AI rate limits or context resets lose progress and repeat finished work | **Resume-First Recovery** checks active sessions, prior transcripts, and completed disk chunks before re-running anything — never re-translating finished chapters. |
 | Private manuscripts accidentally uploaded to the cloud | **Local-First by default.** Your novels stay in git-ignored `novels/`; optional cloud tools require an explicit per-novel consent file before any upload. |
 
@@ -125,6 +125,8 @@ Just write in plain language — or use these short slash commands anytime:
   No. Every novel lives in git-ignored `novels/<your_novel>/` and personal preferences live in git-ignored `user_config/`. Optional cloud tools stay blocked unless you sign an explicit per-novel consent file.
 - **Can I customize rules without breaking future updates?**
   Yes. Put personal rules and guidance preferences in `user_config/` — updating UNTW later will not overwrite your novels or personal settings.
+- **How mature are the built-in language & genre presets?**
+  All `4 × 16 × 7` packs pass automated schema, regex-safety, 8-script, consumer-path, and empirical language-probe checks (`Stage A`), while native human editorial tuning evolves continuously with real-world usage and community feedback. You can customize presets anytime in `user_config/presets/` or opt into future updates via `preset-refresh`.
 - **Does the `AGPL-3.0-only` software license apply to my translated novel?**
   No — see [License & Output Ownership](#-license--output-ownership) below.
 
