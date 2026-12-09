@@ -1263,6 +1263,16 @@ class TestBuild1WP0WP2Regressions(unittest.TestCase):
             good_sr.write_text(json.dumps({"ceo_approved": True, "patch_id": "wp0_p1", "candidate_bundle_sha256": bnd}), encoding="utf-8")
             qa_sr.write_text(json.dumps({"patch_id": "wp0_p1", "review_mode": "SELF_REVIEW", "verdict": "PASS", "candidate_bundle_sha256": bnd, "ceo_fallback_signoff_ref": "user_config/sr_ok.json"}), encoding="utf-8")
             fake_proc = mock.Mock(returncode=1, stdout="", stderr="injected unit failure")
+            real_subproc_run = subprocess.run
+            py_staging_calls: list[dict[str, Any]] = []
+
+            def _selective_run(*r_args: Any, **r_kwargs: Any) -> Any:
+                cmd = r_args[0] if r_args else r_kwargs.get("args")
+                if isinstance(cmd, (list, tuple)) and cmd and str(cmd[0]) == sys.executable:
+                    py_staging_calls.append({"args": r_args, "kwargs": r_kwargs})
+                    return fake_proc
+                return real_subproc_run(*r_args, **r_kwargs)
+
             prev_flag = integrity._IN_STAGING_UNITTEST_EVAL
             from tools import lint_harness as _lh, sync_agent_bridges as _sab
             try:
@@ -1271,14 +1281,14 @@ class TestBuild1WP0WP2Regressions(unittest.TestCase):
                     mock.patch.dict(os.environ, {"UNTW_TIER3_DRY_RUN": "1", "HOST_SECRET_TOKEN": "leak"}),
                     mock.patch.object(_lh, "run_lint", return_value=(0, [], {})),
                     mock.patch.object(_sab, "sync_bridges", return_value=(0, [])),
-                    mock.patch.object(subprocess, "run", return_value=fake_proc) as m_run,
+                    mock.patch.object(subprocess, "run", side_effect=_selective_run),
                 ):
                     with self.assertRaises(c.UNTWError) as ctx_by:
                         integrity._dispatch(["--workspace", str(ws), "system-apply", "--patch-id", "wp0_p1", "--qa-receipt", str(qa_sr)])
                     self.assertEqual(ctx_by.exception.exit_code, c.EXIT_GATE_BLOCKED)
                     self.assertEqual(ctx_by.exception.code, "STAGING_UNITTEST_FAILED")
-                    self.assertEqual(m_run.call_count, 1)
-                    called_env = m_run.call_args.kwargs.get("env", {})
+                    self.assertEqual(len(py_staging_calls), 1)
+                    called_env = py_staging_calls[0]["kwargs"].get("env", {})
                     self.assertNotIn("UNTW_TIER3_DRY_RUN", called_env)
                     self.assertNotIn("HOST_SECRET_TOKEN", called_env)
             finally:
