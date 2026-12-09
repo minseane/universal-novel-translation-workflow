@@ -137,8 +137,11 @@ class GalTranslAdapter(BaseAdapter):
                     if st and rp:
                         approved_post.add((st, rp))
         for st_p, rp_p in post_pairs:
-            if st_p in locked_targets:
-                errors.append(f"GalTransl postDict.txt attempts to rewrite ceo_lock target {st_p!r}")
+            mutated_lock = next((lt for lt in sorted(locked_targets) if st_p in lt and lt.replace(st_p, rp_p) != lt), None)
+            if mutated_lock is not None:
+                errors.append(
+                    f"GalTransl postDict.txt rule ({st_p!r} -> {rp_p!r}) would mutate ceo_lock target {mutated_lock!r}"
+                )
             elif (st_p, rp_p) not in approved_post:
                 errors.append(f"GalTransl postDict.txt entry ({st_p!r} -> {rp_p!r}) is not an approved deprecated_target")
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()

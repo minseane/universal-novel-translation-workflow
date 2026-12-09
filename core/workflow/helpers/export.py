@@ -831,14 +831,33 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
 
         new_resolved = {p.resolve() for p, _payload in wal_writes}
         protected_posted_paths: set[Path] = set()
+        posted_chs_by_path: dict[Path, set[int]] = {}
         for r in cmap:
             if str(r.get("posted", "")).strip().lower() == "true":
                 prel = str(r.get("posted_reader_relpath") or "").strip()
                 if prel:
                     try:
-                        protected_posted_paths.add(Path(os.path.realpath(nd / prel)))
-                    except OSError:
+                        rp_p = Path(os.path.realpath(nd / prel))
+                        protected_posted_paths.add(rp_p)
+                        posted_chs_by_path.setdefault(rp_p, set()).add(int(r["canonical_chapter"]))
+                    except (OSError, ValueError):
                         pass
+        # Guard EVERY write target (payload files, ZIP, receipt) against mutating a registered POSTED snapshot
+        for wp, new_payload in wal_writes:
+            wp_real = Path(os.path.realpath(wp))
+            if wp_real in protected_posted_paths and wp.is_file():
+                if c.read_bytes_strict(wp) != new_payload:
+                    linked_chs = sorted(posted_chs_by_path.get(wp_real, set()))
+                    can_override_all = bool(args.ceo_override_posted) and (
+                        bool(override_reason)
+                        or (bool(linked_chs) and all(ch in repub_map for ch in linked_chs))
+                    ) and all(ch in sel_chs for ch in linked_chs)
+                    if not can_override_all:
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "POSTED_EXPORT_OVERWRITE_BLOCKED",
+                            f"Refusing to overwrite registered POSTED snapshot {wp.name!r} referenced by CHAPTER_MAP.csv for chapter(s) {linked_chs}. Export to a new directory.",
+                        )
         stale_deletes: list[Path] = []
         if out_dir.is_dir():
             prev_rcpt_p = out_dir / "export_receipt.json"
@@ -1001,12 +1020,27 @@ def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
             nd,
         )
         rel_out = out_p.relative_to(Path(os.path.realpath(nd))).as_posix()
-        if rel_out.startswith("batches/"):
+        rel_cf = rel_out.casefold()
+        if rel_cf.startswith(("batches/", "source/", "history/")):
             raise c.UNTWError(
                 c.EXIT_CONFLICT,
                 "FORBIDDEN_OUTPUT_PATH",
                 f"glossary-export cannot overwrite protected batch/source/authority path: {rel_out}",
             )
+        out_real = Path(os.path.realpath(out_p))
+        for r in cmap:
+            if str(r.get("posted", "")).strip().lower() == "true":
+                prel = str(r.get("posted_reader_relpath") or "").strip()
+                if prel:
+                    try:
+                        if Path(os.path.realpath(nd / prel)) == out_real:
+                            raise c.UNTWError(
+                                c.EXIT_CONFLICT,
+                                "FORBIDDEN_OUTPUT_PATH",
+                                f"glossary-export cannot overwrite POSTED snapshot: {prel}",
+                            )
+                    except OSError:
+                        pass
         c.atomic_write_bytes(out_p, rendered.encode("utf-8"), allowed_root=nd)
         out_str = str(out_p)
     return {

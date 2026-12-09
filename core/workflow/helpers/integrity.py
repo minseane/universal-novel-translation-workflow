@@ -383,6 +383,19 @@ def cmd_verify_w2_delivery(args: Any, workspace: Path) -> dict[str, Any]:
             )
 
         adapter = load_adapter(bstate["w3_adapter"])
+        # Guard fixed custom manifest path and snapshot pre-verification SHAs to prevent TOCTOU between verify and SHA/ZIP pin
+        manifest_cand = out_dir / "custom_adapter_manifest.json"
+        if manifest_cand.exists() or os.path.islink(manifest_cand):
+            c.assert_no_junction_escape(manifest_cand, out_dir)
+        pre_names = adapter.expected_delivery_files(out_dir)
+        pre_shas: dict[str, str] = {}
+        for fname in pre_names:
+            fp_pre = c.assert_no_junction_escape(out_dir / fname, out_dir)
+            if c.is_reparse_or_symlink(fp_pre):
+                raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Invalid delivery file: {fname!r}")
+            if fp_pre.is_file():
+                pre_shas[fname] = c.sha256_bytes(c.read_bytes_strict(fp_pre))
+
         errs = adapter.verify_delivery(
             delivery_dir=out_dir,
             master_glossary=mg,
@@ -403,6 +416,12 @@ def cmd_verify_w2_delivery(args: Any, workspace: Path) -> dict[str, Any]:
             raw_b = c.read_bytes_strict(fp)
             declared_payloads.append((fp.name, fp, raw_b))
             file_shas[fname] = c.sha256_bytes(raw_b)
+        if declared_names != pre_names or file_shas != pre_shas:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "DELIVERY_CONCURRENT_MODIFICATION",
+                "Delivery files changed on disk during W2 verification; re-run verify-w2-delivery after edits finish.",
+            )
 
         expected_src_sha = bstate.get("source_clean_sha")
         if expected_src_sha and "SOURCE_CLEAN.txt" in file_shas and file_shas["SOURCE_CLEAN.txt"] != expected_src_sha:

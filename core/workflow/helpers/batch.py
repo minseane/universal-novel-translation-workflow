@@ -4338,6 +4338,21 @@ def cmd_w3_record(args: Any, workspace: Path) -> dict[str, Any]:
             chunk_obj["output_sha256"] = live_out_sha
             chunk_obj["newterms_sha256"] = val_res["newterms_sha256"]
         else:
+            cur_st = str(chunk_obj.get("status") or "")
+            if cur_st == "failed":
+                return {
+                    "status": "NOOP",
+                    "chunk_id": args.chunk,
+                    "attempt_id": int(args.attempt_id),
+                    "lane_generation": active_gen,
+                    "chunk_status": "failed",
+                }
+            if cur_st != "claimed":
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "CHUNK_NOT_CLAIMED",
+                    f"Cannot record chunk {args.chunk!r} as 'failed' from status {cur_st!r}; only 'claimed' chunks may transition to 'failed'.",
+                )
             bstate["w3_merged_raw0_sha"] = None
         chunk_obj["status"] = args.status
         if getattr(args, "task_result", None):
@@ -4399,7 +4414,23 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
         raw_items = [vs.strict_json_loads(ln) for ln in raw_txt.splitlines() if ln.strip()]
     else:
         parsed = vs.strict_json_loads(raw_txt)
-        raw_items = parsed["items"] if isinstance(parsed, dict) and isinstance(parsed.get("items"), list) else (parsed if isinstance(parsed, list) else [])
+        if isinstance(parsed, list):
+            raw_items = parsed
+        elif isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
+            raw_items = parsed["items"]
+        else:
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "INVALID_REVIEW_ITEMS",
+                "Review items file must be a JSON array, JSONL of objects, or {\"items\": [...]}.",
+            )
+    for idx_chk, it_chk in enumerate(raw_items):
+        if not isinstance(it_chk, dict):
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "INVALID_REVIEW_ITEMS",
+                f"Review item at index {idx_chk} must be a JSON object (got {type(it_chk).__name__}).",
+            )
 
     out_dir = c.check_input_path(args.out_dir, workspace, novel_id=args.novel, allowed_root=bd / "staging")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -4547,6 +4578,15 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
 
     for ck in sorted(by_ch):
         ch_grp = by_ch[ck]
+        for it_sz in ch_grp:
+            single_bytes = _wave_payload_bytes([ck], [it_sz], len(waves_out) + 1)
+            if single_bytes > wave_max_bytes:
+                it_id = str(it_sz.get("finding_id") or it_sz.get("item_id") or it_sz.get("id") or "?")
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "REVIEW_ITEM_EXCEEDS_WAVE_BUDGET",
+                    f"Single review item {it_id!r} ({single_bytes} bytes) exceeds --wave-max-bytes ({wave_max_bytes}).",
+                )
         # Keep whole chapters together when possible; split by scene cluster/item only if a single chapter exceeds wave limits
         sub_groups: list[list[dict[str, Any]]] = []
         if len(ch_grp) <= wave_max_items and _wave_payload_bytes([ck], ch_grp, len(waves_out) + 1) <= wave_max_bytes:

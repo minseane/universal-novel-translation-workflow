@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -871,6 +872,7 @@ def cmd_sweep_posted(args: Any, workspace: Path) -> dict[str, Any]:
                 heading_re,
                 dialogue_openers=openers,
                 target_number_regex=num_re,
+                false_heading_guards=profile.get("false_heading_guards"),
             )
         }
         for ch in ch_list:
@@ -937,11 +939,26 @@ def cmd_sweep_posted(args: Any, workspace: Path) -> dict[str, Any]:
                         "FORBIDDEN_OUTPUT_PATH",
                         f"Refusing to overwrite POSTED snapshot referenced by CHAPTER_MAP.csv: {prel!r}",
                     )
-        c.atomic_write_bytes(
-            out_p,
-            ("\n".join(json.dumps(h, ensure_ascii=False) for h in hits) + ("\n" if hits else "")).encode("utf-8"),
-            allowed_root=nd,
-        )
+        report_bytes = ("\n".join(json.dumps(h, ensure_ascii=False) for h in hits) + ("\n" if hits else "")).encode("utf-8")
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        # Exclusive atomic creation (O_CREAT|O_EXCL via staged hardlink) prevents racing overwrites of any existing file/snapshot
+        tmp_rep = out_p.parent / f".{out_p.name}.stage.{os.getpid()}.{c.sha256_bytes(report_bytes)[:8]}"
+        try:
+            c.atomic_write_bytes(tmp_rep, report_bytes, allowed_root=nd)
+            try:
+                os.link(tmp_rep, out_p)
+            except FileExistsError as exc:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "OUTPUT_ALREADY_EXISTS",
+                    f"Refusing to overwrite existing file at sweep-posted --out: {out_p}",
+                ) from exc
+        finally:
+            try:
+                if tmp_rep.exists():
+                    tmp_rep.unlink()
+            except OSError:
+                pass
         out_path_str = str(out_p)
 
     return {

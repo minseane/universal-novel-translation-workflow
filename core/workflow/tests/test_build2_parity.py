@@ -480,6 +480,88 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertNotIn("WORKSPACE.json", flat_vals)
         self.assertNotIn("QUICK_START", flat_vals)
 
+    def test_tier2_astra_blind_qa_regressions(self) -> None:
+        from core.workflow.adapters import _base, ainiee, galtransl
+        from core.workflow.helpers import batch, export, radar
+
+        mg = {
+            "terms": [
+                {"canonical_id": "T1", "source": "纽约", "target": "New York", "decision_status": "approved", "target_lock": "ceo_lock",
+                 "deprecated_targets": [{"stale_target": "York", "replacement": "Y"}]},
+            ]
+        }
+        # 1. agent_direct Branch C check_pairs=False must not raise UnboundLocalError
+        b_errs = _base.verify_projected_glossary_semantics(
+            projected_pairs=(),
+            master_glossary=mg,
+            source_text="纽约",
+            artifact_label="lane_b_contract.json",
+            w2_decisions={"w4_watchlist": [{"term_source": "短", "branch": "C"}]},
+            check_pairs=False,
+        )
+        self.assertEqual(b_errs, [])
+
+        # 2. GalTransl & AiNiee block substring mutation of ceo_lock target ("York" -> "Y" corrupts "New York")
+        with tempfile.TemporaryDirectory() as tmp:
+            gd = Path(tmp) / "gal"
+            gd.mkdir()
+            (gd / "SOURCE_CLEAN.txt").write_text("第1章\n\n纽约\n", encoding="utf-8", newline="\n")
+            (gd / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8", newline="\n")
+            (gd / "GPT字典.txt").write_text("纽约\tNew York\tlocation\n", encoding="utf-8", newline="\n")
+            (gd / "preDict.txt").write_text("", encoding="utf-8", newline="\n")
+            (gd / "postDict.txt").write_text("York\tY\n", encoding="utf-8", newline="\n")
+            g_errs = galtransl.GalTranslAdapter().verify_delivery(delivery_dir=gd, master_glossary=mg, novel_profile={})
+            self.assertTrue(any("ceo_lock" in e for e in g_errs), g_errs)
+
+            ad = Path(tmp) / "ainiee"
+            ad.mkdir()
+            (ad / "SOURCE_CLEAN.txt").write_text("第1章\n\n纽约\n", encoding="utf-8", newline="\n")
+            (ad / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8", newline="\n")
+            (ad / "prompt_dictionary.json").write_text(json.dumps([{"src": "纽约", "dst": "New York", "info": "loc"}]), encoding="utf-8")
+            (ad / "exclusion_list.json").write_text("[]", encoding="utf-8")
+            (ad / "pre_translation.json").write_text("[]", encoding="utf-8")
+            (ad / "post_translation.json").write_text(json.dumps([{"src": "York", "dst": "Y"}]), encoding="utf-8")
+            a_errs = ainiee.AiNieeAdapter().verify_delivery(delivery_dir=ad, master_glossary=mg, novel_profile={})
+            self.assertTrue(any("ceo_lock" in e for e in a_errs), a_errs)
+
+        # 3. /wiki blocks Windows case-insensitive Batches/ path & build-review-pkg rejects invalid JSON/oversized item
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_isolated_ws(Path(tmp))
+            batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_T2", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "cultivation_eastern_fantasy", "--w3-lane", "agent_direct"])
+            nd = ws / "novels" / "SYNTH_T2"
+            prof_p = nd / "NOVEL_PROFILE.json"
+            prof = json.loads(prof_p.read_text(encoding="utf-8"))
+            prof["source_authority_state"] = "PINNED_PRIMARY"
+            prof_p.write_text(json.dumps(prof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            _, st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_T2", "--range", "1-1", "--session", "S1", "--w3-lane", "agent_direct"])
+            bid = st["batch_id"]
+            bd = nd / "batches" / bid
+            with self.assertRaises(c.UNTWError) as ctx_w:
+                export._dispatch(["--workspace", str(ws), "glossary-export", "--novel", "SYNTH_T2", "--out", str(nd / "Batches" / bid / "Reader_CURRENT.txt")])
+            self.assertEqual(ctx_w.exception.code, "FORBIDDEN_OUTPUT_PATH")
+
+            bad_items = bd / "staging" / "bad_items.json"
+            bad_items.write_text(json.dumps({"findings": []}), encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_bi:
+                batch._dispatch(["--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_T2", "--batch", bid, "--items", str(bad_items), "--out-dir", str(bd / "staging" / "rp_bad")])
+            self.assertEqual(ctx_bi.exception.code, "INVALID_REVIEW_ITEMS")
+
+            big_items = bd / "staging" / "big_items.json"
+            big_items.write_text(json.dumps([{"finding_id": "F_BIG", "chapter_id": 1, "snippet": "X" * 2000}]), encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_sz:
+                batch._dispatch(["--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_T2", "--batch", bid, "--items", str(big_items), "--out-dir", str(bd / "staging" / "rp_big"), "--wave-max-bytes", "512"])
+            self.assertEqual(ctx_sz.exception.code, "REVIEW_ITEM_EXCEEDS_WAVE_BUDGET")
+
+            # sweep-posted --out refuses overwriting existing file (OUTPUT_ALREADY_EXISTS)
+            pat_f = nd / "staging" / "pat_t2.json"
+            pat_f.write_text(json.dumps({"family_id": "F1", "patterns": [{"id": "P1", "pattern": "test"}]}), encoding="utf-8")
+            ex_out = nd / "staging" / "existing.jsonl"
+            ex_out.write_text("KEEP\n", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_ex:
+                radar._dispatch(["--workspace", str(ws), "sweep-posted", "--novel", "SYNTH_T2", "--pattern-file", str(pat_f), "--out", str(ex_out)])
+            self.assertEqual(ctx_ex.exception.code, "OUTPUT_ALREADY_EXISTS")
+            self.assertEqual(ex_out.read_text(encoding="utf-8"), "KEEP\n")
+
 
 if __name__ == "__main__":
     unittest.main()

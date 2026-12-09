@@ -155,41 +155,43 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"ERROR: Unknown UNTW command group {group!r}. Run 'python untw.py --help'.\n")
         return 2
 
+    def _strip_flag(argv_list: list[str], flag: str) -> list[str]:
+        out_l: list[str] = []
+        i = 0
+        while i < len(argv_list):
+            tok = argv_list[i]
+            if tok == flag:
+                i += 2
+                continue
+            if tok.startswith(flag + "="):
+                i += 1
+                continue
+            out_l.append(tok)
+            i += 1
+        return out_l
+
     root: Path | None
-    if env_root is not None:
-        root = env_root
-    elif is_sub_help:
+    target_flag = "--root" if group in {"lint", "bridges"} else "--workspace"
+    explicit_cli = _extract_cli_path_arg(rest, target_flag)
+    if is_sub_help:
         root = None
-    elif group in {"lint", "bridges"}:
-        explicit_root = _extract_cli_path_arg(rest, "--root")
-        if explicit_root is not None:
-            if not explicit_root.strip():
-                sys.stderr.write("ERROR: --root requires a non-empty workspace path.\n")
-                return 2
-            cand = Path(explicit_root).resolve()
-            if _is_site_packages_path(cand):
-                sys.stderr.write(
-                    f"ERROR: --root={explicit_root!r} resolves to Python site-packages, not a full UNTW workspace.\n"
-                )
-                return 2
-            root = cand
-        else:
-            root = resolve_untw_root()
+    elif explicit_cli is not None:
+        if not explicit_cli.strip():
+            sys.stderr.write(f"ERROR: {target_flag} requires a non-empty workspace path.\n")
+            return 2
+        cand = Path(explicit_cli).resolve()
+        if _is_site_packages_path(cand):
+            sys.stderr.write(
+                f"ERROR: {target_flag}={explicit_cli!r} resolves to Python site-packages, not a full UNTW workspace.\n"
+            )
+            return 2
+        root = cand if cand.is_dir() else None
+        if root is not None:
+            rest = _strip_flag(rest, target_flag)
+    elif env_root is not None:
+        root = env_root
     else:
-        explicit_ws = _extract_cli_path_arg(rest, "--workspace")
-        if explicit_ws is not None:
-            if not explicit_ws.strip():
-                sys.stderr.write("ERROR: --workspace requires a non-empty workspace path.\n")
-                return 2
-            cand = Path(explicit_ws).resolve()
-            if _is_site_packages_path(cand):
-                sys.stderr.write(
-                    f"ERROR: --workspace={explicit_ws!r} resolves to Python site-packages, not a full UNTW workspace.\n"
-                )
-                return 2
-            root = cand if cand.is_dir() else None
-        else:
-            root = resolve_untw_root()
+        root = resolve_untw_root()
 
     if root is not None:
         warn_if_long_windows_path(root)
@@ -197,10 +199,6 @@ def main(argv: list[str] | None = None) -> int:
     default_str = str(DEFAULT_ROOT)
     if not sys.path or sys.path[0] != default_str:
         sys.path.insert(0, default_str)
-    if root is not None and (root / "core" / "workflow").is_dir():
-        root_str = str(root)
-        if sys.path[0] != root_str:
-            sys.path.insert(0, root_str)
 
     if group == "lint":
         from tools import lint_harness  # noqa: PLC0415

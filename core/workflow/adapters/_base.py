@@ -94,6 +94,7 @@ def verify_projected_glossary_semantics(
 
     norm = normalize_token or (lambda s: s)
     terms = [t for t in (master_glossary.get("terms") or []) if isinstance(t, dict)]
+    by_src: dict[str, set[str]] = {}
 
     if check_pairs:
         by_src: dict[str, set[str]] = {}
@@ -162,7 +163,7 @@ def verify_projected_glossary_semantics(
             for w in watchlist_rows
             if str(w.get("branch", "")).strip().upper() == "C" and str(w.get("term_source") or "").strip()
         }
-        if projected_pairs is not None and branch_c_from_w2:
+        if check_pairs and branch_c_from_w2:
             for bc_tok in sorted(branch_c_from_w2):
                 if bc_tok in by_src:
                     errors.append(f"Branch C term from w2_decisions {bc_tok!r} MUST be omitted from {artifact_label}")

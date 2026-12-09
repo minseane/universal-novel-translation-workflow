@@ -169,18 +169,51 @@ class AiNieeAdapter(BaseAdapter):
         )
         # NEW-01 guard: exclusion_list.json MUST contain ONLY active source==target retention tokens (never negative_guards or non-retention terms).
         retention_tokens: set[str] = set()
+        approved_post: set[tuple[str, str]] = set()
+        locked_targets: set[str] = set()
+        locked_sources: set[str] = set()
         for t in master_glossary.get("terms") or []:
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
             tgt = str(t.get("target", ""))
+            is_lock = t.get("target_lock") == "ceo_lock"
+            if is_lock and tgt:
+                locked_targets.add(tgt)
             for s in [t.get("source", ""), *(t.get("source_variants") or [])]:
-                if isinstance(s, str) and s and s == tgt:
-                    retention_tokens.add(s)
+                if isinstance(s, str) and s:
+                    if s == tgt:
+                        retention_tokens.add(s)
+                    if is_lock:
+                        locked_sources.add(s)
+            for dep in t.get("deprecated_targets") or []:
+                if isinstance(dep, dict):
+                    st = str(dep.get("stale_target") or "").strip()
+                    rp = str(dep.get("replacement") or "").strip()
+                    if st and rp:
+                        approved_post.add((st, rp))
         for row in parsed_tables.get("exclusion_list.json", []):
             ex_src = row["src"].strip()
             if ex_src not in retention_tokens:
                 errors.append(
                     f"AiNiee exclusion_list.json entry {ex_src!r} is not an active source==target retention token (negative_guard / non-retention tokens belong in TRANSLATOR_BRIEF.md)"
+                )
+        for idx, row in enumerate(parsed_tables.get("post_translation.json", [])):
+            st_p, rp_p = row["src"], row["dst"]
+            mutated_lock = next((lt for lt in sorted(locked_targets) if st_p and st_p in lt and lt.replace(st_p, rp_p) != lt), None)
+            if mutated_lock is not None:
+                errors.append(
+                    f"AiNiee post_translation.json[{idx}] ({st_p!r} -> {rp_p!r}) would mutate ceo_lock target {mutated_lock!r}"
+                )
+            elif (st_p, rp_p) not in approved_post:
+                errors.append(
+                    f"AiNiee post_translation.json[{idx}] ({st_p!r} -> {rp_p!r}) is not an approved deprecated_target"
+                )
+        for idx, row in enumerate(parsed_tables.get("pre_translation.json", [])):
+            pre_s, pre_d = row["src"], row["dst"]
+            mutated_src = next((ls for ls in sorted(locked_sources) if pre_s and pre_s in ls and ls.replace(pre_s, pre_d) != ls), None)
+            if mutated_src is not None:
+                errors.append(
+                    f"AiNiee pre_translation.json[{idx}] ({pre_s!r} -> {pre_d!r}) would mutate ceo_lock source {mutated_src!r}"
                 )
         return errors
 
