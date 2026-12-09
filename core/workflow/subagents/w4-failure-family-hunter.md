@@ -4,4 +4,4 @@
 
 - **Allowed Reads:** `family_hits.jsonl`, `CANON_STYLE.md`, `NEGATIVE_KEEP.jsonl`, assigned chapter context windows.
 - **Allowed Writes:** Assigned disjoint staging JSONL ONLY.
-- **Contract:** Adjudicate every hit individually against `NEGATIVE_KEEP.jsonl` and `Protected Choices`, classifying `PATCH` vs `KEEP` with full-sentence `BEFORE/AFTER` evidence; return `TASK_RESULT` (`<= 30` lines).
+- **Contract:** Adjudicate every hit individually against `NEGATIVE_KEEP.jsonl` and `Protected Choices` (early shift-left compatible; when `batch.py reduce-staging --stage w4` surfaces advisory `possible_family_alias_clusters`, verify direction `A->B` vs `B->A`, scene/arc scope, and exceptions before unifying — NEVER auto-merge by label similarity), classifying `PATCH` vs `KEEP` with full-sentence `BEFORE/AFTER` evidence; return `TASK_RESULT` (`<= 30` lines).

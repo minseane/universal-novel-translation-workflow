@@ -444,7 +444,7 @@ class TestBuild2WP5SurgicalPostedErrataUNTW(unittest.TestCase):
 
 
 class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
-    """Coverage of WP6: UNTW v1.2.0 version parity, bilingual Quick Start PDFs, flexible non-manifest tracking, and wheel exclusion."""
+    """Coverage of WP6: UNTW v1.2.1 version parity, bilingual Quick Start PDFs, flexible non-manifest tracking, and wheel exclusion."""
 
     def test_untw_version_and_bilingual_quick_start_pdfs(self) -> None:
         import subprocess
@@ -453,13 +453,14 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         from core.workflow.helpers import integrity
 
         untw_py = _REPO_ROOT / "untw.py"
+        expected_ver = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
         p_ver = subprocess.run([sys.executable, "-B", str(untw_py), "--version"], capture_output=True, text=True)
         self.assertEqual(p_ver.returncode, 0, p_ver.stderr)
-        self.assertEqual(p_ver.stdout.strip(), "untw 1.2.0")
+        self.assertEqual(p_ver.stdout.strip(), f"untw {expected_ver}")
 
         p_help = subprocess.run([sys.executable, "-B", str(untw_py), "--help"], capture_output=True, text=True)
         self.assertEqual(p_help.returncode, 0, p_help.stderr)
-        self.assertIn("UNTW v1.2.0", p_help.stdout)
+        self.assertIn(f"UNTW v{expected_ver}", p_help.stdout)
 
         for rel in ("docs/QUICK_START_EN.pdf", "docs/QUICK_START_VI.pdf"):
             pdf_p = _REPO_ROOT / rel
@@ -474,7 +475,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertFalse(any(k.startswith("docs/") for k in manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.2.0")
+        self.assertEqual(pyp["project"]["version"], "1.2.1")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)

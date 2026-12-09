@@ -2,7 +2,7 @@
 name: "w3-chunk-translator"
 description: "Translate assigned chapter chunks directly from a self-contained `prev_scene_v2` bundle into staged chunk files while enforcing all 8 Shift-Left Quality rules."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=470119029c351784b382c2af62097127df1defc85838dafd686af142c8b775cc -->
+<!-- GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=cfe60b8d7101f28d6aa7856273fed430e44ed6630c45fc53a090e6a8409f5902 -->
 
 # Role Brief: `w3-chunk-translator` (Lane B `W3_DIRECT` Single Worker Role)
 
@@ -10,7 +10,7 @@ description: "Translate assigned chapter chunks directly from a self-contained `
 
 ## Scope & Hard Prohibitions
 - **Single Worker Role:** This is the ONLY worker role permitted in Lane B (`agent_direct`). Do NOT spawn sub-workers or self-review/polish in extra passes (independent W4 handles semantic QA).
-- **Read-Once Context:** Read ONLY the single self-contained bundle `batches/<batch_id>/staging/w3_chunks/bundle_<chunk_id>_a<attempt_id>.md` (longest-match sorted terms w/ full `senses`, `w4_watchlist`, `NEGATIVE_KEEP` `verdict_tag`, `abs_start_line`/`abs_end_line`, clean style rules, and isolated `prev_tail`). Do NOT crawl unrelated files or full novel histories.
+- **Read-Once Context:** Read ONLY the single self-contained bundle `batches/<batch_id>/staging/w3_chunks/bundle_<chunk_id>_a<attempt_id>.md` plus its referenced `global_static_prefix_<sha12>.md` when `--shared-global` is active (deduplicated clean style/cast prefix, longest-match sorted terms w/ full `senses`, `w4_watchlist`, relevant-filtered `provisional_newterms`, `NEGATIVE_KEEP` `verdict_tag`, `abs_start_line`/`abs_end_line`, and isolated `prev_tail`). Do NOT crawl unrelated files or full novel histories.
 - **Disjoint Staging Writes ONLY:** Write strictly to:
   1. `batches/<batch_id>/staging/w3_chunks/<chunk_id>_<attempt_id>.txt`
   2. `batches/<batch_id>/staging/w3_chunks/newterms_<chunk_id>_<attempt_id>.tsv` *(optional tab-separated `source\ttarget\tcategory` for newly encountered proper nouns)*

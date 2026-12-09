@@ -5,6 +5,18 @@ UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.
 
+## [1.2.1] - 2026-12-09 — `W3_DIRECT` `2×` Static Prefix Fix & `E05` Pre-Dispatch Anti-Duplication (`W2/W3/W4`)
+
+### Fixed
+- **`W3_DIRECT` `2×` Static Prefix Duplication (`core/workflow/helpers/batch.py`, `core/workflow/adapters/agent_direct.py`):** Fixed `_clean_style_for_w3_prefix` and `slice-window --mode w3-direct` double-injecting `CANON_STYLE.md`, `build_target_language_guidance()`, and `# CAST - CHARACTER GENDERS` when reading `W3_DIRECT_BRIEF.md` deliveries; normalized `style_text` EOL to LF in `AgentDirectAdapter.serialize_delivery`.
+- **`W2` `pending-terms` Ghost Fragments & Traditional CJK Stopwords (`batch.py`):** Masked known `MASTER_GLOSSARY.json` terms (`source` + `source_variants`) longest-match first before token extraction and excluded Simplified + Traditional CJK grammatical stopwords without impacting non-CJK languages.
+
+### Added & Optimized
+- **Pre-Dispatch `W2`/`W4` Adaptive Wave Handoff & Deterministic `reduce-staging` (`batch.py`, `W2`/`W4` contracts & briefs):** Added read-only `batch.py reduce-staging --stage w2|w4` preserving 100% of `covered_scope`, `task_results`, `chapter_done`, `radar_keep`, competing proposals, distinct loci, and advisory-only `possible_family_alias_clusters` (`advisory_only_never_auto_merge: true`); added source-filtered `--provisional <json>` (`w2-source`, `PROVISIONAL_READ_ONLY_NOT_CEO_LOCK`, scope + `authority_sha256` validated fail-closed) and non-blind `--wave-hints <json>` (`w4-semantic`, hard-blocked `BLIND_CONTEXT_CONTAMINATED` on `w4-blind-reader`); documented Adaptive Waves + grouped `needs_research: true` resolution in `W2_TERMINOLOGY.md`/`w2-glossary-miner.md` and non-blind diagnosis reuse + early `sweep-family` shift-left in `W4_READER_QA.md`/`w4-chunk-semantic-reviewer.md`/`w4-failure-family-hunter.md`.
+- **Poka-Yoke `W4` `RAW0 == Reader` Dedup & Compact `W2` Slicing (`batch.py`):** `slice-window --mode w4-semantic` stamps `raw0_identical_to_reader` + `raw0_slice_sha256` in `slice_manifest.json` and emits `raw0_slice.txt` ONLY when `RAW0 != Reader`; `slice-window --mode w2-source` emits compact high-signal `MASTER_GLOSSARY_slice.json` (and compact SHA-scoped `W2_SHARED_GLOBAL_TERMS_<sha12>.json` with `--shared-global`; full records via `glossary-query`).
+- **`W3_DIRECT` Relevant `provisional_newterms` Filtering & `--shared-global` Docs (`batch.py`, `W3_DIRECT_TRANSLATION.md`):** Filtered rendered `provisional_newterms` in `w3-direct` packs to terms matching `source + next_head` plus the immediately preceding validated chunk (retaining 100% SHA pins in `provisional_newterms_pins`), and documented `--mode continuous_work_order` + `--shared-global` right in `W3_DIRECT_TRANSLATION.md`.
+- **Upgrade Governance Clarity (`untw-safety-invariants.md`, `UPGRADE.md`):** Preserved strict `ACTIVE_BATCHES == []` runtime quiescence inside `/w6` `integrity.py system-apply` while clarifying clean-stage-boundary upstream/owner Git upgrades (`0` live helper leases, `0` pending WAL intents).
+
 ## [1.2.0] - 2026-12-09 — Bounded Continuous Execution (`G08`), Cold-Shelf (`G12`), Two-Scope `POSTED` Errata & Adapter Hardening
 
 ### Added

@@ -1,0 +1,408 @@
+"""E05 Selective System Evolution & W3_DIRECT 2x Static Prefix Fix Tests (UNTW v1.2.1)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+from core.workflow.adapters.agent_direct import AgentDirectAdapter
+from core.workflow.helpers import _common as c
+from core.workflow.helpers import batch, integrity
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _make_ws(tmp: Path) -> Path:
+    ws = tmp / "ws"
+    ws.mkdir()
+    for d in ("core", "presets", ".agents", "tools"):
+        shutil.copytree(REPO_ROOT / d, ws / d, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    (ws / "novels").mkdir()
+    shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
+    (ws / "user_config").mkdir()
+    for f in ("AGENTS.md", "pyproject.toml", "untw.py", "harness_surfaces.json"):
+        if (REPO_ROOT / f).is_file():
+            shutil.copy2(REPO_ROOT / f, ws / f)
+    return ws
+
+
+def _write_json(path: Path, obj: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def _make_term(
+    cid: str,
+    source: str,
+    target: str,
+    *,
+    category: str = "entity.person",
+    gender: str = "male",
+    scope: str = "global",
+    variants: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "canonical_id": cid,
+        "source": source,
+        "source_variants": variants or [],
+        "target": target,
+        "senses": [{"sense_id": "s1", "meaning": "proper noun", "usage_type": "proper_noun"}],
+        "category": category,
+        "subcategory": "",
+        "gender": gender,
+        "scope": scope,
+        "authority_tier": "approved",
+        "target_lock": "open",
+        "decision_status": "approved",
+        "owner": "JOB2_TERMINOLOGY",
+        "first_use": 1,
+        "occurrences_by_batch": {"C1_3": [1, 2]},
+        "witness": f"Long witness context for {source} " * 12,
+        "source_context_short": f"Verbose context note for {source} " * 10,
+        "negative_guards": [],
+        "deprecated_targets": [],
+        "source_version": "v1",
+        "provenance": "unit_test",
+        "version": 1,
+        "change_history": [],
+        "remark": "Verbose editorial note " * 15,
+    }
+
+
+def _seed_batch(
+    ws: Path,
+    novel_id: str,
+    chapters_text: list[tuple[int, str, str]],
+    *,
+    terms: list[dict[str, Any]] | None = None,
+    source_lang: str = "zh",
+    target_lang: str = "en",
+) -> tuple[Path, Path, str]:
+    batch._dispatch([
+        "--workspace", str(ws), "init-novel", "--novel", novel_id,
+        "--source-lang", source_lang, "--target-lang", target_lang,
+        "--w3-lane", "agent_direct", "--w3-adapter", "agent_direct",
+    ])
+    nd = ws / "novels" / novel_id
+    prof = json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+    prof["source_authority_state"] = "PINNED_PRIMARY"
+    prof["editions"] = [{"edition_id": "ed1", "label": "Primary", "source_relpath": "SOURCE/ORIGINAL/raw.txt", "status": "primary"}]
+    prof["primary_edition_id"] = "ed1"
+    _write_json(nd / "NOVEL_PROFILE.json", prof)
+
+    mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
+    mg["terms"] = terms if terms is not None else [
+        _make_term("T1", "林青", "Lin Qing", gender="male", scope="global"),
+        _make_term("T2", "星澜殿", "Starwave Hall", category="entity.location", gender="unknown", scope="arc"),
+    ]
+    _write_json(nd / "MASTER_GLOSSARY.json", mg)
+
+    src_lines = [f"第{ch_no}章 {title}\n\n{body}\n" for ch_no, title, body in chapters_text]
+    src_raw = "\n".join(src_lines).encode("utf-8")
+    raw_p = nd / "SOURCE" / "ORIGINAL" / "raw.txt"
+    raw_p.parent.mkdir(parents=True, exist_ok=True)
+    raw_p.write_bytes(src_raw)
+
+    _, res_st, _ = batch._dispatch([
+        "--workspace", str(ws), "start", "--novel", novel_id,
+        "--range", f"{chapters_text[0][0]}-{chapters_text[-1][0]}",
+        "--edition", "ed1", "--session", "S_E05",
+        "--w3-lane", "agent_direct", "--w3-adapter", "agent_direct",
+    ])
+    bid = res_st["batch_id"]
+    bd = nd / "batches" / bid
+    batch._dispatch([
+        "--workspace", str(ws), "check-source", "--novel", novel_id, "--batch", bid, "--source", str(raw_p),
+    ])
+    return nd, bd, bid
+
+
+class TestE05EvolutionUNTW(unittest.TestCase):
+    def test_w3_direct_no_2x_prefix_duplication_and_crlf_norm(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            nd, bd, bid = _seed_batch(
+                ws,
+                "e05_prefix",
+                [(1, "Start", "林青走进星澜殿。"), (2, "Next", "林青离开星澜殿。")],
+            )
+            mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
+            prof = json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+            canon_txt = (nd / "CANON_STYLE.md").read_text(encoding="utf-8")
+
+            # Case A: Brief embeds full CANON_STYLE.md (with CRLF) + target_guidance + cast_block
+            ddir = bd / "deliveries" / "DEL_A"
+            AgentDirectAdapter().serialize_delivery(
+                out_dir=ddir,
+                source_clean_path=bd / "SOURCE_CLEAN.txt",
+                master_glossary=mg,
+                novel_profile=prof,
+                style_text=canon_txt.replace("\n", "\r\n"),
+                batch_id=bid,
+            )
+            brief_bytes = (ddir / "W3_DIRECT_BRIEF.md").read_bytes()
+            self.assertNotIn(b"\r", brief_bytes)
+
+            w2d = bd / "staging" / "w2d.json"
+            _write_json(w2d, {"decisions": []})
+            rcpt = bd / "deliveries" / "DEL_A_receipt.json"
+            _write_json(rcpt, {
+                "novel_id": "e05_prefix",
+                "edition_id": "ed1",
+                "batch_id": bid,
+                "delivery_id": "DEL_A",
+                "lineage_proven": True,
+                "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json"),
+            })
+            integrity._dispatch([
+                "--workspace", str(ws), "verify-w2-delivery", "--novel", "e05_prefix", "--batch", bid,
+                "--out-dir", str(ddir), "--delivery-receipt", str(rcpt), "--w2-decisions", str(w2d),
+            ])
+            batch._dispatch(["--workspace", str(ws), "w3-plan", "--novel", "e05_prefix", "--batch", bid, "--chunk-size", "1"])
+            batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "e05_prefix", "--batch", bid])
+
+            w3_dir = bd / "staging" / "w3_chunks"
+            _, sw_res, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "e05_prefix", "--batch", bid,
+                "--chunk", "chunk_001", "--mode", "w3-direct", "--shared-global", "--out-dir", str(w3_dir),
+            ])
+            sg_files = [k for k in sw_res["files"] if k.startswith("global_static_prefix_")]
+            self.assertEqual(len(sg_files), 1)
+            prefix_txt = (w3_dir / sg_files[0]).read_text(encoding="utf-8")
+            self.assertEqual(prefix_txt.count("# CAST - CHARACTER GENDERS"), 1)
+            self.assertEqual(prefix_txt.count("# Lane B W3_DIRECT Brief"), 1)
+            from core.workflow.adapters._base import build_target_language_guidance
+            expected_guidance = build_target_language_guidance(prof).strip()
+            self.assertTrue(expected_guidance)
+            self.assertEqual(prefix_txt.count(expected_guidance), 1)
+            # CANON_STYLE heading appears exactly once (not duplicated!)
+            first_canon_line = next(ln.strip() for ln in canon_txt.splitlines() if ln.strip().startswith("#"))
+            self.assertEqual(prefix_txt.count(first_canon_line), 1)
+
+    def test_w3_provisional_newterms_filtering_and_seam_preservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            nd, bd, bid = _seed_batch(
+                ws,
+                "e05_w3prov",
+                [
+                    (1, "One", "林青来到玄墨谷，找到青霜老祖与赤炎令牌。"),
+                    (2, "Two", "林青走过白雾桥，又提到玄墨谷。"),
+                    (3, "Three", "林青拿着青霜老祖的符箓离开。"),
+                ],
+            )
+            mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
+            prof = json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+            ddir = bd / "deliveries" / "DEL_P"
+            AgentDirectAdapter().serialize_delivery(
+                out_dir=ddir, source_clean_path=bd / "SOURCE_CLEAN.txt",
+                master_glossary=mg, novel_profile=prof, style_text="Keep tone crisp.", batch_id=bid,
+            )
+            w2d = bd / "staging" / "w2d.json"
+            _write_json(w2d, {"decisions": []})
+            rcpt = bd / "deliveries" / "DEL_P_receipt.json"
+            _write_json(rcpt, {
+                "novel_id": "e05_w3prov", "edition_id": "ed1", "batch_id": bid,
+                "delivery_id": "DEL_P", "lineage_proven": True,
+                "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json"),
+            })
+            integrity._dispatch([
+                "--workspace", str(ws), "verify-w2-delivery", "--novel", "e05_w3prov", "--batch", bid,
+                "--out-dir", str(ddir), "--delivery-receipt", str(rcpt), "--w2-decisions", str(w2d),
+            ])
+            batch._dispatch(["--workspace", str(ws), "w3-plan", "--novel", "e05_w3prov", "--batch", bid, "--chunk-size", "1"])
+
+            w3_dir = bd / "staging" / "w3_chunks"
+            # Claim & record chunk 1 (coins A=玄墨谷, B=青霜老祖, D=赤炎令牌)
+            batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "e05_w3prov", "--batch", bid])
+            batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "e05_w3prov", "--batch", bid, "--chunk", "chunk_001", "--mode", "w3-direct", "--out-dir", str(w3_dir)])
+            (w3_dir / "chunk_001_1.txt").write_text("Chapter 1: One\n\nLin Qing entered Darkink Valley.\n", encoding="utf-8")
+            (w3_dir / "newterms_chunk_001_1.tsv").write_text(
+                "source\ttarget\tcategory\n玄墨谷\tDarkink Valley\tlocation\n青霜老祖\tElder Frost\tcharacter\n赤炎令牌\tCrimson Token\titem\n",
+                encoding="utf-8",
+            )
+            batch._dispatch([
+                "--workspace", str(ws), "w3-record", "--novel", "e05_w3prov", "--batch", bid,
+                "--chunk", "chunk_001", "--attempt-id", "1", "--lane-generation", "1", "--status", "validated",
+            ])
+
+            # Claim & record chunk 2 (coins C=白雾桥 and re-emits A=玄墨谷!)
+            batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "e05_w3prov", "--batch", bid])
+            batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "e05_w3prov", "--batch", bid, "--chunk", "chunk_002", "--mode", "w3-direct", "--out-dir", str(w3_dir)])
+            (w3_dir / "chunk_002_1.txt").write_text("Chapter 2: Two\n\nLin Qing crossed White Mist Bridge.\n", encoding="utf-8")
+            (w3_dir / "newterms_chunk_002_1.tsv").write_text(
+                "source\ttarget\tcategory\n白雾桥\tWhite Mist Bridge\tlocation\n玄墨谷\tDarkink Valley\tlocation\n",
+                encoding="utf-8",
+            )
+            batch._dispatch([
+                "--workspace", str(ws), "w3-record", "--novel", "e05_w3prov", "--batch", bid,
+                "--chunk", "chunk_002", "--attempt-id", "1", "--lane-generation", "1", "--status", "validated",
+            ])
+
+            # Slice chunk 3: renders A (prev chunk re-emit), B (in Ch3), C (prev chunk); omits D; pins both chunks!
+            batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "e05_w3prov", "--batch", bid])
+            _, sw3, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "e05_w3prov", "--batch", bid,
+                "--chunk", "chunk_003", "--mode", "w3-direct", "--out-dir", str(w3_dir),
+            ])
+            b3_txt = (w3_dir / "bundle_chunk_003_a1.md").read_text(encoding="utf-8")
+            self.assertEqual(sw3["provisional_newterms_count"], 3)
+            self.assertEqual(sw3["provisional_newterms_total"], 4)
+            self.assertEqual(len(sw3["provisional_newterms_pins"]), 2)
+            self.assertIn("玄墨谷", b3_txt)
+            self.assertIn("青霜老祖", b3_txt)
+            self.assertIn("白雾桥", b3_txt)
+            self.assertNotIn("赤炎令牌", b3_txt)
+
+    def test_pending_terms_masking_and_multilang_preservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            nd, bd, bid = _seed_batch(
+                ws,
+                "e05_pt",
+                [
+                    (1, "One", "我們看著星瀾殿，說道這裡有蒼穹劍與 Silver Crown。蒼穹劍很亮。"),
+                    (2, "Two", "我們看著星瀾殿，說道那裡也有 Silver Crown 和蒼穹劍。"),
+                ],
+                terms=[_make_term("T1", "星瀾殿", "Starwave Hall", category="entity.location", gender="unknown")],
+            )
+            out_p = bd / "staging" / "pending_terms.json"
+            _, res, _ = batch._dispatch([
+                "--workspace", str(ws), "pending-terms", "--novel", "e05_pt", "--batch", bid,
+                "--source-clean", str(bd / "SOURCE_CLEAN.txt"), "--out", str(out_p),
+            ])
+            cands = {item["term"] for item in res["candidates"]}
+            self.assertNotIn("星瀾", cands)
+            self.assertNotIn("瀾殿", cands)
+            self.assertNotIn("我們", cands)
+            self.assertNotIn("說道", cands)
+            self.assertIn("蒼穹劍", cands)
+            self.assertIn("Silver Crown", cands)
+
+    def test_w2_compact_w4_raw0_dedup_reduce_staging_and_blind_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            nd, bd, bid = _seed_batch(
+                ws,
+                "e05_w24",
+                [
+                    (1, "One", "林青走进星澜殿，看到云舟阁主。"),
+                    (2, "Two", "林青与云舟阁主同行。"),
+                ],
+            )
+            # W2 reduce-staging + compact slice-window + --provisional
+            w2_a = bd / "staging" / "w2_a.jsonl"
+            w2_b = bd / "staging" / "w2_b.jsonl"
+            w2_a.write_text(
+                "\n".join([
+                    json.dumps({"record_type": "finding", "finding_id": "A1", "op": "new_term", "term_source": "云舟阁主", "proposed_target": "Cloudboat Master", "branch": "A", "chapters": [1]}),
+                    json.dumps({"record_type": "finding", "finding_id": "A2", "op": "new_term", "term_source": "未定名", "proposed_target": "", "branch": "HOLD", "needs_research": True, "chapters": [1]}),
+                    json.dumps({"schema_version": 1, "work_order_id": "W1", "role": "w2-glossary-miner", "status": "DONE", "covered_scope": [1]}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            w2_b.write_text(
+                "\n".join([
+                    json.dumps({"record_type": "finding", "finding_id": "B1", "op": "new_term", "term_source": "云舟阁主", "proposed_target": "Cloudboat Master", "branch": "A", "chapters": [2]}),
+                    json.dumps({"schema_version": 1, "work_order_id": "W2", "role": "w2-glossary-miner", "status": "DONE", "covered_scope": [2]}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            w2_red = bd / "staging" / "w2_reduced.json"
+            _, r2, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging", "--novel", "e05_w24", "--batch", bid,
+                "--stage", "w2", "--inputs", str(w2_a), str(w2_a), str(w2_b), "--out", str(w2_red),
+            ])
+            self.assertEqual(r2["summary"]["total_finding_rows"], 3)
+            self.assertEqual(r2["summary"]["multi_window_agreed_count"], 1)
+            self.assertEqual(r2["summary"]["needs_research_count"], 1)
+            self.assertEqual(r2["covered_scope"], [1, 2])
+
+            w2_dir = bd / "staging" / "w2_win"
+            _, sw2, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "e05_w24", "--batch", bid,
+                "--chapters", "2-2", "--mode", "w2-source", "--shared-global",
+                "--provisional", str(w2_red), "--out-dir", str(w2_dir),
+            ])
+            self.assertTrue(sw2["glossary_metrics"]["compact_projection"])
+            self.assertLess(
+                (w2_dir / "MASTER_GLOSSARY_slice.json").stat().st_size + (bd / sw2["shared_global_relpath"]).stat().st_size,
+                (nd / "MASTER_GLOSSARY.json").stat().st_size * 0.5,
+            )
+            prov_sl = json.loads((w2_dir / "PROVISIONAL_WAVE_TERMS_slice.json").read_text(encoding="utf-8"))
+            self.assertEqual([t["term_source"] for t in prov_sl["terms"]], ["云舟阁主"])
+
+            # W4 reduce-staging (with chapter_done + radar_keep + directional pronoun families) + RAW0 dedup + blind guard
+            rdr_txt = "Chapter 1: One\n\nLin Qing entered Starwave Hall.\n\nChapter 2: Two\n\nLin Qing walked with Cloudboat Master.\n"
+            (bd / "RAW0.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+            (bd / "Reader_CURRENT.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+            w4_j = bd / "staging" / "w4_01.jsonl"
+            w4_j.write_text(
+                "\n".join([
+                    json.dumps({"record_type": "finding", "finding_id": "F1", "chapter_id": 1, "anchor": "L3", "blocking_level": "B", "family_id": "PRONOUN_ALICE_BOB", "before_line": "a", "after_line": "b", "reason": "A->B"}),
+                    json.dumps({"record_type": "finding", "finding_id": "F2", "chapter_id": 2, "anchor": "L7", "blocking_level": "B", "family_id": "FAM_PRONOUN_BOB_ALICE", "before_line": "c", "after_line": "d", "reason": "B->A"}),
+                    json.dumps({"record_type": "radar_keep", "chapter_id": 1, "verdict": "KEEP", "reason": "ok"}),
+                    json.dumps({"record_type": "chapter_done", "chapter_id": 1, "state": "semantic_reviewed", "covered_100pct": True}),
+                    json.dumps({"record_type": "chapter_done", "chapter_id": 2, "state": "semantic_reviewed", "covered_100pct": True}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            w4_red = bd / "staging" / "w4_reduced.json"
+            _, r4, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging", "--novel", "e05_w24", "--batch", bid,
+                "--stage", "w4", "--inputs", str(w4_j), "--out", str(w4_red),
+            ])
+            self.assertEqual(r4["summary"]["total_findings"], 2)
+            self.assertEqual(r4["summary"]["chapter_done_count"], 2)
+            self.assertEqual(r4["summary"]["radar_keep_count"], 1)
+            r4_doc = json.loads(w4_red.read_text(encoding="utf-8"))
+            self.assertEqual(len(r4_doc["families"]), 2)
+            self.assertEqual(len(r4_doc["possible_family_alias_clusters"]), 1)
+            self.assertTrue(r4_doc["possible_family_alias_clusters"][0]["advisory_only_never_auto_merge"])
+
+            w4_dir = bd / "staging" / "w4_win"
+            _, sw4, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "e05_w24", "--batch", bid,
+                "--chapters", "1-2", "--mode", "w4-semantic", "--wave-hints", str(w4_red), "--out-dir", str(w4_dir),
+            ])
+            self.assertTrue(sw4["raw0_identical_to_reader"])
+            self.assertFalse((w4_dir / "raw0_slice.txt").exists())
+            self.assertTrue((w4_dir / "WAVE_DIAGNOSIS_HINTS.json").is_file())
+
+            (bd / "Reader_CURRENT.txt").write_text(rdr_txt.replace("Starwave Hall", "Starlight Hall"), encoding="utf-8", newline="\n")
+            _, sw4_diff, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "e05_w24", "--batch", bid,
+                "--chapters", "1-2", "--mode", "w4-semantic", "--out-dir", str(w4_dir),
+            ])
+            self.assertFalse(sw4_diff["raw0_identical_to_reader"])
+            self.assertTrue((w4_dir / "raw0_slice.txt").is_file())
+            self.assertFalse((w4_dir / "WAVE_DIAGNOSIS_HINTS.json").exists())
+
+            # Blind mode rejects --wave-hints and --provisional fail-closed!
+            for fl in ("--wave-hints", "--provisional"):
+                with self.assertRaises(c.UNTWError) as ctx_b:
+                    batch._dispatch([
+                        "--workspace", str(ws), "slice-window", "--novel", "e05_w24", "--batch", bid,
+                        "--chapters", "1-2", "--mode", "w4-blind-reader", fl, str(w4_red),
+                        "--out-dir", str(bd / "staging" / "w4_blind"),
+                    ])
+                self.assertEqual(ctx_b.exception.code, "BLIND_CONTEXT_CONTAMINATED")
+                self.assertEqual(ctx_b.exception.exit_code, c.EXIT_CONFLICT)
+
+            # Wrong-stage artifact rejected fail-closed with 0 files created
+            bad_out = bd / "staging" / "w2_wrong_stage"
+            with self.assertRaises(c.UNTWError) as ctx_ws:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "e05_w24", "--batch", bid,
+                    "--chapters", "1-2", "--mode", "w2-source", "--provisional", str(w4_red), "--out-dir", str(bad_out),
+                ])
+            self.assertEqual(ctx_ws.exception.code, "INVALID_PROVISIONAL_FORMAT")
+            self.assertFalse(bad_out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

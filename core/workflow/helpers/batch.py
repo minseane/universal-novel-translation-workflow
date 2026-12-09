@@ -16,7 +16,7 @@ import shutil
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
-from collections import Counter
+from collections import Counter, defaultdict
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -43,6 +43,105 @@ _VIP_STUB_RE = re.compile(
 _HEX64_IN_PROSE_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
 _RAW_TELEMETRY_FRONT_RE = re.compile(r"(?:\bbyte_count\b|\bbytes=\d+|\bsha256\s*[:=])", re.IGNORECASE)
 RULE_TAG_STRIP_RE = re.compile(r"\s*\[(?:rule_id|status|severity|owner|source|canon_id)\s*:[^\]]*\]", re.IGNORECASE)
+_CJK_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "我们", "你们", "他们", "她们", "它们", "自己", "什么", "怎么", "为什么", "因为",
+        "所以", "但是", "可是", "不过", "虽然", "如果", "就是", "还是", "或者", "已经",
+        "没有", "不是", "可以", "可能", "应该", "需要", "开始", "时候", "地方", "事情",
+        "东西", "这样", "那样", "这里", "那里", "现在", "刚才", "突然", "立刻", "马上",
+        "然后", "接着", "之后", "之前", "一直", "一样", "一些", "一个", "一种", "一下",
+        "只是", "只有", "只要", "这么", "那么", "非常", "十分", "完全", "其实", "确实",
+        "看着", "说道", "问道", "笑着", "点点头", "摇摇头", "不知道", "看起来",
+        # Traditional equivalents & high-frequency prose glue
+        "我們", "你們", "他們", "她們", "它們", "什麼", "怎麼", "為什麼", "因為", "雖然",
+        "還是", "已經", "沒有", "應該", "開始", "時候", "東西", "這樣", "那樣", "這裡",
+        "那裡", "現在", "剛才", "然後", "接著", "之後", "之前", "一樣", "一個", "一種",
+        "這麼", "那麼", "其實", "確實", "看著", "說道", "問道", "笑著", "點點頭", "搖搖頭",
+        "看起來", "不過", "還好", "來說", "的話", "這種", "那種", "看到", "真的", "大家",
+        "知道", "不會", "到了", "也是", "突然", "立刻", "馬上",
+    }
+)
+_COMPACT_MASTER_FIELDS: tuple[str, ...] = (
+    "canonical_id",
+    "source",
+    "source_variants",
+    "target",
+    "senses",
+    "category",
+    "gender",
+    "scope",
+    "target_lock",
+    "decision_status",
+    "negative_guards",
+    "first_use",
+)
+_GENERIC_FAMILY_TOKENS: frozenset[str] = frozenset(
+    {
+        "FAM", "PRONOUN", "TERM", "STYLE", "NARR", "NARRATION", "NARRATOR",
+        "DRIFT", "MISC", "CHECK", "FIX", "ERROR", "ISSUE", "SCENE", "CHAPTER",
+        "QUOTE", "DIALOGUE", "VOICE", "TITLE", "NAME", "GLOSSARY", "WATCHLIST",
+    }
+)
+
+
+def _compact_master_term(term: dict[str, Any]) -> dict[str, Any]:
+    """Project high-signal fields for W2 window lookup (~80-85% smaller; full notes via glossary-query)."""
+    out: dict[str, Any] = {}
+    for k in _COMPACT_MASTER_FIELDS:
+        if k not in term:
+            continue
+        v = term[k]
+        if v is None or v == "" or v == []:
+            continue
+        out[k] = v
+    return out
+
+
+def _dump_compact_json_bytes(obj: Any) -> bytes:
+    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def _detect_family_alias_clusters(family_ids: list[str]) -> list[dict[str, Any]]:
+    """Return advisory-only clusters of distinct family_ids sharing a prefix + entity token (NEVER auto-merged)."""
+    buckets: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for fid in sorted(set(family_ids)):
+        parts = [p.upper() for p in re.split(r"[^A-Za-z0-9\u4e00-\u9fff]+", fid) if p]
+        if len(parts) < 2:
+            continue
+        if len(parts) >= 3 and parts[0] == "FAM":
+            prefix = parts[1]
+            tokens = parts[2:]
+        else:
+            prefix = parts[0]
+            tokens = parts[1:]
+        for tok in tokens:
+            if len(tok) >= 3 and tok not in _GENERIC_FAMILY_TOKENS:
+                buckets[(prefix, tok)].add(fid)
+    seen_sets: set[tuple[str, ...]] = set()
+    clusters: list[dict[str, Any]] = []
+    for (prefix, tok), fset in sorted(buckets.items(), key=lambda x: (-len(x[1]), x[0])):
+        if len(fset) < 2:
+            continue
+        ftup = tuple(sorted(fset))
+        if ftup in seen_sets:
+            continue
+        seen_sets.add(ftup)
+        clusters.append(
+            {
+                "advisory_only_never_auto_merge": True,
+                "prefix": prefix,
+                "shared_token": tok,
+                "family_ids": list(ftup),
+                "note": "Advisory only: verify speaker->listener direction, scene/arc scope, and contextual exceptions before unifying.",
+            }
+        )
+    return clusters
+
+
+def _is_terminal_task_result_row(row: dict[str, Any]) -> bool:
+    if row.get("record_type") == "task_result":
+        return True
+    return ("status" in row and "role" in row and "finding_id" not in row and "op" not in row)
 DEFAULT_FALLBACKS_BY_LANG = {
     "zh": ["utf-8-sig", "utf-8", "gb18030", "big5"],
     "ja": ["utf-8-sig", "utf-8", "cp932", "euc_jp"],
@@ -2841,15 +2940,46 @@ def cmd_pending_terms(args: Any, workspace: Path) -> dict[str, Any]:
     sc_p = c.check_input_path(args.source_clean, workspace, novel_id=args.novel, allowed_root=nd)
     src_text = c.read_utf8_strict(sc_p)
     mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
-    known = {t["source"] for t in mg.get("terms", [])}
+    known = {str(t["source"]).strip() for t in mg.get("terms", []) if str(t.get("source", "")).strip()}
     for t in mg.get("terms", []):
-        known.update(t.get("source_variants", []))
+        for v in t.get("source_variants", []):
+            vs_tok = str(v).strip()
+            if vs_tok:
+                known.add(vs_tok)
+
+    masked_text = src_text
+    if known:
+        sorted_known = sorted(known, key=len, reverse=True)
+        known_mask_re = re.compile("|".join(re.escape(k) for k in sorted_known))
+        masked_text = known_mask_re.sub("\n", masked_text)
 
     counts: Counter[str] = Counter()
-    for m in re.finditer(r"(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}|[\u4e00-\u9fff]{2,4}|[\uac00-\ud7af]{2,4}|[\u30a0-\u30ff]{2,8})", src_text):
+    # Non-CJK proper-noun/term extraction (Latin Title Case, Korean Hangul, Japanese Katakana)
+    for m in re.finditer(r"(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}|[\uac00-\ud7af]{2,4}|[\u30a0-\u30ff]{2,8})", masked_text):
         tok = m.group(0)
         if tok not in known:
             counts[tok] += 1
+    # Sliding 2-4 char CJK n-grams over masked CJK runs (prevents greedy 4-char slicing misses)
+    cjk_counts: Counter[str] = Counter()
+    for run in re.findall(r"[\u4e00-\u9fff]{2,}", masked_text):
+        run_len = len(run)
+        for n in (4, 3, 2):
+            if run_len < n:
+                continue
+            for idx in range(run_len - n + 1):
+                gram = run[idx : idx + n]
+                if gram in known or gram in _CJK_STOPWORDS:
+                    continue
+                cjk_counts[gram] += 1
+    # Suppress CJK substrings strictly dominated by a longer CJK n-gram with equal or greater count
+    cjk_raw = [(t, cnt) for t, cnt in cjk_counts.items() if cnt >= 2]
+    cjk_raw.sort(key=lambda x: (-x[1], -len(x[0]), x[0]))
+    accepted_cjk: list[tuple[str, int]] = []
+    for gram, cnt in cjk_raw:
+        if any(gram in longer and l_cnt >= cnt for longer, l_cnt in accepted_cjk):
+            continue
+        accepted_cjk.append((gram, cnt))
+        counts[gram] = cnt
     candidates = [{"term": tok, "count": cnt} for tok, cnt in counts.most_common(100) if cnt >= 2]
     payload = {"status": "OK", "batch_id": args.batch, "candidate_count": len(candidates), "candidates": candidates}
     c.atomic_write_json(out_p, payload, allowed_root=nd)
@@ -3435,11 +3565,11 @@ def _find_cross_batch_prev_tail(
 
 
 def _clean_style_for_w3_prefix(style_text: str, bd: Path, profile: dict[str, Any], bstate: dict[str, Any] | None = None) -> str:
-    """Strip internal [rule_id:...] tags and blend pinned W2 brief + target language guidance cleanly (F4/D05)."""
-    cleaned_lines = [RULE_TAG_STRIP_RE.sub("", ln).rstrip() for ln in style_text.splitlines()]
-    parts = ["\n".join(cleaned_lines).strip()]
+    """Strip internal [rule_id:...] tags and blend pinned W2 brief + target language guidance without 2x duplication (F4/D05/E05)."""
+    canon_norm = style_text.replace("\r\n", "\n").replace("\r", "\n")
+    canon_clean = "\n".join(RULE_TAG_STRIP_RE.sub("", ln).rstrip() for ln in canon_norm.splitlines()).strip()
     deliv_root = bd / "deliveries"
-    appended_brief = False
+    brief_clean = ""
     if isinstance(bstate, dict) and bstate.get("delivery_dir_relpath") and bstate.get("style_projection_filename"):
         pinned_p = bd / str(bstate["delivery_dir_relpath"]) / str(bstate["style_projection_filename"])
         if not pinned_p.is_file():
@@ -3448,18 +3578,25 @@ def _clean_style_for_w3_prefix(style_text: str, bd: Path, profile: dict[str, Any
         exp_sha = bstate.get("style_projection_sha")
         if exp_sha and c.sha256_bytes(pinned_bytes) != exp_sha:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_STYLE_DRIFT", f"Pinned style file {pinned_p.name} SHA drifted.")
-        parts.append(RULE_TAG_STRIP_RE.sub("", pinned_bytes.decode("utf-8", errors="strict")).strip())
-        appended_brief = True
-    if not appended_brief and deliv_root.is_dir():
+        brief_norm = pinned_bytes.decode("utf-8", errors="strict").replace("\r\n", "\n").replace("\r", "\n")
+        brief_clean = "\n".join(RULE_TAG_STRIP_RE.sub("", ln).rstrip() for ln in brief_norm.splitlines()).strip()
+    if not brief_clean and deliv_root.is_dir():
         lane = str((bstate or {}).get("w3_lane") or profile.get("w3_lane") or "agent_direct")
         order = ("W3_DIRECT_BRIEF.md", "STYLE.yaml", "TRANSLATOR_BRIEF.md") if lane == "agent_direct" else ("STYLE.yaml", "W3_DIRECT_BRIEF.md", "TRANSLATOR_BRIEF.md")
         for cand_name in order:
             found = sorted(deliv_root.glob(f"*/{cand_name}"))
             if found:
-                parts.append(RULE_TAG_STRIP_RE.sub("", c.read_utf8_strict(found[-1])).strip())
+                raw_b = c.read_utf8_strict(found[-1]).replace("\r\n", "\n").replace("\r", "\n")
+                brief_clean = "\n".join(RULE_TAG_STRIP_RE.sub("", ln).rstrip() for ln in raw_b.splitlines()).strip()
                 break
-    lang_guidance = build_target_language_guidance(profile).strip()
-    if lang_guidance:
+    parts: list[str] = []
+    if canon_clean and (not brief_clean or canon_clean not in brief_clean):
+        parts.append(canon_clean)
+    if brief_clean:
+        parts.append(brief_clean)
+    lang_guidance = build_target_language_guidance(profile).replace("\r\n", "\n").replace("\r", "\n").strip()
+    joined = "\n\n".join(parts)
+    if lang_guidance and lang_guidance not in joined:
         parts.append(lang_guidance)
     return "\n\n".join(p for p in parts if p)
 
@@ -3467,13 +3604,29 @@ def _clean_style_for_w3_prefix(style_text: str, bd: Path, profile: dict[str, Any
 def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
+    provisional_arg = getattr(args, "provisional", None)
+    wave_hints_arg = getattr(args, "wave_hints", None)
+    if args.mode == "w4-blind-reader" and (provisional_arg or wave_hints_arg):
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "BLIND_CONTEXT_CONTAMINATED",
+            "Passing --provisional or --wave-hints to w4-blind-reader is strictly forbidden (blind context isolation).",
+        )
+    if provisional_arg and args.mode != "w2-source":
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_FLAG_FOR_MODE", "--provisional is only valid with --mode w2-source.")
+    if wave_hints_arg and args.mode != "w4-semantic":
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_FLAG_FOR_MODE", "--wave-hints is only valid with --mode w4-semantic.")
     out_dir = c.check_input_path(args.out_dir, workspace, novel_id=args.novel, allowed_root=bd / "staging")
     if out_dir.exists() and (c.is_reparse_or_symlink(out_dir) or not out_dir.is_dir()):
         raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"slice-window out-dir is invalid or symlink/junction: {out_dir}")
 
     profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
     bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
-    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+    mg_path = nd / "MASTER_GLOSSARY.json"
+    mg_bytes = c.read_bytes_strict(mg_path)
+    mg_sha = c.sha256_bytes(mg_bytes)
+    mg = c.load_json_validated(mg_path, "MASTER_GLOSSARY")
+    live_auth_ver = c.get_live_authority_version(nd)
     style_text = c.read_utf8_strict(nd / "CANON_STYLE.md")
     openers = c.get_dialogue_openers(profile)
     num_re = c.get_target_number_regex(profile)
@@ -3567,23 +3720,51 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
             if after_chs:
                 next_head = src_spans.get(after_chs[0], "")[:400].strip()
 
-        # F2: prev_scene_v2 tail from previous validated chunk/sub-chunk OR cross-batch / adoption history
+        # F2: prev_scene_v2 tail & relevant-filtered provisional_newterms (100% SHA-pinned; seam continuity preserved)
         prev_tail = ""
         w3_dir = bd / "staging" / "w3_chunks"
-        provisional_terms: list[str] = []
+        all_provisional_items: list[dict[str, str]] = []
+        seen_prov_sources: set[str] = set()
+        prev_validated_sources: set[str] = set()
+        provisional_newterms_pins: list[dict[str, Any]] = []
         if chunk_obj is not None:
             cur_idx_in_list = next((i for i, x in enumerate(all_chunks) if x["chunk_id"] == chunk_obj["chunk_id"]), -1)
-            for prev_chunk in reversed(all_chunks[: max(0, cur_idx_in_list)]):
-                if prev_chunk["status"] == "validated":
-                    pfile = w3_dir / f"{prev_chunk['chunk_id']}_{prev_chunk['attempt_id']}.txt"
-                    if not prev_tail and pfile.is_file():
-                        prev_tail = c.read_utf8_strict(pfile)[-600:].strip()
-                    nt_f = w3_dir / f"newterms_{prev_chunk['chunk_id']}_{prev_chunk['attempt_id']}.tsv"
-                    if nt_f.is_file():
-                        for ln in c.read_utf8_strict(nt_f).splitlines():
-                            cols = ln.split("\t")
-                            if len(cols) == 3 and cols[0].strip().lower() != "source":
-                                provisional_terms.append(f"- {cols[0].strip()} => {cols[1].strip()} [{cols[2].strip()}, provisional]")
+            for prev_chunk in all_chunks[: max(0, cur_idx_in_list)]:
+                if prev_chunk["status"] != "validated":
+                    continue
+                if int(prev_chunk.get("lane_generation", active_gen)) != active_gen:
+                    continue
+                prev_validated_sources = set()
+                pfile = w3_dir / f"{prev_chunk['chunk_id']}_{prev_chunk['attempt_id']}.txt"
+                if pfile.is_file():
+                    prev_tail = c.read_utf8_strict(pfile)[-600:].strip()
+                nt_f = w3_dir / f"newterms_{prev_chunk['chunk_id']}_{prev_chunk['attempt_id']}.tsv"
+                if nt_f.is_file():
+                    nt_bytes = c.read_bytes_strict(nt_f)
+                    provisional_newterms_pins.append({"chunk_id": prev_chunk["chunk_id"], "newterms_sha256": c.sha256_bytes(nt_bytes)})
+                    for ln in nt_bytes.decode("utf-8", errors="strict").splitlines():
+                        cols = ln.split("\t")
+                        if len(cols) == 3 and cols[0].strip().lower() != "source":
+                            s_col = cols[0].strip()
+                            t_col = cols[1].strip()
+                            cat_col = cols[2].strip()
+                            if not s_col:
+                                continue
+                            prev_validated_sources.add(s_col)
+                            if s_col not in seen_prov_sources:
+                                seen_prov_sources.add(s_col)
+                                all_provisional_items.append({"source": s_col, "target": t_col, "category": cat_col})
+                else:
+                    provisional_newterms_pins.append({"chunk_id": prev_chunk["chunk_id"], "newterms_sha256": None})
+        prov_match_haystack = curr_text + "\n" + next_head
+        filtered_provisional_items = [
+            it for it in all_provisional_items
+            if (it["source"] in prov_match_haystack) or (it["source"] in prev_validated_sources)
+        ]
+        provisional_terms: list[str] = [
+            f"- {it['source']} => {it['target']} [{it['category']}, provisional]"
+            for it in filtered_provisional_items
+        ]
         if not prev_tail:
             prev_tail, prev_tail_status = _find_cross_batch_prev_tail_with_status(
                 nd, args.batch, bstate["edition_id"], min(chapters), profile
@@ -3658,14 +3839,15 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
 
         line_range_str = ", ".join(f"ch.{r['chapter_id']}:L{r['start_line']}-{r['end_line']}" for r in chapter_line_ranges)
         cid_label = args.chunk or f"C{min(chapters)}_{max(chapters)}"
+        cast_clean = cast_block.replace("\r\n", "\n").replace("\r", "\n").strip()
+        cast_tail = f"\n\n{cast_clean}\n" if (cast_clean and "# CAST - CHARACTER GENDERS" not in clean_style) else "\n"
         static_prefix_body = (
             "<!-- LAYER 1: STATIC PREFIX (KV-CACHE PINNED) -->\n"
             "# W3 DIRECT SHIFT-LEFT RULES\n"
             "1. Accuracy > Terminology > Naturalness > Voice > Pragmatic > Cultural.\n"
             "2. Honor Cast Gender Block & Pair-Wise Pronoun Matrix.\n"
             "3. Preserve Protected Choices, modality hedges, markers, and 1:1 chapter/paragraph structure.\n\n"
-            f"{clean_style}\n\n"
-            f"{cast_block.strip()}\n"
+            f"{clean_style}{cast_tail}"
         )
         shared_global_path: Path | None = None
         shared_global_bytes: bytes | None = None
@@ -3712,6 +3894,9 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
             "chapter_line_ranges": chapter_line_ranges,
             "prev_tail_status": prev_tail_status,
             "authority_version": bstate["authority_version"],
+            "provisional_newterms_count": len(filtered_provisional_items),
+            "provisional_newterms_total": len(all_provisional_items),
+            "provisional_newterms_pins": provisional_newterms_pins,
             "files": dict(emitted),
             "input_pack_sha256": input_pack_sha,
         }
@@ -3748,6 +3933,11 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
         if shared_global_path is not None and shared_global_bytes is not None:
             c.atomic_write_bytes(shared_global_path, shared_global_bytes, allowed_root=nd)
         c.atomic_write_bytes(bpath, bundle_bytes, allowed_root=nd)
+    extra_manifest: dict[str, Any] = {}
+    if args.mode == "w3-direct":
+        extra_manifest["provisional_newterms_count"] = len(filtered_provisional_items)
+        extra_manifest["provisional_newterms_total"] = len(all_provisional_items)
+        extra_manifest["provisional_newterms_pins"] = provisional_newterms_pins
     elif args.mode == "w4-blind-reader":
         out_dir.mkdir(parents=True, exist_ok=True)
         rdr_spans = {
@@ -3762,12 +3952,213 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
         body = "\n\n".join(rdr_spans.get(ch, "").strip() for ch in chapters if ch in rdr_spans) + "\n"
         p = out_dir / "reader_blind_slice.txt"
         emitted[p.name] = c.atomic_write_bytes(p, body.encode("utf-8"), allowed_root=nd)
-    else:
+    elif args.mode == "w2-source":
+        validated_prov: tuple[str, list[dict[str, Any]]] | None = None
+        if provisional_arg:
+            prov_p = c.check_input_path(provisional_arg, workspace, novel_id=args.novel, allowed_root=bd / "staging")
+            if not prov_p.is_file():
+                raise c.UNTWError(c.EXIT_IO, "MISSING_PROVISIONAL_FILE", f"Provisional handoff file not found: {prov_p}")
+            prov_bytes = c.read_bytes_strict(prov_p)
+            prov_sha = c.sha256_bytes(prov_bytes)
+            try:
+                prov_doc = vs.strict_json_loads(prov_bytes.decode("utf-8", errors="strict"))
+            except Exception as exc:
+                raise c.UNTWError(c.EXIT_IO, "INVALID_PROVISIONAL_JSON", f"Invalid provisional JSON {prov_p}: {exc}") from exc
+            if not isinstance(prov_doc, dict):
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "INVALID_PROVISIONAL_FORMAT",
+                    "Provisional handoff file must be a JSON object carrying novel_id, batch_id, authority_sha256, and terms[].",
+                )
+            if (
+                prov_doc.get("stage") == "w4"
+                or prov_doc.get("status") == "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT"
+                or isinstance(prov_doc.get("wave_hints_handoff"), dict)
+            ):
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "INVALID_PROVISIONAL_FORMAT",
+                    "Received W4 wave-hints artifact where W2 --provisional handoff was expected.",
+                )
+            handoff_obj = prov_doc.get("provisional_handoff") if isinstance(prov_doc.get("provisional_handoff"), dict) else prov_doc
+            if handoff_obj.get("status") == "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT":
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "INVALID_PROVISIONAL_FORMAT",
+                    "Received W4 wave-hints artifact where W2 --provisional handoff was expected.",
+                )
+            p_novel = handoff_obj.get("novel_id") if handoff_obj.get("novel_id") is not None else prov_doc.get("novel_id")
+            p_batch = handoff_obj.get("batch_id") if handoff_obj.get("batch_id") is not None else prov_doc.get("batch_id")
+            p_asha = handoff_obj.get("authority_sha256") if handoff_obj.get("authority_sha256") is not None else prov_doc.get("authority_sha256")
+            if not isinstance(p_novel, str) or p_novel != args.novel:
+                raise c.UNTWError(c.EXIT_CONFLICT, "PROVISIONAL_SCOPE_MISMATCH", f"Provisional novel_id {p_novel!r} != {args.novel!r}")
+            if not isinstance(p_batch, str) or p_batch != args.batch:
+                raise c.UNTWError(c.EXIT_CONFLICT, "PROVISIONAL_SCOPE_MISMATCH", f"Provisional batch_id {p_batch!r} != {args.batch!r}")
+            if not isinstance(p_asha, str) or p_asha != mg_sha:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "PROVISIONAL_AUTHORITY_STALE",
+                    f"Provisional authority_sha256 {str(p_asha)[:12]!r} != live {mg_sha[:12]!r}",
+                )
+            raw_prov_terms = handoff_obj.get("terms")
+            if not isinstance(raw_prov_terms, list):
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", "Provisional handoff must contain a terms[] list.")
+            validated_prov = (prov_sha, raw_prov_terms)
+
         out_dir.mkdir(parents=True, exist_ok=True)
         src_body = "\n\n".join(src_spans.get(ch, "").strip() for ch in chapters if ch in src_spans) + "\n"
         p = out_dir / "source_slice.txt"
         emitted[p.name] = c.atomic_write_bytes(p, src_body.encode("utf-8"), allowed_root=nd)
-        if args.mode == "w4-semantic" and (bd / "Reader_CURRENT.txt").is_file():
+
+        all_terms = [t for t in mg.get("terms", []) if isinstance(t, dict)]
+        global_terms = [t for t in all_terms if t.get("scope") == "global"]
+        matched_terms = [
+            t for t in all_terms
+            if (t.get("source") and t["source"] in src_body)
+            or any(v in src_body for v in t.get("source_variants", []))
+        ]
+        extra_manifest["glossary_metrics"] = {
+            "authority_sha256": mg_sha,
+            "total_terms": len(all_terms),
+            "global_terms": len(global_terms),
+            "matched_terms": len(matched_terms),
+            "global_ratio": round(len(global_terms) / len(all_terms), 4) if all_terms else 0.0,
+            "compact_projection": True,
+        }
+        if getattr(args, "shared_global", False):
+            sg_p = (bd / "staging") / f"W2_SHARED_GLOBAL_TERMS_{mg_sha[:12]}.json"
+            sg_doc = {
+                "schema_version": mg.get("schema_version", 1),
+                "novel_id": args.novel,
+                "authority_sha256": mg_sha,
+                "updated_at": mg.get("updated_at"),
+                "compact_projection": True,
+                "terms": [_compact_master_term(t) for t in global_terms],
+            }
+            sg_sha = c.atomic_write_bytes(sg_p, _dump_compact_json_bytes(sg_doc), allowed_root=nd)
+            extra_manifest["shared_global_relpath"] = sg_p.relative_to(bd).as_posix()
+            extra_manifest["shared_global_sha256"] = sg_sha
+            extra_manifest["global_term_count"] = len(global_terms)
+            sliced_terms = [_compact_master_term(t) for t in matched_terms]
+        else:
+            sliced_terms = [
+                _compact_master_term(t) for t in all_terms
+                if t.get("scope") == "global"
+                or (t.get("source") and t["source"] in src_body)
+                or any(v in src_body for v in t.get("source_variants", []))
+            ]
+        mg_slice = {
+            "schema_version": mg.get("schema_version", 1),
+            "novel_id": args.novel,
+            "authority_sha256": mg_sha,
+            "updated_at": mg.get("updated_at"),
+            "compact_projection": True,
+            "terms": sliced_terms,
+        }
+        mg_sl_p = out_dir / "MASTER_GLOSSARY_slice.json"
+        emitted[mg_sl_p.name] = c.atomic_write_bytes(mg_sl_p, _dump_compact_json_bytes(mg_slice), allowed_root=nd)
+
+        if validated_prov is not None:
+            prov_sha, raw_prov_terms = validated_prov
+            matched_prov: list[dict[str, Any]] = []
+            for item in raw_prov_terms:
+                if not isinstance(item, dict):
+                    continue
+                keys_to_check = []
+                for k in ("term_cn", "source", "term_source"):
+                    sv = item.get(k)
+                    if isinstance(sv, str) and sv.strip():
+                        keys_to_check.append(sv.strip())
+                for v in (item.get("variants") or item.get("source_variants") or []):
+                    if isinstance(v, str) and v.strip():
+                        keys_to_check.append(v.strip())
+                if any(k in src_body for k in keys_to_check):
+                    matched_prov.append(item)
+            prov_slice_doc = {
+                "schema_version": 1,
+                "status": "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK",
+                "novel_id": args.novel,
+                "batch_id": args.batch,
+                "authority_sha256": mg_sha,
+                "source_handoff_sha256": prov_sha,
+                "matched_count": len(matched_prov),
+                "total_input_count": len(raw_prov_terms),
+                "terms": matched_prov,
+            }
+            prov_out_p = out_dir / "PROVISIONAL_WAVE_TERMS_slice.json"
+            emitted[prov_out_p.name] = c.atomic_write_bytes(prov_out_p, _dump_compact_json_bytes(prov_slice_doc), allowed_root=nd)
+            extra_manifest["provisional_handoff"] = {
+                "source_handoff_sha256": prov_sha,
+                "matched_count": len(matched_prov),
+                "total_input_count": len(raw_prov_terms),
+                "status": "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK",
+            }
+        else:
+            stale_prov = out_dir / "PROVISIONAL_WAVE_TERMS_slice.json"
+            if stale_prov.exists() or c.is_reparse_or_symlink(stale_prov):
+                c.assert_no_junction_escape(stale_prov, bd / "staging")
+                if stale_prov.is_file():
+                    stale_prov.unlink()
+    else:  # w4-semantic
+        validated_wh: tuple[str, list[Any], list[Any]] | None = None
+        if wave_hints_arg:
+            wh_p = c.check_input_path(wave_hints_arg, workspace, novel_id=args.novel, allowed_root=bd / "staging")
+            if not wh_p.is_file():
+                raise c.UNTWError(c.EXIT_IO, "MISSING_WAVE_HINTS_FILE", f"Wave hints file not found: {wh_p}")
+            wh_bytes = c.read_bytes_strict(wh_p)
+            wh_sha = c.sha256_bytes(wh_bytes)
+            try:
+                wh_doc = vs.strict_json_loads(wh_bytes.decode("utf-8", errors="strict"))
+            except Exception as exc:
+                raise c.UNTWError(c.EXIT_IO, "INVALID_WAVE_HINTS_JSON", f"Invalid wave hints JSON {wh_p}: {exc}") from exc
+            if not isinstance(wh_doc, dict):
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_WAVE_HINTS_FORMAT", "Wave hints file must be a JSON object.")
+            if (
+                wh_doc.get("stage") == "w2"
+                or wh_doc.get("status") == "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK"
+                or isinstance(wh_doc.get("provisional_handoff"), dict)
+            ):
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "INVALID_WAVE_HINTS_FORMAT",
+                    "Received W2 provisional artifact where W4 --wave-hints handoff was expected.",
+                )
+            hints_obj = wh_doc.get("wave_hints_handoff") if isinstance(wh_doc.get("wave_hints_handoff"), dict) else wh_doc
+            if hints_obj.get("status") == "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK":
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "INVALID_WAVE_HINTS_FORMAT",
+                    "Received W2 provisional artifact where W4 --wave-hints handoff was expected.",
+                )
+            h_novel = hints_obj.get("novel_id") if hints_obj.get("novel_id") is not None else wh_doc.get("novel_id")
+            h_batch = hints_obj.get("batch_id") if hints_obj.get("batch_id") is not None else wh_doc.get("batch_id")
+            h_auth = hints_obj.get("authority_version") if "authority_version" in hints_obj else wh_doc.get("authority_version")
+            if not isinstance(h_novel, str) or h_novel != args.novel:
+                raise c.UNTWError(c.EXIT_CONFLICT, "WAVE_HINTS_SCOPE_MISMATCH", f"Wave hints novel_id {h_novel!r} != {args.novel!r}")
+            if not isinstance(h_batch, str) or h_batch != args.batch:
+                raise c.UNTWError(c.EXIT_CONFLICT, "WAVE_HINTS_SCOPE_MISMATCH", f"Wave hints batch_id {h_batch!r} != {args.batch!r}")
+            if not vs.is_strict_int(h_auth) or int(h_auth) != int(live_auth_ver):
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "WAVE_HINTS_AUTHORITY_STALE",
+                    f"Wave hints authority_version {h_auth!r} != live {live_auth_ver}",
+                )
+            h_fams = hints_obj.get("families", [])
+            h_clusters = hints_obj.get("possible_family_alias_clusters", [])
+            if not isinstance(h_fams, list) or not isinstance(h_clusters, list):
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "INVALID_WAVE_HINTS_FORMAT",
+                    "Wave hints families and possible_family_alias_clusters must be lists.",
+                )
+            validated_wh = (wh_sha, h_fams, h_clusters)
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        src_body = "\n\n".join(src_spans.get(ch, "").strip() for ch in chapters if ch in src_spans) + "\n"
+        p = out_dir / "source_slice.txt"
+        emitted[p.name] = c.atomic_write_bytes(p, src_body.encode("utf-8"), allowed_root=nd)
+        rbody_bytes: bytes | None = None
+        if (bd / "Reader_CURRENT.txt").is_file():
             rdr_spans = {
                 s.chapter_num: s.normalized_text
                 for s in c.parse_chapters_from_bytes(
@@ -3778,8 +4169,59 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                 )
             }
             rbody = "\n\n".join(rdr_spans.get(ch, "").strip() for ch in chapters if ch in rdr_spans) + "\n"
+            rbody_bytes = rbody.encode("utf-8")
             rp = out_dir / "reader_slice.txt"
-            emitted[rp.name] = c.atomic_write_bytes(rp, rbody.encode("utf-8"), allowed_root=nd)
+            emitted[rp.name] = c.atomic_write_bytes(rp, rbody_bytes, allowed_root=nd)
+        if (bd / "RAW0.txt").is_file() and rbody_bytes is not None:
+            raw0_spans = {
+                s.chapter_num: s.normalized_text
+                for s in c.parse_chapters_from_bytes(
+                    c.read_bytes_strict(bd / "RAW0.txt"),
+                    c.get_target_heading_regex(profile),
+                    dialogue_openers=openers,
+                    target_number_regex=num_re,
+                )
+            }
+            raw0_body = "\n\n".join(raw0_spans.get(ch, "").strip() for ch in chapters if ch in raw0_spans) + "\n"
+            raw0_bytes = raw0_body.encode("utf-8")
+            raw0_identical = raw0_bytes == rbody_bytes
+            extra_manifest["raw0_identical_to_reader"] = raw0_identical
+            extra_manifest["raw0_slice_sha256"] = c.sha256_bytes(raw0_bytes)
+            raw0_p = out_dir / "raw0_slice.txt"
+            if not raw0_identical:
+                emitted[raw0_p.name] = c.atomic_write_bytes(raw0_p, raw0_bytes, allowed_root=nd)
+            elif raw0_p.exists() or c.is_reparse_or_symlink(raw0_p):
+                c.assert_no_junction_escape(raw0_p, bd / "staging")
+                if raw0_p.is_file():
+                    raw0_p.unlink()
+
+        if validated_wh is not None:
+            wh_sha, h_fams, h_clusters = validated_wh
+            wh_out = {
+                "schema_version": 1,
+                "status": "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT",
+                "forbidden_in_blind_review": True,
+                "novel_id": args.novel,
+                "batch_id": args.batch,
+                "authority_version": live_auth_ver,
+                "source_hints_sha256": wh_sha,
+                "families": h_fams,
+                "possible_family_alias_clusters": h_clusters,
+            }
+            wh_out_p = out_dir / "WAVE_DIAGNOSIS_HINTS.json"
+            emitted[wh_out_p.name] = c.atomic_write_bytes(wh_out_p, _dump_compact_json_bytes(wh_out), allowed_root=nd)
+            extra_manifest["wave_hints"] = {
+                "source_hints_sha256": wh_sha,
+                "family_count": len(h_fams),
+                "status": "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT",
+                "forbidden_in_blind_review": True,
+            }
+        else:
+            stale_wh = out_dir / "WAVE_DIAGNOSIS_HINTS.json"
+            if stale_wh.exists() or c.is_reparse_or_symlink(stale_wh):
+                c.assert_no_junction_escape(stale_wh, bd / "staging")
+                if stale_wh.is_file():
+                    stale_wh.unlink()
 
     manifest: dict[str, Any] = {
         "schema_version": 1,
@@ -3788,12 +4230,400 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
         "chapter_line_ranges": chapter_line_ranges,
         "prev_tail_status": prev_tail_status,
         "authority_version": bstate["authority_version"],
+        **extra_manifest,
         "files": emitted,
     }
     if input_pack_sha:
         manifest["input_pack_sha256"] = input_pack_sha
     c.atomic_write_json(out_dir / "slice_manifest.json", manifest, allowed_root=nd)
     return {"status": "OK", **manifest}
+
+
+def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
+    """Deterministically group W2/W4 staging JSONL files preserving 100% witnesses, loci, and covered_scope (E05)."""
+    nd = c.get_novel_dir(workspace, args.novel)
+    bd = c.get_batch_dir(nd, args.batch)
+    stage = str(args.stage)
+    staging_root = bd / "staging"
+    staging_real = staging_root.resolve()
+
+    resolved_inputs: list[Path] = []
+    seen_input_keys: set[str] = set()
+    for raw_inp in args.inputs:
+        inp_p = c.check_input_path(raw_inp, workspace, novel_id=args.novel, allowed_root=staging_root)
+        if not inp_p.is_file():
+            raise c.UNTWError(c.EXIT_IO, "MISSING_STAGING_INPUT", f"Staging input file not found: {inp_p}")
+        inp_key = os.path.normcase(os.fspath(inp_p.resolve()))
+        if inp_key in seen_input_keys:
+            continue
+        seen_input_keys.add(inp_key)
+        resolved_inputs.append(inp_p)
+
+    out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=staging_root)
+    if os.path.normcase(os.fspath(out_p.resolve())) in seen_input_keys:
+        raise c.UNTWError(c.EXIT_CONFLICT, "PATH_ALIAS_CONFLICT", f"--out cannot alias one of --inputs: {out_p}")
+
+    covered_chapters: set[int] = set()
+    task_results: list[dict[str, Any]] = []
+    chapter_done_records: list[dict[str, Any]] = []
+    radar_keep_records: list[dict[str, Any]] = []
+    missing_terminal_files: list[str] = []
+    parsed_findings: list[tuple[str, dict[str, Any]]] = []
+
+    def _collect_chapters(val: Any) -> None:
+        if isinstance(val, int) and not isinstance(val, bool):
+            covered_chapters.add(val)
+        elif isinstance(val, str) and val.strip().isdigit():
+            covered_chapters.add(int(val.strip()))
+        elif isinstance(val, list):
+            for x in val:
+                _collect_chapters(x)
+
+    for inp_p in resolved_inputs:
+        win_label = inp_p.resolve().relative_to(staging_real).as_posix()
+        raw_txt = c.read_utf8_strict(inp_p)
+        saw_terminal = False
+        for ln_no, ln in enumerate(raw_txt.splitlines(), start=1):
+            if not ln.strip():
+                continue
+            try:
+                row = vs.strict_json_loads(ln)
+            except Exception as exc:
+                raise c.UNTWError(c.EXIT_IO, "INVALID_STAGING_JSONL", f"Corrupt JSONL at {win_label}:{ln_no}: {exc}") from exc
+            if not isinstance(row, dict):
+                raise c.UNTWError(c.EXIT_IO, "INVALID_STAGING_JSONL", f"Non-object JSONL row at {win_label}:{ln_no}")
+            rec_type = str(row.get("record_type") or "").strip()
+            if _is_terminal_task_result_row(row):
+                saw_terminal = True
+                _collect_chapters(row.get("covered_scope"))
+                task_results.append(
+                    {
+                        "file": win_label,
+                        "work_order_id": row.get("work_order_id"),
+                        "role": row.get("role"),
+                        "status": row.get("status"),
+                        "session_handle": row.get("session_handle"),
+                        "covered_scope": row.get("covered_scope"),
+                    }
+                )
+            elif rec_type == "chapter_done":
+                _collect_chapters(row.get("chapter_id"))
+                chapter_done_records.append(
+                    {
+                        "window": win_label,
+                        "chapter_id": row.get("chapter_id"),
+                        "state": row.get("state"),
+                        "covered_100pct": row.get("covered_100pct"),
+                        "pronoun_audit_pass": row.get("pronoun_audit_pass"),
+                        "boundary_handoff_note": row.get("boundary_handoff_note"),
+                        "blocking_count": row.get("blocking_count"),
+                        "non_blocking_count": row.get("non_blocking_count"),
+                    }
+                )
+            elif rec_type == "radar_keep":
+                _collect_chapters(row.get("chapter_id"))
+                radar_keep_records.append({"_window": win_label, **row})
+            else:
+                _collect_chapters(row.get("chapters"))
+                _collect_chapters(row.get("chapter_id"))
+                parsed_findings.append((win_label, row))
+        if not saw_terminal:
+            missing_terminal_files.append(win_label)
+
+    live_auth_ver = c.get_live_authority_version(nd)
+    mg_p = nd / "MASTER_GLOSSARY.json"
+    mg_sha = c.sha256_file(mg_p) if mg_p.is_file() else None
+    rdr_p = bd / "Reader_CURRENT.txt"
+    rdr_sha = c.sha256_file(rdr_p) if rdr_p.is_file() else None
+    input_rel_labels = [p.resolve().relative_to(staging_real).as_posix() for p in resolved_inputs]
+
+    if stage == "w2":
+        term_buckets: dict[str, dict[str, Any]] = {}
+        non_term_ops: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        total_new_term_rows = 0
+
+        for win_label, row in parsed_findings:
+            op = str(row.get("op") or "").strip()
+            if not op and any(k in row for k in ("term_cn", "term_source", "source")):
+                op = "new_term"
+            if op != "new_term":
+                non_term_ops[op or "other"].append({"_window": win_label, **row})
+                continue
+            key = str(row.get("term_source") or row.get("term_cn") or row.get("source") or "").strip()
+            if not key:
+                non_term_ops["malformed_empty_term"].append({"_window": win_label, **row})
+                continue
+            total_new_term_rows += 1
+            b = term_buckets.setdefault(
+                key,
+                {
+                    "term_source": key,
+                    "windows": set(),
+                    "chapters": set(),
+                    "variants": set(),
+                    "proposals": [],
+                },
+            )
+            b["windows"].add(win_label)
+            for ch in (row.get("chapters") or []):
+                if isinstance(ch, int) and not isinstance(ch, bool):
+                    b["chapters"].add(ch)
+            if isinstance(row.get("chapter_id"), int) and not isinstance(row.get("chapter_id"), bool):
+                b["chapters"].add(row["chapter_id"])
+            for v in (row.get("variants") or row.get("source_variants") or []):
+                if isinstance(v, str) and v.strip():
+                    b["variants"].add(v.strip())
+            tgt = str(row.get("proposed_target") if row.get("proposed_target") is not None else (row.get("target") or "")).strip()
+            br = str(row.get("branch") or "").strip()
+            prop_item: dict[str, Any] = {
+                "window": win_label,
+                "target": tgt,
+                "branch": br,
+                "category": row.get("category"),
+                "gender": row.get("gender"),
+                "anchor_quote": row.get("anchor_quote") or row.get("anchor"),
+                "evidence": row.get("evidence"),
+                "needs_research": bool(row.get("needs_research", False)),
+            }
+            for extra_k in ("finding_id", "blocking_level", "ordinary_senses_note", "w4_watchlist_entry"):
+                extra_v = row.get(extra_k)
+                if extra_v not in (None, "", []):
+                    prop_item[extra_k] = extra_v
+            b["proposals"].append(prop_item)
+
+        needs_research: list[dict[str, Any]] = []
+        multi_agreed: list[dict[str, Any]] = []
+        multi_conflicting: list[dict[str, Any]] = []
+        single_window: list[dict[str, Any]] = []
+        handoff_terms: list[dict[str, Any]] = []
+
+        for key in sorted(term_buckets.keys()):
+            b = term_buckets[key]
+            wins_sorted = sorted(b["windows"])
+            chs_sorted = sorted(b["chapters"])
+            vars_sorted = sorted(b["variants"])
+            props = b["proposals"]
+            sigs: list[tuple[str, str]] = []
+            for p in props:
+                sig = (p["target"], p["branch"])
+                if sig not in sigs:
+                    sigs.append(sig)
+            has_research_flag = any(p["needs_research"] or p["branch"].upper() == "HOLD" or not p["target"] for p in props)
+            entry = {
+                "term_source": key,
+                "windows": wins_sorted,
+                "window_count": len(wins_sorted),
+                "chapters": chs_sorted,
+                "variants": vars_sorted,
+                "signatures": [{"target": t, "branch": br} for t, br in sigs],
+                "proposals": props,
+            }
+            if has_research_flag:
+                state_lbl = "needs_research"
+                needs_research.append(entry)
+            elif len(wins_sorted) >= 2 and len(sigs) == 1:
+                state_lbl = "agreed"
+                multi_agreed.append(entry)
+            elif len(wins_sorted) >= 2:
+                state_lbl = "conflicting"
+                multi_conflicting.append(entry)
+            else:
+                state_lbl = "single"
+                single_window.append(entry)
+            ht_item: dict[str, Any] = {
+                "term_source": key,
+                "variants": vars_sorted,
+                "state": state_lbl,
+                "signatures": entry["signatures"],
+                "chapters": chs_sorted,
+                "window_count": len(wins_sorted),
+            }
+            if len(sigs) > 1:
+                ht_item["has_conflict"] = True
+            handoff_terms.append(ht_item)
+
+        out_doc: dict[str, Any] = {
+            "schema_version": 1,
+            "stage": "w2",
+            "novel_id": args.novel,
+            "batch_id": args.batch,
+            "authority_version": live_auth_ver,
+            "authority_sha256": mg_sha,
+            "input_files": input_rel_labels,
+            "covered_scope": sorted(covered_chapters),
+            "task_results": task_results,
+            "missing_terminal_files": missing_terminal_files,
+            "summary": {
+                "total_finding_rows": len(parsed_findings),
+                "total_new_term_rows": total_new_term_rows,
+                "distinct_new_terms": len(term_buckets),
+                "needs_research_count": len(needs_research),
+                "multi_window_agreed_count": len(multi_agreed),
+                "multi_window_conflicting_count": len(multi_conflicting),
+                "single_window_count": len(single_window),
+                "non_term_ops_counts": {k: len(v) for k, v in sorted(non_term_ops.items())},
+                "chapter_done_count": len(chapter_done_records),
+                "radar_keep_count": len(radar_keep_records),
+            },
+            "needs_research": needs_research,
+            "multi_window_agreed": multi_agreed,
+            "multi_window_conflicting": multi_conflicting,
+            "single_window": single_window,
+            "non_term_ops": dict(sorted(non_term_ops.items())),
+            "provisional_handoff": {
+                "schema_version": 1,
+                "status": "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK",
+                "novel_id": args.novel,
+                "batch_id": args.batch,
+                "authority_sha256": mg_sha,
+                "terms": handoff_terms,
+            },
+            "generated_at": c.utc_now_iso(),
+        }
+        if chapter_done_records:
+            out_doc["chapter_done_records"] = chapter_done_records
+        if radar_keep_records:
+            out_doc["radar_keep_records"] = radar_keep_records
+    else:  # w4
+        loci_seen: set[tuple[Any, str, str, str]] = set()
+        fam_map: dict[str, dict[str, Any]] = {}
+        ungrouped_ids: list[str] = []
+        ungrouped_findings: list[dict[str, Any]] = []
+
+        for idx, (win_label, row) in enumerate(parsed_findings, start=1):
+            fid = str(row.get("finding_id") or f"{win_label}#{idx}")
+            ch = row.get("chapter_id")
+            anchor = str(row.get("anchor") or row.get("anchor_quote") or "")
+            before = str(row.get("before") or row.get("before_line") or "")
+            after = str(row.get("after") or row.get("after_line") or "")
+            loci_seen.add((ch, anchor, before, after))
+
+            bl = str(row.get("blocking_level") or "UNKNOWN")
+            rsn = str(row.get("reason") or row.get("evidence") or "").strip()
+            locus_item: dict[str, Any] = {
+                "finding_id": fid,
+                "window": win_label,
+                "chapter_id": ch,
+                "coord_mode": row.get("coord_mode"),
+                "anchor": anchor,
+                "blocking_level": bl,
+                "action": row.get("action"),
+            }
+
+            fam = str(row.get("family_id") or "").strip()
+            if not fam:
+                ungrouped_ids.append(fid)
+                ungrouped_findings.append({**locus_item, "reason": rsn})
+                continue
+            fb = fam_map.setdefault(
+                fam,
+                {
+                    "family_id": fam,
+                    "count": 0,
+                    "windows": set(),
+                    "chapters": set(),
+                    "blocking_levels": Counter(),
+                    "unique_reasons": [],
+                    "_reason_set": set(),
+                    "finding_ids": [],
+                    "loci": [],
+                },
+            )
+            fb["count"] += 1
+            fb["windows"].add(win_label)
+            if isinstance(ch, int) and not isinstance(ch, bool):
+                fb["chapters"].add(ch)
+            fb["blocking_levels"][bl] += 1
+            if rsn and rsn not in fb["_reason_set"]:
+                fb["_reason_set"].add(rsn)
+                fb["unique_reasons"].append(rsn)
+            fb["finding_ids"].append(fid)
+            fb["loci"].append(locus_item)
+
+        families_out: list[dict[str, Any]] = []
+        hint_families: list[dict[str, Any]] = []
+        for fam_key in sorted(fam_map.keys(), key=lambda k: (-fam_map[k]["count"], k)):
+            fb = fam_map[fam_key]
+            wins_s = sorted(fb["windows"])
+            chs_s = sorted(fb["chapters"])
+            families_out.append(
+                {
+                    "family_id": fam_key,
+                    "count": fb["count"],
+                    "window_count": len(wins_s),
+                    "windows": wins_s,
+                    "chapters": chs_s,
+                    "blocking_levels": dict(sorted(fb["blocking_levels"].items())),
+                    "unique_reasons": fb["unique_reasons"],
+                    "finding_ids": fb["finding_ids"],
+                    "loci": fb["loci"],
+                }
+            )
+            hint_families.append(
+                {
+                    "family_id": fam_key,
+                    "count": fb["count"],
+                    "window_count": len(wins_s),
+                    "chapters": chs_s,
+                    "sample_reasons": fb["unique_reasons"][:3],
+                }
+            )
+        alias_clusters = _detect_family_alias_clusters(list(fam_map.keys()))
+
+        out_doc = {
+            "schema_version": 1,
+            "stage": "w4",
+            "novel_id": args.novel,
+            "batch_id": args.batch,
+            "authority_version": live_auth_ver,
+            "reader_sha256": rdr_sha,
+            "input_files": input_rel_labels,
+            "covered_scope": sorted(covered_chapters),
+            "task_results": task_results,
+            "missing_terminal_files": missing_terminal_files,
+            "summary": {
+                "total_findings": len(parsed_findings),
+                "distinct_loci_count": len(loci_seen),
+                "family_count": len(families_out),
+                "cross_window_family_count": sum(1 for f in families_out if f["window_count"] >= 2),
+                "possible_family_alias_cluster_count": len(alias_clusters),
+                "ungrouped_findings_count": len(ungrouped_ids),
+                "chapter_done_count": len(chapter_done_records),
+                "radar_keep_count": len(radar_keep_records),
+            },
+            "families": families_out,
+            "possible_family_alias_clusters": alias_clusters,
+            "ungrouped_finding_ids": ungrouped_ids,
+            "ungrouped_findings": ungrouped_findings,
+            "chapter_done_records": chapter_done_records,
+            "radar_keep_records": radar_keep_records,
+            "wave_hints_handoff": {
+                "schema_version": 1,
+                "status": "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT",
+                "forbidden_in_blind_review": True,
+                "novel_id": args.novel,
+                "batch_id": args.batch,
+                "authority_version": live_auth_ver,
+                "reader_sha256": rdr_sha,
+                "families": hint_families,
+                "possible_family_alias_clusters": alias_clusters,
+            },
+            "generated_at": c.utc_now_iso(),
+        }
+
+    out_sha = c.atomic_write_bytes(out_p, _dump_compact_json_bytes(out_doc), allowed_root=nd)
+    return {
+        "status": "OK",
+        "operation": "batch.reduce-staging",
+        "stage": stage,
+        "novel_id": args.novel,
+        "batch_id": args.batch,
+        "out": str(out_p),
+        "out_sha256": out_sha,
+        "summary": out_doc["summary"],
+        "covered_scope": out_doc["covered_scope"],
+        "missing_terminal_files": missing_terminal_files,
+    }
 
 
 def cmd_diff_master(args: Any, workspace: Path) -> dict[str, Any]:
@@ -5018,6 +5848,15 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_sw.add_argument("--mode", required=True, choices=["w2-source", "w3-direct", "w4-semantic", "w4-blind-reader"])
     p_sw.add_argument("--out-dir", required=True)
     p_sw.add_argument("--shared-global", action="store_true")
+    p_sw.add_argument("--provisional", default=None, help="Read-only prior-wave provisional JSON (w2-source only; forbidden in blind modes)")
+    p_sw.add_argument("--wave-hints", default=None, help="Read-only prior-wave family hints JSON (w4-semantic only; forbidden in blind modes)")
+
+    p_rsg = sub.add_parser("reduce-staging")
+    p_rsg.add_argument("--novel", required=True)
+    p_rsg.add_argument("--batch", required=True)
+    p_rsg.add_argument("--stage", required=True, choices=["w2", "w4"])
+    p_rsg.add_argument("--inputs", nargs="+", required=True)
+    p_rsg.add_argument("--out", required=True)
 
     p_dm = sub.add_parser("diff-master")
     p_dm.add_argument("--novel", required=True)
@@ -5126,6 +5965,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_w3_record(args, workspace)
         elif args.subcmd == "slice-window":
             res = cmd_slice_window(args, workspace)
+        elif args.subcmd == "reduce-staging":
+            res = cmd_reduce_staging(args, workspace)
         elif args.subcmd == "diff-master":
             res = cmd_diff_master(args, workspace)
         elif args.subcmd == "mark-reviewed":

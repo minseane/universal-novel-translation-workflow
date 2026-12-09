@@ -14,6 +14,10 @@ Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
 
 ---
 
+## Upgrading from `v1.2.0` to `v1.2.1`
+- **Zero forced migration:** All existing `v1.2.0` novels, verified `W2` deliveries (`agent_direct` or external adapters), and paused batches continue cleanly.
+- **Runtime `/w6` `system-apply` vs Upstream/Owner Git Upgrades:** Runtime `/w6` `integrity.py system-apply` always requires `ACTIVE_BATCHES == []` across all novels so agents cannot hot-swap `.py` files mid-batch. For backward-compatible upstream/owner PATCH Git upgrades (zero schema breaks, verified via isolated tests), pulling at a clean stage boundary is safe strictly when `0` helper leases and `0` pending WAL intents exist.
+
 ## Path A — Git Checkout Upgrade (Recommended)
 
 1. Verify all active batches are closed or saved cleanly, and check `git status`:

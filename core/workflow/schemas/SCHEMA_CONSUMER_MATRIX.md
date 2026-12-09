@@ -1,4 +1,4 @@
-# UNTW Schema & Authority Consumer Matrix (`v1.2.0`)
+# UNTW Schema & Authority Consumer Matrix (`v1.2.1`)
 
 This matrix maps **100% of field groups** across all **15 JSON Schemas** plus **`CHAPTER_MAP.csv`**, **`ISSUES_AND_LESSONS.csv`** (11-column schema), and **adapter projection payloads** to their exact UNTW Stage(s), Owner JOB(s), Python Helper subcommand(s), Writer(s), Reader/Gate Consumer(s), Legacy/Default Migration behavior, Stdlib Validation Scope, and Fail-Closed Exit Codes (**zero orphan fields**).
 

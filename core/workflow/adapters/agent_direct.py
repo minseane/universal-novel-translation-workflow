@@ -40,11 +40,12 @@ class AgentDirectAdapter(BaseAdapter):
         terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
         cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         target_guidance = build_target_language_guidance(novel_profile)
+        clean_style_text = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
         parts = [
             f"# Lane B W3_DIRECT Brief ({novel_profile['novel_id']} / {batch_id})\n"
             f"- Worker Role: `w3-chunk-translator` (single role, single integrator)\n"
             f"- Active Terms: {len(terms)}",
-            style_text.strip(),
+            clean_style_text,
             target_guidance,
             cast_block.strip(),
         ]

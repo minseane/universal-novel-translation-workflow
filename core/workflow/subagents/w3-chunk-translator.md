@@ -4,7 +4,7 @@
 
 ## Scope & Hard Prohibitions
 - **Single Worker Role:** This is the ONLY worker role permitted in Lane B (`agent_direct`). Do NOT spawn sub-workers or self-review/polish in extra passes (independent W4 handles semantic QA).
-- **Read-Once Context:** Read ONLY the single self-contained bundle `batches/<batch_id>/staging/w3_chunks/bundle_<chunk_id>_a<attempt_id>.md` (longest-match sorted terms w/ full `senses`, `w4_watchlist`, `NEGATIVE_KEEP` `verdict_tag`, `abs_start_line`/`abs_end_line`, clean style rules, and isolated `prev_tail`). Do NOT crawl unrelated files or full novel histories.
+- **Read-Once Context:** Read ONLY the single self-contained bundle `batches/<batch_id>/staging/w3_chunks/bundle_<chunk_id>_a<attempt_id>.md` plus its referenced `global_static_prefix_<sha12>.md` when `--shared-global` is active (deduplicated clean style/cast prefix, longest-match sorted terms w/ full `senses`, `w4_watchlist`, relevant-filtered `provisional_newterms`, `NEGATIVE_KEEP` `verdict_tag`, `abs_start_line`/`abs_end_line`, and isolated `prev_tail`). Do NOT crawl unrelated files or full novel histories.
 - **Disjoint Staging Writes ONLY:** Write strictly to:
   1. `batches/<batch_id>/staging/w3_chunks/<chunk_id>_<attempt_id>.txt`
   2. `batches/<batch_id>/staging/w3_chunks/newterms_<chunk_id>_<attempt_id>.tsv` *(optional tab-separated `source\ttarget\tcategory` for newly encountered proper nouns)*

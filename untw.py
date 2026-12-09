@@ -99,7 +99,7 @@ def warn_if_long_windows_path(root: Path) -> None:
 
 def _print_help() -> None:
     sys.stdout.write(
-        "Universal Novel Translation Workflow (UNTW v1.2.0)\n"
+        "Universal Novel Translation Workflow (UNTW v1.2.1)\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
         "Usage:\n"
         "  python -B untw.py <group> [args...]\n\n"
