@@ -127,6 +127,7 @@
     "style_projection_sha": { "type": ["string", "null"] },
     "style_projection_sha_at_raw0": { "type": ["string", "null"] },
     "raw0_sha": { "type": ["string", "null"] },
+    "w3_merged_raw0_sha": { "type": ["string", "null"] },
     "reader_current_sha": { "type": ["string", "null"] },
     "verified_title_only_chapters": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
     "verified_title_only_source_sha": { "type": ["string", "null"] },

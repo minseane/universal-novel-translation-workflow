@@ -459,12 +459,16 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
         }
         posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
 
-        republish_ok = False
+        republish_chapter_map: dict[int, str] | None = None
         if args.ceo_republish_receipt:
-            rep_p = c.check_input_path(args.ceo_republish_receipt, workspace, novel_id=args.novel, allowed_root=nd)
-            rr = vs.strict_json_loads(c.read_utf8_strict(rep_p))
-            if rr.get("approved") is True and rr.get("batch_id") == args.batch:
-                republish_ok = True
+            _, republish_chapter_map, _, _ = c.verify_republish_receipt_shared(
+                workspace,
+                nd,
+                args.novel,
+                bstate["edition_id"],
+                args.batch,
+                args.ceo_republish_receipt,
+            )
 
         # Verify POSTED chapter_byte_sha256 in FULL_Reader (fail closed if active POSTED chapter vanishes!)
         active_set = set(bstate["active_chapters"])
@@ -472,19 +476,19 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             if row.get("status") == "ADOPTED_EXTERNAL_POSTED" and not row.get("chapter_byte_sha256"):
                 continue
             if ch not in spans:
-                if ch in active_set and not (args.ceo_override_posted and republish_ok):
+                if ch in active_set:
                     raise c.UNTWError(
                         c.EXIT_CONFLICT,
                         "POSTED_SHA_DRIFT",
-                        f"POSTED chapter {ch} vanished from Reader_CURRENT.txt; requires BOTH --ceo-override-posted AND --ceo-republish-receipt.",
+                        f"POSTED chapter {ch} vanished from Reader_CURRENT.txt; cannot satisfy expected_new_sha binding.",
                     )
                 continue
             if spans[ch].byte_sha256 != row["chapter_byte_sha256"]:
-                if not (args.ceo_override_posted and republish_ok):
+                if not (args.ceo_override_posted and republish_chapter_map is not None and republish_chapter_map.get(ch) == spans[ch].byte_sha256):
                     raise c.UNTWError(
                         c.EXIT_CONFLICT,
                         "POSTED_SHA_DRIFT",
-                        f"POSTED chapter {ch} byte SHA drifted; requires BOTH --ceo-override-posted AND --ceo-republish-receipt.",
+                        f"POSTED chapter {ch} byte SHA drifted; requires BOTH --ceo-override-posted AND --ceo-republish-receipt matching expected_new_sha.",
                     )
 
         pub_chapters = list(range(s_ch, e_ch + 1))

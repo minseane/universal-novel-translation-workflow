@@ -135,7 +135,9 @@ def main(argv: list[str] | None = None) -> int:
         _print_help()
         return 0
     if args[0] in {"-V", "--version", "version"}:
-        sys.stdout.write("untw 1.1.1\n")
+        from core import __version__ as _untw_version
+
+        sys.stdout.write(f"untw {_untw_version}\n")
         return 0
 
     group = args[0]

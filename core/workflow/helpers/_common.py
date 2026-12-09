@@ -214,6 +214,45 @@ def is_reparse_or_symlink(path: Path) -> bool:
     return False
 
 
+_ALLOWED_SUBPROCESS_ENV_KEYS = frozenset(
+    {
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "OS",
+        "SYSTEMDRIVE",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "PATH",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+        "PYTHONIOENCODING",
+    }
+)
+
+
+def build_clean_subprocess_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Build an allowlisted OS/Python subprocess environment without host tokens or bypass flags."""
+    env: dict[str, str] = {}
+    for k, v in os.environ.items():
+        if k.upper() in _ALLOWED_SUBPROCESS_ENV_KEYS:
+            env[k] = v
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONUTF8"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if extra:
+        env.update(extra)
+    return env
+
+
 def is_site_packages_path(path: Path) -> bool:
     """Return True if path resides inside Python site-packages or dist-packages."""
     return any(part.lower() in {"site-packages", "dist-packages"} for part in path.parts)
@@ -1126,20 +1165,39 @@ def parse_roman_numeral(token: str) -> int | None:
 
 
 def parse_chinese_numeral(token: str) -> int | None:
+    """Convert Arabic digits or Chinese numerals (including positional digit-by-digit & omitted 百 before tens) to int."""
     s = fold_digits(token.strip())
+    if not s:
+        return None
     if s.isdigit():
         return int(s)
+    # Pure digit-by-digit strings without units (e.g. 一零一 -> 101, 二三四 -> 234, 一〇〇一 -> 1001, 二〇二 -> 202)
+    if all(ch in _CN_DIGITS for ch in s):
+        if len(s) == 1:
+            val = _CN_DIGITS[s]
+            return val if val > 0 else None
+        val = int("".join(str(_CN_DIGITS[ch]) for ch in s))
+        return val if val > 0 else None
+    # Omitted 百 before tens (e.g. 一九十九 -> 199, 二三十五 -> 235)
+    if re.fullmatch(r"[一二三四五六七八九两兩][一二三四五六七八九]十[一二三四五六七八九]?", s):
+        d1 = _CN_DIGITS[s[0]]
+        d2 = _CN_DIGITS[s[1]]
+        d3 = _CN_DIGITS[s[3]] if len(s) == 4 else 0
+        return d1 * 100 + d2 * 10 + d3
     total = 0
     section = 0
     current = 0
+    has_any = False
     for ch in s:
         if ch in _CN_DIGITS:
             current = _CN_DIGITS[ch]
+            has_any = True
         elif ch in _CN_UNITS:
+            has_any = True
             unit = _CN_UNITS[ch]
             if unit == 10000:
-                section = (section + (current or 1)) * 10000
-                total += section
+                section = (section + current) if (section + current) else 1
+                total += section * 10000
                 section = 0
                 current = 0
             else:
@@ -1149,6 +1207,8 @@ def parse_chinese_numeral(token: str) -> int | None:
                 current = 0
         else:
             return None
+    if not has_any:
+        return None
     val = total + section + current
     return val if val > 0 else None
 
@@ -1264,10 +1324,20 @@ def parse_heading_metadata(
         return None
     folded = fold_digits(stripped)
 
-    # 1. Decimal sub-chapter (e.g., Interlude 12.5: Watchtower -> major=12, sub_part='5')
-    m_sub = re.match(r"^(?:Interlude|Side\s+Story|Chapter|Part|Act)\s+([0-9]+)\.([0-9]+)(?=$|[:.\-—–\s])", folded, re.IGNORECASE)
+    # 1. Decimal sub-chapter across all supported heading prefixes (e.g., Chương 98.5, Chapter 12.5, 第98.5章, 제98.5화, 98.5)
+    _sub_clean = re.sub(r"^\*{1,3}\s*", "", folded)
+    m_sub = re.match(
+        r"^(?:(?:Interlude|Side\s+Story|Chapter|Ch\.|Chương|Chuong|Hồi|Hoi|Chapitre|Capítulo|Capitulo|Kapitel|Глава|Bab|Bölüm|Bolum|Capitolo|ตอนที่|บทที่|الفصل|अध्याय|Part|Act)\s*([0-9]+)\s*\.([0-9]+)"
+        r"|제\s*([0-9]+)\s*\.([0-9]+)\s*(?:화|장|편)?"
+        r"|第\s*([0-9]+)\s*\.([0-9]+)\s*[章话話回节節卷集幕部編]"
+        r"|([0-9]+)\s*\.([0-9]+)\s*(?:화|장|話)?)(?=$|[:：.\-—–|\u3000\s])",
+        _sub_clean,
+        re.IGNORECASE,
+    )
     if m_sub:
-        return {"kind": "subchapter", "major_num": int(m_sub.group(1)), "sub_part": m_sub.group(2)}
+        maj = m_sub.group(1) or m_sub.group(3) or m_sub.group(5) or m_sub.group(7)
+        sub = m_sub.group(2) or m_sub.group(4) or m_sub.group(6) or m_sub.group(8)
+        return {"kind": "subchapter", "major_num": int(maj), "sub_part": sub}
 
     # 2. Special sections: ONLY numbered-special keywords may extract an immediately following number;
     #    unnumbered specials ALWAYS return major_num=None even if their subtitle contains digits.
@@ -1345,6 +1415,26 @@ def extract_chapter_number(
     return fallback_idx
 
 
+def detect_decimal_subchapter_headings(text: str) -> list[dict[str, Any]]:
+    """Detect decimal sub-chapter headings (e.g. 'Chương 98.5', '第98.5章') without truncating to integer chapter."""
+    hits: list[dict[str, Any]] = []
+    for idx, line in enumerate(text.splitlines(), 1):
+        s = line.lstrip("\ufeff").strip()
+        if not s:
+            continue
+        meta = parse_heading_metadata(s)
+        if meta is not None and meta.get("kind") == "subchapter":
+            hits.append(
+                {
+                    "line": idx,
+                    "heading": s,
+                    "major_num": meta["major_num"],
+                    "sub_part": meta["sub_part"],
+                }
+            )
+    return hits
+
+
 def parse_chapters_from_bytes(
     raw_bytes: bytes,
     heading_regex: str,
@@ -1400,6 +1490,10 @@ def parse_chapters_from_bytes(
         stripped = line_str.lstrip("\ufeff").strip()
         if stripped and not any(stripped.startswith(op) for op in dialogue_openers):
             if heading_re.match(stripped) and not any(gr.search(stripped) for gr in guard_res):
+                h_meta = parse_heading_metadata(stripped)
+                if h_meta is not None and h_meta.get("kind") == "subchapter":
+                    offset += len(rline)
+                    continue
                 headings.append((offset, idx, stripped))
         offset += len(rline)
 
@@ -1425,6 +1519,89 @@ def parse_chapters_from_bytes(
             )
         )
     return spans
+
+
+def verify_republish_receipt_shared(
+    workspace: Path,
+    novel_dir: Path,
+    novel_id: str,
+    edition_id: str,
+    batch_id: str,
+    receipt_path_str: str,
+) -> tuple[dict[str, Any], dict[int, str], Path, str]:
+    """Shared strict verifier for --ceo-republish-receipt used by BOTH mark-posted AND export w5-export."""
+    rpath = check_input_path(receipt_path_str, workspace, novel_id=novel_id, allowed_root=novel_dir)
+    try:
+        doc = vs.strict_json_loads(read_utf8_strict(rpath))
+    except Exception as exc:
+        raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid JSON in republish receipt: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt must be a JSON object.")
+    has_app = "approved" in doc
+    has_ceo = "ceo_approved" in doc
+    if (has_app and doc.get("approved") is not True) or (has_ceo and doc.get("ceo_approved") is not True) or not (has_app or has_ceo):
+        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt requires approved=true (or ceo_approved=true).")
+    if str(doc.get("novel_id", "")).casefold() != novel_id.casefold():
+        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt novel_id mismatch.")
+    if str(doc.get("edition_id", "")).casefold() != edition_id.casefold():
+        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt edition_id mismatch.")
+    if doc.get("batch_id") != batch_id:
+        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt batch_id mismatch.")
+
+    chs = doc.get("chapters")
+    chapter_map: dict[int, str] = {}
+    if isinstance(chs, dict) and chs:
+        for k, v in chs.items():
+            if not str(k).isdigit() or int(k) < 1:
+                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid chapter key in republish receipt: {k!r}")
+            ch_num = int(k)
+            if isinstance(v, dict):
+                item_ed = v.get("edition_id")
+                if item_ed is not None and str(item_ed).casefold() != edition_id.casefold():
+                    continue
+                sha = v.get("expected_new_sha")
+            elif isinstance(v, str):
+                sha = v
+            else:
+                sha = None
+            if not isinstance(sha, str) or not vs.HEX64_RE.fullmatch(sha):
+                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid expected_new_sha for chapter {ch_num}")
+            if ch_num in chapter_map:
+                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Duplicate normalized chapter key in republish receipt: {ch_num} ({k!r})")
+            chapter_map[ch_num] = sha
+    elif isinstance(chs, list) and chs:
+        for item in chs:
+            if not isinstance(item, dict):
+                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", "Republish receipt chapters[] items must be objects.")
+            item_ed = item.get("edition_id")
+            if item_ed is not None and str(item_ed).casefold() != edition_id.casefold():
+                continue
+            ch_raw = item.get("canonical_chapter")
+            sha = item.get("expected_new_sha")
+            if not isinstance(ch_raw, int) or isinstance(ch_raw, bool) or ch_raw < 1:
+                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid canonical_chapter in receipt: {ch_raw!r}")
+            if not isinstance(sha, str) or not vs.HEX64_RE.fullmatch(sha):
+                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid expected_new_sha for chapter {ch_raw}")
+            if ch_raw in chapter_map:
+                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Duplicate canonical_chapter in republish receipt: {ch_raw}")
+            chapter_map[ch_raw] = sha
+    else:
+        raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", "Republish receipt requires non-empty 'chapters' dict or list binding expected_new_sha.")
+
+    return doc, chapter_map, rpath, sha256_file(rpath)
+
+
+def require_verified_w2_delivery(bstate: dict[str, Any], batch_id: str) -> str:
+    """Fail closed unless batch has completed integrity.py verify-w2-delivery (batch_effective + delivery_id)."""
+    flags = bstate.get("lifecycle_flags") or {}
+    did = bstate.get("delivery_id")
+    if flags.get("batch_effective") is not True or not isinstance(did, str) or not did.strip():
+        raise UNTWError(
+            EXIT_GATE_BLOCKED,
+            "W2_DELIVERY_REQUIRED",
+            f"Batch {batch_id!r} requires a verified W2 delivery (integrity.py verify-w2-delivery) before entering W3.",
+        )
+    return did
 
 
 def posted_chapters_for_edition(cmap_rows: list[dict[str, str]], edition_id: str) -> dict[int, dict[str, str]]:

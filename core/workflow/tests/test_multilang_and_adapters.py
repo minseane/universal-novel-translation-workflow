@@ -27,6 +27,21 @@ from core.workflow.tests import validate_schemas as vs
 FIXTURES_DIR = REPO_ROOT / "core" / "workflow" / "tests" / "fixtures" / "multilang"
 
 
+def _deliver_w2_direct(ws: Path, novel: str, batch_id: str, did: str) -> None:
+    nd = ws / "novels" / novel
+    bd = nd / "batches" / batch_id
+    prof = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+    ddir = bd / "deliveries" / did
+    AgentDirectAdapter().serialize_delivery(out_dir=ddir, source_clean_path=bd / "SOURCE_CLEAN.txt", master_glossary=mg, novel_profile=prof, style_text="Keep tone natural.", batch_id=batch_id)
+    w2d = bd / "staging" / f"_w2d_{did}.json"
+    w2d.write_text(json.dumps({"schema_version": 1, "w4_watchlist": [], "canon_style_rules": []}), encoding="utf-8")
+    rcp = bd / "deliveries" / f"_rcp_{did}.json"
+    rcp.write_text(json.dumps({"delivery_id": did, "lineage_proven": True, "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json")}), encoding="utf-8")
+    rc = integrity.main(["--workspace", str(ws), "verify-w2-delivery", "--novel", novel, "--batch", batch_id, "--out-dir", str(ddir), "--delivery-receipt", str(rcp), "--w2-decisions", str(w2d)])
+    assert rc == 0, f"verify-w2-delivery failed for {novel}/{batch_id}: rc={rc}"
+
+
 def _ws(tmp_root: Path) -> Path:
     ws = tmp_root / "ws"
     ws.mkdir()
@@ -144,6 +159,7 @@ class TestMultilangAndAdapters(unittest.TestCase):
             src = nd / "SOURCE" / "ORIGINAL" / "ch1_2.txt"
             src.write_text("第1章 启程\n林风推开城门。\n\n第2章 交锋\n远方传来钟声。\n", encoding="utf-8")
             self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "dual_demo", "--batch", "C1_2", "--source", str(src)]), 0)
+            _deliver_w2_direct(ws, "dual_demo", "C1_2", "w3_direct_C1_2")
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "dual_demo", "--batch", "C1_2", "--chunk-size", "1", "--mode", "wave"]), 0)
 
             # Claim chunk_001 (attempt 1), then reclaim (attempt 2) -> late attempt 1 MUST be rejected!
@@ -201,7 +217,9 @@ class TestMultilangAndAdapters(unittest.TestCase):
             # 1. GB18030 2-in-1 probe & clean-source preserves 2-in-1 & strips noise
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "zh_fix", "--source-lang", "zh", "--target-lang", "vi"]), 0)
             out_clean = ws / "novels" / "zh_fix" / "SOURCE" / "CORRECTED" / "clean.txt"
-            self.assertEqual(batch.main(["--workspace", str(ws), "clean-source", "--novel", "zh_fix", "--source", str(FIXTURES_DIR / "zh_gb18030_2in1.txt"), "--out", str(out_clean), "--apply"]), 0)
+            rc_dry, res_dry, _ = batch._dispatch(["--workspace", str(ws), "clean-source", "--novel", "zh_fix", "--source", str(FIXTURES_DIR / "zh_gb18030_2in1.txt"), "--dry-run"])
+            self.assertEqual(rc_dry, 0, res_dry)
+            self.assertEqual(batch.main(["--workspace", str(ws), "clean-source", "--novel", "zh_fix", "--source", str(FIXTURES_DIR / "zh_gb18030_2in1.txt"), "--out", str(out_clean), "--apply", "--plan-sha", res_dry["plan_sha256"]]), 0)
             clean_txt = out_clean.read_text(encoding="utf-8")
             self.assertIn("第1章 开端（二合一）", clean_txt)
             self.assertNotIn("（本章完）", clean_txt)
@@ -379,6 +397,7 @@ class TestMultilangAndAdapters(unittest.TestCase):
             src = nd / "SOURCE" / "ORIGINAL" / "ch1_3.txt"
             src.write_text("第1章 甲\n正文一。\n\n第2章 乙\n正文二。\n\n第3章 丙\n正文三。\n", encoding="utf-8")
             self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "rec_demo", "--batch", "C1_3", "--source", str(src)]), 0)
+            _deliver_w2_direct(ws, "rec_demo", "C1_3", "d_rec")
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "rec_demo", "--batch", "C1_3", "--chunk-size", "1", "--mode", "wave"]), 0)
 
             # Claim chunk_001 -> attach native session handle without bumping attempt_id!

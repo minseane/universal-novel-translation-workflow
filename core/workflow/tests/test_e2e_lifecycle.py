@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from core.workflow.adapters.agent_direct import AgentDirectAdapter
 from core.workflow.helpers import _common as c
 from core.workflow.helpers import batch, export, guarded_patch, integrity, radar
 from core.workflow.tests import validate_schemas as vs
@@ -26,6 +27,29 @@ EXPECTED_OUTPUT_OWNERSHIP = (
     "All rights and obligations in the underlying source works, third-party materials, and any "
     "output containing substantial portions of UNTW program code remain governed by their respective terms."
 )
+
+
+def _deliver_w2_direct(ws: Path, novel: str, batch_id: str, did: str, *, raw0_path: Path | None = None) -> None:
+    nd = ws / "novels" / novel
+    bd = nd / "batches" / batch_id
+    bs = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+    if not bs.get("source_clean_sha") and (bd / "SOURCE_CLEAN.txt").is_file():
+        bs["source_clean_sha"] = c.sha256_file(bd / "SOURCE_CLEAN.txt")
+        c.atomic_write_json(bd / "BATCH_STATE.json", bs, allowed_root=nd)
+    prof = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+    ddir = bd / "deliveries" / did
+    AgentDirectAdapter().serialize_delivery(out_dir=ddir, source_clean_path=bd / "SOURCE_CLEAN.txt", master_glossary=mg, novel_profile=prof, style_text="Keep tone natural.", batch_id=batch_id)
+    w2d = bd / "staging" / f"_w2d_{did}.json"
+    w2d.write_text(json.dumps({"schema_version": 1, "w4_watchlist": [], "canon_style_rules": []}), encoding="utf-8")
+    rcp = bd / "deliveries" / f"_rcp_{did}.json"
+    rcp.write_text(json.dumps({"delivery_id": did, "lineage_proven": True, "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json")}), encoding="utf-8")
+    rc = integrity.main(["--workspace", str(ws), "verify-w2-delivery", "--novel", novel, "--batch", batch_id, "--out-dir", str(ddir), "--delivery-receipt", str(rcp), "--w2-decisions", str(w2d)])
+    assert rc == 0, f"verify-w2-delivery failed for {novel}/{batch_id}: rc={rc}"
+    if raw0_path is not None:
+        bs2 = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        bs2["w3_merged_raw0_sha"] = c.sha256_file(raw0_path)
+        c.atomic_write_json(bd / "BATCH_STATE.json", bs2, allowed_root=nd)
 
 
 class TestE2ELifecycleAndParity(unittest.TestCase):
@@ -104,6 +128,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             src = nd / "SOURCE" / "ORIGINAL" / "c1.txt"
             src.write_text("第1章 启程\n林风迈步走出石门，微风拂过长街。\n", encoding="utf-8")
             self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "vi_e2e", "--batch", "C1_1", "--source", str(src), "--build-map"]), 0)
+            _deliver_w2_direct(ws, "vi_e2e", "C1_1", "w3d_1")
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "vi_e2e", "--batch", "C1_1", "--chunk-size", "1"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "vi_e2e", "--batch", "C1_1"]), 0)
             w3_dir = bd / "staging" / "w3_chunks"
@@ -454,7 +479,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             rdr_now = (bd / "Reader_CURRENT.txt").read_text(encoding="utf-8")
             rdr_now = rdr_now.replace("Updated chapter two line.", "Author kept phrasing.\nTemporary line.")
             (bd / "Reader_CURRENT.txt").write_text(rdr_now, encoding="utf-8")
-            (bd / "history" / "Reader_LAST_COMMITTED.txt").write_text(rdr_now, encoding="utf-8")
+            self.assertEqual(guarded_patch.main(["--workspace", str(ws), "sync-manual-edit", "--novel", "reg_n", "--batch", "C1_2"]), 0)
             rdr_del = rdr_now.replace("Author kept phrasing.\nTemporary line.", "Author tuned phrasing.\n")
             (bd / "Reader_CURRENT.txt").write_text(rdr_del, encoding="utf-8")
             self.assertEqual(guarded_patch.main(["--workspace", str(ws), "sync-manual-edit", "--novel", "reg_n", "--batch", "C1_2"]), 0)
@@ -676,6 +701,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             raw0_txt = "Chapter 1: Test\nB line.\nMiddle line.\nA line.\nDelete me.\n"
             raw0_f = bd / "staging" / "raw0.txt"
             raw0_f.write_text(raw0_txt, encoding="utf-8")
+            _deliver_w2_direct(ws, "r2_n", "C1_1", "d1", raw0_path=raw0_f)
             self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "r2_n", "--batch", "C1_1", "--raw0", str(raw0_f), "--delivery-id", "d1"]), 0)
             # check-source same-SHA re-run on W4 MUST return NOOP and keep stage=='W4'!
             self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "r2_n", "--batch", "C1_1", "--source", str(src)]), 0)

@@ -49,10 +49,46 @@ _SCRIPT_TO_KEY = {
 
 _TIER3_STUB_RE = re.compile(r"(?:\[\[FILL:|\bTODO\s*:|\bFIXME\s*:|\bTBD\s*:)")
 
+# In-process-only anti-recursion guard set strictly by the spawned staging dry-run wrapper.
+# Never read from environment variables (blocks external UNTW_TIER3_DRY_RUN=1 bypasses).
+_IN_STAGING_UNITTEST_EVAL = False
+
 
 # ---------------------------------------------------------------------------
 # P0-1: Data-Egress Gate (Offline Code-Enforced Consent Check)
 # ---------------------------------------------------------------------------
+
+_EGRESS_RESERVED_NAMES = frozenset({
+    "WORKFLOW_FEEDBACK_QUEUE.jsonl",
+    "QA_LEDGER.jsonl",
+    "egress_consent.json",
+    "slice_manifest.json",
+    "W3_MANIFEST.json",
+    "review_pkg_manifest.json",
+})
+
+
+def _is_safe_relpath(raw: str) -> bool:
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    s = raw.strip()
+    if "\x00" in s or ":" in s or s.startswith(("/", "\\")):
+        return False
+    norm = s.replace("\\", "/")
+    p = Path(norm)
+    if p.is_absolute() or not p.parts or any(part in {"..", ""} for part in p.parts):
+        return False
+    return True
+
+
+def _path_is_within(child: Path, parent: Path) -> bool:
+    try:
+        c_nc = os.path.normcase(os.path.realpath(child))
+        p_nc = os.path.normcase(os.path.realpath(parent))
+        return os.path.commonpath([c_nc, p_nc]) == p_nc
+    except ValueError:
+        return False
+
 
 def verify_egress_consent_for_files(
     novel_dir: Path,
@@ -60,7 +96,11 @@ def verify_egress_consent_for_files(
     service: str,
     target_files: list[Path],
 ) -> tuple[dict[str, Any], str, list[tuple[str, bytes, str]]]:
-    consent_path = c.assert_no_junction_escape(novel_dir / "staging" / "egress_consent.json", novel_dir / "staging")
+    staging_raw = novel_dir / "staging"
+    if c.is_reparse_or_symlink(staging_raw):
+        raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Novel staging/ cannot be a symlink/junction: {staging_raw}")
+    staging_root = c.assert_no_junction_escape(staging_raw, novel_dir)
+    consent_path = c.assert_no_junction_escape(staging_root / "egress_consent.json", novel_dir)
     if not consent_path.is_file():
         raise c.UNTWError(
             c.EXIT_GATE_BLOCKED,
@@ -127,36 +167,146 @@ def verify_egress_consent_for_files(
 def cmd_check_egress_consent(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     targets = [c.check_input_path(f, workspace, novel_id=args.novel, allowed_root=nd) for f in args.files]
-    res, consent_sha, snapshots = verify_egress_consent_for_files(nd, args.novel, args.service, targets)
-    if args.stage_chunks_dir:
-        chunks_dir = c.check_input_path(args.stage_chunks_dir, workspace, novel_id=args.novel, allowed_root=nd / "staging")
-        chunks_dir.mkdir(parents=True, exist_ok=True)
-        basenames = [Path(rel).name for rel, _raw, _sha in snapshots]
-        has_dup_basename = len({b.lower() for b in basenames}) != len(basenames)
-        staged_targets: list[str] = []
-        for idx, (rel, raw_bytes, _sha) in enumerate(snapshots):
-            rel_dest = Path(rel) if has_dup_basename else Path(Path(rel).name)
-            dest = c.assert_no_junction_escape(chunks_dir / rel_dest, nd / "staging")
-            c.atomic_write_bytes(dest, raw_bytes, allowed_root=nd)
-            staged_rel = rel_dest.as_posix()
-            res["verified_files"][idx]["staged_relpath"] = staged_rel
-            staged_targets.append(staged_rel)
-        res["staged_chunks_dir"] = str(chunks_dir)
-        res["staged_files"] = staged_targets
-    if args.write_binding:
-        bind_path = c.check_input_path(args.write_binding, workspace, novel_id=args.novel, allowed_root=nd / "staging")
-        binding_doc = {
-            "schema_version": 1,
-            "novel_id": args.novel,
-            "service": args.service,
-            "notebook_id": args.notebook_id or "",
-            "consent_sha256": consent_sha,
-            "verified_files": res["verified_files"],
-            "bound_at": c.utc_now_iso(),
-        }
-        c.atomic_write_json(bind_path, binding_doc, allowed_root=nd)
-        res["binding_path"] = str(bind_path)
-    return res
+
+    def _run_egress() -> dict[str, Any]:
+        res, consent_sha, snapshots = verify_egress_consent_for_files(nd, args.novel, args.service, targets)
+        staging_raw = nd / "staging"
+        if c.is_reparse_or_symlink(staging_raw):
+            raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Novel staging/ cannot be a symlink/junction: {staging_raw}")
+        staging_root = c.assert_no_junction_escape(staging_raw, nd)
+
+        # Pre-validate ALL output paths BEFORE any delete or write!
+        chunks_dir: Path | None = None
+        if args.stage_chunks_dir:
+            chunks_dir = c.check_input_path(args.stage_chunks_dir, workspace, novel_id=args.novel, allowed_root=staging_root)
+            if os.path.normcase(os.path.realpath(chunks_dir)) == os.path.normcase(os.path.realpath(staging_root)):
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "EGRESS_STAGE_DIR_INVALID",
+                    "--stage-chunks-dir must point to a dedicated subdirectory inside staging/, not staging/ itself.",
+                )
+            if chunks_dir.exists() or os.path.islink(chunks_dir):
+                if c.is_reparse_or_symlink(chunks_dir) or not chunks_dir.is_dir():
+                    raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"--stage-chunks-dir is not a clean directory: {chunks_dir}")
+            for t in targets:
+                if _path_is_within(t, chunks_dir):
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "EGRESS_STAGE_OVERLAPS_INPUT",
+                        f"--stage-chunks-dir {chunks_dir} overlaps consented input file {t}; choose a disjoint staging subdirectory.",
+                    )
+
+        bind_path: Path | None = None
+        if args.write_binding:
+            bind_path = c.check_input_path(args.write_binding, workspace, novel_id=args.novel, allowed_root=staging_root)
+            if bind_path.name in _EGRESS_RESERVED_NAMES:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "EGRESS_BINDING_OVERWRITES_PROTECTED",
+                    f"--write-binding cannot overwrite reserved workflow file: {bind_path.name}",
+                )
+            for t in targets:
+                if os.path.normcase(os.path.realpath(bind_path)) == os.path.normcase(os.path.realpath(t)):
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "EGRESS_BINDING_OVERLAPS_INPUT",
+                        "--write-binding cannot overwrite a consented source file.",
+                    )
+            if bind_path.is_dir():
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "EGRESS_BINDING_IS_DIRECTORY",
+                    "--write-binding cannot target an existing directory.",
+                )
+            if chunks_dir is not None and (_path_is_within(bind_path, chunks_dir) or _path_is_within(chunks_dir, bind_path)):
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "EGRESS_BINDING_INSIDE_STAGE_DIR",
+                    "--write-binding cannot overlap or be an ancestor of --stage-chunks-dir.",
+                )
+
+        if chunks_dir is not None:
+            if chunks_dir.is_dir():
+                existing_entries = sorted(chunks_dir.iterdir(), key=lambda p: p.name)
+                if existing_entries:
+                    for entry in existing_entries:
+                        if c.is_reparse_or_symlink(entry):
+                            raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Symlink/junction inside stage dir: {entry}")
+                    if not getattr(args, "clean_stage", False):
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "EGRESS_STAGE_DIR_NOT_EMPTY",
+                            f"--stage-chunks-dir {chunks_dir} contains unapproved leftover entries; use a fresh directory or pass --clean-stage.",
+                            {"existing_entries": [e.name for e in existing_entries[:50]]},
+                        )
+                    for cur_root, dirs, files in os.walk(chunks_dir, followlinks=False):
+                        cp = Path(cur_root)
+                        for nm in (*dirs, *files):
+                            c.assert_no_junction_escape(cp / nm, chunks_dir)
+                        for fn in files:
+                            if fn in _EGRESS_RESERVED_NAMES:
+                                raise c.UNTWError(
+                                    c.EXIT_CONFLICT,
+                                    "EGRESS_STAGE_CONTAINS_PROTECTED",
+                                    f"Refusing to clean --stage-chunks-dir containing reserved workflow file: {fn}",
+                                )
+                    for entry in existing_entries:
+                        if entry.is_dir():
+                            shutil.rmtree(entry)
+                        else:
+                            entry.unlink()
+            chunks_dir.mkdir(parents=True, exist_ok=True)
+            basenames = [Path(rel).name for rel, _raw, _sha in snapshots]
+            has_dup_basename = len({b.lower() for b in basenames}) != len(basenames)
+            staged_targets: list[str] = []
+            staged_manifest: list[dict[str, Any]] = []
+            expected_staged_map: dict[str, tuple[str, int]] = {}
+            for idx, (rel, raw_bytes, f_sha) in enumerate(snapshots):
+                rel_dest = Path(rel) if has_dup_basename else Path(Path(rel).name)
+                dest = c.assert_no_junction_escape(chunks_dir / rel_dest, chunks_dir)
+                c.atomic_write_bytes(dest, raw_bytes, allowed_root=nd)
+                staged_rel = rel_dest.as_posix()
+                expected_staged_map[os.path.normcase(staged_rel)] = (f_sha, len(raw_bytes))
+                res["verified_files"][idx]["staged_relpath"] = staged_rel
+                staged_targets.append(staged_rel)
+                staged_manifest.append(
+                    {"relpath": rel, "staged_relpath": staged_rel, "sha256": f_sha, "bytes": len(raw_bytes)}
+                )
+            actual_entries = [p for p in chunks_dir.rglob("*") if p.is_file() or p.is_symlink()]
+            actual_map: dict[str, tuple[str, int]] = {}
+            for ap in actual_entries:
+                if c.is_reparse_or_symlink(ap) or not ap.is_file():
+                    raise c.UNTWError(c.EXIT_CONFLICT, "EGRESS_STAGE_DIR_CONTAMINATED", f"Non-regular file inside stage dir: {ap.name}")
+                ap_rel = os.path.normcase(ap.relative_to(chunks_dir).as_posix())
+                ap_bytes = c.read_bytes_strict(ap)
+                actual_map[ap_rel] = (c.sha256_bytes(ap_bytes), len(ap_bytes))
+            if actual_map != expected_staged_map:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "EGRESS_STAGE_DIR_CONTAMINATED",
+                    f"Staged directory contents/digests drifted from verified manifest (expected {len(expected_staged_map)}, found {len(actual_map)}).",
+                )
+            res["staged_chunks_dir"] = str(chunks_dir)
+            res["staged_files"] = staged_targets
+            res["staged_manifest"] = staged_manifest
+        if bind_path is not None:
+            binding_doc = {
+                "schema_version": 1,
+                "novel_id": args.novel,
+                "service": args.service,
+                "notebook_id": args.notebook_id or "",
+                "consent_sha256": consent_sha,
+                "verified_files": res["verified_files"],
+                "bound_at": c.utc_now_iso(),
+            }
+            c.atomic_write_json(bind_path, binding_doc, allowed_root=nd)
+            res["binding_path"] = str(bind_path)
+        return res
+
+    if args.stage_chunks_dir or args.write_binding:
+        with c.novel_commit_lock(nd, op="check_egress_consent"):
+            return _run_egress()
+    return _run_egress()
 
 
 # ---------------------------------------------------------------------------
@@ -1063,10 +1213,16 @@ def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
             _parse_newterms_tsv(nt_raw.decode("utf-8", errors="strict"), nt_file.name)
             nt_sha = c.sha256_bytes(nt_raw)
 
+        prev_out_sha = chunk_obj.get("output_sha256")
+        prev_nt_sha = chunk_obj.get("newterms_sha256")
+        new_out_sha = c.sha256_bytes(out_bytes)
         chunk_obj["status"] = "validated"
-        chunk_obj["output_sha256"] = c.sha256_bytes(out_bytes)
+        chunk_obj["output_sha256"] = new_out_sha
         chunk_obj["newterms_sha256"] = nt_sha
         chunk_obj["lane_generation"] = active_gen
+        # Invalidate any previously merged RAW0 binding if chunk output/newterms changed
+        if prev_out_sha != new_out_sha or prev_nt_sha != nt_sha:
+            bstate["w3_merged_raw0_sha"] = None
         bstate["updated_at"] = c.utc_now_iso()
 
         manifest_path = w3_dir / "W3_MANIFEST.json"
@@ -1103,6 +1259,7 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
         if bstate["w3_lane"] != "agent_direct":
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "NOT_AGENT_DIRECT_LANE", f"Batch lane is {bstate['w3_lane']!r}, not 'agent_direct'.")
+        c.require_verified_w2_delivery(bstate, args.batch)
         active_gen = int(bstate.get("w3_lane_generation", 1))
         chunks = sorted(bstate.get("w3_chunks", []), key=_chunk_sort_key)
         if not chunks:
@@ -1282,13 +1439,14 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
                 for ch in chunks:
                     if ch.get("newterms_sha256"):
                         ch["feedback_emitted_gen"] = active_gen
-                bstate["updated_at"] = now
-                c.run_wal_transaction(
-                    nd,
-                    bd / "history",
-                    [(bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))],
-                    op_name="merge_w3_newterms",
-                )
+        bstate["w3_merged_raw0_sha"] = sha
+        bstate["updated_at"] = c.utc_now_iso()
+        c.run_wal_transaction(
+            nd,
+            bd / "history",
+            [(bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))],
+            op_name="merge_w3_direct",
+        )
     return {
         "status": "OK",
         "merged_raw0_path": str(out_raw),
@@ -1324,7 +1482,11 @@ def cmd_intake_raw0(args: Any, workspace: Path) -> dict[str, Any]:
         mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
 
         if bstate["w3_lane"] == "external_adapter":
-            if not bstate.get("delivery_id") or bstate["delivery_id"] != args.delivery_id:
+            if (
+                bstate.get("lifecycle_flags", {}).get("batch_effective") is not True
+                or not bstate.get("delivery_id")
+                or bstate["delivery_id"] != args.delivery_id
+            ):
                 raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_UNVERIFIED", f"Delivery {args.delivery_id!r} not verified for batch {args.batch!r}.")
             pinned_rcpt_rel = bstate.get("delivery_receipt_relpath")
             pinned_dir_rel = bstate.get("delivery_dir_relpath")
@@ -1348,6 +1510,27 @@ def cmd_intake_raw0(args: Any, workspace: Path) -> dict[str, Any]:
                 style_p = c.assert_no_junction_escape(bd / pinned_dir_rel / pinned_style_name, bd / "deliveries")
                 if not style_p.is_file() or c.sha256_file(style_p) != pinned_style_sha:
                     raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_STYLE_DRIFT", "Pinned W2 delivery style projection modified or missing.")
+        else:
+            verified_did = c.require_verified_w2_delivery(bstate, args.batch)
+            if args.delivery_id != verified_did:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "DELIVERY_UNVERIFIED",
+                    f"Delivery {args.delivery_id!r} does not match verified W2 delivery {verified_did!r} for batch {args.batch!r}.",
+                )
+            merged_sha = bstate.get("w3_merged_raw0_sha")
+            if not isinstance(merged_sha, str) or not vs.HEX64_RE.fullmatch(merged_sha):
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "W3_MERGE_REQUIRED",
+                    f"Batch {args.batch!r} (agent_direct) requires integrity.py merge-w3-direct before intake-raw0.",
+                )
+            if raw_sha != merged_sha:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "W3_MERGED_RAW0_MISMATCH",
+                    f"Incoming RAW0 SHA {raw_sha} does not match verified w3_merged_raw0_sha {merged_sha}.",
+                )
 
         if bstate.get("raw0_sha"):
             if bstate["raw0_sha"] == raw_sha and (bstate.get("delivery_id") == args.delivery_id or bstate["w3_lane"] == "agent_direct"):
@@ -1492,14 +1675,140 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             and (e.get("input_sha256") == live_reader_sha or e.get("reader_readback_sha") == live_reader_sha)
         }
         latest_sem_by_key: dict[tuple[int, str], dict[str, Any]] = {}
+        translator_sessions: set[str] = {
+            str(s).strip()
+            for s in (bstate.get("w3_translator_sessions") or [])
+            if isinstance(s, str) and s.strip()
+        }
+        for c_item in bstate.get("w3_chunks") or []:
+            if isinstance(c_item, dict):
+                wref = str(c_item.get("worker_session_ref") or "").strip()
+                if wref:
+                    translator_sessions.add(wref)
+
+        # Collect verified wave package SHAs from any review_pkg_manifest.json present under staging/
+        manifest_pkg_shas: set[str] = set()
+        manifest_pkg_chapters: dict[str, set[int] | None] = {}
+        has_review_pkg_manifest = False
+        st_root_a51 = bd / "staging"
+        if st_root_a51.is_dir():
+            for mp in sorted(st_root_a51.rglob("review_pkg_manifest.json")):
+                if c.is_reparse_or_symlink(mp) or not mp.is_file():
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "INVALID_REVIEW_PKG_MANIFEST",
+                        f"review_pkg_manifest.json must be a regular non-symlink file: {mp}",
+                    )
+                c.assert_no_junction_escape(mp, st_root_a51)
+                has_review_pkg_manifest = True
+                try:
+                    mdoc = vs.strict_json_loads(c.read_utf8_strict(mp))
+                except Exception as exc:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INVALID_REVIEW_PKG_MANIFEST", f"Corrupt {mp.name}: {exc}") from exc
+                waves = mdoc.get("waves") if isinstance(mdoc, dict) else None
+                if isinstance(waves, list):
+                    for w in waves:
+                        if not isinstance(w, dict):
+                            continue
+                        w_sha = str(w.get("review_package_sha256") or w.get("sha256") or "").strip().lower()
+                        w_rel = str(w.get("relpath") or w.get("file") or w.get("path") or "").strip()
+                        if vs.HEX64_RE.fullmatch(w_sha):
+                            if not _is_safe_relpath(w_rel):
+                                raise c.UNTWError(
+                                    c.EXIT_GATE_BLOCKED,
+                                    "REVIEW_PACKAGE_SHA_MISMATCH",
+                                    f"review_pkg_manifest.json wave entry for {w_sha} must declare a safe relative relpath (got {w_rel!r}).",
+                                )
+                            rel_posix = w_rel.replace("\\", "/")
+                            wp1 = c.assert_no_junction_escape(mp.parent / rel_posix, bd)
+                            wp_res = wp1 if wp1.is_file() else c.assert_no_junction_escape(bd / rel_posix, bd)
+                            if not wp_res.is_file() or c.sha256_file(wp_res) != w_sha:
+                                raise c.UNTWError(
+                                    c.EXIT_GATE_BLOCKED,
+                                    "REVIEW_PACKAGE_SHA_MISMATCH",
+                                    f"review_pkg_manifest.json wave file {w_rel!r} missing or SHA drifted from {w_sha}.",
+                                )
+                            manifest_pkg_shas.add(w_sha)
+                            w_chs_raw = w.get("chapters")
+                            if isinstance(w_chs_raw, list) and all(isinstance(x, int) and not isinstance(x, bool) for x in w_chs_raw):
+                                prev_set = manifest_pkg_chapters.get(w_sha)
+                                if prev_set is None and w_sha in manifest_pkg_chapters:
+                                    pass
+                                else:
+                                    manifest_pkg_chapters[w_sha] = (prev_set or set()) | set(w_chs_raw)
+                            else:
+                                manifest_pkg_chapters[w_sha] = None
+
+        def _verify_independent_record_integrity(entry: dict[str, Any]) -> None:
+            sid_chk = str(entry.get("session_id") or "").strip()
+            if sid_chk and sid_chk in translator_sessions:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "TRANSLATOR_SELF_REVIEW_FORBIDDEN",
+                    f"Session {sid_chk!r} translated W3 chunks and cannot record review_mode='INDEPENDENT' verdict (chapter {entry.get('chapter_id')}).",
+                )
+            raw_pkg_sha = entry.get("review_package_sha256")
+            if raw_pkg_sha is not None:
+                pkg_sha_s = str(raw_pkg_sha).strip().lower()
+                if not isinstance(raw_pkg_sha, str) or not vs.HEX64_RE.fullmatch(pkg_sha_s):
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "INVALID_REVIEW_PACKAGE_SHA",
+                        f"INDEPENDENT record has invalid review_package_sha256={raw_pkg_sha!r} (chapter {entry.get('chapter_id')}).",
+                    )
+                ev_ref = entry.get("evidence_ref")
+                matched_ev = False
+                if isinstance(ev_ref, str) and ev_ref.strip():
+                    if not _is_safe_relpath(ev_ref):
+                        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "REVIEW_PACKAGE_SHA_MISMATCH", f"Unsafe evidence_ref {ev_ref!r}.")
+                    ev_norm = ev_ref.strip().replace("\\", "/")
+                    ev_p = c.assert_no_junction_escape(bd / ev_norm, bd)
+                    if not ev_p.is_file():
+                        ev_p = c.assert_no_junction_escape(st_root_a51 / ev_norm, bd)
+                    if ev_p.is_file() and c.sha256_file(ev_p) == pkg_sha_s:
+                        matched_ev = True
+                matched_manifest = False
+                if pkg_sha_s in manifest_pkg_shas:
+                    allowed_chs = manifest_pkg_chapters.get(pkg_sha_s)
+                    ent_ch = entry.get("chapter_id")
+                    if allowed_chs is None or ent_ch is None or int(ent_ch) in allowed_chs:
+                        matched_manifest = True
+                if not matched_ev and not matched_manifest:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "REVIEW_PACKAGE_SHA_MISMATCH",
+                        f"Declared review_package_sha256 {pkg_sha_s} does not match on-disk evidence_ref or wave-scoped review_pkg_manifest.json (chapter {entry.get('chapter_id')}).",
+                    )
+            elif (
+                has_review_pkg_manifest
+                and entry.get("blocking_level") in {"A", "B"}
+                and entry.get("verdict") == "PASS"
+            ):
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "REVIEW_PACKAGE_SHA_REQUIRED",
+                    f"review_pkg_manifest.json is present; blocking INDEPENDENT PASS on chapter {entry.get('chapter_id')} must declare matching review_package_sha256.",
+                )
+
         sem_sessions_by_ch: dict[tuple[int, str], dict[str, str]] = {}
+        flagged_chs: set[int] = set()
         for e in ledger_entries:
             ch_id = e["chapter_id"]
+            on_live_sha = e.get("input_sha256") == live_reader_sha or e.get("reader_readback_sha") == live_reader_sha
+            if on_live_sha and ch_id is not None:
+                if e.get("review_mode") == "INDEPENDENT" and int(ch_id) in releasable:
+                    _verify_independent_record_integrity(e)
+                if (
+                    e.get("blocking_level") in {"A", "B"}
+                    or (e.get("review_mode") == "RADAR" and e.get("verdict") in {"FAIL", "BLOCKED", "HOLD"})
+                    or e.get("action_status") in {"OPEN", "UNRESOLVED"}
+                ):
+                    flagged_chs.add(int(ch_id))
             if (
                 e["state"] == "semantic_reviewed"
                 and ch_id is not None
                 and e.get("review_mode") not in {"BLIND_READER", "RADAR", "BLIND_CONTEXT_CONTAMINATED"}
-                and (e.get("input_sha256") == live_reader_sha or e.get("reader_readback_sha") == live_reader_sha)
+                and on_live_sha
             ):
                 k = (int(ch_id), live_reader_sha)
                 latest_sem_by_key[k] = e
@@ -1619,14 +1928,26 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
         if any_spot_ch or bstate["spot_checked"]:
             if not spot_mode:
                 raise c.UNTWError(c.EXIT_GATE_BLOCKED, "SPOT_CHECKED_DISALLOWED", "spot_checked requires light_mode + flagged_only.")
-            audited = set(bstate.get("audited_chapters", []))
+            verified_chs = {
+                ch
+                for ch in releasable
+                if bstate["chapters"][str(ch)]["state"] == "verified" and ch in sem_done_chs
+            }
+            audited = set(bstate.get("audited_chapters", [])).intersection(verified_chs)
             min_sample = max(1, math.ceil(len(releasable) * 0.10)) if releasable else 0
-            if len(audited.intersection(releasable)) < min_sample:
+            if len(audited) < min_sample:
                 raise c.UNTWError(
                     c.EXIT_GATE_BLOCKED,
                     "SPOT_CHECK_SAMPLE_TOO_SMALL",
-                    f"SPOT_CHECKED requires >= 10% audited chapters ({min_sample}), got {len(audited.intersection(releasable))}.",
+                    f"SPOT_CHECKED requires >= 10% verified+semantic_reviewed audited chapters ({min_sample}), got {len(audited)}.",
                 )
+            for fch in sorted(flagged_chs.intersection(releasable)):
+                if fch not in audited:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "FLAGGED_CHAPTER_UNAUDITED",
+                        f"Flagged/blocking chapter {fch} MUST be verified with semantic_reviewed PASS (cannot remain spot_checked).",
+                    )
             if bstate.get("w4_watchlist"):
                 src_clean_p = bd / "SOURCE_CLEAN.txt"
                 if not src_clean_p.is_file():
@@ -1658,8 +1979,9 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                             raise c.UNTWError(
                                 c.EXIT_GATE_BLOCKED,
                                 "WATCHLIST_CHAPTER_UNAUDITED",
-                                f"Chapter {ch} hits W4_WATCHLIST term {w['term_source']!r} and MUST be audited.",
+                                f"Chapter {ch} hits W4_WATCHLIST term {w['term_source']!r} and MUST be verified + semantic_reviewed.",
                             )
+            bstate["audited_chapters"] = sorted(audited)
             bstate["spot_checked"] = True
             bstate["lifecycle_flags"]["semantic_verified"] = False
             verification_level = "SPOT_CHECKED"
@@ -2113,30 +2435,85 @@ def _run_tier3_staging_dry_run(
         if b_rc != 0:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STAGING_BRIDGE_DRIFT", f"sync_agent_bridges --check failed: {b_errs[0]}", {"errors": b_errs})
 
-        # Run unittest in isolated subprocess (guarded against recursion when invoked from within unittest!)
-        if os.environ.get("UNTW_TIER3_DRY_RUN") != "1" and (stage_root / "core" / "workflow" / "tests").is_dir():
-            sub_env = dict(os.environ)
-            sub_env["UNTW_TIER3_DRY_RUN"] = "1"
-            sub_env["UNTW_ROOT"] = str(stage_root)
-            proc = subprocess.run(
-                [sys.executable, "-B", "-m", "unittest", "discover", "-s", "core/workflow/tests", "-t", "."],
-                cwd=str(stage_root),
-                env=sub_env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=120,
-                shell=False,
+        # Run unittest in isolated clean-env subprocess (-I -S -B).
+        # Recursion is prevented via in-process _IN_STAGING_UNITTEST_EVAL set ONLY inside the child wrapper
+        # (never via UNTW_TIER3_DRY_RUN or any external environment variable).
+        if not _IN_STAGING_UNITTEST_EVAL:
+            tests_root = stage_root / "core" / "workflow" / "tests"
+            if not tests_root.is_dir():
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "STAGING_TESTS_MISSING",
+                    f"Staging workspace missing required test suite directory: {tests_root}",
+                )
+            wrapper = (
+                "import os, sys, unittest\n"
+                "root = os.path.realpath(sys.argv[1])\n"
+                "if root in sys.path:\n"
+                "    sys.path.remove(root)\n"
+                "sys.path.insert(0, root)\n"
+                "from core.workflow.helpers import integrity as _st_int\n"
+                "_st_int._IN_STAGING_UNITTEST_EVAL = True\n"
+                "loader = unittest.TestLoader()\n"
+                "tests_dir = os.path.join(root, 'core', 'workflow', 'tests')\n"
+                "suite = loader.discover(tests_dir, top_level_dir=root)\n"
+                "res = unittest.TextTestRunner(verbosity=1).run(suite)\n"
+                "bad = []\n"
+                "root_nc = os.path.normcase(root)\n"
+                "for name, mod in list(sys.modules.items()):\n"
+                "    if name in ('core', 'tools') or name.startswith(('core.', 'tools.')):\n"
+                "        mf = getattr(mod, '__file__', None)\n"
+                "        if mf:\n"
+                "            rmf = os.path.realpath(mf)\n"
+                "            try:\n"
+                "                ok = os.path.commonpath([os.path.normcase(rmf), root_nc]) == root_nc\n"
+                "            except ValueError:\n"
+                "                ok = False\n"
+                "            if not ok:\n"
+                "                bad.append((name, rmf))\n"
+                "if bad:\n"
+                "    sys.stderr.write('STAGING_IMPORT_ESCAPE:' + repr(bad) + '\\n')\n"
+                "    sys.exit(11)\n"
+                "if res.testsRun == 0:\n"
+                "    sys.stderr.write('STAGING_NO_TESTS_RUN\\n')\n"
+                "    sys.exit(12)\n"
+                "if res.wasSuccessful():\n"
+                "    sys.stdout.write(f'UNTW_STAGING_UNITTEST_VERIFIED_OK={res.testsRun}\\n')\n"
+                "    sys.stdout.flush()\n"
+                "    sys.exit(0)\n"
+                "sys.exit(1)\n"
             )
-            if proc.returncode != 0:
+            sub_env = c.build_clean_subprocess_env({"UNTW_ROOT": str(stage_root)})
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-I", "-S", "-B", "-c", wrapper, str(stage_root)],
+                    cwd=str(stage_root),
+                    env=sub_env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=300,
+                    shell=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "STAGING_UNITTEST_TIMEOUT",
+                    f"Staging dry-run unittest timed out after 300s: {exc}",
+                ) from exc
+            sentinel_ok = any(
+                ln.startswith("UNTW_STAGING_UNITTEST_VERIFIED_OK=") and ln.split("=", 1)[1].isdigit() and int(ln.split("=", 1)[1]) > 0
+                for ln in (proc.stdout or "").splitlines()
+            )
+            if proc.returncode != 0 or not sentinel_ok:
                 tail = (proc.stderr or proc.stdout or "")[-800:]
                 raise c.UNTWError(
                     c.EXIT_GATE_BLOCKED,
                     "STAGING_UNITTEST_FAILED",
-                    f"Staging dry-run unittest failed (exit {proc.returncode}).",
-                    {"output_tail": tail},
+                    f"Staging dry-run unittest failed or missed verification sentinel (exit {proc.returncode}).",
+                    {"output_tail": tail, "returncode": proc.returncode, "sentinel_ok": sentinel_ok},
                 )
 
 
@@ -2343,15 +2720,47 @@ def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
             f"QA receipt must bind patch_id={patch_id!r} + candidate_bundle_sha256 with verdict PASS.",
         )
     if qa_rcpt.get("review_mode") == "SELF_REVIEW":
-        signoff_ref = str(qa_rcpt.get("ceo_fallback_signoff_ref") or "").strip()
-        if not signoff_ref:
-            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "SELF_REVIEW_SIGNOFF_REQUIRED", "SELF_REVIEW fallback requires ceo_fallback_signoff_ref.")
-        signoff_p = c.assert_no_junction_escape(workspace / signoff_ref, workspace)
+        raw_ref = qa_rcpt.get("ceo_fallback_signoff_ref")
+        signoff_ref = raw_ref.strip() if isinstance(raw_ref, str) else ""
+        ref_norm = signoff_ref.replace("\\", "/")
+        ref_parts = Path(ref_norm).parts if ref_norm else ()
+        if (
+            not signoff_ref
+            or ref_norm.startswith("/")
+            or Path(signoff_ref).is_absolute()
+            or ".." in ref_parts
+            or any(":" in p for p in ref_parts)
+        ):
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "SELF_REVIEW_SIGNOFF_REQUIRED",
+                "SELF_REVIEW fallback requires a safe workspace-relative ceo_fallback_signoff_ref.",
+            )
+        signoff_p = c.assert_no_junction_escape(workspace / ref_norm, workspace)
         if not signoff_p.is_file() or signoff_p.stat().st_size == 0:
             raise c.UNTWError(
                 c.EXIT_GATE_BLOCKED,
                 "SELF_REVIEW_SIGNOFF_MISSING",
-                f"ceo_fallback_signoff_ref {signoff_ref!r} must resolve to a non-empty file inside workspace.",
+                f"ceo_fallback_signoff_ref {signoff_ref!r} must resolve to a non-empty JSON file inside workspace.",
+            )
+        try:
+            signoff_doc = vs.strict_json_loads(c.read_utf8_strict(signoff_p))
+        except Exception as exc:
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "SELF_REVIEW_SIGNOFF_INVALID",
+                f"ceo_fallback_signoff_ref {signoff_ref!r} must be valid strict JSON: {exc}",
+            ) from exc
+        if (
+            not isinstance(signoff_doc, dict)
+            or signoff_doc.get("ceo_approved") is not True
+            or signoff_doc.get("patch_id") != patch_id
+            or signoff_doc.get("candidate_bundle_sha256") != expected_bundle_sha
+        ):
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "SELF_REVIEW_SIGNOFF_INVALID",
+                "SELF_REVIEW signoff JSON must have ceo_approved=true and bind exact patch_id + candidate_bundle_sha256.",
             )
 
     lock_path = sys_dir / c.SYSTEM_LOCK_NAME
@@ -2754,6 +3163,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_eg.add_argument("--service", required=True)
     p_eg.add_argument("--files", nargs="+", required=True)
     p_eg.add_argument("--stage-chunks-dir", default=None)
+    p_eg.add_argument("--clean-stage", action="store_true")
     p_eg.add_argument("--write-binding", default=None)
     p_eg.add_argument("--notebook-id", default=None)
 

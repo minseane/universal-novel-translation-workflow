@@ -17,11 +17,31 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from core.workflow.adapters.agent_direct import AgentDirectAdapter
 from core.workflow.helpers import _common as c
 from core.workflow.helpers import batch, export, integrity, radar
 from core.workflow.tests import validate_schemas as vs
 
 FIXTURES_DIR = REPO_ROOT / "core" / "workflow" / "tests" / "fixtures" / "multilang"
+
+
+def _deliver_w2_direct(ws: Path, novel: str, batch_id: str, did: str, *, raw0_path: Path | None = None) -> None:
+    nd = ws / "novels" / novel
+    bd = nd / "batches" / batch_id
+    prof = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+    ddir = bd / "deliveries" / did
+    AgentDirectAdapter().serialize_delivery(out_dir=ddir, source_clean_path=bd / "SOURCE_CLEAN.txt", master_glossary=mg, novel_profile=prof, style_text="Keep tone natural.", batch_id=batch_id)
+    w2d = bd / "staging" / f"_w2d_{did}.json"
+    w2d.write_text(json.dumps({"schema_version": 1, "w4_watchlist": [], "canon_style_rules": []}), encoding="utf-8")
+    rcp = bd / "deliveries" / f"_rcp_{did}.json"
+    rcp.write_text(json.dumps({"delivery_id": did, "lineage_proven": True, "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json")}), encoding="utf-8")
+    rc = integrity.main(["--workspace", str(ws), "verify-w2-delivery", "--novel", novel, "--batch", batch_id, "--out-dir", str(ddir), "--delivery-receipt", str(rcp), "--w2-decisions", str(w2d)])
+    assert rc == 0, f"verify-w2-delivery failed for {novel}/{batch_id}: rc={rc}"
+    if raw0_path is not None:
+        bs2 = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        bs2["w3_merged_raw0_sha"] = c.sha256_file(raw0_path)
+        c.atomic_write_json(bd / "BATCH_STATE.json", bs2, allowed_root=nd)
 SCHOLAR_TERMS_RE = re.compile(r"(?i)\b(?:umberto\s+eco|venuti|grossman|rabassa|newmark|iso\s*17100|alta|pen\s+america)\b")
 
 SOURCE_LANGS = ("zh", "ja", "ko", "en")
@@ -413,6 +433,7 @@ class TestTargetLanguagePresets(unittest.TestCase):
             rdr_txt = "الفصل 1: الميناء الصامت\nانهمر المطر على النوافذ الضيقة في الميناء الهادئ.\n"
             raw0_f = bd / "staging" / "ar_raw0.txt"
             raw0_f.write_text(rdr_txt, encoding="utf-8")
+            _deliver_w2_direct(ws, "ar_demo", "C1_1", "ar_d1", raw0_path=raw0_f)
             self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "ar_demo", "--batch", "C1_1", "--raw0", str(raw0_f), "--delivery-id", "ar_d1"]), 0)
             self.assertEqual(radar.main(["--workspace", str(ws), "scan", "--novel", "ar_demo", "--batch", "C1_1", "--out", str(bd / "staging" / "radar.jsonl")]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "diff-master", "--novel", "ar_demo", "--batch", "C1_1"]), 0)
@@ -564,6 +585,7 @@ class TestTargetLanguagePresets(unittest.TestCase):
                 src_f = nd / "SOURCE" / "ORIGINAL" / "ch12.txt"
                 src_f.write_text(f"{src_h_sample[slang]}\n{sbody}\n", encoding="utf-8")
                 self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", nid, "--batch", "C12_12", "--source", str(src_f)]), 0)
+                _deliver_w2_direct(ws, nid, "C12_12", f"d_{idx}")
                 self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", nid, "--batch", "C12_12", "--chunk-size", "1"]), 0)
                 self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", nid, "--batch", "C12_12"]), 0)
                 dst_h = fixtures[tlang]["heading_samples"][0]["line"]

@@ -1498,23 +1498,31 @@ def cmd_clean_source(args: Any, workspace: Path) -> dict[str, Any]:
                     f"Cannot re-clean POSTED chapters {overlapping} in edition {edition_id!r}; pass --allow-above-posted-only to skip posted chapters.",
                 )
 
+    source_sha256 = c.sha256_bytes(raw)
     noise_res = [re.compile(p) for p in hygiene.get("noise_line_patterns", [])]
     two_in_one_markers = tuple(hygiene.get("two_in_one_markers", ["二合一"]))
 
     line_chapter_freq: Counter[str] = Counter()
     if len(spans) >= 4:
         for sp in spans:
-            unique_lines = {ln.strip() for ln in sp.normalized_text.splitlines()[1:] if 4 <= len(ln.strip()) <= 80}
+            sp_body = sp.normalized_text.splitlines()[1:]
+            sp_nonempty = [idx for idx, ln in enumerate(sp_body) if ln.strip()]
+            sp_boundary = set(sp_nonempty[:3]) | set(sp_nonempty[-5:])
+            unique_lines = {
+                sp_body[idx].strip()
+                for idx in sp_boundary
+                if 4 <= len(sp_body[idx].strip()) <= 80
+            }
             for ln in unique_lines:
                 line_chapter_freq[ln] += 1
     watermark_lines = {ln for ln, cnt in line_chapter_freq.items() if len(spans) >= 4 and (cnt / len(spans)) >= 0.6}
 
     cleaned_chapters: list[str] = []
-    removed_lines_count = 0
+    removed_items: list[dict[str, Any]] = []
     preserved_2in1: list[int] = []
     retention_violations: list[dict[str, Any]] = []
     seen_chapter_shas: dict[str, int] = {}
-    seen_bigrams: list[tuple[int, set[str]]] = []
+    seen_bigrams: list[tuple[int, int, set[str]]] = []
     duplicate_chapters: list[tuple[int, int]] = []
     near_duplicate_chapters: list[tuple[int, int, float]] = []
 
@@ -1536,10 +1544,14 @@ def cmd_clean_source(args: Any, workspace: Path) -> dict[str, Any]:
                 continue
             zone = "boundary" if b_idx in boundary_set else "interior"
             if c.is_hygiene_candidate_line(s, dialogue_openers, position_zone=zone) and any(nr.search(s) for nr in noise_res):
-                removed_lines_count += 1
+                removed_items.append(
+                    {"chapter": sp.chapter_num, "line": sp.start_line + b_idx + 1, "reason": "noise_pattern", "zone": zone, "text": s}
+                )
                 continue
-            if s in watermark_lines and c.is_hygiene_candidate_line(s, dialogue_openers, position_zone="boundary"):
-                removed_lines_count += 1
+            if zone == "boundary" and s in watermark_lines and c.is_hygiene_candidate_line(s, dialogue_openers, position_zone=zone):
+                removed_items.append(
+                    {"chapter": sp.chapter_num, "line": sp.start_line + b_idx + 1, "reason": "watermark", "zone": zone, "text": s}
+                )
                 non_whitelist_removed_chars += len(s)
                 continue
             kept_body.append(ln.rstrip())
@@ -1557,11 +1569,17 @@ def cmd_clean_source(args: Any, workspace: Path) -> dict[str, Any]:
             compact_body = re.sub(r"\s+", "", body_str)
             if len(compact_body) >= 50:
                 bg = {compact_body[i : i + 2] for i in range(len(compact_body) - 1)}
-                for prev_ch, prev_bg in seen_bigrams:
-                    dice = (2.0 * len(bg.intersection(prev_bg))) / (len(bg) + len(prev_bg)) if (bg or prev_bg) else 0.0
+                bg_len = len(bg)
+                for prev_ch, prev_len, prev_bg in seen_bigrams:
+                    # Necessary length-ratio guard before Dice intersection (exact bound for Dice >= 0.99 is 99/101 ~ 0.9802; 0.95..1.05 pre-filter)
+                    if prev_len * 100 < bg_len * 95 or bg_len * 100 < prev_len * 95:
+                        continue
+                    if min(prev_len, bg_len) * 101 < max(prev_len, bg_len) * 99:
+                        continue
+                    dice = (2.0 * len(bg.intersection(prev_bg))) / (bg_len + prev_len)
                     if dice >= 0.99:
                         near_duplicate_chapters.append((prev_ch, sp.chapter_num, round(dice, 4)))
-                seen_bigrams.append((sp.chapter_num, bg))
+                seen_bigrams.append((sp.chapter_num, bg_len, bg))
         cleaned_chapters.append(f"{heading}\n{body_str}\n")
 
     if retention_violations:
@@ -1573,23 +1591,60 @@ def cmd_clean_source(args: Any, workspace: Path) -> dict[str, Any]:
         )
 
     out_text = "\n".join(cleaned_chapters)
+    out_bytes = out_text.encode("utf-8")
+    out_sha = c.sha256_bytes(out_bytes)
+    plan_payload = {
+        "novel_id": args.novel,
+        "edition_id": edition_id,
+        "source_sha256": source_sha256,
+        "allow_above_posted_only": bool(args.allow_above_posted_only),
+        "removed_items": removed_items,
+        "output_sha256": out_sha,
+    }
+    plan_sha256 = c.sha256_bytes(json.dumps(plan_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    preview_cap = 200
     result: dict[str, Any] = {
         "status": "OK",
         "mode": "apply" if args.apply else "dry_run",
         "edition_id": edition_id,
         "detected_encoding": det_enc,
+        "source_sha256": source_sha256,
+        "plan_sha256": plan_sha256,
         "chapters": len(spans),
         "skipped_posted_chapters": skipped_posted_chapters,
-        "removed_lines": removed_lines_count,
+        "removed_lines": len(removed_items),
+        "removed_preview": removed_items[:preview_cap],
+        "removed_preview_truncated": len(removed_items) > preview_cap,
         "preserved_two_in_one_chapters": preserved_2in1,
         "duplicate_chapters": duplicate_chapters,
         "near_duplicate_chapters": near_duplicate_chapters,
     }
     if args.apply:
+        expected_plan_sha = str(getattr(args, "plan_sha", None) or "").strip().lower()
+        if not expected_plan_sha:
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "CLEAN_APPROVAL_REQUIRED",
+                "clean-source --apply requires --plan-sha <64-hex> returned by --dry-run preview approval.",
+                {"plan_sha256": plan_sha256, "source_sha256": source_sha256, "removed_lines": len(removed_items)},
+            )
+        if not vs.HEX64_RE.fullmatch(expected_plan_sha) or expected_plan_sha != plan_sha256:
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "CLEAN_PLAN_SHA_MISMATCH",
+                f"--plan-sha {expected_plan_sha!r} does not match current clean plan {plan_sha256!r}; re-run --dry-run and review removed_preview.",
+                {"expected_plan_sha256": plan_sha256, "got_plan_sha256": expected_plan_sha},
+            )
         if not args.out:
             raise c.UNTWError(c.EXIT_USAGE, "OUT_REQUIRED", "--out is required with --apply")
         out_path = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=nd / "SOURCE" / "CORRECTED")
-        sha = c.atomic_write_bytes(out_path, out_text.encode("utf-8"), allowed_root=nd)
+        if os.path.normcase(os.path.realpath(out_path)) == os.path.normcase(os.path.realpath(src_path)):
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "CLEAN_OUT_EQUALS_SOURCE",
+                "--out cannot overwrite --source in place; choose a distinct file under SOURCE/CORRECTED/.",
+            )
+        sha = c.atomic_write_bytes(out_path, out_bytes, allowed_root=nd)
         result["out_path"] = str(out_path)
         result["sha256"] = sha
     return result
@@ -1994,6 +2049,10 @@ def cmd_start(args: Any, workspace: Path) -> dict[str, Any]:
             (nd / "ACTIVE_BATCHES.json", (json.dumps(ab, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
             (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
             (bd / "deliveries" / "authority_snapshot_at_start.json", (json.dumps(snap, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+            (
+                bd / "history" / "session_history.json",
+                (json.dumps({"schema_version": 1, "sessions": [args.session]}, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+            ),
             (bd / "QA_LEDGER.jsonl", b""),
         ]
         c.run_wal_transaction(nd, nd / "history", writes, op_name="batch_start", created_dirs=[bd])
@@ -2083,7 +2142,17 @@ def cmd_switch_w3_lane(args: Any, workspace: Path) -> dict[str, Any]:
         bstate["w3_adapter"] = new_adapter
         bstate["w3_lane_generation"] = new_gen
         bstate["w3_chunks"] = []
-        if bstate.get("stage") in {"W3_DIRECT", "W3_EXTERNAL"}:
+        bstate["w3_merged_raw0_sha"] = None
+        if bstate.get("delivery_id") is not None or bstate.get("lifecycle_flags", {}).get("batch_effective"):
+            bstate["delivery_id"] = None
+            bstate["delivery_dir_relpath"] = None
+            bstate["delivery_receipt_relpath"] = None
+            bstate["style_projection_filename"] = None
+            bstate["style_projection_sha"] = None
+            bstate["lifecycle_flags"]["batch_effective"] = False
+            bstate["stage"] = "W2"
+            bstate["current_gate"] = "W2_PENDING"
+        elif bstate.get("stage") in {"W3_DIRECT", "W3_EXTERNAL"}:
             bstate["stage"] = "W3_DIRECT" if new_lane == "agent_direct" else "W3_EXTERNAL"
         bstate["updated_at"] = c.utc_now_iso()
 
@@ -2118,22 +2187,68 @@ def cmd_resume(args: Any, workspace: Path) -> dict[str, Any]:
         if slot is None:
             raise c.UNTWError(c.EXIT_CONFLICT, "BATCH_NOT_ACTIVE", f"Batch {args.batch!r} is not active.")
 
-        if slot["session_id"] != args.session:
-            if args.from_session and slot["session_id"] == args.from_session:
+        cur_session = str(slot["session_id"])
+        slot_gen = int(slot.get("slot_generation", 1))
+        sess_hist_path = c.assert_no_junction_escape(bd / "history" / "session_history.json", bd / "history")
+        prior_sessions: list[str] = []
+        if sess_hist_path.exists() or os.path.islink(sess_hist_path):
+            if c.is_reparse_or_symlink(sess_hist_path) or not sess_hist_path.is_file():
+                raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", "session_history.json is not a regular file.")
+            try:
+                sh_doc = vs.strict_json_loads(c.read_utf8_strict(sess_hist_path))
+            except Exception as exc:
+                raise c.UNTWError(c.EXIT_CONFLICT, "SESSION_HISTORY_CORRUPT", f"Corrupt session_history.json: {exc}") from exc
+            if not isinstance(sh_doc, dict) or not isinstance(sh_doc.get("sessions"), list):
+                raise c.UNTWError(c.EXIT_CONFLICT, "SESSION_HISTORY_CORRUPT", "session_history.json must contain a 'sessions' list.")
+            raw_sess = sh_doc["sessions"]
+            if not all(isinstance(s, str) and s.strip() for s in raw_sess):
+                raise c.UNTWError(c.EXIT_CONFLICT, "SESSION_HISTORY_CORRUPT", "session_history.json entries must be non-empty strings.")
+            prior_sessions = [str(s) for s in raw_sess]
+            if len(set(prior_sessions)) < slot_gen or not prior_sessions or prior_sessions[-1] != cur_session:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "SESSION_HISTORY_CORRUPT",
+                    f"session_history.json inconsistent with slot_generation={slot_gen} / active session {cur_session!r} (got {len(set(prior_sessions))} unique entries).",
+                )
+        elif slot_gen > 1:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "SESSION_HISTORY_MISSING",
+                f"Missing history/session_history.json on slot_generation={slot_gen}; cannot verify ABA session non-reuse.",
+            )
+        if cur_session not in prior_sessions:
+            prior_sessions.append(cur_session)
+
+        if cur_session != args.session:
+            if args.from_session and cur_session == args.from_session:
+                if args.session in prior_sessions:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "STALE_SESSION_REUSE",
+                        f"Handover requires a fresh --session ID; {args.session!r} was already used in an earlier slot_generation.",
+                    )
                 slot["session_id"] = args.session
                 slot["slot_generation"] = int(slot["slot_generation"]) + 1
+                prior_sessions.append(args.session)
             elif args.ceo_force_session_takeover:
                 tk_p = c.check_input_path(args.ceo_force_session_takeover, workspace, novel_id=args.novel, allowed_root=nd)
                 rcpt = vs.strict_json_loads(c.read_utf8_strict(tk_p))
                 if rcpt.get("approved") is not True or rcpt.get("batch_id") != args.batch:
                     raise c.UNTWError(c.EXIT_CONFLICT, "TAKEOVER_RECEIPT_INVALID", "Invalid force takeover receipt.")
+                if args.session in prior_sessions:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "STALE_SESSION_REUSE",
+                        f"Takeover requires a fresh --session ID; {args.session!r} was already used in an earlier slot_generation.",
+                    )
                 slot["session_id"] = args.session
                 slot["slot_generation"] = int(slot["slot_generation"]) + 1
+                prior_sessions.append(args.session)
             else:
                 raise c.UNTWError(
                     c.EXIT_CONFLICT,
                     "SESSION_OWNERSHIP_MISMATCH",
-                    f"Batch owned by {slot['session_id']!r}; pass --from-session or takeover receipt.",
+                    f"Batch owned by {cur_session!r}; pass --from-session or takeover receipt.",
                 )
 
         ledger_path = bd / "QA_LEDGER.jsonl"
@@ -2191,6 +2306,10 @@ def cmd_resume(args: Any, workspace: Path) -> dict[str, Any]:
             [
                 (nd / "ACTIVE_BATCHES.json", (json.dumps(ab, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
                 (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+                (
+                    sess_hist_path,
+                    (json.dumps({"schema_version": 1, "sessions": prior_sessions}, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+                ),
             ],
             op_name="batch_resume",
         )
@@ -2692,6 +2811,7 @@ def cmd_w3_plan(args: Any, workspace: Path) -> dict[str, Any]:
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
         if bstate["w3_lane"] != "agent_direct":
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "NOT_AGENT_DIRECT_LANE", f"Batch lane is {bstate['w3_lane']!r}, not 'agent_direct'.")
+        c.require_verified_w2_delivery(bstate, args.batch)
         if bstate.get("stage") in {"W4", "W5", "W6"} or bstate.get("raw0_sha"):
             raise c.UNTWError(
                 c.EXIT_CONFLICT,
@@ -2850,6 +2970,7 @@ def cmd_w3_next(args: Any, workspace: Path) -> dict[str, Any]:
     force_reclaim = bool(getattr(args, "force_reclaim", False))
     with c.novel_commit_lock(nd, op="w3_next"):
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        c.require_verified_w2_delivery(bstate, args.batch)
         chunks = bstate.get("w3_chunks", [])
         if not chunks:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "W3_NOT_PLANNED", "Run w3-plan before w3-next.")
@@ -3630,24 +3751,87 @@ def cmd_mark_reviewed(args: Any, workspace: Path) -> dict[str, Any]:
     return {"status": "OK", "state": new_state, "chapters": updated, "audited_chapters": bstate["audited_chapters"]}
 
 
+def _parse_receipt_chapters(raw_chs: Any, err_code: str) -> set[int]:
+    if isinstance(raw_chs, str) and raw_chs.strip():
+        rs, re_ = c.parse_range_expr(raw_chs.strip())
+        return set(range(rs, re_ + 1))
+    if isinstance(raw_chs, list) and raw_chs:
+        out: set[int] = set()
+        for item in raw_chs:
+            if isinstance(item, int) and not isinstance(item, bool) and item >= 1:
+                out.add(item)
+            else:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, err_code, f"Receipt chapters[] must contain positive integers, got {item!r}.")
+        return out
+    raise c.UNTWError(c.EXIT_GATE_BLOCKED, err_code, "Receipt must bind non-empty 'chapters' list or range expression.")
+
+
+def _verify_scoped_hold_receipt(
+    rcpt: Any,
+    *,
+    novel_id: str,
+    edition_id: str,
+    batch_id: str,
+    requested_chapters: list[int],
+    err_code: str,
+) -> None:
+    if (
+        not isinstance(rcpt, dict)
+        or rcpt.get("approved") is not True
+        or rcpt.get("batch_id") != batch_id
+        or str(rcpt.get("novel_id", "")).casefold() != novel_id.casefold()
+        or str(rcpt.get("edition_id", "")).casefold() != edition_id.casefold()
+    ):
+        raise c.UNTWError(
+            c.EXIT_GATE_BLOCKED,
+            err_code,
+            "Receipt must have approved=true and bind exact novel_id, edition_id, and batch_id.",
+        )
+    allowed_chs = _parse_receipt_chapters(rcpt.get("chapters"), err_code)
+    missing = [ch for ch in requested_chapters if ch not in allowed_chs]
+    if missing:
+        raise c.UNTWError(
+            c.EXIT_GATE_BLOCKED,
+            err_code,
+            f"Receipt chapters {sorted(allowed_chs)} do not cover requested chapter(s) {missing}.",
+        )
+
+
 def cmd_mark_hold(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
     s_ch, e_ch = c.parse_range_expr(args.chapters)
+    req_chs = list(range(s_ch, e_ch + 1))
     rcpt_path = c.check_input_path(args.ceo_hold_receipt, workspace, novel_id=args.novel, allowed_root=nd)
     rcpt = vs.strict_json_loads(c.read_utf8_strict(rcpt_path))
-    if rcpt.get("approved") is not True or rcpt.get("batch_id") != args.batch:
-        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INVALID_HOLD_RECEIPT", "Hold receipt must be approved and match batch_id.")
 
     with c.novel_commit_lock(nd, op="mark_hold"):
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        _verify_scoped_hold_receipt(
+            rcpt,
+            novel_id=args.novel,
+            edition_id=bstate["edition_id"],
+            batch_id=args.batch,
+            requested_chapters=req_chs,
+            err_code="INVALID_HOLD_RECEIPT",
+        )
+        active_set = set(bstate["active_chapters"])
+        cmap = c.load_chapter_map(nd)
+        posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
+        posted_in_batch = set(bstate.get("chapters_posted", []))
+        for ch in req_chs:
+            if ch not in active_set or str(ch) not in bstate.get("chapters", {}):
+                raise c.UNTWError(c.EXIT_USAGE, "CHAPTER_NOT_IN_BATCH", f"Chapter {ch} is not in batch {args.batch!r} active_chapters.")
+            if ch in posted_rows or ch in posted_in_batch:
+                raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_HOLD_BLOCKED", f"Cannot HOLD already-POSTED chapter {ch}.")
         holds = set(bstate["chapters_hold"])
-        for ch in range(s_ch, e_ch + 1):
+        for ch in req_chs:
             holds.add(ch)
             bstate["chapters"][str(ch)]["state"] = "hold"
             bstate["chapters"][str(ch)]["hold_receipt_ref"] = str(rcpt_path)
         bstate["chapters_hold"] = sorted(holds)
         bstate["releasable_chapters"] = [ch for ch in bstate["active_chapters"] if ch not in holds]
+        bstate["lifecycle_flags"]["release_ready"] = False
         bstate["updated_at"] = c.utc_now_iso()
         c.run_wal_transaction(
             nd,
@@ -3662,25 +3846,40 @@ def cmd_unhold(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
     s_ch, e_ch = c.parse_range_expr(args.chapters)
+    req_chs = list(range(s_ch, e_ch + 1))
     reason = str(getattr(args, "reason", None) or "").strip()
-    rcpt_path: Path | None = None
+    rcpt_obj: Any = None
     if getattr(args, "ceo_unhold_receipt", None):
         rcpt_path = c.check_input_path(args.ceo_unhold_receipt, workspace, novel_id=args.novel, allowed_root=nd)
-        rcpt = vs.strict_json_loads(c.read_utf8_strict(rcpt_path))
-        if rcpt.get("approved") is not True or rcpt.get("batch_id") != args.batch:
-            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INVALID_UNHOLD_RECEIPT", "Unhold receipt must be approved and match batch_id.")
-        reason = reason or str(rcpt.get("reason", "")).strip()
-    if not reason:
-        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "UNHOLD_REASON_REQUIRED", "unhold requires --reason or --ceo-unhold-receipt.")
+        rcpt_obj = vs.strict_json_loads(c.read_utf8_strict(rcpt_path))
+        if isinstance(rcpt_obj, dict):
+            reason = reason or str(rcpt_obj.get("reason", "")).strip()
 
     with c.novel_commit_lock(nd, op="unhold"):
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        if rcpt_obj is not None:
+            _verify_scoped_hold_receipt(
+                rcpt_obj,
+                novel_id=args.novel,
+                edition_id=bstate["edition_id"],
+                batch_id=args.batch,
+                requested_chapters=req_chs,
+                err_code="INVALID_UNHOLD_RECEIPT",
+            )
+        if not reason:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "UNHOLD_REASON_REQUIRED", "unhold requires --reason or --ceo-unhold-receipt.")
+        active_set = set(bstate["active_chapters"])
+        cmap = c.load_chapter_map(nd)
+        posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
+        posted_in_batch = set(bstate.get("chapters_posted", []))
         holds = set(bstate["chapters_hold"])
         unheld: list[int] = []
-        for ch in range(s_ch, e_ch + 1):
-            if ch not in bstate["active_chapters"]:
+        for ch in req_chs:
+            if ch not in active_set or str(ch) not in bstate.get("chapters", {}):
                 raise c.UNTWError(c.EXIT_USAGE, "CHAPTER_NOT_IN_BATCH", f"Chapter {ch} not in active_chapters.")
             if ch in holds:
+                if ch in posted_rows or ch in posted_in_batch:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_UNHOLD_BLOCKED", f"Cannot unhold already-POSTED chapter {ch}.")
                 holds.remove(ch)
                 unheld.append(ch)
                 bstate["chapters"][str(ch)]["state"] = "stale"
@@ -3736,7 +3935,9 @@ def cmd_render_gate_report(args: Any, workspace: Path) -> dict[str, Any]:
     if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
         raise c.UNTWError(c.EXIT_USAGE, "INVALID_GATE_REPORT_INPUT", "Input JSON must be an object with items[].")
     items = payload["items"]
-    title = str(getattr(args, "title", None) or payload.get("title") or f"CEO Gate Decision Report — {args.novel}")
+    title = " ".join(str(getattr(args, "title", None) or payload.get("title") or f"CEO Gate Decision Report — {args.novel}").splitlines()).strip()
+    if not title:
+        title = f"CEO Gate Decision Report — {args.novel}"
 
     # Validate clean-front input requirements first and verify lossless ID/verbatim fields
     clean_items: list[dict[str, str]] = []
@@ -3785,13 +3986,17 @@ def cmd_render_gate_report(args: Any, workspace: Path) -> dict[str, Any]:
         return "`" * max(3, longest + 1)
 
     record_blocks: list[str] = []
+    non_verbatim_lines: list[str] = list(lines)
     lines.extend(["", "## Full Verbatim Records", ""])
+    non_verbatim_lines.extend(["", "## Full Verbatim Records", ""])
     for ci in clean_items:
         f_before = _backtick_fence(ci["before"])
         f_after = _backtick_fence(ci["after"])
+        hdr_line = f"### {ci['id']} (Chapter {ci['chapter']} — {ci['decision']})"
+        rsn_line = f"- **Reason:** {ci['reason']}"
         rec_lines = [
-            f"### {ci['id']} (Chapter {ci['chapter']} — {ci['decision']})",
-            f"- **Reason:** {ci['reason']}",
+            hdr_line,
+            rsn_line,
             "- **Before:**",
             f"{f_before}text",
             ci["before"],
@@ -3804,12 +4009,16 @@ def cmd_render_gate_report(args: Any, workspace: Path) -> dict[str, Any]:
         ]
         record_blocks.append("\n".join(rec_lines))
         lines.extend(rec_lines)
+        non_verbatim_lines.extend([hdr_line, rsn_line])
 
     md_text = "\n".join(lines).rstrip() + "\n"
     md_bytes = md_text.encode("utf-8")
 
-    # Deterministic Post-Render Parity & Clean-Front Verifier (before committing)
-    if _HEX64_IN_PROSE_RE.search(md_text) or _RAW_TELEMETRY_FRONT_RE.search(md_text):
+    # Deterministic Post-Render Parity & Clean-Front Verifier (before committing).
+    # Scan ONLY renderer-owned non-verbatim lines (exempting ONLY rendered before/after verbatim blocks,
+    # immune to Markdown fence spoofing via title/reason newlines or indentation).
+    front_prose = "\n".join(non_verbatim_lines)
+    if _HEX64_IN_PROSE_RE.search(front_prose) or _RAW_TELEMETRY_FRONT_RE.search(front_prose):
         raise c.UNTWError(
             c.EXIT_CONFLICT,
             "GATE_REPORT_DIRTY_FRONT",
@@ -3910,12 +4119,16 @@ def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
         }
         cmap_by_key = {(r["edition_id"], int(r["canonical_chapter"])): r for r in cmap}
 
-        republish_ok = False
+        republish_chapter_map: dict[int, str] | None = None
         if args.ceo_republish_receipt:
-            rep_p = c.check_input_path(args.ceo_republish_receipt, workspace, novel_id=args.novel, allowed_root=nd)
-            rr = vs.strict_json_loads(c.read_utf8_strict(rep_p))
-            if rr.get("approved") is True and rr.get("batch_id") == args.batch:
-                republish_ok = True
+            _, republish_chapter_map, _, _ = c.verify_republish_receipt_shared(
+                workspace,
+                nd,
+                args.novel,
+                ed,
+                args.batch,
+                args.ceo_republish_receipt,
+            )
 
         changed = False
         posted_set = set(bstate["chapters_posted"])
@@ -3973,11 +4186,11 @@ def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
                 if row["status"] != "ADOPTED_EXTERNAL_POSTED" and row["chapter_byte_sha256"] == sp.byte_sha256:
                     posted_set.add(ch)
                     continue
-                if not republish_ok:
+                if republish_chapter_map is None or republish_chapter_map.get(ch) != sp.byte_sha256:
                     raise c.UNTWError(
                         c.EXIT_CONFLICT,
                         "POSTED_SHA_CONFLICT",
-                        f"Chapter {ch} already POSTED (status={row['status']!r}); --ceo-republish-receipt required.",
+                        f"Chapter {ch} already POSTED (status={row['status']!r}); matching --ceo-republish-receipt binding exact expected_new_sha is required.",
                     )
                 if row["status"] == "ADOPTED_EXTERNAL_POSTED":
                     row["status"] = "NORMAL"
@@ -4093,6 +4306,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_cl.add_argument("--out", default=None)
     p_cl.add_argument("--dry-run", action="store_true")
     p_cl.add_argument("--apply", action="store_true")
+    p_cl.add_argument("--plan-sha", default=None)
     p_cl.add_argument("--allow-above-posted-only", action="store_true")
 
     p_gq = sub.add_parser("glossary-query")

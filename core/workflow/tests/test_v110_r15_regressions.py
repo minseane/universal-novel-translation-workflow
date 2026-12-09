@@ -18,10 +18,34 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from core.workflow.adapters.agent_direct import AgentDirectAdapter
 from core.workflow.adapters.tbl import TBLAdapter
 from core.workflow.helpers import _common as c
 from core.workflow.helpers import batch, export, guarded_patch, integrity, radar
 from core.workflow.tests import validate_schemas as vs
+
+
+def _deliver_w2_direct(ws: Path, novel: str, batch_id: str, did: str, *, raw0_path: Path | None = None, watchlist: list | None = None) -> None:
+    nd = ws / "novels" / novel
+    bd = nd / "batches" / batch_id
+    bs = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+    if not bs.get("source_clean_sha") and (bd / "SOURCE_CLEAN.txt").is_file():
+        bs["source_clean_sha"] = c.sha256_file(bd / "SOURCE_CLEAN.txt")
+        c.atomic_write_json(bd / "BATCH_STATE.json", bs, allowed_root=nd)
+    prof = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+    ddir = bd / "deliveries" / did
+    AgentDirectAdapter().serialize_delivery(out_dir=ddir, source_clean_path=bd / "SOURCE_CLEAN.txt", master_glossary=mg, novel_profile=prof, style_text="Keep tone natural.", batch_id=batch_id)
+    w2d = bd / "staging" / f"_w2d_{did}.json"
+    w2d.write_text(json.dumps({"schema_version": 1, "w4_watchlist": list(watchlist if watchlist is not None else bs.get("w4_watchlist", [])), "canon_style_rules": []}), encoding="utf-8")
+    rcp = bd / "deliveries" / f"_rcp_{did}.json"
+    rcp.write_text(json.dumps({"delivery_id": did, "lineage_proven": True, "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json")}), encoding="utf-8")
+    rc = integrity.main(["--workspace", str(ws), "verify-w2-delivery", "--novel", novel, "--batch", batch_id, "--out-dir", str(ddir), "--delivery-receipt", str(rcp), "--w2-decisions", str(w2d)])
+    assert rc == 0, f"verify-w2-delivery failed for {novel}/{batch_id}: rc={rc}"
+    if raw0_path is not None:
+        bs2 = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        bs2["w3_merged_raw0_sha"] = c.sha256_file(raw0_path)
+        c.atomic_write_json(bd / "BATCH_STATE.json", bs2, allowed_root=nd)
 
 
 def _make_ws(tmp_root: Path) -> Path:
@@ -232,6 +256,7 @@ class TestV110R15Regressions(unittest.TestCase):
             bs = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
             bs["w4_watchlist"] = [{"term_source": "大殿", "branch": "B", "expected_target": "Đại Điện", "ordinary_senses_note": "royal hall vs room"}]
             c.atomic_write_json(bd / "BATCH_STATE.json", bs, allowed_root=nd)
+            _deliver_w2_direct(ws, "f_demo", "C1_1", "d_f1", watchlist=bs["w4_watchlist"])
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "f_demo", "--batch", "C1_1", "--chunk-size", "1"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "f_demo", "--batch", "C1_1"]), 0)
 
@@ -299,6 +324,7 @@ class TestV110R15Regressions(unittest.TestCase):
             rdr = "Chương 1: Cổng Đá\nLâm Phong mở cánh cửa gỗ.\nLâm Phong nhìn ra ngoài và thấy cánh cửa gỗ khác.\nBá Thôn yên bình.\n"
             raw0_p = bd / "staging" / "r0.txt"
             raw0_p.write_text(rdr, encoding="utf-8")
+            _deliver_w2_direct(ws, "gp_demo", "C1_1", "d1", raw0_path=raw0_p)
             self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "gp_demo", "--batch", "C1_1", "--raw0", str(raw0_p), "--delivery-id", "d1"]), 0)
 
             # Commit ceo_lock term "Lâm Phong" and NEGATIVE_KEEP guards across line coord_modes
@@ -376,6 +402,7 @@ class TestV110R15Regressions(unittest.TestCase):
             (bd / "SOURCE_CLEAN.txt").write_text("第1章 风\n风吹过草原。\n", encoding="utf-8")
             r0 = bd / "staging" / "r0.txt"
             r0.write_text("Chương 1: Gió\nGió thổi qua thảo nguyên xanh.\n", encoding="utf-8")
+            _deliver_w2_direct(ws, "a51_demo", "C1_1", "d1", raw0_path=r0)
             self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "a51_demo", "--batch", "C1_1", "--raw0", str(r0), "--delivery-id", "d1"]), 0)
             rsha = c.sha256_file(bd / "Reader_CURRENT.txt")
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "a51_demo", "--batch", "C1_1", "--chapters", "1-1", "--input-sha", rsha]), 0)
@@ -472,7 +499,7 @@ class TestV110R15Regressions(unittest.TestCase):
 
             # D06 + D07 + unhold: hold ch 2 -> w5-export excludes ch 2 from FULL_Reader -> close requires export receipt or --early-close-reason
             hold_r = bd / "staging" / "hold2.json"
-            hold_r.write_text(json.dumps({"approved": True, "batch_id": "C1_3"}), encoding="utf-8")
+            hold_r.write_text(json.dumps({"approved": True, "novel_id": "g_demo", "edition_id": "main", "batch_id": "C1_3", "chapters": [2]}), encoding="utf-8")
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-hold", "--novel", "g_demo", "--batch", "C1_3", "--chapters", "2-2", "--ceo-hold-receipt", str(hold_r)]), 0)
             rsha = c.sha256_file(bd / "Reader_CURRENT.txt")
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "g_demo", "--batch", "C1_3", "--chapters", "1-1", "--input-sha", rsha]), 0)
@@ -595,6 +622,7 @@ class TestV110R15Regressions(unittest.TestCase):
 
             r0 = bd / "staging" / "r0.txt"
             r0.write_text("Chương 1: Sơ Kiến\nLâm Phong dừng bước trên đường núi, gió nhẹ lướt qua.\nBí mật cổ xưa.\ncổ xưa.\nđược khắc vào đá.\n\nChương 2: Cố Cư\nCánh cửa gỗ khép hờ, bên trong vẫn còn tốt đẹp như xưa.\nDòng giữ nguyên vẹn cần bảo vệ.\n\nChương 3: Viễn Hành\nTrời hửng sáng, mọi người lại tiếp tục lên đường.\n", encoding="utf-8")
+            _deliver_w2_direct(ws, "h_demo", "C1_3", "d_h1", raw0_path=r0)
             self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "h_demo", "--batch", "C1_3", "--raw0", str(r0), "--delivery-id", "d_h1"]), 0)
             rsha = c.sha256_file(bd / "Reader_CURRENT.txt")
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "1-3", "--input-sha", rsha]), 0)
@@ -630,11 +658,11 @@ class TestV110R15Regressions(unittest.TestCase):
 
             # HOLD chapter 2 only, then unhold 1-3 -> only chapter 2 becomes stale; ch 1 & 3 stay verified; second unhold returns NOOP
             hold2 = bd / "staging" / "hold2.json"
-            hold2.write_text(json.dumps({"approved": True, "batch_id": "C1_3", "reason": "hold ch2"}), encoding="utf-8")
+            hold2.write_text(json.dumps({"approved": True, "novel_id": "h_demo", "edition_id": "main", "batch_id": "C1_3", "chapters": [2], "reason": "hold ch2"}), encoding="utf-8")
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-hold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "2-2", "--ceo-hold-receipt", str(hold2)]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "1-1", "--input-sha", rsha]), 0)
             unhold2 = bd / "staging" / "unhold2.json"
-            unhold2.write_text(json.dumps({"approved": True, "batch_id": "C1_3", "reason": "release hold ch2"}), encoding="utf-8")
+            unhold2.write_text(json.dumps({"approved": True, "novel_id": "h_demo", "edition_id": "main", "batch_id": "C1_3", "chapters": "1-3", "reason": "release hold ch2"}), encoding="utf-8")
             rc_u1, res_u1, _ = batch._dispatch(["--workspace", str(ws), "unhold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "1-3", "--ceo-unhold-receipt", str(unhold2)])
             self.assertEqual(rc_u1, 0)
             self.assertEqual(res_u1["unheld_chapters"], [2])
@@ -839,6 +867,7 @@ class TestV110R15Regressions(unittest.TestCase):
             (deliv1 / "STYLE.yaml").write_bytes(orig_sy)
 
             self.assertEqual(batch.main(["--workspace", str(ws), "switch-w3-lane", "--novel", "w2_guard", "--batch", "C1_1", "--lane", "agent_direct"]), 0)
+            _deliver_w2_direct(ws, "w2_guard", "C1_1", "d_ad")
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "w2_guard", "--batch", "C1_1", "--chunk-size", "1"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "w2_guard", "--batch", "C1_1"]), 0)
             (bd2 / "staging" / "w3_chunks" / "chunk_001_1.txt").write_text("Chương 1: Khởi Đầu\nLâm Phong bước ra ngoài cổng đá dưới ánh nắng sớm.\n", encoding="utf-8")
@@ -932,6 +961,7 @@ class TestV110R15Regressions(unittest.TestCase):
             j_to = bd_j / "staging" / "j_to.json"
             j_to.write_text(json.dumps({"approved": True, "batch_id": "C1_1", "title_only_chapters": [1]}), encoding="utf-8")
             self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "ja_title", "--batch", "C1_1", "--source", str(src_j), "--title-only-evidence-receipt", str(j_to)]), 0)
+            _deliver_w2_direct(ws, "ja_title", "C1_1", "dj")
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "ja_title", "--batch", "C1_1", "--chunk-size", "1"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "ja_title", "--batch", "C1_1"]), 0)
             (bd_j / "staging" / "w3_chunks" / "chunk_001_1.txt").write_text("第1話　星空\n", encoding="utf-8")
@@ -942,6 +972,7 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "hdr_cjk", "--range", "1-1", "--session", "s1"]), 0)
             bd_h = ws / "novels" / "hdr_cjk" / "batches" / "C1_1"
             (bd_h / "SOURCE_CLEAN.txt").write_text("第1章 测试\n清晨微风吹过庭院。\n", encoding="utf-8")
+            _deliver_w2_direct(ws, "hdr_cjk", "C1_1", "dh")
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "hdr_cjk", "--batch", "C1_1", "--chunk-size", "1"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "hdr_cjk", "--batch", "C1_1"]), 0)
             bad_h_txt = "Chương 1: 残留\nBuổi sáng làn gió nhẹ thổi qua khoảng sân yên tĩnh trước hiên nhà.\n"
@@ -949,6 +980,9 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertEqual(integrity.main(["--workspace", str(ws), "validate-w3-chunk", "--novel", "hdr_cjk", "--batch", "C1_1", "--chunk", "chunk_001", "--attempt-id", "1"]), c.EXIT_GATE_BLOCKED)
             raw_h = bd_h / "staging" / "raw_h.txt"
             raw_h.write_text(bad_h_txt, encoding="utf-8")
+            _bs_h = c.load_json_validated(bd_h / "BATCH_STATE.json", "BATCH_STATE")
+            _bs_h["w3_merged_raw0_sha"] = c.sha256_file(raw_h)
+            c.atomic_write_json(bd_h / "BATCH_STATE.json", _bs_h, allowed_root=ws / "novels" / "hdr_cjk")
             self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "hdr_cjk", "--batch", "C1_1", "--raw0", str(raw_h), "--delivery-id", "dh"]), 0)
             self.assertEqual(radar.main(["--workspace", str(ws), "scan", "--novel", "hdr_cjk", "--batch", "C1_1", "--out", str(bd_h / "staging" / "rh.jsonl")]), 0)
             self.assertTrue(any(r.get("check") == "leftover_source_script" for r in (json.loads(x) for x in (bd_h / "staging" / "rh.jsonl").read_text(encoding="utf-8").splitlines() if x.strip())))
@@ -960,6 +994,7 @@ class TestV110R15Regressions(unittest.TestCase):
             (bd_a / "SOURCE_CLEAN.txt").write_text("第1章 风\n微风吹过山坡。\n", encoding="utf-8")
             ra0 = bd_a / "staging" / "ra0.txt"
             ra0.write_text("Chương 1: Gió\nLàn gió nhẹ thổi qua sườn đồi xanh ngắt.\n", encoding="utf-8")
+            _deliver_w2_direct(ws, "a51_h", "C1_1", "da", raw0_path=ra0)
             self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "a51_h", "--batch", "C1_1", "--raw0", str(ra0), "--delivery-id", "da"]), 0)
             rsha_a = c.sha256_file(bd_a / "Reader_CURRENT.txt")
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "a51_h", "--batch", "C1_1", "--chapters", "1-1", "--input-sha", rsha_a]), 0)
@@ -1183,6 +1218,318 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertEqual(len(d_flag["source_languages"]), 5)
             self.assertEqual(len(d_flag["target_languages"]), 17)
             self.assertEqual(len(d_flag["genres"]), 8)
+
+
+class TestBuild1WP0WP2Regressions(unittest.TestCase):
+    """Focused positive & unseen negative proofs for BUILD 1 (WP0 + WP1 + WP2)."""
+
+    def test_wp0_tier3_no_env_bypass_and_self_review_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            sv_p = ws / "core" / "shared" / "system_patches" / "SYSTEM_VERSIONS.json"
+            sv_d = json.loads(sv_p.read_text(encoding="utf-8"))
+            sv_d["tracked_files"] = {k: v for k, v in sv_d["tracked_files"].items() if (ws / k).is_file()}
+            sv_p.write_text(json.dumps(sv_d, indent=2) + "\n", encoding="utf-8")
+            target_rel = "core/workflow/stages/W1_SOURCE.md"
+            cand_dir = ws / "core" / "shared" / "system_patches" / "staging"
+            cand_dir.mkdir(parents=True, exist_ok=True)
+            cand_p = cand_dir / "c_w1.md"
+            cand_p.write_text((ws / target_rel).read_text(encoding="utf-8") + "\n<!-- wp0 note -->\n", encoding="utf-8")
+            bs_s, rs_s = c.sha256_file(ws / target_rel), c.sha256_file(cand_p)
+            bnd = integrity._compute_candidate_bundle_sha256([{"target_relpath": target_rel, "op": "replace", "base_sha256": bs_s, "result_sha256": rs_s}])
+            prop = ws / "user_config" / "p_wp0.json"
+            prop.write_text(json.dumps({"patch_id": "wp0_p1", "changes": [{"target_relpath": target_rel, "base_sha256": bs_s, "result_sha256": rs_s, "candidate_relpath": "core/shared/system_patches/staging/c_w1.md"}]}), encoding="utf-8")
+            self.assertEqual(integrity.main(["--workspace", str(ws), "system-stage", "--proposal", str(prop)]), 0)
+
+            # R05-06: plain-text non-JSON signoff, wrong patch_id, wrong bundle SHA, traversal all rejected
+            bad_txt = ws / "user_config" / "ok.txt"
+            bad_txt.write_text("approved by human\n", encoding="utf-8")
+            qa_sr = ws / "user_config" / "qa_sr.json"
+            for bad_ref, bad_payload in [
+                ("../escape.json", None),
+                ("user_config/ok.txt", None),
+                ("user_config/sr_wrong_pid.json", {"ceo_approved": True, "patch_id": "other", "candidate_bundle_sha256": bnd}),
+                ("user_config/sr_wrong_bnd.json", {"ceo_approved": True, "patch_id": "wp0_p1", "candidate_bundle_sha256": "0" * 64}),
+                ("user_config/sr_false.json", {"ceo_approved": "true", "patch_id": "wp0_p1", "candidate_bundle_sha256": bnd}),
+            ]:
+                if bad_payload is not None:
+                    (ws / bad_ref).write_text(json.dumps(bad_payload), encoding="utf-8")
+                qa_sr.write_text(json.dumps({"patch_id": "wp0_p1", "review_mode": "SELF_REVIEW", "verdict": "PASS", "candidate_bundle_sha256": bnd, "ceo_fallback_signoff_ref": bad_ref}), encoding="utf-8")
+                self.assertEqual(integrity.main(["--workspace", str(ws), "system-apply", "--patch-id", "wp0_p1", "--qa-receipt", str(qa_sr)]), c.EXIT_GATE_BLOCKED, bad_ref)
+
+            # NEW-06: UNTW_TIER3_DRY_RUN=1 MUST NOT bypass staging unittest subprocess!
+            good_sr = ws / "user_config" / "sr_ok.json"
+            good_sr.write_text(json.dumps({"ceo_approved": True, "patch_id": "wp0_p1", "candidate_bundle_sha256": bnd}), encoding="utf-8")
+            qa_sr.write_text(json.dumps({"patch_id": "wp0_p1", "review_mode": "SELF_REVIEW", "verdict": "PASS", "candidate_bundle_sha256": bnd, "ceo_fallback_signoff_ref": "user_config/sr_ok.json"}), encoding="utf-8")
+            fake_proc = mock.Mock(returncode=1, stdout="", stderr="injected unit failure")
+            prev_flag = integrity._IN_STAGING_UNITTEST_EVAL
+            from tools import lint_harness as _lh, sync_agent_bridges as _sab
+            try:
+                integrity._IN_STAGING_UNITTEST_EVAL = False
+                with (
+                    mock.patch.dict(os.environ, {"UNTW_TIER3_DRY_RUN": "1", "HOST_SECRET_TOKEN": "leak"}),
+                    mock.patch.object(_lh, "run_lint", return_value=(0, [], {})),
+                    mock.patch.object(_sab, "sync_bridges", return_value=(0, [])),
+                    mock.patch.object(subprocess, "run", return_value=fake_proc) as m_run,
+                ):
+                    with self.assertRaises(c.UNTWError) as ctx_by:
+                        integrity._dispatch(["--workspace", str(ws), "system-apply", "--patch-id", "wp0_p1", "--qa-receipt", str(qa_sr)])
+                    self.assertEqual(ctx_by.exception.exit_code, c.EXIT_GATE_BLOCKED)
+                    self.assertEqual(ctx_by.exception.code, "STAGING_UNITTEST_FAILED")
+                    self.assertEqual(m_run.call_count, 1)
+                    called_env = m_run.call_args.kwargs.get("env", {})
+                    self.assertNotIn("UNTW_TIER3_DRY_RUN", called_env)
+                    self.assertNotIn("HOST_SECRET_TOKEN", called_env)
+            finally:
+                integrity._IN_STAGING_UNITTEST_EVAL = prev_flag
+
+    def test_wp1_clean_source_numerals_decimals_receipts_retention_egress_w6(self) -> None:
+        # NEW-04: positional & omitted-hundred Chinese numerals + 一百十/一百十五 preservation
+        for tok, want in [("一零一", 101), ("二三四", 234), ("一〇〇一", 1001), ("二〇二", 202), ("一九十九", 199), ("二三十五", 235), ("一百十", 110), ("一百十五", 115), ("零", None)]:
+            self.assertEqual(c.parse_chinese_numeral(tok), want, tok)
+        # NEW-05: Korean 제98.5화 & bare 98.5 detected as subchapter while '99. Title' stays integer 99
+        self.assertEqual(c.parse_heading_metadata("제98.5화 외전")["kind"], "subchapter")
+        self.assertEqual(c.parse_heading_metadata("98.5 Bonus")["kind"], "subchapter")
+        m99 = c.parse_heading_metadata("99. Title")
+        self.assertEqual((m99["kind"], m99["major_num"]), ("numbered", 99))
+
+        # NEW-05: decimal sub-chapters never collide with integer chapter 98
+        raw_dec = (
+            "Chương 98: Chính văn\nNội dung chính.\n\n"
+            "Chương 98.5: Ngoại truyện\nNội dung phụ.\n\n"
+            "Chương 99: Tiếp theo\nNội dung tiếp.\n"
+        ).encode("utf-8")
+        spans_dec = c.parse_chapters_from_bytes(raw_dec, c.UNIVERSAL_TARGET_HEADING_REGEX)
+        self.assertEqual([s.chapter_num for s in spans_dec], [98, 99])
+        self.assertIn("Chương 98.5: Ngoại truyện", spans_dec[0].normalized_text)
+        dhits = c.detect_decimal_subchapter_headings(raw_dec.decode("utf-8") + "\n第101.5章 番外\n")
+        self.assertEqual([(h["major_num"], h["sub_part"]) for h in dhits], [(98, "5"), (101, "5")])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "wp1_n", "--source-lang", "zh", "--target-lang", "vi"]), 0)
+            nd = ws / "novels" / "wp1_n"
+
+            # R02-01 + R02-06 + NEW-09: interior repeated prose kept, boundary watermark stripped, --plan-sha required
+            chs_txt = []
+            for k in range(1, 6):
+                filler_top = "\n".join(f"第{k}章开头句子{j}，微风拂过青石长街与古老院落，晨光洒满亭台楼阁与远方连绵青山。" for j in range(1, 6))
+                filler_bot = "\n".join(f"第{k}章结尾句子{j}，远处钟声悠扬回荡在山谷间，树影摇曳映照出静谧安宁的夜晚。" for j in range(1, 8))
+                chs_txt.append(f"第{k}章 标题{k}\n欢迎访问测试水印\n{filler_top}\n他沉默了片刻。\n{filler_bot}\n")
+            src_wm = nd / "SOURCE" / "ORIGINAL" / "wm.txt"
+            src_wm.write_text("\n".join(chs_txt), encoding="utf-8")
+            rc_d, res_d, _ = batch._dispatch(["--workspace", str(ws), "clean-source", "--novel", "wp1_n", "--source", str(src_wm), "--dry-run"])
+            self.assertEqual(rc_d, 0, res_d)
+            self.assertEqual(res_d["removed_lines"], 5)
+            self.assertTrue(all(it["text"] == "欢迎访问测试水印" and it["zone"] == "boundary" for it in res_d["removed_preview"]))
+            out_cl = nd / "SOURCE" / "CORRECTED" / "wm_clean.txt"
+            with self.assertRaises(c.UNTWError) as ctx_no_p:
+                batch._dispatch(["--workspace", str(ws), "clean-source", "--novel", "wp1_n", "--source", str(src_wm), "--out", str(out_cl), "--apply"])
+            self.assertEqual(ctx_no_p.exception.exit_code, c.EXIT_GATE_BLOCKED)
+            self.assertEqual(ctx_no_p.exception.code, "CLEAN_APPROVAL_REQUIRED")
+            with self.assertRaises(c.UNTWError) as ctx_bad_p:
+                batch._dispatch(["--workspace", str(ws), "clean-source", "--novel", "wp1_n", "--source", str(src_wm), "--out", str(out_cl), "--apply", "--plan-sha", "0" * 64])
+            self.assertEqual(ctx_bad_p.exception.exit_code, c.EXIT_GATE_BLOCKED)
+            self.assertEqual(ctx_bad_p.exception.code, "CLEAN_PLAN_SHA_MISMATCH")
+            self.assertEqual(batch.main(["--workspace", str(ws), "clean-source", "--novel", "wp1_n", "--source", str(src_wm), "--out", str(out_cl), "--apply", "--plan-sha", res_d["plan_sha256"]]), 0)
+            cleaned_t = out_cl.read_text(encoding="utf-8")
+            self.assertNotIn("欢迎访问测试水印", cleaned_t)
+            self.assertEqual(cleaned_t.count("他沉默了片刻。"), 5)
+
+            # R04-13: commit-deltas --no-promotion works without --deltas; omitting both fails
+            self.assertEqual(guarded_patch.main(["--workspace", str(ws), "commit-deltas", "--novel", "wp1_n", "--stage-context", "w6", "--no-promotion"]), 0)
+            with self.assertRaises(c.UNTWError) as ctx_nd:
+                guarded_patch._dispatch(["--workspace", str(ws), "commit-deltas", "--novel", "wp1_n", "--stage-context", "w6"])
+            self.assertEqual(ctx_nd.exception.exit_code, c.EXIT_USAGE)
+            self.assertEqual(ctx_nd.exception.code, "DELTAS_REQUIRED")
+
+            # R02-04: new-adoption requires exact deltas_sha256
+            ad_d = nd / "staging" / "ad.jsonl"
+            ad_d.write_text(json.dumps({"target_file": "CANON_STYLE.md", "append_rule": "- Adopted tone"}) + "\n", encoding="utf-8")
+            ad_r = nd / "staging" / "ad_rcpt.json"
+            ad_r.write_text(json.dumps({"approved": True, "novel_id": "wp1_n", "primary_edition_id": "main", "initial_authority_version": 1, "input_manifest_sha256": "a" * 64, "deltas_sha256": "0" * 64}), encoding="utf-8")
+            self.assertEqual(guarded_patch.main(["--workspace", str(ws), "commit-deltas", "--novel", "wp1_n", "--stage-context", "new-adoption", "--deltas", str(ad_d), "--adoption-receipt", str(ad_r)]), c.EXIT_GATE_BLOCKED)
+            ad_r.write_text(json.dumps({"approved": True, "novel_id": "wp1_n", "primary_edition_id": "main", "initial_authority_version": 1, "input_manifest_sha256": "a" * 64, "deltas_sha256": c.sha256_file(ad_d)}), encoding="utf-8")
+            self.assertEqual(guarded_patch.main(["--workspace", str(ws), "commit-deltas", "--novel", "wp1_n", "--stage-context", "new-adoption", "--deltas", str(ad_d), "--adoption-receipt", str(ad_r)]), 0)
+
+            # R05-04: check-egress-consent blocks staging root & non-empty dir without --clean-stage
+            eg_c = nd / "staging" / "egress_consent.json"
+            eg_c.write_text(json.dumps({"schema_version": 1, "novel_id": "wp1_n", "approved": True, "service": "nlm", "approved_at": c.utc_now_iso(), "purpose": "test", "allowed_files": [{"relpath": "SOURCE/ORIGINAL/wm.txt", "sha256": c.sha256_file(src_wm)}]}), encoding="utf-8")
+            self.assertEqual(integrity.main(["--workspace", str(ws), "check-egress-consent", "--novel", "wp1_n", "--service", "nlm", "--files", str(src_wm), "--stage-chunks-dir", str(nd / "staging")]), c.EXIT_USAGE)
+            eg_dir = nd / "staging" / "eg_out"
+            eg_dir.mkdir(parents=True, exist_ok=True)
+            stale_f = eg_dir / "stale.txt"
+            stale_f.write_text("leftover", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_eg:
+                integrity._dispatch(["--workspace", str(ws), "check-egress-consent", "--novel", "wp1_n", "--service", "nlm", "--files", str(src_wm), "--stage-chunks-dir", str(eg_dir)])
+            self.assertEqual(ctx_eg.exception.exit_code, c.EXIT_CONFLICT)
+            self.assertEqual(ctx_eg.exception.code, "EGRESS_STAGE_DIR_NOT_EMPTY")
+            self.assertEqual(integrity.main(["--workspace", str(ws), "check-egress-consent", "--novel", "wp1_n", "--service", "nlm", "--files", str(src_wm), "--stage-chunks-dir", str(eg_dir), "--clean-stage"]), 0)
+            self.assertFalse(stale_f.exists())
+
+            # R05-03 + NEW-07: compact-history protects evidence_ref & fails closed on corrupt .frozen_exports.json
+            self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "wp1_n", "--range", "1-1", "--session", "s1"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "close", "--novel", "wp1_n", "--batch", "C1_1", "--session", "s1", "--force-abandon"]), 0)
+            bd = nd / "batches" / "C1_1"
+            keep_ev = bd / "staging" / "pending_ev.json"
+            drop_tmp = bd / "staging" / "scratch.tmp"
+            keep_ev.write_text("{}", encoding="utf-8")
+            drop_tmp.write_text("bye", encoding="utf-8")
+            (bd / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl").write_text(json.dumps({"item_id": "fb1", "target_stage": "W4", "status": "PENDING", "evidence_ref": "staging/pending_ev.json"}) + "\n", encoding="utf-8")
+            self.assertEqual(guarded_patch.main(["--workspace", str(ws), "compact-history", "--novel", "wp1_n", "--prune-closed-staging", "--apply"]), 0)
+            self.assertTrue(keep_ev.is_file())
+            self.assertFalse(drop_tmp.exists())
+            (bd / "exports" / ".frozen_exports.json").write_text("{corrupt", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_fz:
+                guarded_patch._dispatch(["--workspace", str(ws), "compact-history", "--novel", "wp1_n", "--prune-old-exports"])
+            self.assertEqual(ctx_fz.exception.exit_code, c.EXIT_CONFLICT)
+            self.assertEqual(ctx_fz.exception.code, "INVALID_FROZEN_MANIFEST")
+
+    def test_wp2_w3_prereq_a51_independence_save_edits_aba_and_g09(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "wp2_n", "--source-lang", "zh", "--target-lang", "vi", "--w3-lane", "agent_direct", "--qa-mode", "light_mode", "--review-scope", "flagged_only"]), 0)
+            nd = ws / "novels" / "wp2_n"
+            self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "wp2_n", "--range", "1-2", "--session", "sess_A"]), 0)
+            bd = nd / "batches" / "C1_2"
+            src = nd / "SOURCE" / "ORIGINAL" / "s.txt"
+            src.write_text("第1章 一\n清晨微风吹过庭院。\n\n第2章 二\n夜晚星光照亮长街。\n", encoding="utf-8")
+            self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "wp2_n", "--batch", "C1_2", "--source", str(src)]), 0)
+
+            # R03-04: ABA session reuse blocked; B -> B allowed
+            self.assertEqual(batch.main(["--workspace", str(ws), "resume", "--novel", "wp2_n", "--batch", "C1_2", "--session", "sess_B", "--from-session", "sess_A"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "resume", "--novel", "wp2_n", "--batch", "C1_2", "--session", "sess_B"]), 0)
+            with self.assertRaises(c.UNTWError) as ctx_aba:
+                batch._dispatch(["--workspace", str(ws), "resume", "--novel", "wp2_n", "--batch", "C1_2", "--session", "sess_A", "--from-session", "sess_B"])
+            self.assertEqual(ctx_aba.exception.exit_code, c.EXIT_CONFLICT)
+            self.assertEqual(ctx_aba.exception.code, "STALE_SESSION_REUSE")
+
+            # R03-01: w3-plan blocked before verify-w2-delivery
+            with self.assertRaises(c.UNTWError) as ctx_w3:
+                batch._dispatch(["--workspace", str(ws), "w3-plan", "--novel", "wp2_n", "--batch", "C1_2", "--chunk-size", "2"])
+            self.assertEqual(ctx_w3.exception.exit_code, c.EXIT_GATE_BLOCKED)
+            self.assertEqual(ctx_w3.exception.code, "W2_DELIVERY_REQUIRED")
+
+            # R03-03: mark-hold rejects out-of-batch chapter cleanly (no KeyError)
+            bad_hr = bd / "staging" / "hr.json"
+            bad_hr.write_text(json.dumps({"approved": True, "novel_id": "wp2_n", "edition_id": "main", "batch_id": "C1_2", "chapters": [99]}), encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_oob:
+                batch._dispatch(["--workspace", str(ws), "mark-hold", "--novel", "wp2_n", "--batch", "C1_2", "--chapters", "99-99", "--ceo-hold-receipt", str(bad_hr)])
+            self.assertEqual(ctx_oob.exception.exit_code, c.EXIT_USAGE)
+            self.assertEqual(ctx_oob.exception.code, "CHAPTER_NOT_IN_BATCH")
+
+            # Complete W2 -> W3 with session_ref="w3_tr_1" -> merge -> intake-raw0 rejects drifted file
+            _deliver_w2_direct(ws, "wp2_n", "C1_2", "d_wp2")
+            self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "wp2_n", "--batch", "C1_2", "--chunk-size", "2"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "wp2_n", "--batch", "C1_2", "--session-ref", "w3_tr_1"]), 0)
+            raw_ok = "Chương 1: Một\nBuổi sáng làn gió nhẹ thổi qua khoảng sân yên tĩnh.\n\nChương 2: Hai\nĐêm xuống ánh sao chiếu sáng con phố dài hun hút.\n"
+            (bd / "staging" / "w3_chunks" / "chunk_001_1.txt").write_text(raw_ok, encoding="utf-8")
+            self.assertEqual(integrity.main(["--workspace", str(ws), "validate-w3-chunk", "--novel", "wp2_n", "--batch", "C1_2", "--chunk", "chunk_001", "--attempt-id", "1"]), 0)
+            self.assertEqual(integrity.main(["--workspace", str(ws), "merge-w3-direct", "--novel", "wp2_n", "--batch", "C1_2"]), 0)
+            forged_r0 = bd / "staging" / "forged.txt"
+            forged_r0.write_text(raw_ok + "\nExtra line.\n", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_fr:
+                integrity._dispatch(["--workspace", str(ws), "intake-raw0", "--novel", "wp2_n", "--batch", "C1_2", "--raw0", str(forged_r0), "--delivery-id", "d_wp2"])
+            self.assertEqual(ctx_fr.exception.exit_code, c.EXIT_CONFLICT)
+            self.assertEqual(ctx_fr.exception.code, "W3_MERGED_RAW0_MISMATCH")
+            self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "wp2_n", "--batch", "C1_2", "--raw0", str(bd / "staging" / "W3_DIRECT_MERGED_RAW0.txt"), "--delivery-id", "d_wp2"]), 0)
+
+            # R03-02 + R04-03: audited_chapters without sem_done_chs + verified blocked!
+            rsha = c.sha256_file(bd / "Reader_CURRENT.txt")
+            self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "wp2_n", "--batch", "C1_2", "--chapters", "1-2", "--input-sha", rsha, "--spot-checked", "--audited"]), 0)
+            (bd / "QA_LEDGER.jsonl").write_text("\n".join(json.dumps(x) for x in [
+                _ledger(1, "radar_done", rsha, review_mode="RADAR", reader_sha=rsha),
+                _ledger(2, "radar_done", rsha, review_mode="RADAR", reader_sha=rsha),
+                _ledger(None, "summary", rsha, action="summary", action_status="SUMMARY", review_mode="INDEPENDENT", reader_sha=rsha, session_id="ind_1"),
+            ]) + "\n", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_sp:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "wp2_n", "--batch", "C1_2"])
+            self.assertEqual(ctx_sp.exception.exit_code, c.EXIT_GATE_BLOCKED)
+            self.assertEqual(ctx_sp.exception.code, "SPOT_CHECK_SAMPLE_TOO_SMALL")
+
+            # NEW-12: translator session w3_tr_1 blocked from issuing INDEPENDENT verdict
+            self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "wp2_n", "--batch", "C1_2", "--chapters", "1-1", "--input-sha", rsha]), 0)
+            (bd / "QA_LEDGER.jsonl").write_text("\n".join(json.dumps(x) for x in [
+                _ledger(1, "radar_done", rsha, review_mode="RADAR", reader_sha=rsha),
+                _ledger(2, "radar_done", rsha, review_mode="RADAR", reader_sha=rsha),
+                _ledger(1, "semantic_reviewed", rsha, review_mode="INDEPENDENT", reader_sha=rsha, session_id="w3_tr_1"),
+                _ledger(None, "summary", rsha, action="summary", action_status="SUMMARY", review_mode="INDEPENDENT", reader_sha=rsha, session_id="ind_1"),
+            ]) + "\n", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_tr:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "wp2_n", "--batch", "C1_2"])
+            self.assertEqual(ctx_tr.exception.exit_code, c.EXIT_GATE_BLOCKED)
+            self.assertEqual(ctx_tr.exception.code, "TRANSLATOR_SELF_REVIEW_FORBIDDEN")
+
+            # R03-09: mismatched review_package_sha256 blocked; matching evidence_ref passes
+            pkg_f = bd / "staging" / "rpkg_1.json"
+            pkg_f.write_text('{"ok":true}\n', encoding="utf-8")
+            bad_sem = _ledger(1, "semantic_reviewed", rsha, review_mode="INDEPENDENT", reader_sha=rsha, session_id="ind_1")
+            bad_sem["review_package_sha256"] = "f" * 64
+            bad_sem["evidence_ref"] = "staging/rpkg_1.json"
+            (bd / "QA_LEDGER.jsonl").write_text("\n".join(json.dumps(x) for x in [
+                _ledger(1, "radar_done", rsha, review_mode="RADAR", reader_sha=rsha),
+                _ledger(2, "radar_done", rsha, review_mode="RADAR", reader_sha=rsha),
+                bad_sem,
+                _ledger(None, "summary", rsha, action="summary", action_status="SUMMARY", review_mode="INDEPENDENT", reader_sha=rsha, session_id="ind_1"),
+            ]) + "\n", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_pk:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "wp2_n", "--batch", "C1_2"])
+            self.assertEqual(ctx_pk.exception.exit_code, c.EXIT_GATE_BLOCKED)
+            self.assertEqual(ctx_pk.exception.code, "REVIEW_PACKAGE_SHA_MISMATCH")
+            bad_sem["review_package_sha256"] = c.sha256_file(pkg_f)
+            (bd / "QA_LEDGER.jsonl").write_text("\n".join(json.dumps(x) for x in [
+                _ledger(1, "radar_done", rsha, review_mode="RADAR", reader_sha=rsha),
+                _ledger(2, "radar_done", rsha, review_mode="RADAR", reader_sha=rsha),
+                bad_sem,
+                _ledger(None, "summary", rsha, action="summary", action_status="SUMMARY", review_mode="INDEPENDENT", reader_sha=rsha, session_id="ind_1"),
+            ]) + "\n", encoding="utf-8")
+            self.assertEqual(integrity.main(["--workspace", str(ws), "check-a51", "--novel", "wp2_n", "--batch", "C1_2"]), 0)
+
+            # R04-02 + NEW-11: sync-manual-edit blocks self-baseline & forged copy baseline; handles CRLF-only edit consistently
+            rdr_p = bd / "Reader_CURRENT.txt"
+            orig_bytes = rdr_p.read_bytes()
+            edited_crlf = orig_bytes.replace(b"\r\n", b"\n") if b"\r\n" in orig_bytes else orig_bytes.replace(b"\n", b"\r\n")
+            self.assertNotEqual(edited_crlf, orig_bytes)
+            rdr_p.write_bytes(edited_crlf)
+            copy_base = bd / "staging" / "fake_base.txt"
+            copy_base.write_bytes(edited_crlf)
+            with self.assertRaises(c.UNTWError) as ctx_sb:
+                guarded_patch._dispatch(["--workspace", str(ws), "sync-manual-edit", "--novel", "wp2_n", "--batch", "C1_2", "--baseline", str(rdr_p)])
+            self.assertEqual(ctx_sb.exception.exit_code, c.EXIT_CONFLICT)
+            self.assertEqual(ctx_sb.exception.code, "SELF_BASELINE_FORBIDDEN")
+            with self.assertRaises(c.UNTWError) as ctx_fb:
+                guarded_patch._dispatch(["--workspace", str(ws), "sync-manual-edit", "--novel", "wp2_n", "--batch", "C1_2", "--baseline", str(copy_base)])
+            self.assertEqual(ctx_fb.exception.exit_code, c.EXIT_CONFLICT)
+            self.assertEqual(ctx_fb.exception.code, "UNTRUSTED_BASELINE")
+            rc_ws, res_ws, _ = guarded_patch._dispatch(["--workspace", str(ws), "sync-manual-edit", "--novel", "wp2_n", "--batch", "C1_2"])
+            self.assertEqual(rc_ws, 0, res_ws)
+            self.assertTrue(res_ws["byte_only_change"])
+            bs_ws = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+            self.assertFalse(bs_ws["lifecycle_flags"]["release_ready"])
+            self.assertEqual(bs_ws["chapters"]["1"]["state"], "stale")
+            self.assertEqual(bs_ws["chapters"]["1"]["input_sha256"], c.sha256_bytes(edited_crlf))
+
+            # R03-05: render-gate-report allows 64-hex inside fenced before/after prose, blocks in reason AND blocks title fence spoof!
+            hex64 = "a1b2c3d4" * 8
+            g_ok = bd / "staging" / "g_ok.json"
+            g_ok.write_text(json.dumps({"stage": "w4", "items": [{"id": "F1", "chapter": 1, "decision": "PATCH", "reason": "Literal puzzle token", "before": f"Rune {hex64}", "after": f"Sigil {hex64}"}]}), encoding="utf-8")
+            self.assertEqual(batch.main(["--workspace", str(ws), "render-gate-report", "--novel", "wp2_n", "--batch", "C1_2", "--input", str(g_ok), "--out-md", str(bd / "staging" / "rep_ok.md")]), 0)
+            g_bad = bd / "staging" / "g_bad.json"
+            g_bad.write_text(json.dumps({"stage": "w4", "title": "Gate\n    ````text", "items": [{"id": "F1", "chapter": 1, "decision": "PATCH", "reason": f"sha={hex64}", "before": "a", "after": "b"}]}), encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_gb:
+                batch._dispatch(["--workspace", str(ws), "render-gate-report", "--novel", "wp2_n", "--batch", "C1_2", "--input", str(g_bad), "--out-md", str(bd / "staging" / "rep_bad.md")])
+            self.assertEqual(ctx_gb.exception.exit_code, c.EXIT_CONFLICT)
+            self.assertEqual(ctx_gb.exception.code, "GATE_REPORT_DIRTY_FRONT")
+
+            # Duplicate normalized chapter keys ("98" & "098") in republish receipt rejected
+            dup_rcpt = ws / "novels" / "wp2_n" / "staging" / "dup_repub.json"
+            dup_rcpt.write_text(json.dumps({
+                "approved": True, "novel_id": "wp2_n", "edition_id": "main", "batch_id": "C1_2",
+                "chapters": {"1": "a" * 64, "01": "b" * 64},
+            }), encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_dup:
+                c.verify_republish_receipt_shared(str(dup_rcpt), ws, ws / "novels" / "wp2_n", "wp2_n", "main", "C1_2")
+            self.assertEqual(ctx_dup.exception.code, "INVALID_REPUBLISH_RECEIPT")
 
 
 if __name__ == "__main__":

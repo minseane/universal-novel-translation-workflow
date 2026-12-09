@@ -212,6 +212,21 @@ class TestSchemasAndContracts(unittest.TestCase):
             self.assertTrue(any("S04_NESTED_LICENSE" in e for e in errs))
             self.assertTrue(any("missing license_file" in e for e in errs))
 
+    def test_version_single_source_parity(self) -> None:
+        import tomllib
+        import core
+
+        py_ver = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+        self.assertEqual(core.__version__, py_ver)
+        proc = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "untw.py"), "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), f"untw {py_ver}")
+
 
 if __name__ == "__main__":
     unittest.main()
