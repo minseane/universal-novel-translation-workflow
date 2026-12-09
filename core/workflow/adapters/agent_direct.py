@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,28 @@ from core.workflow.adapters._base import (
     verify_projected_glossary_semantics,
 )
 from core.workflow.tests.validate_schemas import strict_json_loads
+
+_CAST_HEADING_RE = re.compile(r"^#{1,6}\s+CAST\s*-\s*CHARACTER\s+GENDERS\b")
+
+
+def _has_real_cast_heading(text: str) -> bool:
+    """Return True only when text contains a real Markdown '# CAST - CHARACTER GENDERS' heading outside fenced code blocks."""
+    in_fence = False
+    fence_char = ""
+    for ln in text.splitlines():
+        stripped = ln.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            ch = stripped[:3]
+            if not in_fence:
+                in_fence = True
+                fence_char = ch
+            elif ch == fence_char:
+                in_fence = False
+                fence_char = ""
+            continue
+        if not in_fence and _CAST_HEADING_RE.match(stripped):
+            return True
+    return False
 
 
 class AgentDirectAdapter(BaseAdapter):
@@ -47,8 +70,9 @@ class AgentDirectAdapter(BaseAdapter):
             f"- Active Terms: {len(terms)}",
             clean_style_text,
             target_guidance,
-            cast_block.strip(),
         ]
+        if cast_block.strip() and not _has_real_cast_heading(clean_style_text):
+            parts.append(cast_block.strip())
         dest_brief = out_dir / "W3_DIRECT_BRIEF.md"
         dest_brief.write_text("\n\n".join(p for p in parts if p) + "\n", encoding="utf-8", newline="\n")
         dest_meta = out_dir / "lane_b_contract.json"

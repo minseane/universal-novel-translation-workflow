@@ -220,8 +220,8 @@
       "bytes": 11777
     },
     "core/workflow/adapters/agent_direct.py": {
-      "sha256": "713599381fb29bcd18121dceb7a65abe75439063a9e6eb29a5c60901c6aa03c7",
-      "bytes": 5410
+      "sha256": "cb25fa663aa8905eced197cfca081ccf006719754bf266af5cd4f75e4f67d20c",
+      "bytes": 6287
     },
     "core/workflow/adapters/ainiee.py": {
       "sha256": "4a40f6e005d08f5670e6833d2b08c9b0e90793a9565c5ea7de435698010fb6ed",
@@ -264,8 +264,8 @@
       "bytes": 9175
     },
     "core/workflow/helpers/batch.py": {
-      "sha256": "941686d451550c942dfbbc9aa705c563643c47bada1dab10c83d9a38a8c1ce51",
-      "bytes": 288506
+      "sha256": "cf493ce97eb9b7139ffec361031b0c9cc512734561ad274da9f39ffdeccd7f71",
+      "bytes": 317008
     },
     "core/workflow/helpers/CLI_INTERFACE.md": {
       "sha256": "02e7acdd25fd567a1b4656ec729d80099a45213d777ec47eae6ff2a597d630a6",
@@ -456,8 +456,8 @@
       "bytes": 36934
     },
     "core/workflow/tests/test_e05_evolution.py": {
-      "sha256": "a474f0d29e68bd1ff915fcb999de27f68300520c2d1f3cad66100763dfa77980",
-      "bytes": 21906
+      "sha256": "6b7cc7ff7c33ae69d86b221449ada9a1278e4b45715e97d47fd7f665dae872d8",
+      "bytes": 34423
     },
     "core/workflow/tests/test_e2e_lifecycle.py": {
       "sha256": "421470be43ddfed87e656f9120224d46747a14fbe8741678523ffa45968b632f",

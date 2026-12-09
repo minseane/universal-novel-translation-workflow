@@ -403,6 +403,193 @@ class TestE05EvolutionUNTW(unittest.TestCase):
             self.assertEqual(ctx_ws.exception.code, "INVALID_PROVISIONAL_FORMAT")
             self.assertFalse(bad_out.exists())
 
+    def test_tier1_blind_qa_regressions_untw(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            nd, bd, bid = _seed_batch(
+                ws,
+                "e05_t1",
+                [
+                    (1, "One", "青龙走进青龙殿，看着星澜殿。Old Ann Town had Old Ann Town gates. 青龙殿很高。"),
+                    (2, "Two", "青龙离开青龙殿，回到星澜殿。Old Ann Town stayed quiet."),
+                ],
+                terms=[
+                    _make_term("T1", "青龙", "Azure Dragon", category="entity.character", gender="male", scope="global"),
+                    _make_term("T2", "星澜殿", "Starwave Hall", category="entity.location", gender="unknown", scope="batch"),
+                    _make_term("T3", "Ann", "Ann", category="entity.character", gender="female", scope="batch"),
+                ],
+            )
+            # 1. CJK span-based masking keeps 青龙殿; Latin word-boundary + [ \t]+ prevents 'Old \n Town' bridging
+            pt_out = bd / "staging" / "pt_t1.json"
+            _, pt_res, _ = batch._dispatch([
+                "--workspace", str(ws), "pending-terms", "--novel", "e05_t1", "--batch", bid,
+                "--source-clean", str(bd / "SOURCE_CLEAN.txt"), "--out", str(pt_out),
+            ])
+            cands = {item["term"] for item in pt_res["candidates"]}
+            self.assertIn("青龙殿", cands)
+            self.assertNotIn("星澜", cands)
+            self.assertFalse(any("\n" in cand for cand in cands))
+
+            # 2. --shared-global excludes global terms from MASTER_GLOSSARY_slice.json
+            w2_dir = bd / "staging" / "w2_sg_t1"
+            _, sw_sg, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid,
+                "--chapters", "1-2", "--mode", "w2-source", "--shared-global", "--out-dir", str(w2_dir),
+            ])
+            mg_sl_src = {t["source"] for t in json.loads((w2_dir / "MASTER_GLOSSARY_slice.json").read_text(encoding="utf-8"))["terms"]}
+            sg_src = {t["source"] for t in json.loads((bd / sw_sg["shared_global_relpath"]).read_text(encoding="utf-8"))["terms"]}
+            self.assertIn("青龙", sg_src)
+            self.assertNotIn("青龙", mg_sl_src)
+            self.assertIn("星澜殿", mg_sl_src)
+
+            # 3. Malformed --provisional element (variants: 42) rejected before creating out_dir
+            mg_sha = c.sha256_file(nd / "MASTER_GLOSSARY.json")
+            bad_prov = bd / "staging" / "bad_prov.json"
+            _write_json(bad_prov, {"novel_id": "e05_t1", "batch_id": bid, "authority_sha256": mg_sha, "terms": [{"term_source": "青龙殿", "variants": 42}]})
+            bad_prov_dir = bd / "staging" / "bad_prov_dir"
+            with self.assertRaises(c.UNTWError) as ctx_bp:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid,
+                    "--chapters", "1-2", "--mode", "w2-source", "--provisional", str(bad_prov), "--out-dir", str(bad_prov_dir),
+                ])
+            self.assertEqual(ctx_bp.exception.code, "INVALID_PROVISIONAL_FORMAT")
+            self.assertFalse(bad_prov_dir.exists())
+
+            # 4. w4-semantic fails closed when RAW0.txt is missing; w4-blind-reader rejects dirty semantic dir & protects its own dir
+            rdr_txt = "Chapter 1: One\n\nAzure Dragon entered.\n\nChapter 2: Two\n\nAzure Dragon left.\n"
+            (bd / "Reader_CURRENT.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+            missing_raw0_dir = bd / "staging" / "w4_no_raw0"
+            with self.assertRaises(c.UNTWError) as ctx_nr:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid,
+                    "--chapters", "1-2", "--mode", "w4-semantic", "--out-dir", str(missing_raw0_dir),
+                ])
+            self.assertEqual(ctx_nr.exception.code, "MISSING_REQUIRED_FILE")
+            self.assertFalse(missing_raw0_dir.exists())
+
+            (bd / "RAW0.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+            sem_dir = bd / "staging" / "w4_sem_t1"
+            batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid,
+                "--chapters", "1-2", "--mode", "w4-semantic", "--out-dir", str(sem_dir),
+            ])
+            # Running w4-blind-reader into dirty semantic dir MUST fail closed with BLIND_DIR_NOT_EMPTY
+            with self.assertRaises(c.UNTWError) as ctx_dirty:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid,
+                    "--chapters", "1-2", "--mode", "w4-blind-reader", "--out-dir", str(sem_dir),
+                ])
+            self.assertEqual(ctx_dirty.exception.code, "BLIND_DIR_NOT_EMPTY")
+
+            # Fresh blind dir succeeds with Reader-only ranges and blocks subsequent w4-semantic overwrite
+            blind_ok = bd / "staging" / "w4_blind_ok"
+            _, bl_res, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid,
+                "--chapters", "1-2", "--mode", "w4-blind-reader", "--out-dir", str(blind_ok),
+            ])
+            self.assertEqual({p.name for p in blind_ok.iterdir()}, {"reader_blind_slice.txt", "slice_manifest.json"})
+            self.assertEqual(len(bl_res["chapter_line_ranges"]), 2)
+            with self.assertRaises(c.UNTWError) as ctx_prot:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid,
+                    "--chapters", "1-2", "--mode", "w4-semantic", "--out-dir", str(blind_ok),
+                ])
+            self.assertEqual(ctx_prot.exception.code, "BLIND_DIR_PROTECTED")
+
+            # 5. reduce-staging: 2-char CJK alias cluster, full coords/before/after, staging-relative out,
+            #    stale sibling manifest rejection, and stale reader_sha256 rejection on --wave-hints
+            w4_sub = bd / "staging" / "w4_sub"
+            w4_sub.mkdir(parents=True, exist_ok=True)
+            w4_j = w4_sub / "w4_t1.jsonl"
+            w4_j.write_text(
+                "\n".join([
+                    json.dumps({"record_type": "finding", "finding_id": "F1", "chapter_id": 1, "coord_mode": "absolute_line", "line": 3, "anchor": "dup", "before_line": "a", "after_line": "b", "family_id": "PRONOUN_林青_早期", "reason": "r1"}),
+                    json.dumps({"record_type": "finding", "finding_id": "F2", "chapter_id": 1, "coord_mode": "absolute_line", "line": 9, "anchor": "dup", "before_line": "a", "after_line": "b", "family_id": "PRONOUN_林青_晚期", "reason": "r2"}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            w4_red = bd / "staging" / "w4_t1_red.json"
+            _, r4, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging", "--novel", "e05_t1", "--batch", bid,
+                "--stage", "w4", "--inputs", str(w4_j), "--out", str(w4_red),
+            ])
+            self.assertEqual(r4["out"], "w4_t1_red.json")
+            self.assertEqual(r4["summary"]["distinct_loci_count"], 2)
+            r4_doc = json.loads(w4_red.read_text(encoding="utf-8"))
+            self.assertEqual(r4_doc["possible_family_alias_clusters"][0]["shared_token"], "林青")
+            self.assertEqual(r4_doc["families"][0]["loci"][0]["before"], "a")
+
+            _write_json(w4_sub / "slice_manifest.json", {"authority_version": 999})
+            with self.assertRaises(c.UNTWError) as ctx_st:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging", "--novel", "e05_t1", "--batch", bid,
+                    "--stage", "w4", "--inputs", str(w4_j), "--out", str(w4_red),
+                ])
+            self.assertEqual(ctx_st.exception.code, "STAGING_AUTHORITY_STALE")
+
+            (bd / "Reader_CURRENT.txt").write_text(rdr_txt.replace("entered", "stepped in"), encoding="utf-8", newline="\n")
+            stale_dir = bd / "staging" / "w4_stale_rdr"
+            with self.assertRaises(c.UNTWError) as ctx_rs:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid,
+                    "--chapters", "1-2", "--mode", "w4-semantic", "--wave-hints", str(w4_red), "--out-dir", str(stale_dir),
+                ])
+            self.assertEqual(ctx_rs.exception.code, "WAVE_HINTS_READER_STALE")
+            self.assertFalse(stale_dir.exists())
+
+            # 6. W3 NEWTERMS_SHA_DRIFT & pinned empty brief fails closed without fallback
+            ddir = bd / "deliveries" / "DEL_T1"
+            AgentDirectAdapter().serialize_delivery(
+                out_dir=ddir,
+                source_clean_path=bd / "SOURCE_CLEAN.txt",
+                master_glossary=json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8")),
+                novel_profile=json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8")),
+                style_text=(nd / "CANON_STYLE.md").read_text(encoding="utf-8"),
+                batch_id=bid,
+            )
+            w2d = bd / "staging" / "w2d_t1.json"
+            _write_json(w2d, {"decisions": []})
+            rcpt = bd / "deliveries" / "DEL_T1_receipt.json"
+            _write_json(rcpt, {
+                "novel_id": "e05_t1", "edition_id": "ed1", "batch_id": bid,
+                "delivery_id": "DEL_T1", "lineage_proven": True,
+                "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json"),
+            })
+            integrity._dispatch([
+                "--workspace", str(ws), "verify-w2-delivery", "--novel", "e05_t1", "--batch", bid,
+                "--out-dir", str(ddir), "--delivery-receipt", str(rcpt), "--w2-decisions", str(w2d),
+            ])
+            batch._dispatch(["--workspace", str(ws), "w3-plan", "--novel", "e05_t1", "--batch", bid, "--chunk-size", "1"])
+            batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "e05_t1", "--batch", bid])
+            w3_dir = bd / "staging" / "w3_chunks"
+            batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid, "--chunk", "chunk_001", "--mode", "w3-direct", "--out-dir", str(w3_dir)])
+            (w3_dir / "chunk_001_1.txt").write_text("Chapter 1: One\n\nAzure Dragon entered.\n", encoding="utf-8", newline="\n")
+            nt_p = w3_dir / "newterms_chunk_001_1.tsv"
+            nt_p.write_text("source\ttarget\tcategory\n青龙殿\tAzure Hall\tlocation\n", encoding="utf-8", newline="\n")
+            batch._dispatch([
+                "--workspace", str(ws), "w3-record", "--novel", "e05_t1", "--batch", bid,
+                "--chunk", "chunk_001", "--attempt-id", "1", "--lane-generation", "1", "--status", "validated",
+            ])
+            batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "e05_t1", "--batch", bid])
+            # Tamper newterms TSV after validation -> chunk_002 slice-window MUST fail with NEWTERMS_SHA_DRIFT
+            nt_p.write_text("source\ttarget\tcategory\n青龙殿\tTAMPERED\tlocation\n", encoding="utf-8", newline="\n")
+            with self.assertRaises(c.UNTWError) as ctx_nt:
+                batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "e05_t1", "--batch", bid, "--chunk", "chunk_002", "--mode", "w3-direct", "--out-dir", str(w3_dir)])
+            self.assertEqual(ctx_nt.exception.code, "NEWTERMS_SHA_DRIFT")
+
+            # Empty pinned delivery brief MUST raise DELIVERY_STYLE_DRIFT (no fallback!)
+            deliv_dir = bd / "deliveries" / "d_empty"
+            deliv_dir.mkdir(parents=True, exist_ok=True)
+            empty_brief = deliv_dir / "W3_DIRECT_BRIEF.md"
+            empty_brief.write_text("   \n", encoding="utf-8", newline="\n")
+            bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            bs["delivery_dir_relpath"] = "deliveries/d_empty"
+            bs["style_projection_filename"] = "W3_DIRECT_BRIEF.md"
+            bs["style_projection_sha"] = c.sha256_file(empty_brief)
+            with self.assertRaises(c.UNTWError) as ctx_eb:
+                batch._clean_style_for_w3_prefix("Canon style", bd, json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8")), bs)
+            self.assertEqual(ctx_eb.exception.code, "DELIVERY_STYLE_DRIFT")
+
 
 if __name__ == "__main__":
     unittest.main()
