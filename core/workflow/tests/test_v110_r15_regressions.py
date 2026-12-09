@@ -598,7 +598,7 @@ class TestV110R15Regressions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             troot = Path(tmp)
             ws = _make_ws(troot)
-            for rel in (".claude", ".codex", ".cursor", ".github", ".opencode", "assets"):
+            for rel in (".claude", ".codex", ".cursor", ".github", ".opencode", "assets", "docs"):
                 if (REPO_ROOT / rel).exists():
                     shutil.copytree(REPO_ROOT / rel, ws / rel)
             for rf in ("README.md", "START_HERE.md", "UPGRADE.md", "CONTRIBUTING.md", "CHANGELOG.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.json", "THIRD_PARTY_LICENSES.md", "pyproject.toml", ".gitignore", ".gitattributes"):
@@ -1167,7 +1167,8 @@ class TestV110R15Regressions(unittest.TestCase):
                 )
                 self.assertEqual(proc_ok.returncode, 0, f"{arg_set} failed: {proc_ok.stderr}")
                 if arg_set == ["--version"]:
-                    self.assertEqual(proc_ok.stdout.strip(), "untw 1.1.1")
+                    import core
+                    self.assertEqual(proc_ok.stdout.strip(), f"untw {core.__version__}")
 
             for denied_args in (
                 ["batch", "--json", "preset-list"],

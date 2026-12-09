@@ -456,8 +456,8 @@
       "bytes": 28041
     },
     "core/workflow/tests/test_e2e_lifecycle.py": {
-      "sha256": "a27a4b7e0cfa3dd369aa3c49998272a0e25c873892bfc9dea8eacf67c77ecdbd",
-      "bytes": 60265
+      "sha256": "421470be43ddfed87e656f9120224d46747a14fbe8741678523ffa45968b632f",
+      "bytes": 60289
     },
     "core/workflow/tests/test_helpers_and_locks.py": {
       "sha256": "a3d573e0eab02b0bcc9590d16e4c2072d9eba7362980abd2004ac01ae2bfce07",
@@ -480,8 +480,8 @@
       "bytes": 37945
     },
     "core/workflow/tests/test_v110_r15_regressions.py": {
-      "sha256": "c9bdbaf951ab8ad817cb4c6277f436215ef953aa951889f9c8e2427a7aef4bc8",
-      "bytes": 121587
+      "sha256": "2e4f88ebc08b6bd56ae30aeb795b5ceedff8ac0dac13dddd23f050b666e77625",
+      "bytes": 121641
     },
     "core/workflow/tests/validate_schemas.py": {
       "sha256": "c3989c836e13700bac4f7920bc27c6078d816690416630d06295699a54216d64",

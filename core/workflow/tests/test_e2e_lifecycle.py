@@ -101,7 +101,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp) / "ws"
             ws.mkdir()
-            for rel in ("core", "presets", "tools", "assets", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
+            for rel in ("core", "presets", "tools", "assets", "docs", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
                 if (REPO_ROOT / rel).exists():
                     shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
@@ -387,7 +387,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp) / "ws"
             ws.mkdir()
-            for rel in ("core", "presets", "tools", "assets", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
+            for rel in ("core", "presets", "tools", "assets", "docs", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
                 if (REPO_ROOT / rel).exists():
                     shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
@@ -657,7 +657,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             # frozen --out-zip guard, multiline /wiki spoiler strip, case-insensitive .PY Tier-3 guard, system-recover missing .bak
             ws = troot / "ws"
             ws.mkdir()
-            for rel in ("core", "presets", "tools", "assets", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
+            for rel in ("core", "presets", "tools", "assets", "docs", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
                 if (REPO_ROOT / rel).exists():
                     shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
