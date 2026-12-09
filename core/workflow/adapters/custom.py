@@ -13,7 +13,13 @@ import re
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block, build_target_language_guidance
+from core.workflow.adapters._base import (
+    BaseAdapter,
+    active_projected_terms,
+    always_inject_cast_gender_block,
+    build_target_language_guidance,
+    verify_projected_glossary_semantics,
+)
 from core.workflow.helpers import _common as c
 from core.workflow.tests.validate_schemas import strict_json_loads
 
@@ -73,6 +79,7 @@ def validate_custom_adapter_config(cfg: Any) -> list[str]:
         errors.append("columns must be a non-empty list of {header, field} mappings")
     else:
         seen_headers: set[str] = set()
+        seen_fields: set[str] = set()
         for idx, col in enumerate(cols):
             if not isinstance(col, dict) or not isinstance(col.get("header"), str) or not col["header"].strip() or col.get("field") not in ALLOWED_TERM_FIELDS:
                 errors.append(f"columns[{idx}] must have non-empty string 'header' and 'field' in {sorted(ALLOWED_TERM_FIELDS)}")
@@ -81,6 +88,9 @@ def validate_custom_adapter_config(cfg: Any) -> list[str]:
             if hdr in seen_headers:
                 errors.append(f"columns[{idx}] duplicates header {hdr!r}")
             seen_headers.add(hdr)
+            seen_fields.add(str(col["field"]))
+        if "source" not in seen_fields or "target" not in seen_fields:
+            errors.append("columns must include both 'source' and 'target' field mappings")
     return errors
 
 
@@ -124,8 +134,18 @@ class CustomDeclarativeAdapter(BaseAdapter):
         fmt = adapter_config["format"]
         cols = adapter_config["columns"]
 
+        has_variants_col = any(str(col["field"]) == "variants" for col in cols)
+        expanded_terms: list[dict[str, Any]] = []
+        for t in terms:
+            if has_variants_col:
+                expanded_terms.append(t)
+            else:
+                aliases = list(dict.fromkeys(str(x) for x in [t.get("source", ""), *(t.get("source_variants") or [])] if x))
+                for al in aliases:
+                    expanded_terms.append(t if al == str(t.get("source", "")) else {**t, "source": al})
+
         if fmt == "json_array":
-            rows = [{str(col["header"]): _extract_field(t, str(col["field"])) for col in cols} for t in terms]
+            rows = [{str(col["header"]): _extract_field(t, str(col["field"])) for col in cols} for t in expanded_terms]
             c.atomic_write_bytes(dest_data, (json.dumps(rows, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), allowed_root=out_dir)
         else:
             delim = "\t" if fmt == "tsv" else str(adapter_config.get("delimiter", ","))
@@ -133,7 +153,7 @@ class CustomDeclarativeAdapter(BaseAdapter):
             writer = csv.writer(buf, delimiter=delim, lineterminator="\n")
             if adapter_config.get("include_header", True):
                 writer.writerow([str(col["header"]) for col in cols])
-            for t in terms:
+            for t in expanded_terms:
                 writer.writerow([_extract_field(t, str(col["field"])) for col in cols])
             c.atomic_write_bytes(dest_data, buf.getvalue().encode("utf-8"), allowed_root=out_dir)
 
@@ -150,7 +170,7 @@ class CustomDeclarativeAdapter(BaseAdapter):
             dc = c.assert_no_junction_escape(out_dir / "cast_gender.md", out_dir)
             c.atomic_write_bytes(
                 dc,
-                (always_inject_cast_gender_block(master_glossary.get("terms", [])) or "# CAST - CHARACTER GENDERS\n(none)\n").encode("utf-8"),
+                (always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text) or "# CAST - CHARACTER GENDERS\n(none)\n").encode("utf-8"),
                 allowed_root=out_dir,
             )
             written["cast_gender"] = dc
@@ -159,6 +179,7 @@ class CustomDeclarativeAdapter(BaseAdapter):
         delim_saved = "\t" if fmt == "tsv" else (str(adapter_config.get("delimiter", ",")) if fmt == "csv" else None)
         include_hdr = bool(adapter_config.get("include_header", True))
         headers_saved = [str(col["header"]) for col in cols]
+        columns_saved = [{"header": str(col["header"]), "field": str(col["field"])} for col in cols]
         manifest_dest = c.assert_no_junction_escape(out_dir / "custom_adapter_manifest.json", out_dir)
         c.atomic_write_bytes(
             manifest_dest,
@@ -170,6 +191,7 @@ class CustomDeclarativeAdapter(BaseAdapter):
                         "delimiter": delim_saved,
                         "include_header": include_hdr,
                         "headers": headers_saved,
+                        "columns": columns_saved,
                         "include_style_md": include_style,
                         "include_cast_gender_md": include_cast,
                     },
@@ -188,6 +210,7 @@ class CustomDeclarativeAdapter(BaseAdapter):
         master_glossary: dict[str, Any],
         novel_profile: dict[str, Any],
         w2_decisions: dict[str, Any] | None = None,
+        expected_source_sha: str | None = None,
     ) -> list[str]:
         errors: list[str] = []
         if not (delivery_dir / "SOURCE_CLEAN.txt").is_file():
@@ -208,11 +231,13 @@ class CustomDeclarativeAdapter(BaseAdapter):
         except Exception as exc:
             errors.append(f"custom delivery filename escapes delivery_dir: {exc}")
             return errors
+        parsed_json_rows: list[dict[str, Any]] | None = None
+        parsed_csv_rows: list[list[str]] | None = None
+        fmt = str(obj.get("format", ""))
+        headers = obj.get("headers")
         if not target_p.is_file():
             errors.append(f"custom delivery missing declared glossary file {fname!r}")
         else:
-            fmt = str(obj.get("format", ""))
-            headers = obj.get("headers")
             try:
                 raw_data = target_p.read_text(encoding="utf-8")
             except Exception as exc:
@@ -228,13 +253,18 @@ class CustomDeclarativeAdapter(BaseAdapter):
                         if not isinstance(parsed, list):
                             errors.append(f"custom delivery glossary {fname!r} must be a JSON array")
                         else:
+                            json_ok = True
                             for idx, row in enumerate(parsed):
                                 if not isinstance(row, dict):
                                     errors.append(f"custom delivery glossary {fname!r}[{idx}] must be an object")
+                                    json_ok = False
                                     break
                                 if isinstance(headers, list) and any(h not in row for h in headers):
                                     errors.append(f"custom delivery glossary {fname!r}[{idx}] missing declared headers {headers!r}")
+                                    json_ok = False
                                     break
+                            if json_ok:
+                                parsed_json_rows = parsed
                 elif fmt in {"csv", "tsv"}:
                     delim = "\t" if fmt == "tsv" else str(obj.get("delimiter") or ",")
                     # Detect unclosed RFC-4180 quoted field at EOF (while allowing literal quotes inside unquoted fields)
@@ -266,22 +296,105 @@ class CustomDeclarativeAdapter(BaseAdapter):
                     except Exception as exc:
                         errors.append(f"custom delivery glossary {fname!r} invalid CSV/TSV: {exc}")
                     else:
+                        csv_ok = True
                         if obj.get("include_header", True) and isinstance(headers, list):
                             if not rows or rows[0] != headers:
                                 errors.append(f"custom delivery glossary {fname!r} header mismatch: expected {headers!r}")
+                                csv_ok = False
                         if isinstance(headers, list):
                             for r_idx, row in enumerate(rows, start=1):
                                 if row and len(row) != len(headers):
                                     errors.append(
                                         f"custom delivery glossary {fname!r} row {r_idx} has {len(row)} columns, expected {len(headers)}"
                                     )
+                                    csv_ok = False
                                     break
+                        if csv_ok:
+                            parsed_csv_rows = rows[1:] if obj.get("include_header", True) else rows
                 else:
                     errors.append(f"custom delivery manifest has unsupported format {fmt!r}")
         if obj.get("include_style_md") and not (delivery_dir / "style_brief.md").is_file():
             errors.append("custom delivery missing style_brief.md")
         if obj.get("include_cast_gender_md") and not (delivery_dir / "cast_gender.md").is_file():
             errors.append("custom delivery missing cast_gender.md")
+        if errors:
+            return errors
+
+        # Resolve column -> semantic field mapping (manifest columns preferred; exact legacy header fallback).
+        col_defs: list[tuple[str, str]] = []
+        raw_cols = obj.get("columns")
+        if isinstance(raw_cols, list) and raw_cols:
+            for idx, col in enumerate(raw_cols):
+                if (
+                    not isinstance(col, dict)
+                    or not isinstance(col.get("header"), str)
+                    or not col["header"].strip()
+                    or col.get("field") not in ALLOWED_TERM_FIELDS
+                ):
+                    errors.append(f"custom_adapter_manifest.json columns[{idx}] invalid")
+                    return errors
+                col_defs.append((col["header"], str(col["field"])))
+            if isinstance(headers, list) and [h for h, _ in col_defs] != headers:
+                errors.append("custom_adapter_manifest.json columns headers mismatch manifest headers")
+                return errors
+        elif isinstance(headers, list) and all(isinstance(h, str) for h in headers):
+            col_defs = [(h, h.strip().lower()) for h in headers]
+
+        src_cols = [(idx, h) for idx, (h, f) in enumerate(col_defs) if f == "source"]
+        dst_cols = [(idx, h) for idx, (h, f) in enumerate(col_defs) if f == "target"]
+        var_cols = [(idx, h) for idx, (h, f) in enumerate(col_defs) if f == "variants"]
+        if not src_cols or not dst_cols:
+            errors.append("custom_adapter_manifest.json missing resolvable 'source'/'target' column mapping")
+            return errors
+
+        projected_pairs: list[tuple[str, str]] = []
+        src_idx, src_hdr = src_cols[0]
+        dst_idx, dst_hdr = dst_cols[0]
+        if parsed_json_rows is not None:
+            for r_idx, row in enumerate(parsed_json_rows):
+                sv_raw = row.get(src_hdr)
+                dv_raw = row.get(dst_hdr)
+                if not isinstance(sv_raw, str) or not isinstance(dv_raw, str):
+                    errors.append(f"custom delivery glossary {fname!r}[{r_idx}] source/target must be strings")
+                    return errors
+                projected_pairs.append((sv_raw, dv_raw))
+                for _vi, vh in var_cols:
+                    vv_raw = row.get(vh, "")
+                    if not isinstance(vv_raw, str):
+                        errors.append(f"custom delivery glossary {fname!r}[{r_idx}].{vh} must be a string")
+                        return errors
+                    for al in vv_raw.split("|"):
+                        if al:
+                            projected_pairs.append((al, dv_raw))
+        elif parsed_csv_rows is not None:
+            for row in parsed_csv_rows:
+                if not row:
+                    continue
+                if src_idx >= len(row) or dst_idx >= len(row):
+                    errors.append(f"custom delivery glossary {fname!r} row too short for source/target columns")
+                    return errors
+                sv = row[src_idx]
+                dv = row[dst_idx]
+                projected_pairs.append((sv, dv))
+                for vi, _vh in var_cols:
+                    if vi < len(row):
+                        for al in row[vi].split("|"):
+                            if al:
+                                projected_pairs.append((al, dv))
+
+        src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
+        src_text = src_bytes.decode("utf-8", errors="strict")
+        errors.extend(
+            verify_projected_glossary_semantics(
+                projected_pairs=projected_pairs,
+                master_glossary=master_glossary,
+                source_text=src_text,
+                artifact_label=str(fname),
+                w2_decisions=w2_decisions,
+                expected_source_sha=expected_source_sha,
+                source_bytes=src_bytes,
+            )
+        )
         return errors
 
     def expected_delivery_files(self, delivery_dir: Path) -> list[str]:

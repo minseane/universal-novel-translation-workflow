@@ -6,7 +6,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block, build_target_language_guidance
+from core.workflow.adapters._base import (
+    BaseAdapter,
+    active_projected_terms,
+    always_inject_cast_gender_block,
+    build_target_language_guidance,
+    verify_projected_glossary_semantics,
+)
 from core.workflow.tests.validate_schemas import strict_json_loads
 
 
@@ -32,7 +38,7 @@ class AgentDirectAdapter(BaseAdapter):
         dest_src.write_bytes(src_bytes)
 
         terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
+        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         target_guidance = build_target_language_guidance(novel_profile)
         parts = [
             f"# Lane B W3_DIRECT Brief ({novel_profile['novel_id']} / {batch_id})\n"
@@ -69,6 +75,7 @@ class AgentDirectAdapter(BaseAdapter):
         master_glossary: dict[str, Any],
         novel_profile: dict[str, Any],
         w2_decisions: dict[str, Any] | None = None,
+        expected_source_sha: str | None = None,
     ) -> list[str]:
         errors: list[str] = []
         for req in ("SOURCE_CLEAN.txt", "W3_DIRECT_BRIEF.md", "lane_b_contract.json"):
@@ -90,6 +97,27 @@ class AgentDirectAdapter(BaseAdapter):
             errors.append("agent_direct lane_b_contract.json must require single_integrator=true and requires_independent_w4=true")
         if not isinstance(contract.get("active_term_count"), int) or isinstance(contract.get("active_term_count"), bool):
             errors.append("agent_direct lane_b_contract.json missing integer active_term_count")
+        if errors:
+            return errors
+        src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
+        src_text = src_bytes.decode("utf-8", errors="strict")
+        expected_count = len(active_projected_terms(master_glossary.get("terms", []), source_text=src_text))
+        if contract["active_term_count"] != expected_count:
+            errors.append(
+                f"agent_direct active_term_count mismatch: contract={contract['active_term_count']}, live={expected_count}"
+            )
+        errors.extend(
+            verify_projected_glossary_semantics(
+                projected_pairs=(),
+                master_glossary=master_glossary,
+                source_text=src_text,
+                artifact_label="lane_b_contract.json",
+                w2_decisions=w2_decisions,
+                expected_source_sha=expected_source_sha,
+                source_bytes=src_bytes,
+                check_pairs=False,
+            )
+        )
         return errors
 
     def expected_delivery_files(self, delivery_dir: Path) -> list[str]:

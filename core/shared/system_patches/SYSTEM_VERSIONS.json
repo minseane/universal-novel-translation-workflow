@@ -216,36 +216,36 @@
       "bytes": 38
     },
     "core/workflow/adapters/_base.py": {
-      "sha256": "83d25f5a0bd3534eb560c3b8e40cf63a50a002c09e133bea46aa2d825bc5cc9b",
-      "bytes": 5387
+      "sha256": "5ecb1f465b01e7d6ed8c2f0e23ae5e6f6ca4e732baefbac980c706de7809e6f3",
+      "bytes": 11224
     },
     "core/workflow/adapters/agent_direct.py": {
-      "sha256": "c894a2106ce035ff03c408b184d705cfaf24512e82e6047f4cec41c3cbdbb7fb",
-      "bytes": 4233
+      "sha256": "920718492348b6569df9b7d75536f9b26e2e0be66999be8161aa19c4f06464e4",
+      "bytes": 5324
     },
     "core/workflow/adapters/ainiee.py": {
-      "sha256": "fe344537a08092205196dd31e782b5c4cc5437548f4245bdaa6caafb832e50f5",
-      "bytes": 5365
+      "sha256": "701838dbedf425c0873940e9b7ed14ece7be442e0ca9eae6e32b40689a9611af",
+      "bytes": 8846
     },
     "core/workflow/adapters/custom.py": {
-      "sha256": "8e4365f2c83472e25301e6eff8fb7d814b20a8c22816bec00634125587df2869",
-      "bytes": 14556
+      "sha256": "329ddeb85dba9ca12640d85ce622f21089d8ed51ac03eef038474c21025e0593",
+      "bytes": 20113
     },
     "core/workflow/adapters/galtransl.py": {
-      "sha256": "cab1456f5adc1959e4c1e50c8070a4dc1de98c56eba00f98d8afc1f7df0c171a",
-      "bytes": 4275
+      "sha256": "d9b3756f9d38368f7ef94fa00c0d7445e5c795ede1a64b0ec4baadf3ce1c9a23",
+      "bytes": 6361
     },
     "core/workflow/adapters/generic_csv_md.py": {
-      "sha256": "3087b93835dcc3d945a940fd9d338453c79e54c535109181810f65984106ce46",
-      "bytes": 3555
+      "sha256": "4443b10e8664e27cb54f1f6ffa63e455c051945b2df64b73c77dad2cf64be673",
+      "bytes": 4571
     },
     "core/workflow/adapters/linguagacha.py": {
-      "sha256": "ccebf15f023c43023fc18030446e5d7b9795ca2535a171ebad1b34ad6b6e3d7d",
-      "bytes": 4951
+      "sha256": "b43e7c8af8d2b3b2003c8b3650abab60cde916b5f259433c0b8b97bddad0b23b",
+      "bytes": 5893
     },
     "core/workflow/adapters/tbl.py": {
-      "sha256": "53dc84b4ed3dfac599fc6ac6e782aef99e953792a5898184f381af3173a9ca78",
-      "bytes": 8164
+      "sha256": "437c7ac4c331dd8f49a2e1be5705852eda4a333aa70e9bcaa6f692cdcc36c596",
+      "bytes": 6821
     },
     "core/workflow/COMMUNICATION_PROTOCOL.md": {
       "sha256": "aafe2354ee7be413e53c588eb161987b596fe7303105838f56c73bf6e02d77b0",
@@ -264,8 +264,8 @@
       "bytes": 9175
     },
     "core/workflow/helpers/batch.py": {
-      "sha256": "99a9d9d3fcf9f77da83c40402f841f7f2cf88d518f5761082673316fbef1b38c",
-      "bytes": 214008
+      "sha256": "1775c92d384712dd045400d84dfe9ff12ce3310bdf38b337db69ddd5ea6fec8e",
+      "bytes": 214109
     },
     "core/workflow/helpers/CLI_INTERFACE.md": {
       "sha256": "9051af741dacc63d5b2f4f6f112796d63f368109af78ab7160307d0e3b4a3a16",
@@ -280,8 +280,8 @@
       "bytes": 123255
     },
     "core/workflow/helpers/integrity.py": {
-      "sha256": "f13c365887289680bda6cf1784e43e3798c868c83b71785172b4d8944901f480",
-      "bytes": 169038
+      "sha256": "6eb2ad5f0264748bae4ed85297b99498af8be934a412fc2e1171158e9e02531f",
+      "bytes": 169102
     },
     "core/workflow/helpers/radar.py": {
       "sha256": "145408b1e0eca4728f21dda202f24dbd4eb0fd665aaf92de6d6b19dbaab7f79f",
@@ -460,8 +460,8 @@
       "bytes": 30377
     },
     "core/workflow/tests/test_multilang_and_adapters.py": {
-      "sha256": "66da75a01183d2ecf536f89df7596529f8706133cdcb6c1c102bfb13b74247cf",
-      "bytes": 33046
+      "sha256": "599bd74eff9852bf4692c26323f5396be2377501cc3911cb514c8237aad415eb",
+      "bytes": 42095
     },
     "core/workflow/tests/test_presets_and_bridges.py": {
       "sha256": "87899240ec65a25bdbbe23c5f841122a45ecfc2c103097bdfe6ada8827849372",

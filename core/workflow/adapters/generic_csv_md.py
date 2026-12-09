@@ -7,7 +7,13 @@ import io
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block, build_target_language_guidance
+from core.workflow.adapters._base import (
+    BaseAdapter,
+    active_projected_terms,
+    always_inject_cast_gender_block,
+    build_target_language_guidance,
+    verify_projected_glossary_semantics,
+)
 
 
 class GenericCsvMdAdapter(BaseAdapter):
@@ -46,7 +52,7 @@ class GenericCsvMdAdapter(BaseAdapter):
         dest_style = out_dir / "style_brief.md"
         dest_style.write_text("\n\n".join(p for p in style_parts if p) + "\n", encoding="utf-8", newline="\n")
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
+        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         dest_cast = out_dir / "cast_gender.md"
         dest_cast.write_text(cast_block or "# CAST - CHARACTER GENDERS\n(none)\n", encoding="utf-8", newline="\n")
         return {"source_clean": dest_src, "glossary_csv": dest_csv, "style_brief": dest_style, "cast_gender": dest_cast}
@@ -58,6 +64,7 @@ class GenericCsvMdAdapter(BaseAdapter):
         master_glossary: dict[str, Any],
         novel_profile: dict[str, Any],
         w2_decisions: dict[str, Any] | None = None,
+        expected_source_sha: str | None = None,
     ) -> list[str]:
         errors: list[str] = []
         for req in ("SOURCE_CLEAN.txt", "glossary.csv", "style_brief.md", "cast_gender.md"):
@@ -67,12 +74,33 @@ class GenericCsvMdAdapter(BaseAdapter):
             return errors
         rows = list(csv.reader(io.StringIO((delivery_dir / "glossary.csv").read_text(encoding="utf-8"))))
         expected_hdr = ["source", "target", "category", "gender", "variants"]
+        projected_pairs: list[tuple[str, str]] = []
         if not rows or rows[0] != expected_hdr:
             errors.append("generic_csv_md glossary.csv header mismatch")
         else:
             for ridx, row in enumerate(rows[1:], start=2):
                 if len(row) != len(expected_hdr):
                     errors.append(f"generic_csv_md glossary.csv line {ridx} has {len(row)} columns (expected {len(expected_hdr)})")
+                else:
+                    projected_pairs.append((row[0], row[1]))
+                    for alias in row[4].split("|"):
+                        if alias:
+                            projected_pairs.append((alias, row[1]))
+        if errors:
+            return errors
+        src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
+        src_text = src_bytes.decode("utf-8", errors="strict")
+        errors.extend(
+            verify_projected_glossary_semantics(
+                projected_pairs=projected_pairs,
+                master_glossary=master_glossary,
+                source_text=src_text,
+                artifact_label="glossary.csv",
+                w2_decisions=w2_decisions,
+                expected_source_sha=expected_source_sha,
+                source_bytes=src_bytes,
+            )
+        )
         return errors
 
     def expected_delivery_files(self, delivery_dir: Path) -> list[str]:

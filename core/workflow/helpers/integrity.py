@@ -388,6 +388,7 @@ def cmd_verify_w2_delivery(args: Any, workspace: Path) -> dict[str, Any]:
             master_glossary=mg,
             novel_profile=profile,
             w2_decisions=decisions,
+            expected_source_sha=bstate.get("source_clean_sha"),
         )
         if errs:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "W2_DELIVERY_INVALID", errs[0], {"errors": errs})

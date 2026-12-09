@@ -3329,7 +3329,8 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                 }
             )
     if args.mode == "w3-direct":
-        cast_block = always_inject_cast_gender_block(mg.get("terms", []), limit=80)
+        batch_source_text = sc_bytes.decode("utf-8", errors="strict")
+        cast_block = always_inject_cast_gender_block(mg.get("terms", []), limit=80, source_text=batch_source_text)
         clean_style = _clean_style_for_w3_prefix(style_text, bd, profile, bstate=bstate)
 
         # Current chunk text (supports exact byte slice for mega-chapter sub-chunks!)

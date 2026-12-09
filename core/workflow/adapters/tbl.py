@@ -13,6 +13,7 @@ from core.workflow.adapters._base import (
     active_projected_terms,
     always_inject_cast_gender_block,
     build_target_language_guidance,
+    verify_projected_glossary_semantics,
 )
 from core.workflow.tests.validate_schemas import strict_json_loads, validate_document
 
@@ -111,7 +112,7 @@ class TBLAdapter(BaseAdapter):
             newline="\n",
         )
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
+        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         body_parts = [style_text.strip()]
         target_guidance = build_target_language_guidance(novel_profile)
         if target_guidance:
@@ -138,6 +139,7 @@ class TBLAdapter(BaseAdapter):
         master_glossary: dict[str, Any],
         novel_profile: dict[str, Any],
         w2_decisions: dict[str, Any] | None = None,
+        expected_source_sha: str | None = None,
     ) -> list[str]:
         errors: list[str] = []
         for req in ("SOURCE_CLEAN.txt", "BATCH_GLOSSARY.json", "STYLE.yaml"):
@@ -158,43 +160,25 @@ class TBLAdapter(BaseAdapter):
         if errors:
             return errors
 
-        # Check ceo_lock preservation (including missing locked terms & variant overrides) and Branch C omission (all aliases!)
-        src_text = (delivery_dir / "SOURCE_CLEAN.txt").read_text(encoding="utf-8")
-        bg_by_src: dict[str, set[str]] = {}
-        for item in bg.get("terms", []):
-            for alias in str(item["source"]).split("|"):
-                if alias:
-                    bg_by_src.setdefault(alias, set()).add(str(item["target"]))
-
-        for term in master_glossary.get("terms", []):
-            src = str(term.get("source", ""))
-            aliases = [src] + [str(v) for v in term.get("source_variants", []) if v]
-            status = term.get("decision_status", "approved")
-            if status == "deprecated":
-                continue
-            if status == "branch_c_watchlist":
-                for al in aliases:
-                    if al in bg_by_src:
-                        errors.append(f"Branch C short term/variant {al!r} MUST be omitted from BATCH_GLOSSARY.json")
-                continue
-            if term.get("target_lock") == "ceo_lock":
-                expected_t = str(term.get("target", ""))
-                for al in aliases:
-                    if al and al in src_text and al not in bg_by_src:
-                        errors.append(
-                            f"ceo_lock term/alias {al!r} (canonical {src!r}) appears in SOURCE_CLEAN.txt but is missing from BATCH_GLOSSARY.json"
-                        )
-                    if al in bg_by_src and bg_by_src[al] != {expected_t}:
-                        errors.append(
-                            f"ceo_lock target mismatch for {al!r}: expected {expected_t!r}, got {sorted(bg_by_src[al])!r}"
-                        )
-
-        if w2_decisions is not None:
-            watchlist_terms = {w.get("term_source") for w in w2_decisions.get("w4_watchlist", []) if isinstance(w, dict)}
-            for term in master_glossary.get("terms", []):
-                if term.get("decision_status") in {"branch_b_watchlist", "branch_c_watchlist"}:
-                    if term.get("source") not in watchlist_terms:
-                        errors.append(f"Branch B/C term {term.get('source')!r} missing from w4_watchlist")
+        src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
+        src_text = src_bytes.decode("utf-8", errors="strict")
+        projected_pairs = [
+            (alias, str(item["target"]))
+            for item in bg.get("terms", [])
+            for alias in str(item["source"]).split("|")
+            if alias
+        ]
+        errors.extend(
+            verify_projected_glossary_semantics(
+                projected_pairs=projected_pairs,
+                master_glossary=master_glossary,
+                source_text=src_text,
+                artifact_label="BATCH_GLOSSARY.json",
+                w2_decisions=w2_decisions,
+                expected_source_sha=expected_source_sha,
+                source_bytes=src_bytes,
+            )
+        )
         return errors
 
     def expected_delivery_files(self, delivery_dir: Path) -> list[str]:

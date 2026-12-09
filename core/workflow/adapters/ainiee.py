@@ -6,7 +6,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters._base import BaseAdapter, active_projected_terms, always_inject_cast_gender_block, build_target_language_guidance
+from core.workflow.adapters._base import (
+    BaseAdapter,
+    active_projected_terms,
+    always_inject_cast_gender_block,
+    build_target_language_guidance,
+    verify_projected_glossary_semantics,
+)
 from core.workflow.tests.validate_schemas import strict_json_loads
 
 
@@ -34,21 +40,36 @@ class AiNieeAdapter(BaseAdapter):
         terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
         prompt_dict: list[dict[str, str]] = []
         exclusion_list: list[dict[str, str]] = []
+        seen_exclusions: set[str] = set()
         pre_trans: list[dict[str, str]] = []
         post_trans: list[dict[str, str]] = []
+        guard_notes: list[str] = []
 
         for t in terms:
             info_bits = [str(t.get("category", ""))]
             if t.get("gender") in {"male", "female", "neutral"}:
                 info_bits.append(f"gender={t['gender']}")
+            neg_guards = [str(ng).strip() for ng in (t.get("negative_guards") or []) if isinstance(ng, str) and ng.strip()]
+            if neg_guards:
+                info_bits.append(f"do_not_force={'; '.join(neg_guards)}")
+                guard_notes.append(f"- `{t['source']}` → `{t['target']}`: do not force on {', '.join(f'`{g}`' for g in neg_guards)}")
             info = ", ".join(b for b in info_bits if b)
-            for s in [t["source"]] + list(t.get("source_variants", [])):
-                if s:
-                    prompt_dict.append({"src": str(s), "dst": str(t["target"]), "info": info})
-            for ng in t.get("negative_guards", []):
-                exclusion_list.append({"src": str(ng), "info": f"guard:{t['canonical_id']}"})
-            for dep in t.get("deprecated_targets", []):
-                post_trans.append({"src": str(dep["stale_target"]), "dst": str(dep["replacement"]), "info": str(dep.get("rationale", ""))})
+            target_str = str(t["target"])
+            for s in dict.fromkeys(str(x) for x in [t["source"], *(t.get("source_variants") or [])] if x):
+                prompt_dict.append({"src": s, "dst": target_str, "info": info})
+                # NEW-01: exclusion_list.json preserves raw tokens verbatim; include ONLY source == target retention tokens.
+                if s == target_str and s not in seen_exclusions:
+                    seen_exclusions.add(s)
+                    exclusion_list.append({"src": s, "info": info})
+            for dep in t.get("deprecated_targets") or []:
+                if isinstance(dep, dict) and dep.get("stale_target") and dep.get("replacement"):
+                    post_trans.append(
+                        {
+                            "src": str(dep["stale_target"]),
+                            "dst": str(dep["replacement"]),
+                            "info": str(dep.get("rationale", "")),
+                        }
+                    )
 
         files = {
             "prompt_dictionary": out_dir / "prompt_dictionary.json",
@@ -64,9 +85,21 @@ class AiNieeAdapter(BaseAdapter):
         ):
             files[key].write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []))
+        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         target_guidance = build_target_language_guidance(novel_profile)
-        parts = [f"# AiNiee Translator Brief ({novel_profile['novel_id']} / {batch_id})", style_text.strip(), target_guidance, cast_block.strip()]
+        guard_block = ""
+        if guard_notes:
+            guard_block = (
+                "# NEGATIVE GUARDS (Context Exceptions — Do NOT Put in exclusion_list.json)\n"
+                + "\n".join(guard_notes)
+            )
+        parts = [
+            f"# AiNiee Translator Brief ({novel_profile['novel_id']} / {batch_id})",
+            style_text.strip(),
+            target_guidance,
+            guard_block,
+            cast_block.strip(),
+        ]
         brief = "\n\n".join(p for p in parts if p) + "\n"
         dest_brief = out_dir / "TRANSLATOR_BRIEF.md"
         dest_brief.write_text(brief, encoding="utf-8", newline="\n")
@@ -79,6 +112,7 @@ class AiNieeAdapter(BaseAdapter):
         master_glossary: dict[str, Any],
         novel_profile: dict[str, Any],
         w2_decisions: dict[str, Any] | None = None,
+        expected_source_sha: str | None = None,
     ) -> list[str]:
         errors: list[str] = []
         req_tables = ("prompt_dictionary.json", "exclusion_list.json", "pre_translation.json", "post_translation.json")
@@ -93,6 +127,7 @@ class AiNieeAdapter(BaseAdapter):
             "pre_translation.json": ("src", "dst"),
             "post_translation.json": ("src", "dst"),
         }
+        parsed_tables: dict[str, list[dict[str, str]]] = {}
         for tbl in req_tables:
             try:
                 parsed = strict_json_loads((delivery_dir / tbl).read_text(encoding="utf-8"))
@@ -100,15 +135,57 @@ class AiNieeAdapter(BaseAdapter):
                     errors.append(f"AiNiee {tbl} must be a JSON array")
                     continue
                 req_k = req_keys_by_table[tbl]
+                valid_rows: list[dict[str, str]] = []
                 for idx, row in enumerate(parsed):
                     if not isinstance(row, dict):
                         errors.append(f"AiNiee {tbl}[{idx}] must be a JSON object")
                         continue
+                    row_ok = True
                     for k in req_k:
                         if not isinstance(row.get(k), str):
                             errors.append(f"AiNiee {tbl}[{idx}].{k} must be a string")
+                            row_ok = False
+                    if row_ok:
+                        valid_rows.append(row)
+                parsed_tables[tbl] = valid_rows
             except Exception as exc:
                 errors.append(f"AiNiee {tbl} invalid JSON: {exc}")
+        if errors:
+            return errors
+
+        src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
+        src_text = src_bytes.decode("utf-8", errors="strict")
+        projected_pairs = [(row["src"], row["dst"]) for row in parsed_tables.get("prompt_dictionary.json", [])]
+        errors.extend(
+            verify_projected_glossary_semantics(
+                projected_pairs=projected_pairs,
+                master_glossary=master_glossary,
+                source_text=src_text,
+                artifact_label="prompt_dictionary.json",
+                w2_decisions=w2_decisions,
+                expected_source_sha=expected_source_sha,
+                source_bytes=src_bytes,
+            )
+        )
+        # NEW-01 guard: reject negative_guards placed into exclusion_list.json unless legitimately retained (source == target).
+        retention_tokens: set[str] = set()
+        guard_tokens: set[str] = set()
+        for t in master_glossary.get("terms") or []:
+            if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
+                continue
+            tgt = str(t.get("target", ""))
+            for s in [t.get("source", ""), *(t.get("source_variants") or [])]:
+                if isinstance(s, str) and s and s == tgt:
+                    retention_tokens.add(s)
+            for ng in t.get("negative_guards") or []:
+                if isinstance(ng, str) and ng.strip():
+                    guard_tokens.add(ng.strip())
+        for row in parsed_tables.get("exclusion_list.json", []):
+            ex_src = row["src"].strip()
+            if ex_src in guard_tokens and ex_src not in retention_tokens:
+                errors.append(
+                    f"AiNiee exclusion_list.json MUST NOT contain negative_guard {ex_src!r}; keep only source==target tokens"
+                )
         return errors
 
     def expected_delivery_files(self, delivery_dir: Path) -> list[str]:

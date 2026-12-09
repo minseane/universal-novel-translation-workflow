@@ -493,6 +493,108 @@ class TestMultilangAndAdapters(unittest.TestCase):
             bad_errs = cust_ad.verify_delivery(delivery_dir=ddir_bad, master_glossary={"terms": []}, novel_profile=prof_zh_en)
             self.assertTrue(any("unclosed quoted field" in e for e in bad_errs), bad_errs)
 
+    def test_wp3_shared_semantic_validator_ainiee_galtransl_and_cast_priority(self) -> None:
+        """WP3 (R05-02, NEW-01, NEW-02, R02-11): shared lock validator across all 6 adapters + Lane B."""
+        from core.workflow.adapters._base import always_inject_cast_gender_block
+
+        # R02-11: prioritize characters appearing in source_text instead of blind [:80] canonical_id slice
+        big_cast = [
+            _term(f"C{i:03d}", f"角色{i:03d}", f"Char {i}", "male" if i % 2 == 0 else "female")
+            for i in range(1, 101)
+        ]
+        batch_src = "第1章\n角色095和角色098走进大殿。\n"
+        cast_md = always_inject_cast_gender_block(big_cast, limit=80, source_text=batch_src)
+        self.assertIn("Char 95 (角色095): female", cast_md)
+        self.assertIn("Char 98 (角色098): male", cast_md)
+        self.assertNotIn("Char 1 (角色001)", cast_md)
+        self.assertEqual(len([ln for ln in cast_md.splitlines() if ln.startswith("- ")]), 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            src = tdir / "src.txt"
+            src_text = "第1章\n老魔与林风来到AI塔，提起短称。\n"
+            src.write_text(src_text, encoding="utf-8")
+            profile = vs.strict_json_loads((REPO_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+
+            t_locked = _term("T1", "魔尊", "Demon Lord", "male", deprecated=[{"stale_target": "Old\r\nBad\tTerm", "replacement": "New\nGood\tTerm"}])
+            t_locked["source_variants"] = ["老魔"]
+            t_locked["target_lock"] = "ceo_lock"
+            t_locked["negative_guards"] = ["普通魔物"]
+
+            t_keep = _term("T2", "AI", "AI", "not_applicable")
+            t_keep["negative_guards"] = []
+
+            t_bc = _term("T3", "短称", "Short", "not_applicable")
+            t_bc["decision_status"] = "branch_c_watchlist"
+            t_bc["negative_guards"] = []
+
+            mg = {"schema_version": 1, "novel_id": "demo", "updated_at": c.utc_now_iso(), "terms": [t_locked, t_keep, t_bc]}
+            w2d_ok = {"w4_watchlist": [{"term_source": "短称"}]}
+            w2d_miss = {"w4_watchlist": []}
+            src_sha = c.sha256_bytes(src.read_bytes())
+
+            # 1. NEW-01 (AiNiee): only source==target in exclusion_list.json; negative_guards in info & brief
+            ai_dir = tdir / "ainiee"
+            AiNieeAdapter().serialize_delivery(out_dir=ai_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Crisp.", batch_id="C1_1")
+            ex = json.loads((ai_dir / "exclusion_list.json").read_text(encoding="utf-8"))
+            self.assertEqual([r["src"] for r in ex], ["AI"])
+            brief = (ai_dir / "TRANSLATOR_BRIEF.md").read_text(encoding="utf-8")
+            self.assertIn("普通魔物", brief)
+            pd_rows = json.loads((ai_dir / "prompt_dictionary.json").read_text(encoding="utf-8"))
+            self.assertTrue(any("普通魔物" in r["info"] for r in pd_rows))
+            self.assertEqual(AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok, expected_source_sha=src_sha), [])
+            # Tamper exclusion_list with negative_guard -> rejected
+            (ai_dir / "exclusion_list.json").write_text(json.dumps([{"src": "普通魔物", "info": "bad"}]), encoding="utf-8")
+            self.assertTrue(any("negative_guard" in e for e in AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
+            (ai_dir / "exclusion_list.json").write_text(json.dumps(ex), encoding="utf-8")
+            # Tamper ceo_lock target -> rejected
+            bad_pd = [dict(r, dst="Wrong") if r["src"] == "老魔" else r for r in pd_rows]
+            (ai_dir / "prompt_dictionary.json").write_text(json.dumps(bad_pd, ensure_ascii=False), encoding="utf-8")
+            self.assertTrue(any("ceo_lock" in e for e in AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
+
+            # 2. NEW-02 (GalTransl): CR/LF/TAB sanitized in GPT字典.txt & postDict.txt + global replace warning
+            gt_dir = tdir / "galtransl"
+            GalTranslAdapter().serialize_delivery(out_dir=gt_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Crisp.", batch_id="C1_1")
+            post_raw = (gt_dir / "postDict.txt").read_bytes().decode("utf-8")
+            self.assertNotIn("\r", post_raw)
+            self.assertEqual(len([ln for ln in post_raw.split("\n") if ln.strip()]), 1)
+            self.assertIn("Old Bad Term\tNew Good Term", post_raw)
+            self.assertIn("global unconditional substring replacement", (gt_dir / "TRANSLATOR_BRIEF.md").read_text(encoding="utf-8").lower())
+            self.assertEqual(GalTranslAdapter().verify_delivery(delivery_dir=gt_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok, expected_source_sha=src_sha), [])
+            # Tamper branch_c into GPT字典.txt -> rejected; raw CR also rejected
+            base_gpt = (gt_dir / "GPT字典.txt").read_bytes().decode("utf-8")
+            (gt_dir / "GPT字典.txt").write_text(base_gpt.replace("\n", "\r\n"), encoding="utf-8", newline="")
+            self.assertTrue(any("CR" in e for e in GalTranslAdapter().verify_delivery(delivery_dir=gt_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
+            (gt_dir / "GPT字典.txt").write_text(base_gpt + "短称\tShort\tterm\n", encoding="utf-8", newline="\n")
+            self.assertTrue(any("Branch C" in e for e in GalTranslAdapter().verify_delivery(delivery_dir=gt_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
+
+            # 3. LinguaGacha, GenericCsvMd, Custom (without variants col -> auto-expands aliases!), AgentDirect: verify lock/SHA/watchlist/collision
+            lg_dir = tdir / "lg"
+            LinguaGachaAdapter().serialize_delivery(out_dir=lg_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Crisp.", batch_id="C1_1")
+            self.assertEqual(LinguaGachaAdapter().verify_delivery(delivery_dir=lg_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok, expected_source_sha=src_sha), [])
+            self.assertTrue(any("w4_watchlist" in e for e in LinguaGachaAdapter().verify_delivery(delivery_dir=lg_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_miss)))
+            self.assertTrue(any("SHA" in e for e in LinguaGachaAdapter().verify_delivery(delivery_dir=lg_dir, master_glossary=mg, novel_profile=profile, expected_source_sha="0" * 64)))
+
+            csv_dir = tdir / "csv"
+            GenericCsvMdAdapter().serialize_delivery(out_dir=csv_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Crisp.", batch_id="C1_1")
+            self.assertEqual(GenericCsvMdAdapter().verify_delivery(delivery_dir=csv_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok), [])
+            (csv_dir / "glossary.csv").write_text((csv_dir / "glossary.csv").read_text(encoding="utf-8") + "AI,Other,term,unknown,\n", encoding="utf-8")
+            self.assertTrue(any("conflicting targets" in e for e in GenericCsvMdAdapter().verify_delivery(delivery_dir=csv_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
+
+            cust_cfg = {"format": "tsv", "filename": "terms.tsv", "columns": [{"header": "S", "field": "source"}, {"header": "T", "field": "target"}]}
+            cu_dir = tdir / "cust"
+            CustomDeclarativeAdapter().serialize_delivery(out_dir=cu_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Crisp.", batch_id="C1_1", adapter_config=cust_cfg)
+            self.assertEqual(CustomDeclarativeAdapter().verify_delivery(delivery_dir=cu_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok, expected_source_sha=src_sha), [])
+            # Dropping alias row triggers missing ceo_lock alias
+            tsv_lines = [ln for ln in (cu_dir / "terms.tsv").read_text(encoding="utf-8").splitlines() if not ln.startswith("老魔\t")]
+            (cu_dir / "terms.tsv").write_text("\n".join(tsv_lines) + "\n", encoding="utf-8")
+            self.assertTrue(any("老魔" in e for e in CustomDeclarativeAdapter().verify_delivery(delivery_dir=cu_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
+
+            ad_dir = tdir / "direct"
+            AgentDirectAdapter().serialize_delivery(out_dir=ad_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Crisp.", batch_id="C1_1")
+            self.assertEqual(AgentDirectAdapter().verify_delivery(delivery_dir=ad_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok, expected_source_sha=src_sha), [])
+            self.assertTrue(any("w4_watchlist" in e for e in AgentDirectAdapter().verify_delivery(delivery_dir=ad_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_miss)))
+
 
 if __name__ == "__main__":
     unittest.main()
