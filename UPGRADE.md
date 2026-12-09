@@ -9,7 +9,7 @@ UNTW separates **upstream workflow code** from your **private user data** so upg
 ## Upstream Managed Allowlist
 Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
 - `.gitignore`, `.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `untw.py`, `harness_surfaces.json`, `pyproject.toml`, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.json`, `THIRD_PARTY_LICENSES.md`, `README.md`, `START_HERE.md`, `UPGRADE.md`, `CONTRIBUTING.md`, `CHANGELOG.md`
-- `.agents/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.github/`, `assets/`, `core/`, `presets/`, `tools/`, `novels/_template/`
+- `.agents/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.github/`, `assets/`, `core/`, `docs/`, `presets/`, `tools/`, `novels/_template/`
 - `user_config/.gitkeep` (placeholder only; never touches any other file inside `user_config/`)
 
 ---
@@ -29,12 +29,15 @@ Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
    # Or track main directly:
    git pull --ff-only origin main
    ```
-3. Verify harness integrity and tests after pulling:
+3. Verify harness integrity, tests, and reset the offline update reminder cycle after pulling:
    ```bash
+   python -B untw.py --version
    python -B tools/lint_harness.py --strict
    python -B tools/sync_agent_bridges.py --check
    python -B -W error::DeprecationWarning -m unittest discover -s core/workflow/tests -t . -v
+   python -B untw.py batch prefs-set --mark-update-checked --json
    ```
+   *(To disable or customize the zero-network 21-day reminder anytime, run `python -B untw.py batch prefs-set --update-reminder off --json` or `--update-reminder-days <N>`.)*
 
 ## Path B — Release ZIP Upgrade (No Git)
 

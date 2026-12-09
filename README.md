@@ -12,7 +12,9 @@
 ![OS: Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square)
 ![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square)
 
-[Why Translators Use UNTW](#-why-translators-use-untw) · [What Makes UNTW Different](#-what-makes-untw-different) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Two Ways to Translate](#-two-ways-to-translate) · [Quick Start](#-quick-start) · [Chat Commands](#-everyday-chat-commands) · [FAQ](#-faq) · [Operator Guide](START_HERE.md)
+[Why Translators Use UNTW](#-why-translators-use-untw) · [What Makes UNTW Different](#-what-makes-untw-different) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Two Ways to Translate](#-two-ways-to-translate) · [Quick Start](#-quick-start) · [Chat Commands](#-everyday-chat-commands) · [FAQ](#-faq) · [Quick Start PDF (EN)](docs/QUICK_START_EN.pdf) · [PDF (VI)](docs/QUICK_START_VI.pdf) · [Operator Guide](START_HERE.md)
+
+> 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly on GitHub or download and drop into your AI editor chat.
 
 </div>
 
@@ -39,8 +41,8 @@ Translating 5 chapters with AI is easy. Translating a 500-chapter webnovel or li
 ## ✨ What Makes UNTW Different
 
 - **Names, Genders & Relationships Stay Locked Across Thousands of Chapters:** Maintains one master glossary per novel, builds an automatic **Character Gender Guide** for every batch, and remembers how each pair of characters addresses one another — even when their relationship shifts at a specific chapter.
-- **Pick Up a Book You Already Started Translating:** Already 150 chapters into a translation with your own glossary? Bring your existing files into UNTW and continue cleanly from Chapter 151 without starting over.
-- **Your Manual Edits & Published Chapters Are Sacred:** Polish any line yourself and save it with `/save-edits` — AI reviewers will never overwrite your phrasing, and once chapters are marked published, UNTW locks them against accidental changes.
+- **Pick Up a Book You Already Started Translating:** Already 150 chapters into a translation with your own glossary? Bring your source, existing translation, and glossary/style files into UNTW — separating unpublished drafts from already-published chapters automatically — and continue cleanly without starting over.
+- **Your Manual Edits & Published Chapters Are Sacred — Yet Safely Patchable:** Polish any line yourself and save it with `/save-edits` so AI reviewers never overwrite your phrasing. Once chapters are marked published, UNTW locks them against accidental edits — and when readers report a typo in published chapters, UNTW automatically backs up the original snapshot, patches only the requested chapters, and exports publish-only updates cleanly.
 - **Full Transparency — You Always Have the Final Say:** Never guess what an AI proofreader changed. Review every suggested edit side by side in full, approve or reject anything in one reply, or open an offline HTML comparison page with `/compare`.
 - **Ready for 16 Target Languages & 7 Popular Genres:** Start from Chinese, Japanese, Korean, or English novels and translate into **16 target languages** (*English, Vietnamese, Chinese, Japanese, Korean, Spanish, Indonesian, Portuguese, Russian, Thai, French, German, Arabic (RTL), Turkish, Italian, and Hindi*) across **7 genres** (*Xianxia/Wuxia, LitRPG/Isekai, Romance/Slice of Life, Sci-Fi/Mystery, Historical/Military, Mythology/Horror, and General Fiction*) — or create your own custom presets that survive future upgrades.
 - **One-Command Spoiler-Free Character Wiki (`/wiki`):** Generate a clean character & terminology guide for your readers up to any chapter (e.g., *up to Chapter 50*) with later plot spoilers automatically hidden.
@@ -78,6 +80,8 @@ Switch freely between bulk apps and direct AI translation on any batch — no re
 ---
 
 ## ⚡ Quick Start
+
+> 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly or drop into your AI editor chat anytime.
 
 **Only requirement:** Python `3.11–3.15` (standard library only — **zero `pip install` needed**).
 
@@ -128,7 +132,7 @@ Talk naturally in your own language — or type any of these shortcuts:
 - **Will my private manuscripts or drafts ever be uploaded or pushed to GitHub?**
   No. Every novel lives in git-ignored `novels/<your_novel>/` and personal settings live in git-ignored `user_config/`. Optional cloud tools stay off unless you explicitly opt in for a specific novel.
 - **Can I customize translation rules without losing them when UNTW updates?**
-  Yes. Your novels, custom presets, and personal preferences stay safely separated from core updates — see [UPGRADE.md](UPGRADE.md).
+  Yes. Your novels, custom presets, and personal preferences stay safely separated from core updates — see [UPGRADE.md](UPGRADE.md). UNTW also includes a quiet, zero-network 21-day reminder between batches suggesting `/upgrade` (which you can turn off anytime).
 - **How ready are the built-in language and genre presets?**
   All `4 × 16 × 7` built-in language and genre presets pass automated language and quality checks as ready-to-use starting points, and continue improving from real-world reading and community feedback. You can customize any preset for your book or opt into future preset updates anytime.
 - **Does the `AGPL-3.0-only` software license apply to my translated novel?**

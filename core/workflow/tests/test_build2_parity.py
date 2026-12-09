@@ -406,5 +406,43 @@ class TestBuild2WP5SurgicalPostedErrataUNTW(unittest.TestCase):
             self.assertEqual(rcpt["reader_current_sha"], after_sha)
 
 
+class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
+    """Coverage of WP6: UNTW v1.2.0 version parity, bilingual Quick Start PDFs, flexible non-manifest tracking, and wheel exclusion."""
+
+    def test_untw_version_and_bilingual_quick_start_pdfs(self) -> None:
+        import subprocess
+        import sys
+        import tomllib
+        from core.workflow.helpers import integrity
+
+        untw_py = _REPO_ROOT / "untw.py"
+        p_ver = subprocess.run([sys.executable, "-B", str(untw_py), "--version"], capture_output=True, text=True)
+        self.assertEqual(p_ver.returncode, 0, p_ver.stderr)
+        self.assertEqual(p_ver.stdout.strip(), "untw 1.2.0")
+
+        p_help = subprocess.run([sys.executable, "-B", str(untw_py), "--help"], capture_output=True, text=True)
+        self.assertEqual(p_help.returncode, 0, p_help.stderr)
+        self.assertIn("UNTW v1.2.0", p_help.stdout)
+
+        for rel in ("docs/QUICK_START_EN.pdf", "docs/QUICK_START_VI.pdf"):
+            pdf_p = _REPO_ROOT / rel
+            self.assertTrue(pdf_p.is_file(), f"Missing {rel}")
+            self.assertTrue(pdf_p.read_bytes().startswith(b"%PDF-"), f"Invalid PDF header in {rel}")
+            for doc_name in ("README.md", "START_HERE.md"):
+                txt = (_REPO_ROOT / doc_name).read_text(encoding="utf-8")
+                self.assertIn(rel, txt, f"{doc_name} missing link to {rel}")
+
+        # docs/ intentionally excluded from tracked Core manifest & wheel package-data for flexible future replacement
+        manifest = integrity._compute_core_manifest(_REPO_ROOT)
+        self.assertFalse(any(k.startswith("docs/") for k in manifest))
+
+        pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(pyp["project"]["version"], "1.2.0")
+        pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
+        flat_vals = " ".join(str(v) for v in pkg_data.values())
+        self.assertNotIn("WORKSPACE.json", flat_vals)
+        self.assertNotIn("QUICK_START", flat_vals)
+
+
 if __name__ == "__main__":
     unittest.main()
