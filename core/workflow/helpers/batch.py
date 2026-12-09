@@ -103,36 +103,105 @@ def _dump_compact_json_bytes(obj: Any) -> bytes:
 
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-_CAST_HEADING_RE = re.compile(r"^#{1,6}\s+CAST\s*-\s*CHARACTER\s+GENDERS\b")
+_VALID_SLICE_MODES: frozenset[str] = frozenset({"w2-source", "w3-direct", "w4-semantic", "w4-blind-vi", "w4-blind-reader"})
+_BLIND_SLICE_MODES: frozenset[str] = frozenset({"w4-blind-vi", "w4-blind-reader"})
+_CAST_HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+CAST\s*-\s*CHARACTER\s+GENDERS\b")
+_ATX_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _assert_dir_not_blind_or_corrupt_manifest(target_dir: Path, staging_root: Path, caller_label: str) -> None:
+    """Fail-closed check that target_dir (and ancestors under staging_root) is neither blind nor has a corrupt/invalid slice_manifest.json."""
+    staging_real = staging_root.resolve()
+    cur = target_dir.resolve()
+    visited: set[str] = set()
+    while True:
+        key = os.path.normcase(os.fspath(cur))
+        if key in visited:
+            break
+        visited.add(key)
+        mpath = cur / "slice_manifest.json"
+        if mpath.exists() or mpath.is_symlink():
+            c.assert_no_junction_escape(mpath, staging_root)
+            if not mpath.is_file():
+                raise c.UNTWError(c.EXIT_CONFLICT, "BLIND_DIR_PROTECTED", f"Invalid non-file slice_manifest.json blocking {caller_label}: {cur.name}")
+            try:
+                mdoc = vs.strict_json_loads(c.read_utf8_strict(mpath))
+            except Exception as exc:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "BLIND_DIR_PROTECTED",
+                    f"Corrupt slice_manifest.json in {cur.name}; refusing {caller_label} to protect potential blind dir: {exc}",
+                ) from exc
+            if not isinstance(mdoc, dict) or mdoc.get("mode") not in _VALID_SLICE_MODES:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "BLIND_DIR_PROTECTED",
+                    f"Invalid or missing mode in slice_manifest.json ({cur.name}); refusing {caller_label}.",
+                )
+            if mdoc.get("mode") in _BLIND_SLICE_MODES:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "BLIND_DIR_PROTECTED",
+                    f"Refusing {caller_label} inside existing blind directory {cur.name} (mode={mdoc.get('mode')!r}).",
+                )
+        if os.path.normcase(os.fspath(cur)) == os.path.normcase(os.fspath(staging_real)) or cur.parent == cur:
+            break
+        try:
+            cur.parent.relative_to(staging_real)
+        except ValueError:
+            break
+        cur = cur.parent
+
+
+def _assert_no_path_alias(target_paths: list[Path], input_paths: list[Path]) -> None:
+    """Fail-closed check that no planned output or stale-cleanup target aliases any input path (resolved path or samefile/hardlink)."""
+    in_resolved: list[tuple[str, Path]] = []
+    for ip in input_paths:
+        in_resolved.append((os.path.normcase(os.fspath(ip.resolve())), ip))
+    for tp in target_paths:
+        tp_key = os.path.normcase(os.fspath(tp.resolve()))
+        for ikey, ip in in_resolved:
+            if tp_key == ikey:
+                raise c.UNTWError(c.EXIT_CONFLICT, "PATH_ALIAS_CONFLICT", f"Output target {tp.name!r} aliases input file {ip.name!r}.")
+            if tp.exists() and ip.exists():
+                try:
+                    if os.path.samefile(tp, ip):
+                        raise c.UNTWError(c.EXIT_CONFLICT, "PATH_ALIAS_CONFLICT", f"Output target {tp.name!r} aliases input file {ip.name!r} (samefile).")
+                except OSError:
+                    pass
 
 
 def _extract_embedded_cast_section(text: str) -> tuple[bool, list[str]]:
-    """Detect a real Markdown '# CAST - CHARACTER GENDERS' heading (ignoring fenced code blocks) and return its '- ' lines."""
+    """Detect a real Markdown ATX '# CAST - CHARACTER GENDERS' heading (0..3 leading spaces, ignoring fenced/indented code) and return its '- ' lines."""
     in_fence = False
     fence_char = ""
+    fence_len = 0
     in_cast = False
     found_heading = False
     cast_lines: list[str] = []
     for ln in text.splitlines():
-        stripped = ln.strip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            ch = stripped[:3]
+        fm = _FENCE_OPEN_RE.match(ln)
+        if fm:
+            marker = fm.group(1)
             if not in_fence:
                 in_fence = True
-                fence_char = ch
-            elif ch == fence_char:
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and ln[fm.end():].strip() == "":
                 in_fence = False
                 fence_char = ""
+                fence_len = 0
             continue
         if in_fence:
             continue
         if in_cast:
-            if stripped.startswith("#"):
+            if _ATX_HEADING_RE.match(ln):
                 break
-            if stripped.startswith("- "):
+            if ln.lstrip().startswith("- ") and not ln.startswith("    ") and not ln.startswith("\t"):
                 cast_lines.append(ln)
             continue
-        if _CAST_HEADING_RE.match(stripped):
+        if _CAST_HEADING_RE.match(ln):
             found_heading = True
             in_cast = True
     return found_heading, cast_lines
@@ -3114,16 +3183,12 @@ def cmd_pending_terms(args: Any, workspace: Path) -> dict[str, Any]:
     cjk_counts: Counter[str] = Counter()
     for run in re.findall(r"[\u4e00-\u9fff]{2,}", src_text):
         run_len = len(run)
-        covered = [False] * run_len
-        if known_cjk_re is not None:
-            for km in known_cjk_re.finditer(run):
-                for pos in range(km.start(), km.end()):
-                    covered[pos] = True
+        known_spans = [(km.start(), km.end()) for km in known_cjk_re.finditer(run)] if known_cjk_re is not None else []
         for n in (4, 3, 2):
             if run_len < n:
                 continue
             for idx in range(run_len - n + 1):
-                if all(covered[idx : idx + n]):
+                if any(s <= idx and idx + n <= e for s, e in known_spans):
                     continue
                 gram = run[idx : idx + n]
                 if gram in known or gram in _CJK_STOPWORDS:
@@ -3801,18 +3866,7 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
     num_re = c.get_target_number_regex(profile)
 
     def _assert_not_blind_dir(target_dir: Path) -> None:
-        mpath = target_dir / "slice_manifest.json"
-        if mpath.is_file():
-            try:
-                mdoc = vs.strict_json_loads(c.read_utf8_strict(mpath))
-            except Exception:
-                mdoc = {}
-            if isinstance(mdoc, dict) and mdoc.get("mode") == "w4-blind-reader":
-                raise c.UNTWError(
-                    c.EXIT_CONFLICT,
-                    "BLIND_DIR_PROTECTED",
-                    f"Refusing to write non-blind mode {args.mode!r} into an existing w4-blind-reader directory: {target_dir.name}",
-                )
+        _assert_dir_not_blind_or_corrupt_manifest(target_dir, bd / "staging", f"slice-window({args.mode})")
 
     def _load_mg_single_read() -> tuple[dict[str, Any], str]:
         mg_path_local = nd / "MASTER_GLOSSARY.json"
@@ -4244,12 +4298,24 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
             if shared_global_path is not None and shared_global_bytes is not None:
                 c.atomic_write_bytes(shared_global_path, shared_global_bytes, allowed_root=nd)
             c.atomic_write_bytes(bpath, bundle_bytes, allowed_root=nd)
+            manifest_nc: dict[str, Any] = {
+                "schema_version": 1,
+                "mode": args.mode,
+                "chapters": chapters,
+                "chapter_line_ranges": chapter_line_ranges,
+                "prev_tail_status": prev_tail_status,
+                "authority_version": bstate["authority_version"],
+                "provisional_newterms_count": len(filtered_provisional_items),
+                "provisional_newterms_total": len(all_provisional_items),
+                "provisional_newterms_pins": provisional_newterms_pins,
+                "files": emitted,
+            }
+            if input_pack_sha:
+                manifest_nc["input_pack_sha256"] = input_pack_sha
+            c.atomic_write_json(out_dir / "slice_manifest.json", manifest_nc, allowed_root=nd)
+        return {"status": "OK", **manifest_nc}
     extra_manifest: dict[str, Any] = {}
-    if args.mode == "w3-direct":
-        extra_manifest["provisional_newterms_count"] = len(filtered_provisional_items)
-        extra_manifest["provisional_newterms_total"] = len(all_provisional_items)
-        extra_manifest["provisional_newterms_pins"] = provisional_newterms_pins
-    elif args.mode == "w2-source":
+    if args.mode == "w2-source":
         with c.novel_commit_lock(nd, op="slice_window"):
             _assert_not_blind_dir(out_dir)
             bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
@@ -4269,11 +4335,13 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
             missing_src = [ch for ch in chapters if ch not in src_spans]
             if missing_src:
                 raise c.UNTWError(c.EXIT_IO, "MISSING_CHAPTERS_IN_FILE", f"Chapters {missing_src} missing from SOURCE_CLEAN.txt")
+            slice_inputs_w2: list[Path] = [bd / "SOURCE_CLEAN.txt", nd / "MASTER_GLOSSARY.json"]
             validated_prov: tuple[str, list[dict[str, Any]]] | None = None
             if provisional_arg:
                 prov_p = c.check_input_path(provisional_arg, workspace, novel_id=args.novel, allowed_root=bd / "staging")
                 if not prov_p.is_file():
                     raise c.UNTWError(c.EXIT_IO, "MISSING_PROVISIONAL_FILE", f"Provisional handoff file not found: {prov_p.name}")
+                slice_inputs_w2.append(prov_p)
                 prov_bytes = c.read_bytes_strict(prov_p)
                 prov_sha = c.sha256_bytes(prov_bytes)
                 try:
@@ -4326,6 +4394,17 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                 clean_prov_terms = _validate_provisional_terms(handoff_obj.get("terms"))
                 validated_prov = (prov_sha, clean_prov_terms)
 
+            sg_p_planned = (bd / "staging") / f"W2_SHARED_GLOBAL_TERMS_{mg_sha[:12]}.json"
+            planned_w2_targets: list[Path] = [
+                out_dir / "source_slice.txt",
+                out_dir / "MASTER_GLOSSARY_slice.json",
+                out_dir / "PROVISIONAL_WAVE_TERMS_slice.json",
+                out_dir / "slice_manifest.json",
+            ]
+            if getattr(args, "shared_global", False):
+                planned_w2_targets.append(sg_p_planned)
+            _assert_no_path_alias(planned_w2_targets, slice_inputs_w2)
+
             out_dir.mkdir(parents=True, exist_ok=True)
             src_body = "\n\n".join(src_spans[ch].strip() for ch in chapters) + "\n"
             p = out_dir / "source_slice.txt"
@@ -4347,7 +4426,7 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                 "compact_projection": True,
             }
             if getattr(args, "shared_global", False):
-                sg_p = (bd / "staging") / f"W2_SHARED_GLOBAL_TERMS_{mg_sha[:12]}.json"
+                sg_p = sg_p_planned
                 sg_doc = {
                     "schema_version": mg.get("schema_version", 1),
                     "novel_id": args.novel,
@@ -4417,6 +4496,18 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                     c.assert_no_junction_escape(stale_prov, bd / "staging")
                     if stale_prov.is_file():
                         stale_prov.unlink()
+            manifest_w2: dict[str, Any] = {
+                "schema_version": 1,
+                "mode": args.mode,
+                "chapters": chapters,
+                "chapter_line_ranges": chapter_line_ranges,
+                "prev_tail_status": prev_tail_status,
+                "authority_version": bstate["authority_version"],
+                **extra_manifest,
+                "files": emitted,
+            }
+            c.atomic_write_json(out_dir / "slice_manifest.json", manifest_w2, allowed_root=nd)
+        return {"status": "OK", **manifest_w2}
     else:  # w4-semantic
         with c.novel_commit_lock(nd, op="slice_window"):
             _assert_not_blind_dir(out_dir)
@@ -4469,11 +4560,13 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
             if missing_raw0:
                 raise c.UNTWError(c.EXIT_IO, "MISSING_CHAPTERS_IN_FILE", f"Chapters {missing_raw0} missing from RAW0.txt")
 
+            slice_inputs_w4: list[Path] = [bd / "SOURCE_CLEAN.txt", rdr_path, raw0_path]
             validated_wh: tuple[str, list[dict[str, Any]], list[dict[str, Any]]] | None = None
             if wave_hints_arg:
                 wh_p = c.check_input_path(wave_hints_arg, workspace, novel_id=args.novel, allowed_root=bd / "staging")
                 if not wh_p.is_file():
                     raise c.UNTWError(c.EXIT_IO, "MISSING_WAVE_HINTS_FILE", f"Wave hints file not found: {wh_p.name}")
+                slice_inputs_w4.append(wh_p)
                 wh_bytes = c.read_bytes_strict(wh_p)
                 wh_sha = c.sha256_bytes(wh_bytes)
                 try:
@@ -4534,6 +4627,15 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                 )
                 validated_wh = (wh_sha, clean_fams, clean_clusters)
 
+            planned_w4_targets: list[Path] = [
+                out_dir / "source_slice.txt",
+                out_dir / "reader_slice.txt",
+                out_dir / "raw0_slice.txt",
+                out_dir / "WAVE_DIAGNOSIS_HINTS.json",
+                out_dir / "slice_manifest.json",
+            ]
+            _assert_no_path_alias(planned_w4_targets, slice_inputs_w4)
+
             out_dir.mkdir(parents=True, exist_ok=True)
             src_body = "\n\n".join(src_spans[ch].strip() for ch in chapters) + "\n"
             p = out_dir / "source_slice.txt"
@@ -4584,21 +4686,18 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                     c.assert_no_junction_escape(stale_wh, bd / "staging")
                     if stale_wh.is_file():
                         stale_wh.unlink()
-
-    manifest: dict[str, Any] = {
-        "schema_version": 1,
-        "mode": args.mode,
-        "chapters": chapters,
-        "chapter_line_ranges": chapter_line_ranges,
-        "prev_tail_status": prev_tail_status,
-        "authority_version": bstate["authority_version"],
-        **extra_manifest,
-        "files": emitted,
-    }
-    if input_pack_sha:
-        manifest["input_pack_sha256"] = input_pack_sha
-    c.atomic_write_json(out_dir / "slice_manifest.json", manifest, allowed_root=nd)
-    return {"status": "OK", **manifest}
+            manifest_w4: dict[str, Any] = {
+                "schema_version": 1,
+                "mode": args.mode,
+                "chapters": chapters,
+                "chapter_line_ranges": chapter_line_ranges,
+                "prev_tail_status": prev_tail_status,
+                "authority_version": bstate["authority_version"],
+                **extra_manifest,
+                "files": emitted,
+            }
+            c.atomic_write_json(out_dir / "slice_manifest.json", manifest_w4, allowed_root=nd)
+        return {"status": "OK", **manifest_w4}
 
 
 def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
@@ -4611,29 +4710,41 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
 
     resolved_inputs: list[Path] = []
     seen_input_keys: set[str] = set()
+    seen_file_ids: set[tuple[int, int]] = set()
     for raw_inp in args.inputs:
         inp_p = c.check_input_path(raw_inp, workspace, novel_id=args.novel, allowed_root=staging_root)
         if not inp_p.is_file():
-            raise c.UNTWError(c.EXIT_IO, "MISSING_STAGING_INPUT", f"Staging input file not found: {inp_p}")
+            raise c.UNTWError(c.EXIT_IO, "MISSING_STAGING_INPUT", f"Staging input file not found: {inp_p.name}")
         inp_key = os.path.normcase(os.fspath(inp_p.resolve()))
         if inp_key in seen_input_keys:
             continue
+        st = os.stat(inp_p)
+        fid_pair = (st.st_dev, st.st_ino) if st.st_ino else None
+        if fid_pair is not None and fid_pair in seen_file_ids:
+            continue
+        if any(os.path.samefile(inp_p, prev) for prev in resolved_inputs):
+            continue
         seen_input_keys.add(inp_key)
+        if fid_pair is not None:
+            seen_file_ids.add(fid_pair)
         resolved_inputs.append(inp_p)
 
     out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=staging_root)
-    if os.path.normcase(os.fspath(out_p.resolve())) in seen_input_keys:
-        raise c.UNTWError(c.EXIT_CONFLICT, "PATH_ALIAS_CONFLICT", f"--out cannot alias one of --inputs: {out_p}")
+    if out_p.name.lower() == "slice_manifest.json":
+        raise c.UNTWError(c.EXIT_CONFLICT, "RESERVED_MANIFEST_FILENAME", "reduce-staging --out cannot target reserved 'slice_manifest.json'.")
+    _assert_no_path_alias([out_p], resolved_inputs)
 
     covered_chapters: set[int] = set()
     task_results: list[dict[str, Any]] = []
     chapter_done_records: list[dict[str, Any]] = []
     radar_keep_records: list[dict[str, Any]] = []
     missing_terminal_files: list[str] = []
-    parsed_findings: list[tuple[str, int, dict[str, Any]]] = []
+    parsed_findings: list[tuple[str, str, int, dict[str, Any]]] = []
     observed_auth_versions: set[int] = set()
     observed_auth_shas: set[str] = set()
     observed_reader_shas: set[str] = set()
+    input_pin_status: list[bool] = []
+    unpinned_inputs: list[str] = []
 
     def _collect_chapters(val: Any) -> None:
         if isinstance(val, int) and not isinstance(val, bool):
@@ -4644,29 +4755,35 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
             for x in val:
                 _collect_chapters(x)
 
-    def _record_pin_fields(obj: dict[str, Any], src_label: str) -> None:
+    def _record_pin_fields(obj: dict[str, Any], src_label: str, file_pins: dict[str, bool]) -> None:
         av = obj.get("authority_version")
         if av is not None:
             if not vs.is_strict_int(av):
                 raise c.UNTWError(c.EXIT_CONFLICT, "STAGING_PIN_MISMATCH", f"Invalid authority_version in {src_label}: {av!r}")
             observed_auth_versions.add(int(av))
+            file_pins["auth_ver"] = True
         asha = obj.get("authority_sha256")
         if asha is not None:
             if not isinstance(asha, str) or not _HEX64_RE.match(asha):
                 raise c.UNTWError(c.EXIT_CONFLICT, "STAGING_PIN_MISMATCH", f"Invalid authority_sha256 in {src_label}")
             observed_auth_shas.add(asha)
+            file_pins["auth_sha"] = True
         gm = obj.get("glossary_metrics")
         if isinstance(gm, dict) and isinstance(gm.get("authority_sha256"), str) and _HEX64_RE.match(gm["authority_sha256"]):
             observed_auth_shas.add(gm["authority_sha256"])
+            file_pins["auth_sha"] = True
         rsha = obj.get("reader_sha256")
         if rsha is not None:
             if not isinstance(rsha, str) or not _HEX64_RE.match(rsha):
                 raise c.UNTWError(c.EXIT_CONFLICT, "STAGING_PIN_MISMATCH", f"Invalid reader_sha256 in {src_label}")
             observed_reader_shas.add(rsha)
+            file_pins["reader_sha"] = True
 
     for inp_p in resolved_inputs:
         inp_real = inp_p.resolve()
         win_label = inp_real.relative_to(staging_real).as_posix()
+        logical_win = inp_real.parent.relative_to(staging_real).as_posix() if inp_real.parent != staging_real else win_label
+        file_pins = {"auth_ver": False, "auth_sha": False, "reader_sha": False}
         if inp_real.parent != staging_real:
             sib_manifest = inp_real.parent / "slice_manifest.json"
             if sib_manifest.is_file():
@@ -4676,7 +4793,7 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                 except Exception as exc:
                     raise c.UNTWError(c.EXIT_IO, "INVALID_SLICE_MANIFEST", f"Corrupt sibling manifest for {win_label}: {exc}") from exc
                 if isinstance(sm_doc, dict):
-                    _record_pin_fields(sm_doc, f"{win_label} (slice_manifest.json)")
+                    _record_pin_fields(sm_doc, f"{win_label} (slice_manifest.json)", file_pins)
         raw_txt = c.read_utf8_strict(inp_p)
         saw_terminal = False
         for ln_no, ln in enumerate(raw_txt.splitlines(), start=1):
@@ -4688,7 +4805,7 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                 raise c.UNTWError(c.EXIT_IO, "INVALID_STAGING_JSONL", f"Corrupt JSONL at {win_label}:{ln_no}: {exc}") from exc
             if not isinstance(row, dict):
                 raise c.UNTWError(c.EXIT_IO, "INVALID_STAGING_JSONL", f"Non-object JSONL row at {win_label}:{ln_no}")
-            _record_pin_fields(row, f"{win_label}:{ln_no}")
+            _record_pin_fields(row, f"{win_label}:{ln_no}", file_pins)
             rec_type = str(row.get("record_type") or "").strip()
             if _is_terminal_task_result_row(row):
                 saw_terminal = True
@@ -4696,6 +4813,7 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                 task_results.append(
                     {
                         "file": win_label,
+                        "window_id": logical_win,
                         "source_line": ln_no,
                         "work_order_id": row.get("work_order_id"),
                         "role": row.get("role"),
@@ -4708,7 +4826,8 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                 _collect_chapters(row.get("chapter_id"))
                 chapter_done_records.append(
                     {
-                        "window": win_label,
+                        "window": logical_win,
+                        "source_file": win_label,
                         "source_line": ln_no,
                         "chapter_id": row.get("chapter_id"),
                         "state": row.get("state"),
@@ -4721,16 +4840,20 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                 )
             elif rec_type == "radar_keep":
                 _collect_chapters(row.get("chapter_id"))
-                radar_keep_records.append({"_window": win_label, "_source_line": ln_no, **row})
+                radar_keep_records.append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
             else:
                 _collect_chapters(row.get("chapters"))
                 _collect_chapters(row.get("chapter_id"))
-                parsed_findings.append((win_label, ln_no, row))
+                parsed_findings.append((logical_win, win_label, ln_no, row))
         if not saw_terminal:
             missing_terminal_files.append(win_label)
+        req_ok = (file_pins["auth_ver"] and file_pins["auth_sha"]) if stage == "w2" else (file_pins["auth_ver"] and file_pins["reader_sha"])
+        input_pin_status.append(req_ok)
+        if not req_ok:
+            unpinned_inputs.append(win_label)
 
-    has_explicit_pin = bool(observed_auth_versions or observed_auth_shas or (stage == "w4" and observed_reader_shas))
-    pin_provenance = "verified_from_inputs" if has_explicit_pin else "live_snapshot_unpinned_inputs"
+    all_inputs_pinned = bool(input_pin_status) and all(input_pin_status)
+    pin_provenance = "verified_from_inputs" if all_inputs_pinned else "live_snapshot_unpinned_inputs"
     input_rel_labels = [p.resolve().relative_to(staging_real).as_posix() for p in resolved_inputs]
     live_auth_ver: int = 0
     mg_sha: str | None = None
@@ -4741,16 +4864,16 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
         non_term_ops: dict[str, list[dict[str, Any]]] = defaultdict(list)
         total_new_term_rows = 0
 
-        for win_label, ln_no, row in parsed_findings:
+        for logical_win, win_label, ln_no, row in parsed_findings:
             op = str(row.get("op") or "").strip()
             if not op and any(k in row for k in ("term_cn", "term_source", "source")):
                 op = "new_term"
             if op != "new_term":
-                non_term_ops[op or "other"].append({"_window": win_label, "_source_line": ln_no, **row})
+                non_term_ops[op or "other"].append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
                 continue
             key = str(row.get("term_source") or row.get("term_cn") or row.get("source") or "").strip()
             if not key:
-                non_term_ops["malformed_empty_term"].append({"_window": win_label, "_source_line": ln_no, **row})
+                non_term_ops["malformed_empty_term"].append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
                 continue
             total_new_term_rows += 1
             b = term_buckets.setdefault(
@@ -4763,7 +4886,7 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                     "proposals": [],
                 },
             )
-            b["windows"].add(win_label)
+            b["windows"].add(logical_win)
             row_chs: list[int] = []
             for ch in (row.get("chapters") or []):
                 if isinstance(ch, int) and not isinstance(ch, bool):
@@ -4784,7 +4907,8 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
             tgt = str(row.get("proposed_target") if row.get("proposed_target") is not None else (row.get("target") or "")).strip()
             br = str(row.get("branch") or "").strip()
             prop_item: dict[str, Any] = {
-                "window": win_label,
+                "window": logical_win,
+                "source_file": win_label,
                 "source_line": ln_no,
                 "chapters": sorted(row_chs),
                 "variants": row_vars,
@@ -4902,7 +5026,7 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
         ungrouped_ids: list[str] = []
         ungrouped_findings: list[dict[str, Any]] = []
 
-        for idx, (win_label, ln_no, row) in enumerate(parsed_findings, start=1):
+        for idx, (logical_win, win_label, ln_no, row) in enumerate(parsed_findings, start=1):
             fid = str(row.get("finding_id") or f"{win_label}#{idx}")
             ch = row.get("chapter_id")
             coord_mode = str(row.get("coord_mode") or "")
@@ -4936,7 +5060,8 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
             rsn = str(row.get("reason") or row.get("evidence") or "").strip()
             locus_item: dict[str, Any] = {
                 "finding_id": fid,
-                "window": win_label,
+                "window": logical_win,
+                "source_file": win_label,
                 "source_line": ln_no,
                 "chapter_id": ch,
                 "coord_mode": row.get("coord_mode"),
@@ -4971,7 +5096,7 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                 },
             )
             fb["count"] += 1
-            fb["windows"].add(win_label)
+            fb["windows"].add(logical_win)
             if isinstance(ch, int) and not isinstance(ch, bool):
                 fb["chapters"].add(ch)
             fb["blocking_levels"][bl] += 1
@@ -5054,6 +5179,7 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
         }
 
     with c.novel_commit_lock(nd, op="reduce_staging"):
+        _assert_dir_not_blind_or_corrupt_manifest(out_p.parent, staging_root, "reduce-staging")
         live_auth_ver = c.get_live_authority_version(nd)
         mg_p = nd / "MASTER_GLOSSARY.json"
         mg_sha = c.sha256_file(mg_p) if mg_p.is_file() else None
@@ -5078,6 +5204,7 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                 "Staging input reader_sha256 pin(s) conflict with live Reader_CURRENT.txt.",
             )
         out_doc["authority_version"] = live_auth_ver
+        out_doc["unpinned_inputs"] = unpinned_inputs
         if stage == "w2":
             out_doc["authority_sha256"] = mg_sha
             out_doc["provisional_handoff"]["authority_sha256"] = mg_sha

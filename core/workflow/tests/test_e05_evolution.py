@@ -590,6 +590,119 @@ class TestE05EvolutionUNTW(unittest.TestCase):
                 batch._clean_style_for_w3_prefix("Canon style", bd, json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8")), bs)
             self.assertEqual(ctx_eb.exception.code, "DELIVERY_STYLE_DRIFT")
 
+    def test_tier2_astra_blind_qa_regressions_untw(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            nd, bd, bid = _seed_batch(
+                ws,
+                "e05_t2",
+                [
+                    (1, "One", "甲乙丙丁在甲乙丙丁出现。"),
+                    (2, "Two", "再次见到甲乙丙丁。"),
+                ],
+                terms=[
+                    _make_term("T1", "甲乙", "Alpha Beta", category="entity.character", gender="male", scope="global"),
+                    _make_term("T2", "丙丁", "Gamma Delta", category="entity.location", gender="unknown", scope="batch"),
+                ],
+            )
+            # 1. pending-terms preserves boundary-spanning compound 甲乙丙丁 when 甲乙 and 丙丁 are adjacent known terms
+            pt_out = bd / "staging" / "pt_t2.json"
+            _, pt_res, _ = batch._dispatch([
+                "--workspace", str(ws), "pending-terms", "--novel", "e05_t2", "--batch", bid,
+                "--source-clean", str(bd / "SOURCE_CLEAN.txt"), "--out", str(pt_out),
+            ])
+            self.assertIn("甲乙丙丁", {item["term"] for item in pt_res["candidates"]})
+
+            # 2. 4-space indented code line '# CAST - CHARACTER GENDERS' MUST NOT suppress Cast injection
+            indented_style = "Rule:\n    # CAST - CHARACTER GENDERS\n    - fake\n"
+            ddir = bd / "deliveries" / "DEL_INDENT"
+            AgentDirectAdapter().serialize_delivery(
+                out_dir=ddir,
+                source_clean_path=bd / "SOURCE_CLEAN.txt",
+                master_glossary=json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8")),
+                novel_profile=json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8")),
+                style_text=indented_style,
+                batch_id=bid,
+            )
+            brief_txt = (ddir / "W3_DIRECT_BRIEF.md").read_text(encoding="utf-8")
+            self.assertIn("\n# CAST - CHARACTER GENDERS\n", brief_txt)
+            self.assertIn("Alpha Beta", brief_txt)
+
+            # 3. --provisional path-aliasing out_dir/PROVISIONAL_WAVE_TERMS_slice.json fails closed BEFORE mutating input
+            mg_sha = c.sha256_file(nd / "MASTER_GLOSSARY.json")
+            w2_alias_dir = bd / "staging" / "w2_alias"
+            w2_alias_dir.mkdir(parents=True, exist_ok=True)
+            prov_alias = w2_alias_dir / "PROVISIONAL_WAVE_TERMS_slice.json"
+            orig_prov = {"novel_id": "e05_t2", "batch_id": bid, "authority_sha256": mg_sha, "terms": [{"term_source": "甲乙丙丁", "target": "ABCD"}]}
+            _write_json(prov_alias, orig_prov)
+            orig_bytes = prov_alias.read_bytes()
+            with self.assertRaises(c.UNTWError) as ctx_pa:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "e05_t2", "--batch", bid,
+                    "--chapters", "1", "--mode", "w2-source", "--provisional", str(prov_alias), "--out-dir", str(w2_alias_dir),
+                ])
+            self.assertEqual(ctx_pa.exception.code, "PATH_ALIAS_CONFLICT")
+            self.assertEqual(prov_alias.read_bytes(), orig_bytes)
+
+            # 4. Blind dir protection on reduce-staging, reserved slice_manifest.json, corrupt manifest, same-window dedup, partial pin
+            rdr_txt = "Chapter 1: One\n\nAlpha Beta appeared.\n\nChapter 2: Two\n\nAlpha Beta left.\n"
+            (bd / "RAW0.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+            (bd / "Reader_CURRENT.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+            blind_dir = bd / "staging" / "blind_t2"
+            batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "e05_t2", "--batch", bid,
+                "--chapters", "1-2", "--mode", "w4-blind-reader", "--out-dir", str(blind_dir),
+            ])
+            same_win = bd / "staging" / "win_01"
+            same_win.mkdir(parents=True, exist_ok=True)
+            j1 = same_win / "a.jsonl"
+            j2 = same_win / "b.jsonl"
+            row_w2 = json.dumps({"record_type": "finding", "op": "new_term", "term_source": "甲乙丙丁", "proposed_target": "ABCD", "branch": "A", "chapters": [1]}) + "\n"
+            j1.write_text(row_w2, encoding="utf-8")
+            j2.write_text(row_w2, encoding="utf-8")
+            w2_red = bd / "staging" / "w2_same_win.json"
+            _, res_sw, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging", "--novel", "e05_t2", "--batch", bid,
+                "--stage", "w2", "--inputs", str(j1), str(j2), "--out", str(w2_red),
+            ])
+            self.assertEqual(res_sw["summary"]["multi_window_agreed_count"], 0)
+            self.assertEqual(res_sw["summary"]["single_window_count"], 1)
+
+            with self.assertRaises(c.UNTWError) as ctx_rsv:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging", "--novel", "e05_t2", "--batch", bid,
+                    "--stage", "w2", "--inputs", str(j1), "--out", str(blind_dir / "slice_manifest.json"),
+                ])
+            self.assertEqual(ctx_rsv.exception.code, "RESERVED_MANIFEST_FILENAME")
+
+            with self.assertRaises(c.UNTWError) as ctx_bd:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging", "--novel", "e05_t2", "--batch", bid,
+                    "--stage", "w2", "--inputs", str(j1), "--out", str(blind_dir / "report.json"),
+                ])
+            self.assertEqual(ctx_bd.exception.code, "BLIND_DIR_PROTECTED")
+
+            # Partial W4 pin -> live_snapshot_unpinned_inputs
+            w4_part = bd / "staging" / "w4_partial.jsonl"
+            w4_part.write_text(
+                json.dumps({"record_type": "finding", "finding_id": "F1", "chapter_id": 1, "authority_version": c.get_live_authority_version(nd), "anchor": "a"}) + "\n",
+                encoding="utf-8",
+            )
+            _, res_pp, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging", "--novel", "e05_t2", "--batch", bid,
+                "--stage", "w4", "--inputs", str(w4_part), "--out", str(bd / "staging" / "w4_partial_out.json"),
+            ])
+            self.assertEqual(res_pp["pin_provenance"], "live_snapshot_unpinned_inputs")
+
+            # Corrupt manifest MUST block w4-semantic fail-closed
+            (blind_dir / "slice_manifest.json").write_text("{corrupt", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_cor:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "e05_t2", "--batch", bid,
+                    "--chapters", "1-2", "--mode", "w4-semantic", "--out-dir", str(blind_dir),
+                ])
+            self.assertEqual(ctx_cor.exception.code, "BLIND_DIR_PROTECTED")
+
 
 if __name__ == "__main__":
     unittest.main()

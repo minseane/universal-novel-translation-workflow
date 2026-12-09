@@ -16,25 +16,29 @@ from core.workflow.adapters._base import (
 )
 from core.workflow.tests.validate_schemas import strict_json_loads
 
-_CAST_HEADING_RE = re.compile(r"^#{1,6}\s+CAST\s*-\s*CHARACTER\s+GENDERS\b")
+_CAST_HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+CAST\s*-\s*CHARACTER\s+GENDERS\b")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
 def _has_real_cast_heading(text: str) -> bool:
-    """Return True only when text contains a real Markdown '# CAST - CHARACTER GENDERS' heading outside fenced code blocks."""
+    """Return True only when text contains a real Markdown ATX '# CAST - CHARACTER GENDERS' heading (0..3 leading spaces, outside fenced/indented code)."""
     in_fence = False
     fence_char = ""
+    fence_len = 0
     for ln in text.splitlines():
-        stripped = ln.strip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            ch = stripped[:3]
+        fm = _FENCE_OPEN_RE.match(ln)
+        if fm:
+            marker = fm.group(1)
             if not in_fence:
                 in_fence = True
-                fence_char = ch
-            elif ch == fence_char:
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and ln[fm.end():].strip() == "":
                 in_fence = False
                 fence_char = ""
+                fence_len = 0
             continue
-        if not in_fence and _CAST_HEADING_RE.match(stripped):
+        if not in_fence and _CAST_HEADING_RE.match(ln):
             return True
     return False
 
