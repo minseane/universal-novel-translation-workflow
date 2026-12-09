@@ -110,17 +110,34 @@ def _safe_format_template(tpl: str, values: dict[str, Any], allowed_fields: froz
                 f"{label} template placeholder {{{field_name}}} not in allowlist {sorted(allowed_fields)}.",
             )
         spec = format_spec or ""
-        if spec and not _SAFE_FORMAT_SPEC_RE.fullmatch(spec):
-            raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_SPEC", f"{label} template uses disallowed format spec {spec!r}.")
+        if spec:
+            if not _SAFE_FORMAT_SPEC_RE.fullmatch(spec):
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_SPEC", f"{label} template uses disallowed format spec {spec!r}.")
+            width_nums = [int(n) for n in re.findall(r"\d+", spec)]
+            if any(w > 12 for w in width_nums):
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_SPEC", f"{label} template format spec width exceeds cap (12): {spec!r}.")
         try:
-            out.append(format(values[field_name], spec))
+            rendered_val = format(values[field_name], spec)
         except (KeyError, ValueError, TypeError) as exc:
             raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_SYNTAX", f"{label} formatting error: {exc}") from exc
+        if len(rendered_val) > 512:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_SPEC", f"{label} rendered placeholder {{{field_name}}} exceeds safe length.")
+        out.append(rendered_val)
     return "".join(out)
 
 
 def _md_escape_cell(val: Any) -> str:
-    return str(val).replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
+    return (
+        str(val)
+        .replace("\r\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("|", "\\|")
+        .strip()
+    )
 
 
 def _extract_heading_subtitle(heading: str) -> str:
@@ -813,6 +830,15 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
         wal_writes.append((out_dir / "export_receipt.json", receipt_bytes))
 
         new_resolved = {p.resolve() for p, _payload in wal_writes}
+        protected_posted_paths: set[Path] = set()
+        for r in cmap:
+            if str(r.get("posted", "")).strip().lower() == "true":
+                prel = str(r.get("posted_reader_relpath") or "").strip()
+                if prel:
+                    try:
+                        protected_posted_paths.add(Path(os.path.realpath(nd / prel)))
+                    except OSError:
+                        pass
         stale_deletes: list[Path] = []
         if out_dir.is_dir():
             prev_rcpt_p = out_dir / "export_receipt.json"
@@ -841,7 +867,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                             f"Invalid or reserved file key in prior export_receipt.json: {stale_fname!r}",
                         )
                     sp_old = c.assert_no_junction_escape(out_dir / stale_fname, out_dir)
-                    if sp_old.resolve() in new_resolved:
+                    if sp_old.resolve() in new_resolved or Path(os.path.realpath(sp_old)) in protected_posted_paths:
                         continue
                     if sp_old.exists() or os.path.islink(sp_old):
                         if c.is_reparse_or_symlink(sp_old) or not sp_old.is_file():
@@ -868,17 +894,16 @@ def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
     eff_edition = getattr(args, "edition", None) or profile["primary_edition_id"]
     omit_summaries = bool(getattr(args, "omit_summaries", False))
 
+    posted_chapter_set: set[int] | None = None
     if args.up_to_chapter is not None:
         cutoff = int(args.up_to_chapter)
     else:
-        cutoff = max(
-            (
-                int(r["canonical_chapter"])
-                for r in cmap
-                if r.get("posted", "").lower() == "true" and (not r.get("edition_id") or r.get("edition_id") == eff_edition)
-            ),
-            default=0,
-        )
+        posted_chapter_set = {
+            int(r["canonical_chapter"])
+            for r in cmap
+            if r.get("posted", "").lower() == "true" and (not r.get("edition_id") or r.get("edition_id") == eff_edition)
+        }
+        cutoff = max(posted_chapter_set, default=0)
 
     public_entries: list[dict[str, Any]] = []
     legacy_missing_first_use: list[dict[str, Any]] = []
@@ -904,7 +929,10 @@ def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
                 "AMBIGUOUS_FIRST_USE",
                 f"Active glossary term {t.get('canonical_id')!r} ({t.get('source')!r}) has null/ambiguous first_use; failing closed to prevent spoilers.",
             )
-        if fu > cutoff:
+        if posted_chapter_set is not None:
+            if fu not in posted_chapter_set:
+                continue
+        elif fu > cutoff:
             continue
         # Strict public allowlist ONLY (strips remark, negative_guards, change_history, provenance & future-chapter senses!)
         eligible_senses: list[dict[str, Any]] = []
@@ -912,8 +940,12 @@ def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
             if not isinstance(s, dict):
                 continue
             s_fu = s.get("first_use")
-            if s_fu is not None and vs.is_strict_int(s_fu) and s_fu > cutoff:
-                continue
+            if s_fu is not None and vs.is_strict_int(s_fu):
+                if posted_chapter_set is not None:
+                    if s_fu not in posted_chapter_set:
+                        continue
+                elif s_fu > cutoff:
+                    continue
             meaning = str(s.get("meaning", ""))
             # Strip any spoiler-tagged clauses (including multiline spoilers)
             if re.search(r"(?i)\[\s*spoiler", meaning):

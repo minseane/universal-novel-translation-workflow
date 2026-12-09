@@ -842,9 +842,22 @@ def _classify_adoption_hint(path: Path, text_preview: str | None) -> str:
     if ext == ".txt":
         if any(k in name_l for k in ("raw", "source", "orig", "goc", "nguyen_tac")):
             return "raw_source_text"
-        if any(k in name_l for k in ("unposted", "unpublished", "chua_dang", "draft", "wip", "ban_nhap")):
+        neg_posted = bool(
+            re.search(
+                r"(?:^|[^a-z0-9])(unposted|unpublished|not[_\s-]?posted|not[_\s-]?published|non[_\s-]?posted|chua[_\s-]?dang|draft|wip|ban[_\s-]?nhap)(?:$|[^a-z0-9])",
+                name_l,
+            )
+            or "chưa đăng" in name_l
+        )
+        pos_posted = bool(
+            not neg_posted
+            and re.search(r"(?:^|[^a-z0-9])(posted|published|da[_\s-]?dang)(?:$|[^a-z0-9])", name_l)
+        )
+        if neg_posted and re.search(r"(?:^|[^a-z0-9])(da[_\s-]?dang|published_final)(?:$|[^a-z0-9])", name_l):
+            return "chapter_text_needs_status_check"
+        if neg_posted:
             return "translated_draft_candidate"
-        if re.search(r"(?:^|[^a-z0-9])(posted|published|da_dang)(?:$|[^a-z0-9])", name_l):
+        if pos_posted:
             return "posted_chapters_candidate"
         if any(k in name_l for k in ("translated", "reader", "ban_dich")):
             return "translated_draft_candidate"
@@ -967,59 +980,63 @@ def cmd_prefs(args: Any, workspace: Path) -> dict[str, Any]:
     uc_dir = workspace / "user_config"
     uc_dir.mkdir(parents=True, exist_ok=True)
     pfile = c.assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
-    if pfile.is_file():
-        prefs = c.load_json_validated(pfile, "USER_PREFERENCES", apply_defaults=True)
-    else:
-        prefs = vs.apply_legacy_defaults("USER_PREFERENCES", {"schema_version": 1})
 
     if args.subcmd == "prefs-get":
+        if pfile.is_file():
+            prefs = c.load_json_validated(pfile, "USER_PREFERENCES", apply_defaults=True)
+        else:
+            prefs = vs.apply_legacy_defaults("USER_PREFERENCES", {"schema_version": 1})
         return {"status": "OK", "preferences": prefs}
 
-    if args.language is not None:
-        prefs["language"] = args.language
-    if args.adaptive_level is not None:
-        prefs["adaptive_level_enabled"] = args.adaptive_level == "on"
-    if args.guidance_level is not None:
-        prefs["guidance_level"] = args.guidance_level
-    if args.session_habit is not None:
-        prefs["session_habit"] = args.session_habit
-    if args.mark_nudge_shown:
-        prefs["level_nudge_shown"] = True
-    if getattr(args, "host_environment", None) is not None:
-        prefs["host_environment"] = args.host_environment or None
-    if getattr(args, "external_ai_assist", None) is not None:
-        prefs["external_ai_assist"] = args.external_ai_assist == "on"
-    if getattr(args, "external_ai_tools", None):
-        prefs["external_ai_tools"] = [str(x).strip() for x in args.external_ai_tools if str(x).strip()]
-    if getattr(args, "onboarding_env_captured", False):
-        prefs["onboarding_env_captured"] = True
-    if getattr(args, "default_w3_lane", None) is not None:
-        prefs["default_w3_lane"] = args.default_w3_lane or None
-    if getattr(args, "default_w3_adapter", None) is not None:
-        prefs["default_w3_adapter"] = args.default_w3_adapter or None
-    if getattr(args, "update_reminder", None) is not None:
-        prefs["update_reminder_enabled"] = args.update_reminder == "on"
-    if getattr(args, "update_reminder_days", None) is not None:
-        prefs["update_reminder_interval_days"] = int(args.update_reminder_days)
-    if getattr(args, "mark_update_checked", False):
-        today_arg = getattr(args, "today", None)
-        if today_arg:
-            from datetime import date as _date
-            _date.fromisoformat(today_arg)
-            prefs["last_update_reminder_at"] = today_arg
-        else:
-            prefs["last_update_reminder_at"] = c.utc_now_iso()[:10]
-    for item in args.lang_prof or []:
-        if "=" not in item:
-            raise c.UNTWError(c.EXIT_USAGE, "INVALID_LANG_PROF", f"Expected lang=level, got {item!r}")
-        lang_k, lvl = item.split("=", 1)
-        prefs["language_proficiency"][lang_k.strip()] = lvl.strip()
-
-    errs = vs.validate_document("USER_PREFERENCES", prefs)
-    if errs:
-        raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", errs[0], {"errors": errs})
     lock_p = c.assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
     with c._os_lock.acquire_stable_lock(lock_p, op="prefs_write"):
+        if pfile.is_file():
+            prefs = c.load_json_validated(pfile, "USER_PREFERENCES", apply_defaults=True)
+        else:
+            prefs = vs.apply_legacy_defaults("USER_PREFERENCES", {"schema_version": 1})
+        if args.language is not None:
+            prefs["language"] = args.language
+        if args.adaptive_level is not None:
+            prefs["adaptive_level_enabled"] = args.adaptive_level == "on"
+        if args.guidance_level is not None:
+            prefs["guidance_level"] = args.guidance_level
+        if args.session_habit is not None:
+            prefs["session_habit"] = args.session_habit
+        if args.mark_nudge_shown:
+            prefs["level_nudge_shown"] = True
+        if getattr(args, "host_environment", None) is not None:
+            prefs["host_environment"] = args.host_environment or None
+        if getattr(args, "external_ai_assist", None) is not None:
+            prefs["external_ai_assist"] = args.external_ai_assist == "on"
+        if getattr(args, "external_ai_tools", None):
+            prefs["external_ai_tools"] = [str(x).strip() for x in args.external_ai_tools if str(x).strip()]
+        if getattr(args, "onboarding_env_captured", False):
+            prefs["onboarding_env_captured"] = True
+        if getattr(args, "default_w3_lane", None) is not None:
+            prefs["default_w3_lane"] = args.default_w3_lane or None
+        if getattr(args, "default_w3_adapter", None) is not None:
+            prefs["default_w3_adapter"] = args.default_w3_adapter or None
+        if getattr(args, "update_reminder", None) is not None:
+            prefs["update_reminder_enabled"] = args.update_reminder == "on"
+        if getattr(args, "update_reminder_days", None) is not None:
+            prefs["update_reminder_interval_days"] = int(args.update_reminder_days)
+        if getattr(args, "mark_update_checked", False):
+            today_arg = getattr(args, "today", None)
+            if today_arg:
+                from datetime import date as _date
+                _date.fromisoformat(today_arg)
+                prefs["last_update_reminder_at"] = today_arg
+            else:
+                prefs["last_update_reminder_at"] = c.utc_now_iso()[:10]
+        for item in args.lang_prof or []:
+            if "=" not in item:
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_LANG_PROF", f"Expected lang=level, got {item!r}")
+            lang_k, lvl = item.split("=", 1)
+            prefs["language_proficiency"][lang_k.strip()] = lvl.strip()
+
+        errs = vs.validate_document("USER_PREFERENCES", prefs)
+        if errs:
+            raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", errs[0], {"errors": errs})
         c.atomic_write_json(pfile, prefs, allowed_root=workspace)
     return {"status": "OK", "preferences": prefs}
 
@@ -1880,15 +1897,19 @@ def cmd_diff_view(args: Any, workspace: Path) -> dict[str, Any]:
             dialogue_openers=openers,
         )
     }
-    raw0_spans = {
-        s.chapter_num: s.normalized_text
-        for s in c.parse_chapters_from_bytes(
-            c.read_bytes_strict(bd / "RAW0.txt"),
-            c.get_target_heading_regex(profile),
-            dialogue_openers=openers,
-            target_number_regex=num_re,
-        )
-    }
+    raw0_p = bd / "RAW0.txt"
+    if raw0_p.exists() or os.path.islink(raw0_p):
+        raw0_spans = {
+            s.chapter_num: s.normalized_text
+            for s in c.parse_chapters_from_bytes(
+                c.read_bytes_strict(raw0_p),
+                c.get_target_heading_regex(profile),
+                dialogue_openers=openers,
+                target_number_regex=num_re,
+            )
+        }
+    else:
+        raw0_spans = {}
     rdr_spans = {
         s.chapter_num: s.normalized_text
         for s in c.parse_chapters_from_bytes(
@@ -2506,7 +2527,8 @@ def _export_receipt_matches_live_bundle(
     if zip_sha is not None and (not isinstance(zip_sha, str) or not hex64_re.fullmatch(zip_sha)):
         return False
     files = er.get("files")
-    if not isinstance(files, dict) or not files or "FULL_Reader.txt" not in files:
+    is_publish_only = bool(er.get("publish_only", False))
+    if not isinstance(files, dict) or not files or (not is_publish_only and "FULL_Reader.txt" not in files):
         return False
     expected_pub = {"plain_txt": "PUBLISH.txt", "markdown": "PUBLISH.md", "epub": "PUBLISH.epub"}.get(pub_fmt)
     if expected_pub is not None:
@@ -2592,6 +2614,7 @@ def cmd_close(args: Any, workspace: Path) -> dict[str, Any]:
             if early_reason:
                 bstate["early_close_reason"] = early_reason
 
+        prev_stage = str(bstate.get("stage") or "")
         ab["active_batches"] = [x for x in ab["active_batches"] if x["batch_id"] != args.batch]
         now = c.utc_now_iso()
         ab["updated_at"] = now
@@ -2611,7 +2634,7 @@ def cmd_close(args: Any, workspace: Path) -> dict[str, Any]:
         if last_comm.is_file():
             last_comm.unlink()
     upd_rem: dict[str, Any] = {"should_remind": False, "reason": "skipped"}
-    if not args.force_abandon:
+    if not args.force_abandon and prev_stage in {"W4", "W5", "W6", "CLOSED"}:
         with contextlib.suppress(Exception):
             upd_rem = c.check_offline_update_reminder(workspace)
     return {"status": "OK", "batch_id": args.batch, "closed_mode": "abandoned" if args.force_abandon else "closed", "update_reminder": upd_rem}
@@ -3134,6 +3157,69 @@ def cmd_w3_next(args: Any, workspace: Path) -> dict[str, Any]:
                     "expected_newterms_relpath": f"batches/{args.batch}/staging/w3_chunks/newterms_{cid}_{aid}.tsv",
                 }
 
+        req_mode = str(getattr(args, "mode", None) or "").strip() or None
+        max_chunks = getattr(args, "max_chunks", None)
+        wo_id = str(getattr(args, "work_order_id", None) or "").strip() or None
+        if req_mode == "continuous_work_order" and not args.chunk and not args.reclaim:
+            unval_claimed = [ch["chunk_id"] for ch in chunks if ch.get("status") == "claimed"]
+            if unval_claimed:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "W3_PRIOR_CHUNK_NOT_VALIDATED",
+                    f"Prior claimed chunk(s) must be validated before issuing a new continuous_work_order: {unval_claimed}",
+                )
+            limit = int(max_chunks) if max_chunks is not None else len(chunks)
+            if limit < 1:
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_MAX_CHUNKS", "--max-chunks must be >= 1.")
+            wo_chunks: list[dict[str, Any]] = []
+            for ch in chunks:
+                if ch["status"] == "pending":
+                    wo_chunks.append(ch)
+                    if len(wo_chunks) >= limit:
+                        break
+                elif wo_chunks:
+                    break
+            if not wo_chunks:
+                return {"status": "NOOP", "message": "No claimable chunks remaining.", "chunk": None, "chunks": []}
+            now_wo = c.utc_now_iso()
+            eff_wo_id = wo_id or f"WO_{args.batch}_{now_wo.replace('-', '').replace(':', '').split('.')[0]}"
+            for ch in wo_chunks:
+                ch["attempt_id"] = int(ch["attempt_id"]) + 1
+                ch["status"] = "claimed"
+                ch["claimed_at"] = now_wo
+                ch["worker_session_ref"] = str(session_ref).strip() if session_ref else None
+                ch["lane_generation"] = int(bstate.get("w3_lane_generation", 1))
+                ch["execution_mode"] = "continuous_work_order"
+                ch["work_order_id"] = eff_wo_id
+            if session_ref:
+                sessions = list(bstate.get("w3_translator_sessions") or [])
+                if session_ref not in sessions:
+                    sessions.append(session_ref)
+                    bstate["w3_translator_sessions"] = sessions
+            bstate["updated_at"] = now_wo
+            manifest = vs.strict_json_loads(c.read_utf8_strict(manifest_path)) if manifest_path.is_file() else {"schema_version": 1}
+            manifest["chunks"] = chunks
+            manifest["updated_at"] = now_wo
+            c.run_wal_transaction(
+                nd,
+                bd / "history",
+                [
+                    (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+                    (manifest_path, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+                ],
+                op_name="w3_next_continuous_work_order",
+            )
+            first_c = wo_chunks[0]
+            return {
+                "status": "OK",
+                "mode": "continuous_work_order",
+                "work_order_id": eff_wo_id,
+                "chunk": first_c,
+                "chunks": wo_chunks,
+                "expected_output_relpath": f"batches/{args.batch}/staging/w3_chunks/{first_c['chunk_id']}_{first_c['attempt_id']}.txt",
+                "expected_newterms_relpath": f"batches/{args.batch}/staging/w3_chunks/newterms_{first_c['chunk_id']}_{first_c['attempt_id']}.tsv",
+            }
+
         selected: dict[str, Any] | None = None
         for ch in chunks:
             if args.chunk and ch["chunk_id"] != args.chunk:
@@ -3584,9 +3670,11 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
         shared_global_path: Path | None = None
         shared_global_bytes: bytes | None = None
         if getattr(args, "shared_global", False):
-            shared_global_path = out_dir / "global_static_prefix.md"
             shared_global_bytes = static_prefix_body.encode("utf-8")
             sg_sha = c.sha256_bytes(shared_global_bytes)
+            shared_global_path = out_dir / f"global_static_prefix_{sg_sha[:12]}.md"
+            if shared_global_path.is_file() and c.sha256_file(shared_global_path) != sg_sha:
+                raise c.UNTWError(c.EXIT_CONFLICT, "SHARED_PREFIX_SHA_COLLISION", f"Existing {shared_global_path.name} does not match expected SHA {sg_sha}.")
             emitted[shared_global_path.name] = sg_sha
             layer1_str = (
                 "<!-- LAYER 1: SHARED STATIC PREFIX REFERENCE (G08 --shared-global) -->\n"
@@ -4237,17 +4325,18 @@ def cmd_w3_record(args: Any, workspace: Path) -> dict[str, Any]:
                 )
         w3_dir = bd / "staging" / "w3_chunks"
         if args.status == "validated":
-            out_file = c.assert_no_junction_escape(w3_dir / f"{args.chunk}_{args.attempt_id}.txt", bd / "staging")
-            if not out_file.is_file():
-                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_OUTPUT_MISSING", f"Chunk output missing: {out_file}")
-            live_out_sha = c.sha256_file(out_file)
+            from core.workflow.helpers import integrity as _int_mod
+
+            profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+            mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+            val_res, _ = _int_mod._run_validate_w3_chunk_impl(nd, bd, profile, bstate, mg, args)
+            live_out_sha = str(val_res["output_sha256"])
             if args.output_sha and live_out_sha != str(args.output_sha).strip().lower():
                 raise c.UNTWError(c.EXIT_CONFLICT, "OUTPUT_SHA_MISMATCH", f"Live output SHA {live_out_sha} != {args.output_sha}.")
-            if chunk_obj.get("output_sha256") != live_out_sha:
+            if chunk_obj.get("output_sha256") != live_out_sha or chunk_obj.get("newterms_sha256") != val_res["newterms_sha256"]:
                 bstate["w3_merged_raw0_sha"] = None
             chunk_obj["output_sha256"] = live_out_sha
-            nt_file = c.assert_no_junction_escape(w3_dir / f"newterms_{args.chunk}_{args.attempt_id}.tsv", bd / "staging")
-            chunk_obj["newterms_sha256"] = c.sha256_file(nt_file) if nt_file.is_file() else None
+            chunk_obj["newterms_sha256"] = val_res["newterms_sha256"]
         else:
             bstate["w3_merged_raw0_sha"] = None
         chunk_obj["status"] = args.status
@@ -4318,10 +4407,27 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
     cleaned: list[dict[str, Any]] = []
     touched_chs: set[int] = set()
     ref_sources: set[str] = set()
+    def _sanitize_blind_val(val: Any) -> Any:
+        if val is None or isinstance(val, (bool, int, float, str)):
+            return val
+        if isinstance(val, list):
+            return [_sanitize_blind_val(x) for x in val if not isinstance(x, dict) or any(k in _BLIND_ITEM_ALLOWLIST for k in x)]
+        if isinstance(val, dict):
+            return {
+                k: _sanitize_blind_val(v)
+                for k, v in val.items()
+                if k in _BLIND_ITEM_ALLOWLIST and k not in _NON_BLIND_STRIP_KEYS
+            }
+        return str(val)
+
     for idx, it in enumerate(raw_items, start=1):
         if not isinstance(it, dict):
             continue
-        row = {k: v for k, v in it.items() if k in _BLIND_ITEM_ALLOWLIST and k not in _NON_BLIND_STRIP_KEYS}
+        row = {
+            k: _sanitize_blind_val(v)
+            for k, v in it.items()
+            if k in _BLIND_ITEM_ALLOWLIST and k not in _NON_BLIND_STRIP_KEYS
+        }
         if "raw0" in row and "reader" in row and row["raw0"] == row["reader"]:
             row.pop("raw0")
             row["raw0_same_as_reader"] = True
@@ -4425,16 +4531,47 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
             "bytes": len(w_bytes),
         })
 
+    def _wave_payload_bytes(chs_list: list[int], items_list: list[dict[str, Any]], w_idx_est: int) -> int:
+        sample = {
+            "schema_version": 1,
+            "wave_index": w_idx_est,
+            "novel_id": args.novel,
+            "batch_id": args.batch,
+            "shared_authority_ref": "shared_authority_compact.json",
+            "shared_authority_sha256": shared_auth_sha,
+            "chapters": sorted(ch for ch in chs_list if ch > 0),
+            "item_count": len(items_list),
+            "items": items_list,
+        }
+        return len((json.dumps(sample, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
     for ck in sorted(by_ch):
         ch_grp = by_ch[ck]
-        cand_items = cur_items + ch_grp
-        cand_bytes = len(json.dumps(cand_items, ensure_ascii=False).encode("utf-8"))
-        if cur_items and (len(cand_items) > wave_max_items or cand_bytes > wave_max_bytes):
-            _flush_wave()
-            cur_chs = []
-            cur_items = []
-        cur_chs.append(ck)
-        cur_items.extend(ch_grp)
+        # Keep whole chapters together when possible; split by scene cluster/item only if a single chapter exceeds wave limits
+        sub_groups: list[list[dict[str, Any]]] = []
+        if len(ch_grp) <= wave_max_items and _wave_payload_bytes([ck], ch_grp, len(waves_out) + 1) <= wave_max_bytes:
+            sub_groups = [ch_grp]
+        else:
+            cur_sub: list[dict[str, Any]] = []
+            for it in ch_grp:
+                cand_sub = cur_sub + [it]
+                if cur_sub and (len(cand_sub) > wave_max_items or _wave_payload_bytes([ck], cand_sub, len(waves_out) + 1) > wave_max_bytes):
+                    sub_groups.append(cur_sub)
+                    cur_sub = [it]
+                else:
+                    cur_sub = cand_sub
+            if cur_sub:
+                sub_groups.append(cur_sub)
+        for sg in sub_groups:
+            cand_chs = cur_chs + ([ck] if ck not in cur_chs else [])
+            cand_items = cur_items + sg
+            if cur_items and (len(cand_items) > wave_max_items or _wave_payload_bytes(cand_chs, cand_items, len(waves_out) + 1) > wave_max_bytes):
+                _flush_wave()
+                cur_chs = []
+                cur_items = []
+            if ck not in cur_chs:
+                cur_chs.append(ck)
+            cur_items.extend(sg)
     _flush_wave()
 
     manifest_doc = {
@@ -4576,8 +4713,21 @@ def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
                 cmap_by_key[(ed, ch)] = row
 
             if row["posted"].lower() == "true":
-                if row["status"] != "ADOPTED_EXTERNAL_POSTED" and row["chapter_byte_sha256"] == sp.byte_sha256:
+                if (
+                    row["status"] != "ADOPTED_EXTERNAL_POSTED"
+                    and row["chapter_byte_sha256"] == sp.byte_sha256
+                    and str(row.get("posted_reader_relpath") or "").strip() == rdr_rel
+                ):
                     posted_set.add(ch)
+                    continue
+                if (
+                    row["status"] != "ADOPTED_EXTERNAL_POSTED"
+                    and row["chapter_byte_sha256"] == sp.byte_sha256
+                    and str(row.get("posted_reader_relpath") or "").strip() != rdr_rel
+                ):
+                    row["posted_reader_relpath"] = rdr_rel
+                    posted_set.add(ch)
+                    changed = True
                     continue
                 receipt_ok = republish_chapter_map is not None and republish_chapter_map.get(ch) == sp.byte_sha256
                 direct_ok = bool(override_posted and override_reason)
@@ -4800,6 +4950,9 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_wn.add_argument("--novel", required=True)
     p_wn.add_argument("--batch", required=True)
     p_wn.add_argument("--chunk", default=None)
+    p_wn.add_argument("--mode", default=None, choices=["sequential", "wave", "continuous_work_order"])
+    p_wn.add_argument("--max-chunks", type=int, default=None)
+    p_wn.add_argument("--work-order-id", default=None)
     p_wn.add_argument("--attempt-id", type=int, default=None)
     p_wn.add_argument("--reclaim", action="store_true")
     p_wn.add_argument("--force-reclaim", action="store_true")

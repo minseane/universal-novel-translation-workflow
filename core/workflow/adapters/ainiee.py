@@ -167,9 +167,8 @@ class AiNieeAdapter(BaseAdapter):
                 source_bytes=src_bytes,
             )
         )
-        # NEW-01 guard: reject negative_guards placed into exclusion_list.json unless legitimately retained (source == target).
+        # NEW-01 guard: exclusion_list.json MUST contain ONLY active source==target retention tokens (never negative_guards or non-retention terms).
         retention_tokens: set[str] = set()
-        guard_tokens: set[str] = set()
         for t in master_glossary.get("terms") or []:
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
@@ -177,14 +176,11 @@ class AiNieeAdapter(BaseAdapter):
             for s in [t.get("source", ""), *(t.get("source_variants") or [])]:
                 if isinstance(s, str) and s and s == tgt:
                     retention_tokens.add(s)
-            for ng in t.get("negative_guards") or []:
-                if isinstance(ng, str) and ng.strip():
-                    guard_tokens.add(ng.strip())
         for row in parsed_tables.get("exclusion_list.json", []):
             ex_src = row["src"].strip()
-            if ex_src in guard_tokens and ex_src not in retention_tokens:
+            if ex_src not in retention_tokens:
                 errors.append(
-                    f"AiNiee exclusion_list.json MUST NOT contain negative_guard {ex_src!r}; keep only source==target tokens"
+                    f"AiNiee exclusion_list.json entry {ex_src!r} is not an active source==target retention token (negative_guard / non-retention tokens belong in TRANSLATOR_BRIEF.md)"
                 )
         return errors
 

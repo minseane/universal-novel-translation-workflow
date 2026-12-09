@@ -972,52 +972,86 @@ def _source_slice_for_chunk(bd: Path, profile: dict[str, Any], chunk_obj: dict[s
     return "\n\n".join(spans.get(int(ch), "") for ch in chunk_obj.get("chapters", []) if int(ch) in spans)
 
 
-def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
-    nd = c.get_novel_dir(workspace, args.novel)
-    bd = c.get_batch_dir(nd, args.batch)
-    with c.novel_commit_lock(nd, op="validate_w3_chunk"):
-        profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-        bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
-        mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
-        chunk_obj = next((x for x in bstate.get("w3_chunks", []) if x["chunk_id"] == args.chunk), None)
-        if not chunk_obj:
-            raise c.UNTWError(c.EXIT_USAGE, "CHUNK_NOT_FOUND", f"Unknown chunk: {args.chunk!r}")
+def _has_pending_wal_intents_readonly(nd: Path, bd: Path) -> bool:
+    for hdir in (nd / "history", bd / "history"):
+        if hdir.is_dir() and any(hdir.glob(".wal_intent_*.json")):
+            return True
+    return False
 
-        active_gen = int(bstate.get("w3_lane_generation", 1))
-        chunk_gen = int(chunk_obj.get("lane_generation", active_gen))
-        if chunk_gen != active_gen:
-            raise c.UNTWError(
-                c.EXIT_CONFLICT,
-                "STALE_LANE_GENERATION",
-                f"Chunk {args.chunk!r} belongs to lane generation {chunk_gen}, active generation is {active_gen}.",
-            )
-        req_gen = getattr(args, "lane_generation", None)
-        if req_gen is not None and int(req_gen) != active_gen:
-            raise c.UNTWError(
-                c.EXIT_CONFLICT,
-                "STALE_LANE_GENERATION",
-                f"Submitted lane_generation {req_gen} != active w3_lane_generation {active_gen}.",
-            )
 
-        active_attempt = int(chunk_obj["attempt_id"])
-        if chunk_obj.get("status") not in {"claimed", "validated"} or active_attempt < 1:
-            raise c.UNTWError(
-                c.EXIT_GATE_BLOCKED,
-                "CHUNK_NOT_CLAIMED",
-                f"Chunk {args.chunk!r} must be claimed via w3-next before validation (status={chunk_obj.get('status')!r}, attempt={active_attempt}).",
-            )
-        submitted_attempt = int(args.attempt_id) if args.attempt_id is not None else active_attempt
-        if submitted_attempt != active_attempt:
-            raise c.UNTWError(
-                c.EXIT_CONFLICT,
-                "STALE_ATTEMPT_REJECTED",
-                f"Chunk {args.chunk!r} active attempt is {active_attempt}; late/stale attempt {submitted_attempt} rejected.",
-            )
+def _validate_w3_chunk_core(
+    nd: Path,
+    bd: Path,
+    profile: dict[str, Any],
+    bstate: dict[str, Any],
+    mg: dict[str, Any],
+    chunk_obj: dict[str, Any],
+    *,
+    chunk_id: str,
+    attempt_id: int | None,
+    lane_generation: int | None,
+) -> dict[str, Any]:
+    """Pure read-only content/structure/script/newterms validator shared by validate-w3-chunk and batch.w3-record."""
+    active_gen = int(bstate.get("w3_lane_generation", 1))
+    chunk_gen = int(chunk_obj.get("lane_generation", active_gen))
+    if chunk_gen != active_gen:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "STALE_LANE_GENERATION",
+            f"Chunk {chunk_id!r} belongs to lane generation {chunk_gen}, active generation is {active_gen}.",
+        )
+    if lane_generation is not None and int(lane_generation) != active_gen:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "STALE_LANE_GENERATION",
+            f"Submitted lane_generation {lane_generation} != active w3_lane_generation {active_gen}.",
+        )
 
-        w3_dir = bd / "staging" / "w3_chunks"
-        out_file = c.assert_no_junction_escape(w3_dir / f"{args.chunk}_{active_attempt}.txt", bd / "staging")
-        if not out_file.is_file():
-            raise c.UNTWError(c.EXIT_IO, "CHUNK_OUTPUT_MISSING", f"Missing worker output: {out_file}")
+    active_attempt = int(chunk_obj["attempt_id"])
+    if chunk_obj.get("status") not in {"claimed", "validated"} or active_attempt < 1:
+        raise c.UNTWError(
+            c.EXIT_GATE_BLOCKED,
+            "CHUNK_NOT_CLAIMED",
+            f"Chunk {chunk_id!r} must be claimed via w3-next before validation (status={chunk_obj.get('status')!r}, attempt={active_attempt}).",
+        )
+    submitted_attempt = int(attempt_id) if attempt_id is not None else active_attempt
+    if submitted_attempt != active_attempt:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "STALE_ATTEMPT_REJECTED",
+            f"Chunk {chunk_id!r} active attempt is {active_attempt}; late/stale attempt {submitted_attempt} rejected.",
+        )
+
+    w3_dir = bd / "staging" / "w3_chunks"
+    out_file = c.assert_no_junction_escape(w3_dir / f"{chunk_id}_{active_attempt}.txt", bd / "staging")
+    if not out_file.is_file():
+        raise c.UNTWError(c.EXIT_IO, "CHUNK_OUTPUT_MISSING", f"Missing worker output: {out_file}")
+    return {"active_gen": active_gen, "active_attempt": active_attempt, "w3_dir": w3_dir, "out_file": out_file}
+
+
+def _run_validate_w3_chunk_impl(
+    nd: Path,
+    bd: Path,
+    profile: dict[str, Any],
+    bstate: dict[str, Any],
+    mg: dict[str, Any],
+    args: Any,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    chunk_obj = next((x for x in bstate.get("w3_chunks", []) if x["chunk_id"] == args.chunk), None)
+    if not chunk_obj:
+        raise c.UNTWError(c.EXIT_USAGE, "CHUNK_NOT_FOUND", f"Unknown chunk: {args.chunk!r}")
+
+    meta = _validate_w3_chunk_core(
+        nd, bd, profile, bstate, mg, chunk_obj,
+        chunk_id=args.chunk,
+        attempt_id=getattr(args, "attempt_id", None),
+        lane_generation=getattr(args, "lane_generation", None),
+    )
+    active_gen = meta["active_gen"]
+    active_attempt = meta["active_attempt"]
+    w3_dir = meta["w3_dir"]
+    out_file = meta["out_file"]
+    if True:
 
         out_bytes = c.read_bytes_strict(out_file)
         try:
@@ -1214,23 +1248,52 @@ def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
             _parse_newterms_tsv(nt_raw.decode("utf-8", errors="strict"), nt_file.name)
             nt_sha = c.sha256_bytes(nt_raw)
 
+        new_out_sha = c.sha256_bytes(out_bytes)
+        res_chk: dict[str, Any] = {
+            "status": "OK",
+            "check_only": bool(getattr(args, "check_only", False)),
+            "chunk_id": args.chunk,
+            "attempt_id": active_attempt,
+            "lane_generation": active_gen,
+            "output_sha256": new_out_sha,
+            "newterms_sha256": nt_sha,
+            "warnings": warnings,
+        }
+        if language_warning:
+            res_chk["language_warning"] = language_warning
+        return res_chk, chunk_obj
+
+
+def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
+    nd = c.get_novel_dir(workspace, args.novel)
+    bd = c.get_batch_dir(nd, args.batch)
+    if getattr(args, "check_only", False):
+        if _has_pending_wal_intents_readonly(nd, bd):
+            raise c.UNTWError(
+                c.EXIT_LOCK_BUSY,
+                "WAL_RECOVERY_REQUIRED",
+                "Pending WAL transaction detected; run a normal Main command to recover before read-only --check-only.",
+            )
+        profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+        bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+        res_chk, _chunk_obj = _run_validate_w3_chunk_impl(nd, bd, profile, bstate, mg, args)
+        return res_chk
+
+    with c.novel_commit_lock(nd, op="validate_w3_chunk"):
+        profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+        bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+        res_chk, chunk_obj = _run_validate_w3_chunk_impl(nd, bd, profile, bstate, mg, args)
+        active_gen = int(res_chk["lane_generation"])
+        active_attempt = int(res_chk["attempt_id"])
+        new_out_sha = str(res_chk["output_sha256"])
+        nt_sha = res_chk["newterms_sha256"]
+        warnings = list(res_chk.get("warnings") or [])
+        language_warning = res_chk.get("language_warning")
+        w3_dir = bd / "staging" / "w3_chunks"
         prev_out_sha = chunk_obj.get("output_sha256")
         prev_nt_sha = chunk_obj.get("newterms_sha256")
-        new_out_sha = c.sha256_bytes(out_bytes)
-        if getattr(args, "check_only", False):
-            res_chk: dict[str, Any] = {
-                "status": "OK",
-                "check_only": True,
-                "chunk_id": args.chunk,
-                "attempt_id": active_attempt,
-                "lane_generation": active_gen,
-                "output_sha256": new_out_sha,
-                "newterms_sha256": nt_sha,
-                "warnings": warnings,
-            }
-            if language_warning:
-                res_chk["language_warning"] = language_warning
-            return res_chk
         chunk_obj["status"] = "validated"
         chunk_obj["output_sha256"] = new_out_sha
         chunk_obj["newterms_sha256"] = nt_sha

@@ -94,13 +94,19 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
 
             rc, sw, _ = batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "SYNTH_G08", "--batch", bid, "--chapters", "1-2", "--mode", "w3-direct", "--shared-global", "--out-dir", str(bd / "staging" / "w3_win")])
             self.assertEqual(rc, 0, sw)
-            self.assertTrue((bd / "staging" / "w3_win" / "global_static_prefix.md").is_file())
+            self.assertTrue(any((bd / "staging" / "w3_win").glob("global_static_prefix_*.md")))
 
-            # Claim chunk via w3-next so attempt_id & expected_output_relpath exist
-            rc, nxt, _ = batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "SYNTH_G08", "--batch", bid, "--session", "W3_S1"])
+            # Claim chunk via w3-next --mode continuous_work_order so attempt_id & expected_output_relpath exist
+            rc, nxt, _ = batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "SYNTH_G08", "--batch", bid, "--mode", "continuous_work_order", "--max-chunks", "1", "--work-order-id", "WO_01", "--session", "W3_S1"])
             self.assertEqual(rc, 0, nxt)
+            self.assertEqual(nxt["mode"], "continuous_work_order")
             chunk_out = nd / nxt["expected_output_relpath"]
             chunk_out.parent.mkdir(parents=True, exist_ok=True)
+            # Empty chunk output MUST be rejected by w3-record --status validated!
+            chunk_out.write_text("", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_empty:
+                batch._dispatch(["--workspace", str(ws), "w3-record", "--novel", "SYNTH_G08", "--batch", bid, "--chunk", cid, "--attempt-id", "1", "--lane-generation", "1", "--status", "validated", "--session", "W3_S1"])
+            self.assertEqual(ctx_empty.exception.exit_code, c.EXIT_GATE_BLOCKED)
             chunk_out.write_text("Chương 1: Khởi đầu\n\nLâm Phong rút thanh trường kiếm.\n\nChương 2: Tiếp theo\n\nLâm Phong tiếp tục tiến bước.\n", encoding="utf-8", newline="\n")
             bs_before = (bd / "BATCH_STATE.json").read_bytes()
             rc, chk, _ = integrity._dispatch(["--workspace", str(ws), "validate-w3-chunk", "--novel", "SYNTH_G08", "--batch", bid, "--chunk", cid, "--check-only"])
@@ -111,13 +117,15 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
             rc, rec, _ = batch._dispatch(["--workspace", str(ws), "w3-record", "--novel", "SYNTH_G08", "--batch", bid, "--chunk", cid, "--attempt-id", "1", "--lane-generation", "1", "--status", "validated", "--output-sha", chk["output_sha256"], "--session", "W3_S1"])
             self.assertEqual(rc, 0, rec)
 
-            # build-review-pkg generates manifest compatible with check-a51
+            # build-review-pkg strips nested translator_note inside allowlisted fields too
             shutil.copy2(chunk_out, bd / "RAW0.txt")
             shutil.copy2(chunk_out, bd / "Reader_CURRENT.txt")
             items_p = bd / "staging" / "review_items.json"
-            items_p.write_text(json.dumps([{"finding_id": "F1", "chapter_id": 1, "reason": "Check phrasing"}]), encoding="utf-8")
+            items_p.write_text(json.dumps([{"finding_id": "F1", "chapter_id": 1, "context": {"snippet": "ok", "translator_note": "LEAK_SECRET"}}]), encoding="utf-8")
             rc, pkg, _ = batch._dispatch(["--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_G08", "--batch", bid, "--items", str(items_p), "--out-dir", str(bd / "staging" / "rev_pkg")])
             self.assertEqual(rc, 0, pkg)
+            w1_txt = (bd / "staging" / "rev_pkg" / "review_wave_001.json").read_text(encoding="utf-8")
+            self.assertNotIn("LEAK_SECRET", w1_txt)
             manifest_p = Path(pkg["manifest_path"])
             self.assertTrue(manifest_p.is_file())
             manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
@@ -369,6 +377,15 @@ class TestBuild2WP5SurgicalPostedErrataUNTW(unittest.TestCase):
                     {"chapter_id": 3, "expected_before": "Lỗi cũ ở chương ba.", "after": "Bản đã vá ở chương ba."},
                 ],
             }), encoding="utf-8")
+            # Bare --ceo-override-posted WITHOUT --reason MUST fail closed on POSTED chapter!
+            with self.assertRaises(c.UNTWError) as ctx_bare:
+                guarded_patch._dispatch([
+                    "--workspace", str(ws), "apply-reader",
+                    "--novel", "SYNTH_UERR", "--batch", bid, "--patch-file", str(pf),
+                    "--ceo-override-posted",
+                ])
+            self.assertEqual(ctx_bare.exception.exit_code, c.EXIT_CONFLICT)
+
             rc, ap, _ = guarded_patch._dispatch([
                 "--workspace", str(ws), "apply-reader",
                 "--novel", "SYNTH_UERR", "--batch", bid, "--patch-file", str(pf),
@@ -404,6 +421,26 @@ class TestBuild2WP5SurgicalPostedErrataUNTW(unittest.TestCase):
             self.assertTrue(rcpt["full_reader_omitted"])
             self.assertEqual(rcpt["publish_chapters"], [1, 3])
             self.assertEqual(rcpt["reader_current_sha"], after_sha)
+
+            # Batch with valid --publish-only receipt MUST close cleanly (P1 #5)!
+            rc_cl, cl_res, _ = batch._dispatch(["--workspace", str(ws), "close", "--novel", "SYNTH_UERR", "--batch", bid, "--session", "S1"])
+            self.assertEqual(rc_cl, 0, cl_res)
+
+            # Tier-1 Blind QA P2 guards: width bomb blocked, <br> escaped, not_posted classified as draft, E04 compound review advisory
+            with self.assertRaises(c.UNTWError):
+                export._safe_format_template("{chapter:9999999d}", {"chapter": 1}, allowed_fields={"chapter"}, label="test")
+            self.assertEqual(export._md_escape_cell("A<br>B|C"), "A&lt;br&gt;B\\|C")
+            self.assertEqual(batch._classify_adoption_hint(Path("Reader_not_posted.txt"), None), "translated_draft_candidate")
+            e04 = guarded_patch._find_related_compound_review_candidates(
+                [
+                    {"canonical_id": "T1", "source": "星辰", "target": "Tinh Thần", "decision_status": "approved", "target_lock": "ceo_lock"},
+                    {"canonical_id": "T2", "source": "星辰秘术", "target": "Bí thuật Sao Trời", "decision_status": "approved", "target_lock": "open"},
+                    {"canonical_id": "T3", "source": "千手星辰", "target": "Thiên Thủ Tinh Thần", "decision_status": "approved", "target_lock": "open"},
+                    {"canonical_id": "T4", "source": "月光", "target": "Ánh Trăng", "decision_status": "approved", "target_lock": "open"},
+                ],
+                {"星辰"},
+            )
+            self.assertEqual([x["compound_canonical_id"] for x in e04], ["T2"])
 
 
 class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):

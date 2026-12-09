@@ -338,7 +338,11 @@ class CustomDeclarativeAdapter(BaseAdapter):
                 errors.append("custom_adapter_manifest.json columns headers mismatch manifest headers")
                 return errors
         elif isinstance(headers, list) and all(isinstance(h, str) for h in headers):
-            col_defs = [(h, h.strip().lower()) for h in headers]
+            cfg_cols = self.config.get("columns") if isinstance(getattr(self, "config", None), dict) else None
+            if isinstance(cfg_cols, list) and len(cfg_cols) == len(headers) and [str(x.get("header", "")) for x in cfg_cols if isinstance(x, dict)] == headers:
+                col_defs = [(str(x["header"]), str(x["field"])) for x in cfg_cols]
+            else:
+                col_defs = [(h, h.strip().lower()) for h in headers]
 
         src_cols = [(idx, h) for idx, (h, f) in enumerate(col_defs) if f == "source"]
         dst_cols = [(idx, h) for idx, (h, f) in enumerate(col_defs) if f == "target"]

@@ -64,8 +64,8 @@
       "bytes": 3381
     },
     ".claude/agents/w4-blind-reader.md": {
-      "sha256": "9ac8342e674dc24fe715a1fdb7a577b79c3658e7f0cc044c0750e047284603cc",
-      "bytes": 2996
+      "sha256": "d97d6793fbe898e295dc482275835d79e6aa5a015833ed38fb14368d30c3d486",
+      "bytes": 3094
     },
     ".claude/agents/w4-chunk-semantic-reviewer.md": {
       "sha256": "f485162ac5816ae9b1009206bbdf0082d0acdb774d183643b4deeb04f57cebf0",
@@ -92,8 +92,8 @@
       "bytes": 3448
     },
     ".codex/agents/w4-blind-reader.toml": {
-      "sha256": "14489e4084ca1b5fdd28c8230563000d18d281c05fcef81498dfea4f37476ce7",
-      "bytes": 3059
+      "sha256": "681670fafb8bf72993957f33540f5a8fe94fedc52fcb00f3053b26264c3491d1",
+      "bytes": 3157
     },
     ".codex/agents/w4-chunk-semantic-reviewer.toml": {
       "sha256": "cb8ee3e1f58b3db23a526dc2d68da7744f46d316c8ea169c7501f0d717923927",
@@ -120,8 +120,8 @@
       "bytes": 3381
     },
     ".cursor/agents/w4-blind-reader.md": {
-      "sha256": "9ac8342e674dc24fe715a1fdb7a577b79c3658e7f0cc044c0750e047284603cc",
-      "bytes": 2996
+      "sha256": "d97d6793fbe898e295dc482275835d79e6aa5a015833ed38fb14368d30c3d486",
+      "bytes": 3094
     },
     ".cursor/agents/w4-chunk-semantic-reviewer.md": {
       "sha256": "f485162ac5816ae9b1009206bbdf0082d0acdb774d183643b4deeb04f57cebf0",
@@ -152,8 +152,8 @@
       "bytes": 3381
     },
     ".github/agents/w4-blind-reader.agent.md": {
-      "sha256": "9ac8342e674dc24fe715a1fdb7a577b79c3658e7f0cc044c0750e047284603cc",
-      "bytes": 2996
+      "sha256": "d97d6793fbe898e295dc482275835d79e6aa5a015833ed38fb14368d30c3d486",
+      "bytes": 3094
     },
     ".github/agents/w4-chunk-semantic-reviewer.agent.md": {
       "sha256": "f485162ac5816ae9b1009206bbdf0082d0acdb774d183643b4deeb04f57cebf0",
@@ -188,8 +188,8 @@
       "bytes": 3381
     },
     ".opencode/agents/w4-blind-reader.md": {
-      "sha256": "9ac8342e674dc24fe715a1fdb7a577b79c3658e7f0cc044c0750e047284603cc",
-      "bytes": 2996
+      "sha256": "d97d6793fbe898e295dc482275835d79e6aa5a015833ed38fb14368d30c3d486",
+      "bytes": 3094
     },
     ".opencode/agents/w4-chunk-semantic-reviewer.md": {
       "sha256": "f485162ac5816ae9b1009206bbdf0082d0acdb774d183643b4deeb04f57cebf0",
@@ -216,24 +216,24 @@
       "bytes": 38
     },
     "core/workflow/adapters/_base.py": {
-      "sha256": "5ecb1f465b01e7d6ed8c2f0e23ae5e6f6ca4e732baefbac980c706de7809e6f3",
-      "bytes": 11224
+      "sha256": "f7931b9caadb734429c4cdd4a0c9d7314c050600df628ad065f48d87ebdd51ef",
+      "bytes": 11756
     },
     "core/workflow/adapters/agent_direct.py": {
       "sha256": "920718492348b6569df9b7d75536f9b26e2e0be66999be8161aa19c4f06464e4",
       "bytes": 5324
     },
     "core/workflow/adapters/ainiee.py": {
-      "sha256": "701838dbedf425c0873940e9b7ed14ece7be442e0ca9eae6e32b40689a9611af",
-      "bytes": 8846
+      "sha256": "066ae397d5ecd8690744469fa15b33e7c18f8dca1fbab2392eef0fbc2793ccef",
+      "bytes": 8702
     },
     "core/workflow/adapters/custom.py": {
-      "sha256": "329ddeb85dba9ca12640d85ce622f21089d8ed51ac03eef038474c21025e0593",
-      "bytes": 20113
+      "sha256": "4869f0c0b567056da1fcd0af61730e3e18d918e314599033ae7013b0ae92e82c",
+      "bytes": 20489
     },
     "core/workflow/adapters/galtransl.py": {
-      "sha256": "d9b3756f9d38368f7ef94fa00c0d7445e5c795ede1a64b0ec4baadf3ce1c9a23",
-      "bytes": 6361
+      "sha256": "84553cf1ba0ad442a4b4cfd3fe4271915e00ffbc0a648d3ef0f655682a077a28",
+      "bytes": 7728
     },
     "core/workflow/adapters/generic_csv_md.py": {
       "sha256": "4443b10e8664e27cb54f1f6ffa63e455c051945b2df64b73c77dad2cf64be673",
@@ -264,28 +264,28 @@
       "bytes": 9175
     },
     "core/workflow/helpers/batch.py": {
-      "sha256": "044d3350a5f41331b0c1b03e05be04ea9c59cacacaa9f853c2d7cdf33d899a23",
-      "bytes": 237172
+      "sha256": "439a598e5b9ae47a814523aca377f3b1003695c787df02c816455081c7221fb7",
+      "bytes": 245087
     },
     "core/workflow/helpers/CLI_INTERFACE.md": {
       "sha256": "4d90c06e89c2ebd0963c99eb6693fa477aec177e00395b591d431c5dda242081",
       "bytes": 18358
     },
     "core/workflow/helpers/export.py": {
-      "sha256": "8a60df3ec569ac367a7e44958bcdc477fe071a1f3c0b353330a65f0f99c17b1a",
-      "bytes": 54127
+      "sha256": "1dfe674666328a663651728b1854a9dbaf038d3d59421c66956c89f4486726e7",
+      "bytes": 55557
     },
     "core/workflow/helpers/guarded_patch.py": {
-      "sha256": "33b6163e345e719cffcf32bc6ea946541b8882716057d51edac5e54e8621862f",
-      "bytes": 126794
+      "sha256": "6dbb877645d03b8906a244c181c80301f0b83dfc01ed32fc911d617665fb9d24",
+      "bytes": 130257
     },
     "core/workflow/helpers/integrity.py": {
-      "sha256": "2c104b03cf2338c231e898a17315786327ed125b99aefc64a485498b7eab64a5",
-      "bytes": 169713
+      "sha256": "08c2023d7f1f771c0f46f4305c1beab9dd6f38e4af193308fd8ac51369651653",
+      "bytes": 171953
     },
     "core/workflow/helpers/radar.py": {
-      "sha256": "34683ce73a431f0b39af8c3f7a21baa4aa67e617e6c2e868be572f745b147ca8",
-      "bytes": 47884
+      "sha256": "506f7a5e34c60aba2505c0f4dd5528c65b59533079de7049b494c64dcca98dcd",
+      "bytes": 51483
     },
     "core/workflow/schemas/ACTIVE_BATCHES.schema.json": {
       "sha256": "f3cc12472cc2a73542dc45b3467067a7807bf89d73420f3df648c1614b3baacc",
@@ -380,8 +380,8 @@
       "bytes": 4724
     },
     "core/workflow/stages/W6_LEARNING.md": {
-      "sha256": "57bd5d4d34387dd68ae3c311ac644bb1389e46002542c4358c9bdb0c65373064",
-      "bytes": 3907
+      "sha256": "d8f7a8d6455822bf2f5814b86ac68f4820035f71b91ea6c828a01eaf10462343",
+      "bytes": 4574
     },
     "core/workflow/subagents/independent-qa-reviewer.md": {
       "sha256": "df6c06d951e2cc87e1356af36d25ee206f5dacf0038b5b50d1dc96a8da103d6e",
@@ -400,8 +400,8 @@
       "bytes": 3026
     },
     "core/workflow/subagents/w4-blind-reader.md": {
-      "sha256": "a646f80b142bd3f280cfe20f40a047fc958e3b1669704bf5e381c9467daf5982",
-      "bytes": 2516
+      "sha256": "5ce419eae4bddb186711d95aff909392bac2fb0778ca22edb70ab65a75c944b9",
+      "bytes": 2614
     },
     "core/workflow/subagents/w4-chunk-semantic-reviewer.md": {
       "sha256": "a54f7c372e99e61af1bf00bbc9ac763d800139fbf830e000007e26bf336d6334",
@@ -452,8 +452,8 @@
       "bytes": 187
     },
     "core/workflow/tests/test_build2_parity.py": {
-      "sha256": "6aa05c4cfdb63be7676099b80bf54c32f14024699eb54f116249f110da91a69c",
-      "bytes": 28041
+      "sha256": "6fcff324f64a0ca5a02c32f52064d7524d0ef2ad68709bfd8cee025f5038dc07",
+      "bytes": 31054
     },
     "core/workflow/tests/test_e2e_lifecycle.py": {
       "sha256": "421470be43ddfed87e656f9120224d46747a14fbe8741678523ffa45968b632f",

@@ -293,6 +293,36 @@ def scan_chapter_pair(
     dst_paras = [ln.strip() for ln in dst_body.splitlines() if ln.strip()]
     aligned_pairs = list(zip(src_paras, dst_paras)) if src_paras and len(src_paras) == len(dst_paras) else None
 
+    # 7b. Colloquial CJK Shorthand Numerals in Prose (三百五 -> 350, 两千五 -> 2500, 一万五 -> 15000; headings keep colloquial_shorthand=False)
+    if src_base == "zh":
+        colloq_re = re.compile(r"(?:[一二两三四五六七八九十百千万億亿零〇]{2,})")
+        sh_pairs = aligned_pairs if aligned_pairs is not None else [(src_body, dst_body)]
+        for seg_src, seg_dst in sh_pairs:
+            for m_sh in colloq_re.finditer(seg_src):
+                tok = m_sh.group(0)
+                v_strict = c.parse_chinese_numeral(tok, colloquial_shorthand=False)
+                v_colloq = c.parse_chinese_numeral(tok, colloquial_shorthand=True)
+                if v_strict is not None and v_colloq is not None and v_colloq != v_strict:
+                    # Advisory: flag if target contains the naive strict value (e.g. 305) without the true colloquial value (350)
+                    s_bad = str(v_strict)
+                    s_good = str(v_colloq)
+                    s_good_sep = f"{v_colloq:,}"
+                    s_good_dot = s_good_sep.replace(",", ".")
+                    if (
+                        re.search(rf"(?<!\d){re.escape(s_bad)}(?!\d)", seg_dst)
+                        and not any(
+                            re.search(rf"(?<!\d){re.escape(g)}(?!\d)", seg_dst)
+                            for g in (s_good, s_good_sep, s_good_dot)
+                        )
+                    ):
+                        _add(
+                            "cjk_colloquial_numeral_mismatch",
+                            "warning",
+                            f"Colloquial CJK numeral {tok!r} = {v_colloq} (not {v_strict}); verify target prose",
+                            seg_dst,
+                        )
+                        break
+
     # 7. Count-Aware & Clause-Aligned CJK/KO Magnitude Mismatch (亿/億/억 & 万/萬/만 across all 16 targets)
     if src_base in {"zh", "ja", "ko"} or any(ch in src_body for ch in ("亿", "億", "억", "万", "萬", "만")):
         mag_cfg = eff.get("target_magnitude_false_friends")
@@ -848,6 +878,18 @@ def cmd_sweep_posted(args: Any, workspace: Path) -> dict[str, Any]:
             if sp is None:
                 unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "chapter_missing_in_file"})
                 continue
+            expected_sha = str(posted_rows[ch].get("chapter_byte_sha256") or "").strip().lower()
+            if expected_sha and sp.byte_sha256 != expected_sha:
+                unreadable_chapters.append(
+                    {
+                        "chapter_id": ch,
+                        "file": rel,
+                        "reason": "sha_drift",
+                        "expected_sha256": expected_sha,
+                        "live_sha256": sp.byte_sha256,
+                    }
+                )
+                continue
             scanned_chapters.append(ch)
             lines = sp.normalized_text.splitlines()
             for idx, ln in enumerate(lines):
@@ -880,6 +922,21 @@ def cmd_sweep_posted(args: Any, workspace: Path) -> dict[str, Any]:
         st_root = nd / "staging"
         st_root.mkdir(parents=True, exist_ok=True)
         out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=st_root)
+        # Protect every posted_reader_relpath registered in CHAPTER_MAP.csv from ever being overwritten by a report
+        out_resolved = Path(os.path.realpath(out_p))
+        for r in cmap:
+            prel = str(r.get("posted_reader_relpath") or "").strip()
+            if prel:
+                try:
+                    p_abs = Path(os.path.realpath(nd / prel))
+                except OSError:
+                    continue
+                if p_abs == out_resolved:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "FORBIDDEN_OUTPUT_PATH",
+                        f"Refusing to overwrite POSTED snapshot referenced by CHAPTER_MAP.csv: {prel!r}",
+                    )
         c.atomic_write_bytes(
             out_p,
             ("\n".join(json.dumps(h, ensure_ascii=False) for h in hits) + ("\n" if hits else "")).encode("utf-8"),
@@ -936,8 +993,21 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     with c.helper_lease(workspace, op=f"radar:{args.subcmd}"):
         if args.subcmd == "scan":
             res = cmd_scan(args, workspace)
-        elif args.subcmd == "sweep-posted" or (args.subcmd == "sweep-family" and bool(getattr(args, "posted_history", False))):
+        elif args.subcmd == "sweep-posted":
             res = cmd_sweep_posted(args, workspace)
+        elif args.subcmd == "sweep-family" and bool(getattr(args, "posted_history", False)):
+            if args.batch and args.out:
+                batch_res = cmd_sweep_family(args, workspace)
+                # Run Scope-2 historical POSTED sweep read-only without clobbering the batch sweep --out file
+                saved_out = args.out
+                args.out = None
+                try:
+                    hist_res = cmd_sweep_posted(args, workspace)
+                finally:
+                    args.out = saved_out
+                res = {**batch_res, "posted_history": hist_res}
+            else:
+                res = cmd_sweep_posted(args, workspace)
         elif args.subcmd == "sweep-family":
             if not args.batch or not args.out:
                 raise c.UNTWError(c.EXIT_USAGE, "CLI_USAGE_ERROR", "sweep-family requires --batch and --out unless --posted-history is set.")

@@ -102,6 +102,7 @@ class GalTranslAdapter(BaseAdapter):
         if errors:
             return errors
         projected_pairs: list[tuple[str, str]] = []
+        post_pairs: list[tuple[str, str]] = []
         for fname in ("GPT字典.txt", "preDict.txt", "postDict.txt"):
             max_cols = 3 if fname == "GPT字典.txt" else 2
             raw_text = (delivery_dir / fname).read_bytes().decode("utf-8", errors="strict")
@@ -117,8 +118,29 @@ class GalTranslAdapter(BaseAdapter):
                         )
                     elif fname == "GPT字典.txt":
                         projected_pairs.append((parts[0], parts[1]))
+                    elif fname == "postDict.txt":
+                        post_pairs.append((parts[0], parts[1]))
         if errors:
             return errors
+        # Verify postDict.txt entries strictly match approved deprecated_targets and never rewrite a ceo_lock target
+        approved_post: set[tuple[str, str]] = set()
+        locked_targets: set[str] = set()
+        for t in master_glossary.get("terms") or []:
+            if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
+                continue
+            if t.get("target_lock") == "ceo_lock" and t.get("target"):
+                locked_targets.add(_clean_tsv_cell(str(t["target"])))
+            for dep in t.get("deprecated_targets") or []:
+                if isinstance(dep, dict):
+                    st = _clean_tsv_cell(str(dep.get("stale_target") or ""))
+                    rp = _clean_tsv_cell(str(dep.get("replacement") or ""))
+                    if st and rp:
+                        approved_post.add((st, rp))
+        for st_p, rp_p in post_pairs:
+            if st_p in locked_targets:
+                errors.append(f"GalTransl postDict.txt attempts to rewrite ceo_lock target {st_p!r}")
+            elif (st_p, rp_p) not in approved_post:
+                errors.append(f"GalTransl postDict.txt entry ({st_p!r} -> {rp_p!r}) is not an approved deprecated_target")
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
         errors.extend(

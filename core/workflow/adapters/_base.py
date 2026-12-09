@@ -155,9 +155,17 @@ def verify_projected_glossary_semantics(
                 errors.append(f"{artifact_label}: conflicting master ceo_lock targets for {al!r}: {sorted(lock_map[al])!r}")
 
     if w2_decisions is not None:
-        watchlist_terms = {
-            w.get("term_source") for w in (w2_decisions.get("w4_watchlist") or []) if isinstance(w, dict)
+        watchlist_rows = [w for w in (w2_decisions.get("w4_watchlist") or []) if isinstance(w, dict)]
+        watchlist_terms = {w.get("term_source") for w in watchlist_rows}
+        branch_c_from_w2 = {
+            norm(str(w.get("term_source") or ""))
+            for w in watchlist_rows
+            if str(w.get("branch", "")).strip().upper() == "C" and str(w.get("term_source") or "").strip()
         }
+        if projected_pairs is not None and branch_c_from_w2:
+            for bc_tok in sorted(branch_c_from_w2):
+                if bc_tok in by_src:
+                    errors.append(f"Branch C term from w2_decisions {bc_tok!r} MUST be omitted from {artifact_label}")
         for term in terms:
             if term.get("decision_status") in {"branch_b_watchlist", "branch_c_watchlist"}:
                 if term.get("source") not in watchlist_terms:

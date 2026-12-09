@@ -308,6 +308,7 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
             for s in c.parse_chapters_from_bytes(raw_bytes, heading_re, dialogue_openers=openers, target_number_regex=num_re)
         ]
         allowed_heading_edits: set[int] = set()
+        override_reason = str(getattr(args, "reason", None) or "").strip()
         buf = bytearray(raw_bytes)
         new_prov: list[dict[str, Any]] = []
         receipt_edits: list[dict[str, Any]] = []
@@ -320,8 +321,15 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
             after = str(h["after"])
             if not before:
                 raise c.UNTWError(c.EXIT_USAGE, "EMPTY_EXPECTED_BEFORE", f"Hunk {idx} requires non-empty expected_before.")
-            if ch in posted_chapters and not args.ceo_override_posted:
-                raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_CHAPTER_PROTECTED", f"Chapter {ch} is POSTED; --ceo-override-posted required.")
+            if ch in posted_chapters:
+                if not args.ceo_override_posted:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_CHAPTER_PROTECTED", f"Chapter {ch} is POSTED; --ceo-override-posted --reason \"...\" required.")
+                if not override_reason:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "POSTED_OVERRIDE_REASON_REQUIRED",
+                        f"Chapter {ch} is POSTED; bare --ceo-override-posted is rejected — pass --reason \"...\" to authorize atomic backup & CHAPTER_MAP.csv update.",
+                    )
             spans = {
                 s.chapter_num: s
                 for s in c.parse_chapters_from_bytes(bytes(buf), heading_re, dialogue_openers=openers, target_number_regex=num_re)
@@ -623,8 +631,7 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
                         rch = int(row["canonical_chapter"])
                         if rch in touched_posted_chs and rch in new_spans_by_ch:
                             row["chapter_byte_sha256"] = new_spans_by_ch[rch].byte_sha256
-                            if not str(row.get("posted_reader_relpath") or "").strip():
-                                row["posted_reader_relpath"] = f"batches/{args.batch}/Reader_CURRENT.txt"
+                            row["posted_reader_relpath"] = f"batches/{args.batch}/Reader_CURRENT.txt"
                             if row.get("status") == "ADOPTED_EXTERNAL_POSTED":
                                 row["status"] = "NORMAL"
                             updated_posted_chs.append(rch)
@@ -1545,7 +1552,78 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
     res_out: dict[str, Any] = {"status": "OK", "delta_id": delta_id, "authority_version": new_ver, "mutated_files": sorted(touched_files)}
     if preset_refresh_after_sha:
         res_out["preset_snapshot_sha256"] = preset_refresh_after_sha
+    if "MASTER_GLOSSARY.json" in touched_files:
+        changed_srcs = {
+            str(ch.get("source", "")).strip()
+            for ch in change_log
+            if ch.get("target_file") == "MASTER_GLOSSARY.json" and ch.get("action") not in {"RETIRE", "delete"}
+        }
+        rel_cands = _find_related_compound_review_candidates(mg.get("terms", []), {s for s in changed_srcs if s})
+        if rel_cands:
+            res_out["related_compound_review_candidates"] = rel_cands
     return res_out
+
+
+def _find_related_compound_review_candidates(
+    mg_terms: list[dict[str, Any]],
+    changed_sources: set[str],
+    *,
+    cap: int = 50,
+) -> list[dict[str, Any]]:
+    """E04 advisory-only check: surface active compound terms containing an updated root source whose target differs."""
+    if not changed_sources:
+        return []
+    changed_roots = [
+        t
+        for t in mg_terms
+        if isinstance(t, dict)
+        and str(t.get("source", "")).strip() in changed_sources
+        and len(str(t.get("source", "")).strip()) >= 2
+        and t.get("decision_status", "approved") not in {"deprecated", "branch_c_watchlist"}
+        and str(t.get("target", "")).strip()
+    ]
+    if not changed_roots:
+        return []
+    out: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for root in changed_roots:
+        r_cid = str(root.get("canonical_id", ""))
+        r_src = str(root["source"]).strip()
+        r_tgt = str(root["target"]).strip()
+        r_tgt_cf = r_tgt.casefold()
+        for other in mg_terms:
+            if not isinstance(other, dict) or other.get("decision_status") == "deprecated":
+                continue
+            o_cid = str(other.get("canonical_id", ""))
+            o_src = str(other.get("source", "")).strip()
+            o_tgt = str(other.get("target", "")).strip()
+            if not o_src or not o_tgt or o_cid == r_cid or o_src == r_src:
+                continue
+            o_aliases = [o_src] + [str(v).strip() for v in (other.get("source_variants") or []) if isinstance(v, str) and v.strip()]
+            if not any(r_src in al and al != r_src for al in o_aliases):
+                continue
+            if r_tgt_cf in o_tgt.casefold():
+                continue
+            pair_k = (r_cid or r_src, o_cid or o_src)
+            if pair_k in seen_pairs:
+                continue
+            seen_pairs.add(pair_k)
+            out.append(
+                {
+                    "advisory": True,
+                    "root_canonical_id": r_cid,
+                    "root_source": r_src,
+                    "root_target": r_tgt,
+                    "compound_canonical_id": o_cid,
+                    "compound_source": o_src,
+                    "compound_target": o_tgt,
+                    "compound_lock": other.get("target_lock", "open"),
+                    "note": "Review whether this compound should align with the updated root term or stay a valid contextual/distinct-entity exception (never auto-edited).",
+                }
+            )
+            if len(out) >= cap:
+                return out
+    return out
 
 
 # ---------------------------------------------------------------------------
