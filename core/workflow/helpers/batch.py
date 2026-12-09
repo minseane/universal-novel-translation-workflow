@@ -586,6 +586,8 @@ def cmd_init_novel(args: Any, workspace: Path) -> dict[str, Any]:
             reg["registered_novels"].append(novel_id)
             c.atomic_write_json(reg_file, reg, allowed_root=workspace)
 
+    with contextlib.suppress(Exception):
+        c.check_offline_update_reminder(workspace, seed_only=True)
     return {
         "status": "OK",
         "triage": "NEW_NOVEL",
@@ -832,11 +834,21 @@ def _classify_adoption_hint(path: Path, text_preview: str | None) -> str:
             return "chapter_map_csv"
         return "tabular"
     if ext == ".md":
-        if "style" in name_l or "guide" in name_l or "lore" in name_l or "bible" in name_l:
+        if any(k in name_l for k in ("skill", "prompt")):
+            return "skill_or_prompt_md"
+        if any(k in name_l for k in ("style", "guide", "lore", "bible", "rule", "pronoun")):
             return "style_guide_md"
         return "markdown_text"
     if ext == ".txt":
-        return "chapter_text"
+        if any(k in name_l for k in ("raw", "source", "orig", "goc", "nguyen_tac")):
+            return "raw_source_text"
+        if any(k in name_l for k in ("unposted", "unpublished", "chua_dang", "draft", "wip", "ban_nhap")):
+            return "translated_draft_candidate"
+        if re.search(r"(?:^|[^a-z0-9])(posted|published|da_dang)(?:$|[^a-z0-9])", name_l):
+            return "posted_chapters_candidate"
+        if any(k in name_l for k in ("translated", "reader", "ban_dich")):
+            return "translated_draft_candidate"
+        return "chapter_text_needs_status_check"
     return "unknown"
 
 
@@ -942,6 +954,11 @@ def cmd_scan_adoption_inputs(args: Any, workspace: Path) -> dict[str, Any]:
         "file_count": len(inventory),
         "input_manifest_sha256": input_manifest_sha,
         "skipped_warnings": skipped_warnings,
+        "adoption_policy_note": (
+            "Confirm explicitly with the user which existing translated files/chapters are actually published "
+            "(ADOPTED_EXTERNAL_POSTED, locked) vs already translated but NOT yet posted (unposted draft, editable). "
+            "Never mark all prior translations as ADOPTED_EXTERNAL_POSTED by default."
+        ),
         "files": inventory,
     }
 
@@ -976,6 +993,22 @@ def cmd_prefs(args: Any, workspace: Path) -> dict[str, Any]:
         prefs["external_ai_tools"] = [str(x).strip() for x in args.external_ai_tools if str(x).strip()]
     if getattr(args, "onboarding_env_captured", False):
         prefs["onboarding_env_captured"] = True
+    if getattr(args, "default_w3_lane", None) is not None:
+        prefs["default_w3_lane"] = args.default_w3_lane or None
+    if getattr(args, "default_w3_adapter", None) is not None:
+        prefs["default_w3_adapter"] = args.default_w3_adapter or None
+    if getattr(args, "update_reminder", None) is not None:
+        prefs["update_reminder_enabled"] = args.update_reminder == "on"
+    if getattr(args, "update_reminder_days", None) is not None:
+        prefs["update_reminder_interval_days"] = int(args.update_reminder_days)
+    if getattr(args, "mark_update_checked", False):
+        today_arg = getattr(args, "today", None)
+        if today_arg:
+            from datetime import date as _date
+            _date.fromisoformat(today_arg)
+            prefs["last_update_reminder_at"] = today_arg
+        else:
+            prefs["last_update_reminder_at"] = c.utc_now_iso()[:10]
     for item in args.lang_prof or []:
         if "=" not in item:
             raise c.UNTWError(c.EXIT_USAGE, "INVALID_LANG_PROF", f"Expected lang=level, got {item!r}")
@@ -985,8 +1018,28 @@ def cmd_prefs(args: Any, workspace: Path) -> dict[str, Any]:
     errs = vs.validate_document("USER_PREFERENCES", prefs)
     if errs:
         raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", errs[0], {"errors": errs})
-    c.atomic_write_json(pfile, prefs, allowed_root=workspace)
+    lock_p = c.assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
+    with c._os_lock.acquire_stable_lock(lock_p, op="prefs_write"):
+        c.atomic_write_json(pfile, prefs, allowed_root=workspace)
     return {"status": "OK", "preferences": prefs}
+
+
+def cmd_check_update_reminder(args: Any, workspace: Path) -> dict[str, Any]:
+    """Offline, zero-network workspace-locked check for periodic /upgrade reminder."""
+    today_arg = getattr(args, "today", None)
+    if today_arg is not None:
+        from datetime import date as _date
+        try:
+            _date.fromisoformat(today_arg)
+        except ValueError as exc:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_DATE", f"--today must be YYYY-MM-DD, got {today_arg!r}") from exc
+    info = c.check_offline_update_reminder(
+        workspace,
+        seed_only=bool(getattr(args, "seed_only", False)),
+        today_iso=today_arg,
+        mark_checked=bool(getattr(args, "mark_checked", False)),
+    )
+    return {"status": "OK", **info}
 
 
 # ---------------------------------------------------------------------------
@@ -1689,9 +1742,10 @@ def cmd_glossary_query(args: Any, workspace: Path) -> dict[str, Any]:
         text_haystack = c.read_utf8_strict(tf_path)
     query_str = (args.query or "").strip()
     cat_filter = (args.category or "").strip().lower()
+    scope_filter = str(getattr(args, "scope", None) or "all").strip().lower()
     text_sha = c.sha256_bytes(text_haystack.encode("utf-8")) if text_haystack is not None else None
     filter_fp = c.sha256_bytes(
-        json.dumps({"query": query_str, "category": cat_filter, "text_sha": text_sha}, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        json.dumps({"query": query_str, "category": cat_filter, "scope": scope_filter, "text_sha": text_sha}, sort_keys=True, ensure_ascii=False).encode("utf-8")
     )
 
     offset = 0
@@ -1713,6 +1767,12 @@ def cmd_glossary_query(args: Any, workspace: Path) -> dict[str, Any]:
     for t in terms:
         if cat_filter and not str(t.get("category", "")).lower().startswith(cat_filter):
             continue
+        if scope_filter != "all":
+            t_scope = str(t.get("scope", "global")).strip().lower()
+            if scope_filter == "global" and t_scope != "global":
+                continue
+            if scope_filter == "contextual" and t_scope == "global":
+                continue
         candidates = [str(t.get("source", ""))] + [str(v) for v in t.get("source_variants", [])] + [str(t.get("target", ""))]
         hit = False
         if text_haystack is not None:
@@ -1783,6 +1843,8 @@ def cmd_estimate(args: Any, workspace: Path) -> dict[str, Any]:
     est_dst_tokens = max(1, int(est_src_tokens * (dst_density / src_density)))
     return {
         "status": "OK",
+        "is_heuristic": True,
+        "disclaimer": "Heuristic token estimate only — NOT a billing or provider quota guarantee.",
         "novel_id": args.novel,
         "normalized_unicode_chars": norm_chars,
         "estimated_source_tokens": est_src_tokens,
@@ -1838,18 +1900,29 @@ def cmd_diff_view(args: Any, workspace: Path) -> dict[str, Any]:
     }
 
     layout = args.layout
+    sorted_wanted = sorted(wanted)
+    missing_source = [ch for ch in sorted_wanted if ch not in src_spans]
+    missing_raw0 = [ch for ch in sorted_wanted if ch not in raw0_spans]
+    missing_reader = [ch for ch in sorted_wanted if ch not in rdr_spans]
+    preview_limit = 120
     chunks_out: list[str] = []
     if layout == "html":
         rows_html: list[str] = []
-        for ch in sorted(wanted):
-            src_t = html.escape(src_spans.get(ch, ""))
-            raw_t = html.escape(raw0_spans.get(ch, ""))
-            rdr_t = html.escape(rdr_spans.get(ch, ""))
-            same_raw = raw0_spans.get(ch, "") == rdr_spans.get(ch, "")
-            raw_col = "<em>(identical to Reader)</em>" if same_raw else f"<pre dir='{dir_attr}'>{raw_t}</pre>"
+        for ch in sorted_wanted:
+            src_raw = src_spans.get(ch)
+            raw_raw = raw0_spans.get(ch)
+            rdr_raw = rdr_spans.get(ch)
+            src_col = "<em>[MISSING]</em>" if src_raw is None else f"<pre>{html.escape(src_raw)}</pre>"
+            if raw_raw is None:
+                raw_col = "<em>[RAW0 MISSING]</em>"
+            elif rdr_raw is not None and raw_raw == rdr_raw:
+                raw_col = "<em>(identical to Reader)</em>"
+            else:
+                raw_col = f"<pre dir='{dir_attr}'>{html.escape(raw_raw)}</pre>"
+            rdr_col = "<em>[MISSING]</em>" if rdr_raw is None else f"<pre>{html.escape(rdr_raw)}</pre>"
             rows_html.append(
-                f"<tr><td dir='auto'><strong>Ch {ch}</strong><pre>{src_t}</pre></td>"
-                f"<td dir='{dir_attr}'>{raw_col}<hr/><pre>{rdr_t}</pre></td></tr>"
+                f"<tr><td dir='auto'><strong>Ch {ch}</strong>{src_col}</td>"
+                f"<td dir='{dir_attr}'>{raw_col}<hr/>{rdr_col}</td></tr>"
             )
         rendered = (
             f"<!DOCTYPE html><html lang='{html.escape(tgt_lang)}' dir='{dir_attr}'><head><meta charset='utf-8'/>"
@@ -1860,17 +1933,28 @@ def cmd_diff_view(args: Any, workspace: Path) -> dict[str, Any]:
             f"<table>{''.join(rows_html)}</table></body></html>\n"
         )
     elif layout == "table":
-        lines = ["| Chapter | Source | Reader |", "|---|---|---|"]
-        for ch in sorted(wanted):
-            s_one = src_spans.get(ch, "").replace("\n", " ").replace("|", "\\|")[:120]
-            r_one = rdr_spans.get(ch, "").replace("\n", " ").replace("|", "\\|")[:120]
-            lines.append(f"| {ch} | {s_one} | {r_one} |")
+        lines = [
+            f"| Chapter | Source (preview <= {preview_limit} chars) | Reader (preview <= {preview_limit} chars) |",
+            "|---|---|---|",
+        ]
+        for ch in sorted_wanted:
+            def _tbl_preview(val: str | None) -> str:
+                if val is None:
+                    return "[MISSING]"
+                flat = val.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
+                if len(flat) > preview_limit:
+                    return flat[:preview_limit] + "… [truncated]"
+                return flat
+            lines.append(f"| {ch} | {_tbl_preview(src_spans.get(ch))} | {_tbl_preview(rdr_spans.get(ch))} |")
         rendered = "\n".join(lines) + "\n"
     else:
-        for ch in sorted(wanted):
-            s_txt = src_spans.get(ch, "").strip()
-            raw_txt = raw0_spans.get(ch, "").strip()
-            rdr_txt = rdr_spans.get(ch, "").strip()
+        for ch in sorted_wanted:
+            s_raw = src_spans.get(ch)
+            r0_raw = raw0_spans.get(ch)
+            rd_raw = rdr_spans.get(ch)
+            s_txt = "[MISSING]" if s_raw is None else s_raw.strip()
+            raw_txt = "[MISSING]" if r0_raw is None else r0_raw.strip()
+            rdr_txt = "[MISSING]" if rd_raw is None else rd_raw.strip()
             block = [f"=== Chapter {ch} ===", "[SOURCE]", s_txt]
             if raw_txt != rdr_txt:
                 block.extend(["[RAW0]", raw_txt])
@@ -1883,7 +1967,19 @@ def cmd_diff_view(args: Any, workspace: Path) -> dict[str, Any]:
         out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd / "staging")
         c.atomic_write_bytes(out_p, rendered.encode("utf-8"), allowed_root=bd / "staging")
         out_path_str = str(out_p)
-    return {"status": "OK", "layout": layout, "lang": tgt_lang, "dir": dir_attr, "chapters": sorted(wanted), "out_path": out_path_str, "preview": rendered[:2000]}
+    return {
+        "status": "OK",
+        "layout": layout,
+        "table_preview_truncated_label": layout == "table",
+        "lang": tgt_lang,
+        "dir": dir_attr,
+        "chapters": sorted_wanted,
+        "missing_source_chapters": missing_source,
+        "missing_raw0_chapters": missing_raw0,
+        "missing_reader_chapters": missing_reader,
+        "out_path": out_path_str,
+        "preview": rendered[:2000],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2055,6 +2151,9 @@ def cmd_start(args: Any, workspace: Path) -> dict[str, Any]:
             ),
             (bd / "QA_LEDGER.jsonl", b""),
         ]
+        upd_rem: dict[str, Any] = {"should_remind": False, "reason": "skipped"}
+        with contextlib.suppress(Exception):
+            upd_rem = c.check_offline_update_reminder(workspace)
         c.run_wal_transaction(nd, nd / "history", writes, op_name="batch_start", created_dirs=[bd])
 
     return {
@@ -2066,6 +2165,7 @@ def cmd_start(args: Any, workspace: Path) -> dict[str, Any]:
         "w3_lane_generation": 1,
         "qa_mode": qa_mode,
         "review_scope": review_scope,
+        "update_reminder": upd_rem,
     }
 
 
@@ -2510,7 +2610,11 @@ def cmd_close(args: Any, workspace: Path) -> dict[str, Any]:
         last_comm = bd / "history" / "Reader_LAST_COMMITTED.txt"
         if last_comm.is_file():
             last_comm.unlink()
-    return {"status": "OK", "batch_id": args.batch, "closed_mode": "abandoned" if args.force_abandon else "closed"}
+    upd_rem: dict[str, Any] = {"should_remind": False, "reason": "skipped"}
+    if not args.force_abandon:
+        with contextlib.suppress(Exception):
+            upd_rem = c.check_offline_update_reminder(workspace)
+    return {"status": "OK", "batch_id": args.batch, "closed_mode": "abandoned" if args.force_abandon else "closed", "update_reminder": upd_rem}
 
 
 def cmd_check_source(args: Any, workspace: Path) -> dict[str, Any]:
@@ -2913,6 +3017,13 @@ def cmd_w3_plan(args: Any, workspace: Path) -> dict[str, Any]:
 
         _flush_group()
 
+        wo_id = str(getattr(args, "work_order_id", None) or "").strip() or None
+        if args.mode == "continuous_work_order":
+            wo_id = wo_id or f"WO_{args.batch}_g{active_gen}"
+        for ch_rec in chunks:
+            ch_rec["execution_mode"] = args.mode
+            if wo_id:
+                ch_rec["work_order_id"] = wo_id
         bstate["w3_chunks"] = chunks
         bstate["stage"] = "W3_DIRECT"
         bstate["current_gate"] = "W3_PLANNED"
@@ -2922,6 +3033,7 @@ def cmd_w3_plan(args: Any, workspace: Path) -> dict[str, Any]:
             "novel_id": args.novel,
             "batch_id": args.batch,
             "mode": args.mode,
+            "work_order_id": wo_id,
             "lane_generation": active_gen,
             "target_chars": target_chars,
             "max_chapter_chars": max_ch_chars,
@@ -3460,15 +3572,31 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
 
         line_range_str = ", ".join(f"ch.{r['chapter_id']}:L{r['start_line']}-{r['end_line']}" for r in chapter_line_ranges)
         cid_label = args.chunk or f"C{min(chapters)}_{max(chapters)}"
-        bundle_text = (
+        static_prefix_body = (
             "<!-- LAYER 1: STATIC PREFIX (KV-CACHE PINNED) -->\n"
             "# W3 DIRECT SHIFT-LEFT RULES\n"
             "1. Accuracy > Terminology > Naturalness > Voice > Pragmatic > Cultural.\n"
             "2. Honor Cast Gender Block & Pair-Wise Pronoun Matrix.\n"
             "3. Preserve Protected Choices, modality hedges, markers, and 1:1 chapter/paragraph structure.\n\n"
             f"{clean_style}\n\n"
-            f"{cast_block.strip()}\n\n"
-            "<!-- LAYER 2: WINDOW GLOSSARY & GUARDS -->\n"
+            f"{cast_block.strip()}\n"
+        )
+        shared_global_path: Path | None = None
+        shared_global_bytes: bytes | None = None
+        if getattr(args, "shared_global", False):
+            shared_global_path = out_dir / "global_static_prefix.md"
+            shared_global_bytes = static_prefix_body.encode("utf-8")
+            sg_sha = c.sha256_bytes(shared_global_bytes)
+            emitted[shared_global_path.name] = sg_sha
+            layer1_str = (
+                "<!-- LAYER 1: SHARED STATIC PREFIX REFERENCE (G08 --shared-global) -->\n"
+                f"Read shared static prefix: `{shared_global_path.name}` (sha256: `{sg_sha}`)\n\n"
+            )
+        else:
+            layer1_str = static_prefix_body + "\n"
+        bundle_text = (
+            layer1_str
+            + "<!-- LAYER 2: WINDOW GLOSSARY & GUARDS -->\n"
             + ("\n".join(gloss_lines) if gloss_lines else "(none)")
             + (("\n\n### NEGATIVE_KEEP GUARDS\n" + "\n".join(nk_lines)) if nk_lines else "")
             + f"\n\n<!-- LAYER 3: PREV_SCENE_V2 TAIL ({prev_tail_status}) -->\n"
@@ -3524,9 +3652,13 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                     (bd / "BATCH_STATE.json", (json.dumps(bstate_live, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
                     (out_dir / "slice_manifest.json", (json.dumps(manifest_out, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
                 ]
+                if shared_global_path is not None and shared_global_bytes is not None:
+                    slice_writes.append((shared_global_path, shared_global_bytes))
                 c.run_wal_transaction(nd, bd / "history", slice_writes, op_name="slice_window_bind_pack_sha")
             return {"status": "OK", **manifest_out}
         out_dir.mkdir(parents=True, exist_ok=True)
+        if shared_global_path is not None and shared_global_bytes is not None:
+            c.atomic_write_bytes(shared_global_path, shared_global_bytes, allowed_root=nd)
         c.atomic_write_bytes(bpath, bundle_bytes, allowed_root=nd)
     elif args.mode == "w4-blind-reader":
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -4072,6 +4204,256 @@ def cmd_render_gate_report(args: Any, workspace: Path) -> dict[str, Any]:
     }
 
 
+def cmd_w3_record(args: Any, workspace: Path) -> dict[str, Any]:
+    """G08 explicit W3 chunk outcome recorder (stale attempt/generation safe, atomic WAL)."""
+    nd = c.get_novel_dir(workspace, args.novel)
+    bd = c.get_batch_dir(nd, args.batch)
+    with c.novel_commit_lock(nd, op="w3_record"):
+        bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        c.require_verified_w2_delivery(bstate, args.batch)
+        active_gen = int(bstate.get("w3_lane_generation", 1))
+        if int(args.lane_generation) != active_gen:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "STALE_ATTEMPT_REJECTED",
+                f"lane_generation {args.lane_generation} != active w3_lane_generation {active_gen}.",
+            )
+        chunk_obj = next((x for x in bstate.get("w3_chunks", []) if x["chunk_id"] == args.chunk), None)
+        if chunk_obj is None:
+            raise c.UNTWError(c.EXIT_USAGE, "CHUNK_NOT_FOUND", f"Unknown chunk_id: {args.chunk!r}")
+        if int(chunk_obj.get("attempt_id", 0)) != int(args.attempt_id):
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "STALE_ATTEMPT_REJECTED",
+                f"Chunk {args.chunk!r} active attempt is {chunk_obj.get('attempt_id')}; got {args.attempt_id}.",
+            )
+        if getattr(args, "input_pack_sha", None):
+            pinned_pack = chunk_obj.get("input_pack_sha256")
+            if pinned_pack and pinned_pack.lower() != str(args.input_pack_sha).strip().lower():
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "INPUT_PACK_SHA_MISMATCH",
+                    f"input_pack_sha {args.input_pack_sha!r} does not match pinned {pinned_pack!r}.",
+                )
+        w3_dir = bd / "staging" / "w3_chunks"
+        if args.status == "validated":
+            out_file = c.assert_no_junction_escape(w3_dir / f"{args.chunk}_{args.attempt_id}.txt", bd / "staging")
+            if not out_file.is_file():
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHUNK_OUTPUT_MISSING", f"Chunk output missing: {out_file}")
+            live_out_sha = c.sha256_file(out_file)
+            if args.output_sha and live_out_sha != str(args.output_sha).strip().lower():
+                raise c.UNTWError(c.EXIT_CONFLICT, "OUTPUT_SHA_MISMATCH", f"Live output SHA {live_out_sha} != {args.output_sha}.")
+            if chunk_obj.get("output_sha256") != live_out_sha:
+                bstate["w3_merged_raw0_sha"] = None
+            chunk_obj["output_sha256"] = live_out_sha
+            nt_file = c.assert_no_junction_escape(w3_dir / f"newterms_{args.chunk}_{args.attempt_id}.tsv", bd / "staging")
+            chunk_obj["newterms_sha256"] = c.sha256_file(nt_file) if nt_file.is_file() else None
+        else:
+            bstate["w3_merged_raw0_sha"] = None
+        chunk_obj["status"] = args.status
+        if getattr(args, "task_result", None):
+            tr_p = c.check_input_path(args.task_result, workspace, novel_id=args.novel, allowed_root=bd / "staging")
+            chunk_obj["task_result_relpath"] = tr_p.relative_to(Path(os.path.realpath(bd))).as_posix()
+        if getattr(args, "session_ref", None):
+            sref = str(args.session_ref).strip()
+            if sref:
+                chunk_obj["worker_session_ref"] = sref
+                sessions = list(bstate.get("w3_translator_sessions") or [])
+                if sref not in sessions:
+                    sessions.append(sref)
+                    bstate["w3_translator_sessions"] = sessions
+        bstate["updated_at"] = c.utc_now_iso()
+        manifest_path = w3_dir / "W3_MANIFEST.json"
+        manifest = vs.strict_json_loads(c.read_utf8_strict(manifest_path)) if manifest_path.is_file() else {"schema_version": 1}
+        manifest["chunks"] = bstate["w3_chunks"]
+        manifest["updated_at"] = bstate["updated_at"]
+        c.run_wal_transaction(
+            nd,
+            bd / "history",
+            [
+                (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+                (manifest_path, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+            ],
+            op_name="w3_record",
+        )
+    return {"status": "OK", "chunk_id": args.chunk, "attempt_id": int(args.attempt_id), "lane_generation": active_gen, "chunk_status": args.status}
+
+
+_NON_BLIND_STRIP_KEYS = frozenset({
+    "translator_note", "self_review", "blind_reader_note", "rationale", "fixer_note", "model_name", "author_opinion",
+})
+_BLIND_ITEM_ALLOWLIST = frozenset({
+    "finding_id", "item_id", "id", "chapter_id", "line", "coord_mode", "anchor", "anchor_ref",
+    "category", "issue_type", "blocking_level", "source_term", "source", "raw0", "reader",
+    "candidate_target", "scene_context", "context", "snippet", "ceo_lock", "negative_keep",
+    "band", "raw0_same_as_reader", "scene_cluster_id", "input_sha256", "reader_readback_sha",
+})
+
+
+def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
+    """Port P12/R03-09: assemble blind, scene-clustered, compact W4 Independent QA wave packages."""
+    nd = c.get_novel_dir(workspace, args.novel)
+    bd = c.get_batch_dir(nd, args.batch)
+    max_conc = int(getattr(args, "max_concurrent", 1))
+    if max_conc not in {1, 2}:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_MAX_CONCURRENT", f"--max-concurrent must be 1 or 2, got {max_conc}.")
+    wave_max_items = int(getattr(args, "wave_max_items", 120))
+    wave_max_bytes = int(getattr(args, "wave_max_bytes", 180000))
+    scene_radius = int(getattr(args, "scene_radius", 2))
+    if wave_max_items < 1 or wave_max_bytes < 512 or scene_radius < 0:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_REVIEW_PKG_BUDGET", "Wave budgets must be positive and scene-radius >= 0.")
+
+    items_path = c.check_input_path(args.items, workspace, novel_id=args.novel, allowed_root=nd)
+    raw_txt = c.read_utf8_strict(items_path)
+    items_sha = c.sha256_bytes(raw_txt.encode("utf-8"))
+    if items_path.suffix.lower() == ".jsonl":
+        raw_items = [vs.strict_json_loads(ln) for ln in raw_txt.splitlines() if ln.strip()]
+    else:
+        parsed = vs.strict_json_loads(raw_txt)
+        raw_items = parsed["items"] if isinstance(parsed, dict) and isinstance(parsed.get("items"), list) else (parsed if isinstance(parsed, list) else [])
+
+    out_dir = c.check_input_path(args.out_dir, workspace, novel_id=args.novel, allowed_root=bd / "staging")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    cleaned: list[dict[str, Any]] = []
+    touched_chs: set[int] = set()
+    ref_sources: set[str] = set()
+    for idx, it in enumerate(raw_items, start=1):
+        if not isinstance(it, dict):
+            continue
+        row = {k: v for k, v in it.items() if k in _BLIND_ITEM_ALLOWLIST and k not in _NON_BLIND_STRIP_KEYS}
+        if "raw0" in row and "reader" in row and row["raw0"] == row["reader"]:
+            row.pop("raw0")
+            row["raw0_same_as_reader"] = True
+        cat = str(row.get("category") or row.get("issue_type") or "").casefold()
+        is_h = row.get("ceo_lock") is True or row.get("negative_keep") is True or str(row.get("blocking_level") or "") == "A" or cat in {"polysemy", "pronoun", "title"}
+        row["band"] = "H" if is_h else "M"
+        ch_v = row.get("chapter_id")
+        if vs.is_strict_int(ch_v):
+            touched_chs.add(ch_v)
+        if isinstance(row.get("source_term"), str) and row["source_term"].strip():
+            ref_sources.add(row["source_term"].strip())
+        if not any(k in row for k in ("finding_id", "item_id", "id")):
+            row["item_id"] = f"PKG_{idx:04d}"
+        cleaned.append(row)
+
+    by_ch: dict[int, list[dict[str, Any]]] = {}
+    for it in cleaned:
+        ck = it["chapter_id"] if vs.is_strict_int(it.get("chapter_id")) else 0
+        by_ch.setdefault(ck, []).append(it)
+    for ck, ch_items in sorted(by_ch.items()):
+        ch_items.sort(key=lambda x: (int(x["line"]) if vs.is_strict_int(x.get("line")) else 0, str(x.get("finding_id") or x.get("item_id") or x.get("id") or "")))
+        c_idx = 0
+        prev_ln: int | None = None
+        for it in ch_items:
+            ln_v = int(it["line"]) if vs.is_strict_int(it.get("line")) else None
+            if prev_ln is None or ln_v is None or abs(ln_v - prev_ln) > scene_radius:
+                c_idx += 1
+            it["scene_cluster_id"] = f"ch{ck}_sc{c_idx:03d}"
+            if ln_v is not None:
+                prev_ln = ln_v
+
+    profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+    openers = c.get_dialogue_openers(profile)
+    num_re = c.get_target_number_regex(profile)
+    combined_parts: list[str] = []
+    for fn, hre, nre in (
+        ("SOURCE_CLEAN.txt", profile["chapter_heading_regex"], None),
+        ("Reader_CURRENT.txt", c.get_target_heading_regex(profile), num_re),
+    ):
+        fp = bd / fn
+        if fp.is_file():
+            for sp in c.parse_chapters_from_bytes(c.read_bytes_strict(fp), hre, dialogue_openers=openers, target_number_regex=nre):
+                if sp.chapter_num in touched_chs:
+                    combined_parts.append(sp.normalized_text)
+    combined_txt = "\n".join(combined_parts)
+    compact_terms = [
+        {k: t[k] for k in ("canonical_id", "source", "source_variants", "target", "scope", "target_lock", "decision_status", "senses") if k in t}
+        for t in mg.get("terms", [])
+        if isinstance(t, dict) and any(
+            v and (v in ref_sources or (combined_txt and v in combined_txt))
+            for v in [str(t.get("source") or "").strip(), *(str(x).strip() for x in (t.get("source_variants") or []))]
+        )
+    ]
+    nk_compact: list[dict[str, Any]] = []
+    nk_p = nd / "NEGATIVE_KEEP.jsonl"
+    if nk_p.is_file():
+        for ln in c.read_utf8_strict(nk_p).splitlines():
+            if ln.strip():
+                nko = vs.strict_json_loads(ln)
+                if nko.get("chapter_id") in touched_chs or nko.get("scope") in {"batch", "global"}:
+                    nk_compact.append({k: nko[k] for k in ("keep_id", "chapter_id", "scope", "coord_mode", "anchor_ref", "source_exact", "verdict_tag") if k in nko})
+
+    shared_auth_p = out_dir / "shared_authority_compact.json"
+    shared_auth_sha = c.atomic_write_json(
+        shared_auth_p,
+        {"schema_version": 1, "novel_id": args.novel, "batch_id": args.batch, "touched_chapters": sorted(touched_chs), "terms": compact_terms, "negative_keep": nk_compact},
+        allowed_root=nd,
+    )
+
+    waves_out: list[dict[str, Any]] = []
+    cur_chs: list[int] = []
+    cur_items: list[dict[str, Any]] = []
+
+    def _flush_wave() -> None:
+        if not cur_items:
+            return
+        w_idx = len(waves_out) + 1
+        fname = f"review_wave_{w_idx:03d}.json"
+        w_chs = sorted(ch for ch in cur_chs if ch > 0)
+        payload = {
+            "schema_version": 1,
+            "wave_index": w_idx,
+            "novel_id": args.novel,
+            "batch_id": args.batch,
+            "shared_authority_ref": "shared_authority_compact.json",
+            "shared_authority_sha256": shared_auth_sha,
+            "chapters": w_chs,
+            "item_count": len(cur_items),
+            "items": list(cur_items),
+        }
+        w_bytes = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        w_sha = c.atomic_write_bytes(out_dir / fname, w_bytes, allowed_root=nd)
+        waves_out.append({
+            "wave_index": w_idx,
+            "relpath": fname,
+            "sha256": w_sha,
+            "review_package_sha256": w_sha,
+            "chapters": w_chs,
+            "item_count": len(cur_items),
+            "bytes": len(w_bytes),
+        })
+
+    for ck in sorted(by_ch):
+        ch_grp = by_ch[ck]
+        cand_items = cur_items + ch_grp
+        cand_bytes = len(json.dumps(cand_items, ensure_ascii=False).encode("utf-8"))
+        if cur_items and (len(cand_items) > wave_max_items or cand_bytes > wave_max_bytes):
+            _flush_wave()
+            cur_chs = []
+            cur_items = []
+        cur_chs.append(ck)
+        cur_items.extend(ch_grp)
+    _flush_wave()
+
+    manifest_doc = {
+        "schema_version": 1,
+        "novel_id": args.novel,
+        "batch_id": args.batch,
+        "source_items_sha256": items_sha,
+        "max_concurrent_reviewers": max_conc,
+        "shared_authority_compact_sha256": shared_auth_sha,
+        "total_items": len(cleaned),
+        "wave_count": len(waves_out),
+        "waves": waves_out,
+        "generated_at": c.utc_now_iso(),
+    }
+    mf_path = out_dir / "review_pkg_manifest.json"
+    mf_sha = c.atomic_write_json(mf_path, manifest_doc, allowed_root=nd)
+    return {"status": "OK", "out_dir": str(out_dir), "manifest_path": str(mf_path), "manifest_sha256": mf_sha, "wave_count": len(waves_out), "total_items": len(cleaned), "shared_authority_compact_sha256": shared_auth_sha, "waves": waves_out}
+
+
 def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
@@ -4281,6 +4663,17 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_ps.add_argument("--external-ai-assist", choices=["on", "off"], default=None)
     p_ps.add_argument("--external-ai-tools", nargs="*", default=None)
     p_ps.add_argument("--onboarding-env-captured", action="store_true")
+    p_ps.add_argument("--default-w3-lane", choices=["external_adapter", "agent_direct", ""], default=None)
+    p_ps.add_argument("--default-w3-adapter", choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct", ""], default=None)
+    p_ps.add_argument("--update-reminder", choices=["on", "off"], default=None)
+    p_ps.add_argument("--update-reminder-days", type=int, default=None)
+    p_ps.add_argument("--mark-update-checked", action="store_true")
+    p_ps.add_argument("--today", default=None)
+
+    p_ur = sub.add_parser("check-update-reminder")
+    p_ur.add_argument("--today", default=None)
+    p_ur.add_argument("--seed-only", action="store_true")
+    p_ur.add_argument("--mark-checked", action="store_true")
 
     p_pr = sub.add_parser("probe-source")
     p_pr.add_argument("--source", required=True)
@@ -4315,6 +4708,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_gq.add_argument("--query", default=None)
     p_gq.add_argument("--text-file", default=None)
     p_gq.add_argument("--category", default=None)
+    p_gq.add_argument("--scope", default="all", choices=["all", "global", "contextual"])
     p_gq.add_argument("--limit", type=int, default=50)
     p_gq.add_argument("--cursor", default=None)
     p_gq.add_argument("--expected-authority-sha", default=None)
@@ -4387,7 +4781,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_wp.add_argument("--chunk-size", type=int, default=None)
     p_wp.add_argument("--target-chars", type=int, default=None)
     p_wp.add_argument("--max-chapter-chars", type=int, default=None)
-    p_wp.add_argument("--mode", default="sequential", choices=["sequential", "wave"])
+    p_wp.add_argument("--mode", default="sequential", choices=["sequential", "wave", "continuous_work_order"])
+    p_wp.add_argument("--work-order-id", default=None)
 
     p_wn = sub.add_parser("w3-next")
     p_wn.add_argument("--novel", required=True)
@@ -4398,6 +4793,18 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_wn.add_argument("--force-reclaim", action="store_true")
     p_wn.add_argument("--session-ref", default=None)
 
+    p_wr = sub.add_parser("w3-record")
+    p_wr.add_argument("--novel", required=True)
+    p_wr.add_argument("--batch", required=True)
+    p_wr.add_argument("--chunk", required=True)
+    p_wr.add_argument("--attempt-id", type=int, required=True)
+    p_wr.add_argument("--lane-generation", type=int, required=True)
+    p_wr.add_argument("--status", required=True, choices=["validated", "failed"])
+    p_wr.add_argument("--input-pack-sha", default=None)
+    p_wr.add_argument("--output-sha", default=None)
+    p_wr.add_argument("--task-result", default=None)
+    p_wr.add_argument("--session-ref", default=None)
+
     p_sw = sub.add_parser("slice-window")
     p_sw.add_argument("--novel", required=True)
     p_sw.add_argument("--batch", required=True)
@@ -4405,6 +4812,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_sw.add_argument("--chunk", default=None)
     p_sw.add_argument("--mode", required=True, choices=["w2-source", "w3-direct", "w4-semantic", "w4-blind-reader"])
     p_sw.add_argument("--out-dir", required=True)
+    p_sw.add_argument("--shared-global", action="store_true")
 
     p_dm = sub.add_parser("diff-master")
     p_dm.add_argument("--novel", required=True)
@@ -4440,6 +4848,16 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_rg.add_argument("--out-manifest", default=None)
     p_rg.add_argument("--title", default=None)
 
+    p_brp = sub.add_parser("build-review-pkg")
+    p_brp.add_argument("--novel", required=True)
+    p_brp.add_argument("--batch", required=True)
+    p_brp.add_argument("--items", required=True)
+    p_brp.add_argument("--out-dir", required=True)
+    p_brp.add_argument("--max-concurrent", type=int, default=1)
+    p_brp.add_argument("--wave-max-items", type=int, default=120)
+    p_brp.add_argument("--wave-max-bytes", type=int, default=180000)
+    p_brp.add_argument("--scene-radius", type=int, default=2)
+
     p_mp = sub.add_parser("mark-posted")
     p_mp.add_argument("--novel", required=True)
     p_mp.add_argument("--batch", required=True)
@@ -4466,6 +4884,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_scan_adoption_inputs(args, workspace)
         elif args.subcmd in {"prefs-get", "prefs-set"}:
             res = cmd_prefs(args, workspace)
+        elif args.subcmd == "check-update-reminder":
+            res = cmd_check_update_reminder(args, workspace)
         elif args.subcmd == "probe-source":
             res = cmd_probe_source(args, workspace)
         elif args.subcmd == "convert-source":
@@ -4494,6 +4914,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_w3_plan(args, workspace)
         elif args.subcmd == "w3-next":
             res = cmd_w3_next(args, workspace)
+        elif args.subcmd == "w3-record":
+            res = cmd_w3_record(args, workspace)
         elif args.subcmd == "slice-window":
             res = cmd_slice_window(args, workspace)
         elif args.subcmd == "diff-master":
@@ -4506,6 +4928,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_unhold(args, workspace)
         elif args.subcmd == "render-gate-report":
             res = cmd_render_gate_report(args, workspace)
+        elif args.subcmd == "build-review-pkg":
+            res = cmd_build_review_pkg(args, workspace)
         elif args.subcmd == "mark-posted":
             res = cmd_mark_posted(args, workspace)
         else:

@@ -1217,6 +1217,20 @@ def cmd_validate_w3_chunk(args: Any, workspace: Path) -> dict[str, Any]:
         prev_out_sha = chunk_obj.get("output_sha256")
         prev_nt_sha = chunk_obj.get("newterms_sha256")
         new_out_sha = c.sha256_bytes(out_bytes)
+        if getattr(args, "check_only", False):
+            res_chk: dict[str, Any] = {
+                "status": "OK",
+                "check_only": True,
+                "chunk_id": args.chunk,
+                "attempt_id": active_attempt,
+                "lane_generation": active_gen,
+                "output_sha256": new_out_sha,
+                "newterms_sha256": nt_sha,
+                "warnings": warnings,
+            }
+            if language_warning:
+                res_chk["language_warning"] = language_warning
+            return res_chk
         chunk_obj["status"] = "validated"
         chunk_obj["output_sha256"] = new_out_sha
         chunk_obj["newterms_sha256"] = nt_sha
@@ -3182,6 +3196,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_vc.add_argument("--chunk", required=True)
     p_vc.add_argument("--attempt-id", type=int, default=None)
     p_vc.add_argument("--lane-generation", type=int, default=None)
+    p_vc.add_argument("--check-only", action="store_true")
 
     p_mw = sub.add_parser("merge-w3-direct")
     p_mw.add_argument("--novel", required=True)

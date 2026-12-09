@@ -90,7 +90,10 @@
           "split_byte_start": { "type": ["integer", "null"], "minimum": 0 },
           "split_byte_end": { "type": ["integer", "null"], "minimum": 0 },
           "parent_chunk_id": { "type": ["string", "null"] },
-          "feedback_emitted_gen": { "type": ["integer", "null"], "minimum": 1 }
+          "feedback_emitted_gen": { "type": ["integer", "null"], "minimum": 1 },
+          "execution_mode": { "type": ["string", "null"], "enum": ["sequential", "wave", "continuous_work_order", null] },
+          "work_order_id": { "type": ["string", "null"] },
+          "task_result_relpath": { "type": ["string", "null"] }
         }
       }
     },

@@ -262,6 +262,9 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         out.setdefault("external_ai_assist", False)
         out.setdefault("external_ai_tools", [])
         out.setdefault("onboarding_env_captured", False)
+        out.setdefault("update_reminder_enabled", True)
+        out.setdefault("update_reminder_interval_days", 21)
+        out.setdefault("last_update_reminder_at", None)
     return out
 
 

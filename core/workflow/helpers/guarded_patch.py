@@ -271,6 +271,15 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
         rdr_path = bd / "Reader_CURRENT.txt"
         raw_bytes = c.read_bytes_strict(rdr_path)
         live_sha = c.sha256_bytes(raw_bytes)
+        pinned_rdr_sha = bstate.get("reader_current_sha")
+        if isinstance(pinned_rdr_sha, str) and vs.HEX64_RE.fullmatch(pinned_rdr_sha) and pinned_rdr_sha != live_sha:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "UNSYNCED_MANUAL_EDIT",
+                f"Reader_CURRENT.txt SHA ({live_sha}) drifted from BATCH_STATE reader_current_sha ({pinned_rdr_sha}). "
+                "Run guarded_patch.py sync-manual-edit (/save-edits) before apply-reader so manual edits are tracked.",
+                {"pinned_reader_current_sha": pinned_rdr_sha, "live_reader_sha": live_sha},
+            )
         expected_sha = patch_doc.get("expected_before_sha")
         if expected_sha and expected_sha != live_sha:
             raise c.UNTWError(

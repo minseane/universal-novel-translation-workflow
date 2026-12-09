@@ -1039,6 +1039,168 @@ def assert_release_ready_binding(
         )
 
 
+def has_any_active_batches_workspace(workspace: Path) -> bool:
+    """Return True if ANY non-template novel under workspace/novels/ currently has an active batch."""
+    novels_root = workspace / "novels"
+    if not novels_root.is_dir() or is_reparse_or_symlink(novels_root):
+        return False
+    for child in sorted(novels_root.iterdir()):
+        if child.name in {"_template"} or child.name.startswith(".") or is_reparse_or_symlink(child) or not child.is_dir():
+            continue
+        ab_p = child / "ACTIVE_BATCHES.json"
+        if not ab_p.is_file() or is_reparse_or_symlink(ab_p):
+            continue
+        try:
+            ab = vs.strict_json_loads(read_utf8_strict(ab_p))
+            if isinstance(ab, dict) and any(
+                isinstance(x, dict) and x.get("status", "in_progress") == "in_progress"
+                for x in (ab.get("active_batches") or [])
+            ):
+                return True
+        except Exception:
+            # Conservative: unreadable ACTIVE_BATCHES.json treated as busy so reminder never interrupts recovery.
+            return True
+    return False
+
+
+def check_offline_update_reminder(
+    workspace: Path,
+    *,
+    seed_only: bool = False,
+    today_iso: str | None = None,
+    mark_checked: bool = False,
+) -> dict[str, Any]:
+    """Zero-network, workspace-locked offline update reminder stored in user_config/USER_PREFERENCES.json.
+
+    Under `user_config/.user_prefs.lock`, exactly one concurrent session across all novels can win
+    and receive `should_remind=True` per interval because `last_update_reminder_at` is atomically
+    stamped BEFORE returning.
+    """
+    from datetime import date as _date, datetime as _datetime, timezone as _timezone
+
+    if today_iso is not None:
+        today_d = _date.fromisoformat(today_iso)
+    else:
+        today_d = _datetime.now(_timezone.utc).date()
+    today_s = today_d.isoformat()
+
+    uc_dir = workspace / "user_config"
+    uc_dir.mkdir(parents=True, exist_ok=True)
+    lock_p = assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
+    pfile = assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
+
+    try:
+        with _os_lock.acquire_stable_lock(lock_p, op="update_reminder"):
+            if pfile.is_file():
+                prefs = load_json_validated(pfile, "USER_PREFERENCES", apply_defaults=True)
+            else:
+                prefs = vs.apply_legacy_defaults("USER_PREFERENCES", {"schema_version": 1})
+            enabled = bool(prefs.get("update_reminder_enabled", True))
+            interval_days = int(prefs.get("update_reminder_interval_days", 21))
+            last_raw = prefs.get("last_update_reminder_at")
+
+            if mark_checked:
+                prefs["last_update_reminder_at"] = today_s
+                atomic_write_json(pfile, prefs, allowed_root=workspace)
+                return {
+                    "should_remind": False,
+                    "reason": "marked_checked",
+                    "last_update_reminder_at": today_s,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            if not last_raw:
+                prefs["last_update_reminder_at"] = today_s
+                atomic_write_json(pfile, prefs, allowed_root=workspace)
+                return {
+                    "should_remind": False,
+                    "reason": "seeded_first_run",
+                    "last_update_reminder_at": today_s,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            if seed_only:
+                return {
+                    "should_remind": False,
+                    "reason": "seed_only",
+                    "last_update_reminder_at": last_raw,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            if not enabled:
+                return {
+                    "should_remind": False,
+                    "reason": "disabled",
+                    "last_update_reminder_at": last_raw,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            try:
+                last_d = _date.fromisoformat(str(last_raw))
+            except ValueError:
+                prefs["last_update_reminder_at"] = today_s
+                atomic_write_json(pfile, prefs, allowed_root=workspace)
+                return {
+                    "should_remind": False,
+                    "reason": "reset_invalid_date",
+                    "last_update_reminder_at": today_s,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            elapsed = (today_d - last_d).days
+            if elapsed < interval_days:
+                return {
+                    "should_remind": False,
+                    "reason": "interval_not_elapsed",
+                    "elapsed_days": elapsed,
+                    "interval_days": interval_days,
+                    "last_update_reminder_at": last_raw,
+                    "network_calls": 0,
+                }
+
+            if has_any_active_batches_workspace(workspace):
+                return {
+                    "should_remind": False,
+                    "reason": "active_batch_in_progress",
+                    "elapsed_days": elapsed,
+                    "interval_days": interval_days,
+                    "last_update_reminder_at": last_raw,
+                    "network_calls": 0,
+                }
+
+            prefs["last_update_reminder_at"] = today_s
+            atomic_write_json(pfile, prefs, allowed_root=workspace)
+            lang = str(prefs.get("language", "en")).split("-", 1)[0].lower()
+            if lang == "vi":
+                msg = (
+                    f"Gợi ý nhỏ: Đã {elapsed} ngày kể từ lần kiểm tra bản mới gần nhất. "
+                    "Khi rảnh (không có đợt dịch đang dở), bạn có thể gõ `/upgrade` ở một khung chat mới để AI tự kiểm tra và cập nhật "
+                    "(hoặc nhắn nếu muốn tắt lời nhắc này)."
+                )
+            else:
+                msg = (
+                    f"Quick tip: It has been {elapsed} days since your last version check. "
+                    "When no batch is active, run `/upgrade` in a fresh chat to check for updates "
+                    "(or ask me to turn this reminder off)."
+                )
+            return {
+                "should_remind": True,
+                "reason": "due",
+                "elapsed_days": elapsed,
+                "interval_days": interval_days,
+                "last_update_reminder_at": today_s,
+                "message": msg,
+                "network_calls": 0,
+            }
+    except _os_lock.LockBusyError:
+        return {"should_remind": False, "reason": "lock_busy", "network_calls": 0}
+
+
 @contextlib.contextmanager
 def novel_commit_lock(novel_dir: Path, *, op: str = "novel_op", recover: bool = True) -> Iterator[list[str]]:
     """Acquire stable novels/<id>/.novel.lock and optionally recover any pending WAL intents first."""
@@ -1164,8 +1326,13 @@ def parse_roman_numeral(token: str) -> int | None:
     return total if 1 <= total <= 3999 else None
 
 
-def parse_chinese_numeral(token: str) -> int | None:
-    """Convert Arabic digits or Chinese numerals (including positional digit-by-digit & omitted 百 before tens) to int."""
+def parse_chinese_numeral(token: str, *, colloquial_shorthand: bool = False) -> int | None:
+    """Convert Arabic digits or Chinese numerals to int.
+
+    Keep ``colloquial_shorthand=False`` (default) for chapter headings (三百五 -> 305).
+    Pass ``colloquial_shorthand=True`` for story prose counts (三百五 -> 350, 两千五 -> 2500,
+    一万五 -> 15000, 一万二千五 -> 12500; explicit zero 三百零五 -> 305 in both modes).
+    """
     s = fold_digits(token.strip())
     if not s:
         return None
@@ -1187,10 +1354,13 @@ def parse_chinese_numeral(token: str) -> int | None:
     total = 0
     section = 0
     current = 0
+    last_unit: int | None = None
     has_any = False
     for ch in s:
         if ch in _CN_DIGITS:
             current = _CN_DIGITS[ch]
+            if current == 0:
+                last_unit = None
             has_any = True
         elif ch in _CN_UNITS:
             has_any = True
@@ -1205,10 +1375,21 @@ def parse_chinese_numeral(token: str) -> int | None:
                     current = 1
                 section += current * unit
                 current = 0
+            last_unit = unit
         else:
             return None
     if not has_any:
         return None
+    if (
+        colloquial_shorthand
+        and current > 0
+        and last_unit is not None
+        and last_unit >= 100
+        and len(s) >= 2
+        and s[-1] in _CN_DIGITS
+        and s[-2] in _CN_UNITS
+    ):
+        current *= last_unit // 10
     val = total + section + current
     return val if val > 0 else None
 

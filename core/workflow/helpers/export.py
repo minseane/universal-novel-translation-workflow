@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import string
 import sys
 import uuid
 import xml.etree.ElementTree as ET
@@ -76,6 +77,50 @@ _HEADING_SUBTITLE_SPLIT_RE = re.compile(
     r"\s*(?:[:：.\-—–|]|\u3000|\s+)\s*(.+)$",
     re.IGNORECASE,
 )
+
+
+ALLOWED_SPLIT_MODES = frozenset({"single_file", "per_chapter", "every_n_chapters"})
+_SAFE_FORMAT_SPEC_RE = re.compile(r"^[0-9]*[dxX]?$")
+
+
+def _safe_format_template(tpl: str, values: dict[str, Any], allowed_fields: frozenset[str], *, label: str) -> str:
+    """Safely render declarative format templates using string.Formatter (blocks ./[/!/unknown fields; NEW-10)."""
+    out: list[str] = []
+    formatter = string.Formatter()
+    try:
+        parsed = list(formatter.parse(tpl))
+    except ValueError as exc:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_SYNTAX", f"Invalid {label} template {tpl!r}: {exc}") from exc
+    for literal_text, field_name, format_spec, conversion in parsed:
+        out.append(literal_text)
+        if field_name is None:
+            continue
+        if conversion is not None:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_FIELD", f"{label} template forbids conversion '!{conversion}' in {tpl!r}.")
+        if not field_name or "." in field_name or "[" in field_name or "]" in field_name:
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "INVALID_TEMPLATE_FIELD",
+                f"{label} template forbids positional/attribute/subscript placeholder {{{field_name}}}; allowed: {sorted(allowed_fields)}.",
+            )
+        if field_name not in allowed_fields:
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "INVALID_TEMPLATE_FIELD",
+                f"{label} template placeholder {{{field_name}}} not in allowlist {sorted(allowed_fields)}.",
+            )
+        spec = format_spec or ""
+        if spec and not _SAFE_FORMAT_SPEC_RE.fullmatch(spec):
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_SPEC", f"{label} template uses disallowed format spec {spec!r}.")
+        try:
+            out.append(format(values[field_name], spec))
+        except (KeyError, ValueError, TypeError) as exc:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_SYNTAX", f"{label} formatting error: {exc}") from exc
+    return "".join(out)
+
+
+def _md_escape_cell(val: Any) -> str:
+    return str(val).replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
 
 
 def _extract_heading_subtitle(heading: str) -> str:
@@ -571,7 +616,15 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             if tpl_p.suffix.lower() != ".json":
                 raise c.UNTWError(c.EXIT_CONFLICT, "CUSTOM_TEMPLATE_JSON_ONLY", "Declarative custom export template must be .json (executable scripts forbidden).")
             tpl = vs.strict_json_loads(c.read_utf8_strict(tpl_p))
+            if not isinstance(tpl, dict):
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_CUSTOM_TEMPLATE", "Declarative custom export template must be a JSON object.")
             split_mode = tpl.get("split_mode", "single_file")
+            if not isinstance(split_mode, str) or split_mode not in ALLOWED_SPLIT_MODES:
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "INVALID_SPLIT_MODE",
+                    f"Unsupported custom template split_mode {split_mode!r}; allowed: {sorted(ALLOWED_SPLIT_MODES)}.",
+                )
             eff = profile.get("effective_config", {})
             default_ch_label = str(eff.get("target_chapter_label") or "Chapter")
             hdr_tpl = str(tpl.get("chapter_header_template", f"{default_ch_label} {{chapter}}: {{title}}"))
@@ -579,12 +632,18 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             sb_repl = str(tpl.get("scene_break_replacement", "* * *"))
             p_sep = str(tpl.get("paragraph_separator", "\n\n"))
             ext = str(tpl.get("file_extension", ".txt"))
-            if not ext.startswith(".") or "/" in ext or "\\" in ext:
+            if not ext.startswith(".") or len(ext) < 2 or "/" in ext or "\\" in ext or ".." in ext or ext.lower() == ".py":
                 raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_EXT", f"Invalid extension {ext!r}")
+            # Validate both header templates up front (even when a batch has all titled or all untitled chapters)
+            _safe_format_template(hdr_tpl, {"chapter": 1, "title": "t"}, frozenset({"chapter", "title"}), label="chapter_header_template")
+            _safe_format_template(hdr_no_title_tpl, {"chapter": 1, "title": ""}, frozenset({"chapter", "title"}), label="chapter_header_no_title_template")
             rendered_list: list[tuple[int, str]] = []
             for ch, heading, body in pub_tuples:
                 title_part = _extract_heading_subtitle(heading)
-                header_line = hdr_tpl.format(chapter=ch, title=title_part) if title_part else hdr_no_title_tpl.format(chapter=ch)
+                if title_part:
+                    header_line = _safe_format_template(hdr_tpl, {"chapter": ch, "title": title_part}, frozenset({"chapter", "title"}), label="chapter_header_template")
+                else:
+                    header_line = _safe_format_template(hdr_no_title_tpl, {"chapter": ch, "title": ""}, frozenset({"chapter", "title"}), label="chapter_header_no_title_template")
                 body_lines = [sb_repl if SCENE_BREAK_RE.match(ln) else ln.strip() for ln in body.splitlines()[1:] if ln.strip()]
                 rendered_list.append((ch, header_line + p_sep + p_sep.join(body_lines) + "\n"))
             if split_mode == "per_chapter":
@@ -596,22 +655,42 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                         f"per_chapter chapter_filename_template {fn_tpl!r} must include a {{chapter}} placeholder.",
                     )
                 for ch, content in rendered_list:
-                    try:
-                        raw_fname = fn_tpl.format(chapter=ch)
-                    except (KeyError, ValueError, IndexError) as exc:
-                        raise c.UNTWError(
-                            c.EXIT_USAGE,
-                            "INVALID_TEMPLATE_FILENAME",
-                            f"Invalid per_chapter chapter_filename_template {fn_tpl!r}: {exc}",
-                        ) from exc
+                    raw_fname = _safe_format_template(fn_tpl, {"chapter": ch}, frozenset({"chapter"}), label="chapter_filename_template")
                     fname = Path(raw_fname).name
-                    if not fname or fname.lower() in seen_lower or fname.lower() in reserved_lower or fname.lower() in {"full_reader.md", "full_reader.epub"}:
+                    if not fname or fname != raw_fname or ".." in fname or fname.lower() in seen_lower or fname.lower() in reserved_lower or fname.lower() in {"full_reader.md", "full_reader.epub"}:
                         raise c.UNTWError(
                             c.EXIT_CONFLICT,
                             "EXPORT_FILENAME_COLLISION",
                             f"per_chapter template filename {fname!r} collides with an existing or reserved export file.",
                         )
                     _stage_write(fname, content.encode("utf-8"))
+            elif split_mode == "every_n_chapters":
+                raw_n = tpl.get("split_chapters")
+                if not vs.is_strict_int(raw_n) or raw_n < 1:
+                    raise c.UNTWError(
+                        c.EXIT_USAGE,
+                        "INVALID_SPLIT_CHAPTERS",
+                        f"every_n_chapters requires positive integer split_chapters >= 1, got {raw_n!r}.",
+                    )
+                fn_tpl = str(tpl.get("batch_filename_template", "Chapters_{start:04d}_{end:04d}" + ext))
+                for part_idx, off in enumerate(range(0, len(rendered_list), raw_n), start=1):
+                    group = rendered_list[off : off + raw_n]
+                    g_start = group[0][0]
+                    g_end = group[-1][0]
+                    raw_fname = _safe_format_template(
+                        fn_tpl,
+                        {"start": g_start, "end": g_end, "index": part_idx},
+                        frozenset({"start", "end", "index"}),
+                        label="batch_filename_template",
+                    )
+                    fname = Path(raw_fname).name
+                    if not fname or fname != raw_fname or ".." in fname or fname.lower() in seen_lower or fname.lower() in reserved_lower or fname.lower() in {"full_reader.md", "full_reader.epub"}:
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "EXPORT_FILENAME_COLLISION",
+                            f"every_n_chapters template filename {fname!r} collides with an existing or reserved export file.",
+                        )
+                    _stage_write(fname, "\n\n".join(x[1] for x in group).encode("utf-8"))
             else:
                 fname = f"PUBLISH{ext}"
                 _stage_write(fname, "\n\n".join(x[1] for x in rendered_list).encode("utf-8"))
@@ -767,13 +846,23 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
 def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
     """Spoiler-free /wiki export: strict public allowlist, fail-closed on null/ambiguous first_use."""
     nd = c.get_novel_dir(workspace, args.novel)
+    profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
     mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
     cmap = c.load_chapter_map(nd)
+    eff_edition = getattr(args, "edition", None) or profile["primary_edition_id"]
+    omit_summaries = bool(getattr(args, "omit_summaries", False))
 
     if args.up_to_chapter is not None:
         cutoff = int(args.up_to_chapter)
     else:
-        cutoff = max((int(r["canonical_chapter"]) for r in cmap if r["posted"].lower() == "true"), default=0)
+        cutoff = max(
+            (
+                int(r["canonical_chapter"])
+                for r in cmap
+                if r.get("posted", "").lower() == "true" and (not r.get("edition_id") or r.get("edition_id") == eff_edition)
+            ),
+            default=0,
+        )
 
     public_entries: list[dict[str, Any]] = []
     legacy_missing_first_use: list[dict[str, Any]] = []
@@ -827,21 +916,31 @@ def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
     public_entries.sort(key=lambda x: (x["first_use"], x["category"], x["target"]))
 
     if args.format == "md":
-        lines = [f"# Glossary & Cast Wiki (Up to Chapter {cutoff})", "", "| Term | Original | Category | First Appearance | Summary |", "|---|---|---|---|---|"]
-        for e in public_entries:
-            lines.append(f"| {e['target']} | {e['source']} | `{e['category']}` | Ch. {e['first_use']} | {e['summary']} |")
+        if omit_summaries:
+            lines = [f"# Glossary & Cast Wiki (Up to Chapter {cutoff})", "", "| Term | Original | Category | First Appearance |", "|---|---|---|---|"]
+            for e in public_entries:
+                lines.append(f"| {_md_escape_cell(e['target'])} | {_md_escape_cell(e['source'])} | `{_md_escape_cell(e['category'])}` | Ch. {e['first_use']} |")
+        else:
+            lines = [f"# Glossary & Cast Wiki (Up to Chapter {cutoff})", "", "| Term | Original | Category | First Appearance | Summary |", "|---|---|---|---|---|"]
+            for e in public_entries:
+                lines.append(
+                    f"| {_md_escape_cell(e['target'])} | {_md_escape_cell(e['source'])} | `{_md_escape_cell(e['category'])}` | Ch. {e['first_use']} | {_md_escape_cell(e['summary'])} |"
+                )
         rendered = "\n".join(lines) + "\n"
     else:
         lines = [f"Glossary & Cast Wiki (Up to Chapter {cutoff})", ""]
         for e in public_entries:
-            lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, Ch. {e['first_use']}]: {e['summary']}")
+            if omit_summaries:
+                lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, Ch. {e['first_use']}]")
+            else:
+                lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, Ch. {e['first_use']}]: {e['summary']}")
         rendered = "\n".join(lines) + "\n"
 
     if legacy_missing_first_use and getattr(args, "include_legacy_unnumbered", False):
         if args.format == "md":
             rendered += "\n## Adopted Legacy Terms (First Appearance Unassigned)\n\n| Term | Original | Category |\n|---|---|---|\n"
             for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
-                rendered += f"| {e['target']} | {e['source']} | `{e['category']}` |\n"
+                rendered += f"| {_md_escape_cell(e['target'])} | {_md_escape_cell(e['source'])} | `{_md_escape_cell(e['category'])}` |\n"
         else:
             rendered += "\nAdopted Legacy Terms (First Appearance Unassigned)\n"
             for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
@@ -864,6 +963,8 @@ def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
         out_str = str(out_p)
     return {
         "status": "OK",
+        "edition_id": eff_edition,
+        "omit_summaries": omit_summaries,
         "up_to_chapter": cutoff,
         "exported_terms": len(public_entries),
         "legacy_terms_missing_first_use": len(legacy_missing_first_use),
@@ -898,9 +999,11 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
 
     p_gl = sub.add_parser("glossary-export")
     p_gl.add_argument("--novel", required=True)
+    p_gl.add_argument("--edition", default=None)
     p_gl.add_argument("--up-to-chapter", type=int, default=None)
     p_gl.add_argument("--format", default="md", choices=["md", "txt"])
     p_gl.add_argument("--out", default=None)
+    p_gl.add_argument("--omit-summaries", action="store_true")
     p_gl.add_argument("--include-legacy-unnumbered", action="store_true")
 
     args = parser.parse_args(argv)

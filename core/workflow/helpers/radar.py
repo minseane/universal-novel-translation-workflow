@@ -410,6 +410,104 @@ def scan_chapter_pair(
             if abs(len(r0_paras) - len(rd_paras)) > max(3, int(len(r0_paras) * 0.35)) and sim < 0.35:
                 _add("MANUAL_ALIGN_REQUIRED", "warning", f"Paragraph divergence RAW0({len(r0_paras)}) vs Reader({len(rd_paras)}), ratio={sim:.2f}")
 
+    # 11. CAP-02 Advisory Parity Checks (longest-match, mixed-script, reverse leak, double-bracket, duplicate paragraph, zh OCR)
+    # 11a. Longest-match active glossary coverage (suppress shorter substrings covered by a longer active source match)
+    active_alias_specs: list[tuple[str, str, str]] = []
+    for term in master_terms:
+        if not isinstance(term, dict) or term.get("decision_status", "approved") != "approved":
+            continue
+        dst_t = unicodedata.normalize("NFC", str(term.get("target", "")).strip())
+        if not dst_t:
+            continue
+        for raw_al in [term.get("source", ""), *(term.get("source_variants") or [])]:
+            al = unicodedata.normalize("NFC", str(raw_al or "").strip())
+            if al:
+                active_alias_specs.append((al, dst_t, str(term.get("target_lock", "open"))))
+    active_alias_specs.sort(key=lambda x: (-len(x[0]), x[0], x[1]))
+    covered_spans: list[tuple[int, int]] = []
+    seen_lm_missing: set[tuple[str, str]] = set()
+    for al, dst_t, tlock in active_alias_specs:
+        if al not in src_body:
+            continue
+        pos = 0
+        uncovered_hit = False
+        while True:
+            idx = src_body.find(al, pos)
+            if idx < 0:
+                break
+            end_idx = idx + len(al)
+            if not any(cs <= idx and end_idx <= ce for cs, ce in covered_spans):
+                covered_spans.append((idx, end_idx))
+                uncovered_hit = True
+            pos = idx + len(al)
+        if uncovered_hit and tlock != "ceo_lock" and _fold_for_lang(dst_t, dst_lang) not in dst_body_folded:
+            key = (al, dst_t)
+            if key not in seen_lm_missing:
+                seen_lm_missing.add(key)
+                _add(
+                    "glossary_longest_match",
+                    "info",
+                    f"Active longest-match term {al!r} -> {dst_t!r} absent from Reader chapter (advisory)",
+                )
+
+    # 11b. Reverse glossary leak (target proper term appears in Reader while NO source variant appears in Source)
+    seen_rev_leak: set[str] = set()
+    for term in master_terms:
+        if not isinstance(term, dict) or term.get("decision_status", "approved") in {"deprecated", "branch_c_watchlist"}:
+            continue
+        dst_t = unicodedata.normalize("NFC", str(term.get("target", "")).strip())
+        if len(dst_t) < 4:
+            continue
+        dst_f = _fold_for_lang(dst_t, dst_lang)
+        if dst_f in seen_rev_leak or dst_f not in dst_body_folded:
+            continue
+        aliases = [
+            unicodedata.normalize("NFC", str(x or "").strip())
+            for x in [term.get("source", ""), *(term.get("source_variants") or [])]
+        ]
+        aliases = [a for a in aliases if a]
+        if aliases and not any(a in src_nfc for a in aliases):
+            seen_rev_leak.add(dst_f)
+            _add(
+                "reverse_glossary_leak",
+                "info",
+                f"Glossary target {dst_t!r} appears in Reader without matching source variant {aliases[:3]!r} in Source (advisory)",
+            )
+
+    # 11c. Mixed source+target script inside the same paragraph (half-translated line advisory)
+    src_script_rx = (
+        HAN_RE if (src_base == "zh" and dst_base not in {"zh", "ja"})
+        else (KANA_RE if (src_base == "ja" and dst_base != "ja")
+        else (HANGUL_RE if (src_base == "ko" and dst_base != "ko") else None))
+    )
+    if src_script_rx is not None:
+        for para in dst_paras:
+            ex_p = _strip_exemptions_for_strays(para, master_terms)
+            if src_script_rx.search(ex_p) and sum(1 for ch in ex_p if ch.isalpha() and not src_script_rx.match(ch)) >= 4:
+                _add("mixed_source_target", "info", "Paragraph mixes untranslated source script with target text (advisory)", para)
+                break
+
+    # 11d. Stray doubled brackets ([[...]], 【【...】】, ((...)), 《《...》》)
+    m_dbl = re.search(r"\[\[|\]\]|【【|】】|\(\(|\)\)|《《|》》", dst_body)
+    if m_dbl:
+        _add("double_bracket", "info", f"Doubled bracket artifact {m_dbl.group(0)!r} detected (advisory)", m_dbl.group(0))
+
+    # 11e. Duplicate normalized paragraph >= 60 chars inside same chapter
+    seen_para_norms: set[str] = set()
+    for para in dst_paras:
+        norm_p = re.sub(r"\s+", " ", para).strip()
+        if len(norm_p) >= 60:
+            if norm_p in seen_para_norms:
+                _add("duplicate_paragraph", "info", f"Duplicate paragraph (>=60 chars, len={len(norm_p)}) in Reader (advisory)", norm_p)
+                break
+            seen_para_norms.add(norm_p)
+
+    # 11f. Optional zh OCR artifacts (_ / ...? / stray °) — advisory only
+    if src_base == "zh" and dst_base != "zh" and punct.get("flag_zh_ocr_advisory", True):
+        m_ocr = re.search(r"(?:^|\s)_(?:\s|$)|\.\.\.\?|(?<![0-9])°", dst_body)
+        if m_ocr:
+            _add("zh_ocr_artifact", "info", f"Possible Chinese OCR artifact {m_ocr.group(0).strip()!r} (advisory)", m_ocr.group(0))
+
     return findings
 
 
