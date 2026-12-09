@@ -453,7 +453,17 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             "EXPORT_DIR_DEPTH_EXCEEDED",
             f"--out-dir must be exports/ or a direct child directory under exports/: got {out_rel.as_posix()!r}.",
         )
-    s_ch, e_ch = c.parse_range_expr(args.publish_range)
+    raw_range = getattr(args, "publish_range", None)
+    raw_chs = getattr(args, "chapters", None)
+    if bool(raw_range) == bool(raw_chs):
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_PUBLISH_SCOPE", "Specify exactly one of --publish-range or --chapters.")
+    if raw_chs:
+        pub_chapters = c.parse_chapter_selection(raw_chs)
+    else:
+        s_ch, e_ch = c.parse_range_expr(raw_range)
+        pub_chapters = list(range(s_ch, e_ch + 1))
+    publish_only = bool(getattr(args, "publish_only", False))
+    override_reason = str(getattr(args, "reason", None) or "").strip()
 
     with c.novel_commit_lock(nd, op="w5_export"):
         profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
@@ -529,14 +539,15 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     )
                 continue
             if spans[ch].byte_sha256 != row["chapter_byte_sha256"]:
-                if not (args.ceo_override_posted and republish_chapter_map is not None and republish_chapter_map.get(ch) == spans[ch].byte_sha256):
+                receipt_ok = bool(args.ceo_override_posted and republish_chapter_map is not None and republish_chapter_map.get(ch) == spans[ch].byte_sha256)
+                direct_ok = bool(args.ceo_override_posted and override_reason)
+                if not (receipt_ok or direct_ok):
                     raise c.UNTWError(
                         c.EXIT_CONFLICT,
                         "POSTED_SHA_DRIFT",
-                        f"POSTED chapter {ch} byte SHA drifted; requires BOTH --ceo-override-posted AND --ceo-republish-receipt matching expected_new_sha.",
+                        f"POSTED chapter {ch} byte SHA drifted; requires --ceo-override-posted with either --reason \"...\" or matching --ceo-republish-receipt.",
                     )
 
-        pub_chapters = list(range(s_ch, e_ch + 1))
         releasable_set = set(bstate["releasable_chapters"])
         for ch in pub_chapters:
             if ch not in releasable_set:
@@ -567,8 +578,8 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
 
         # Build and validate ALL export payloads & paths in memory BEFORE modifying/unlinking out_dir
         reserved_lower = RESERVED_EXPORT_META_LOWER
-        planned_writes: list[tuple[str, bytes]] = [("FULL_Reader.txt", full_rdr_bytes)]
-        seen_lower: set[str] = {"full_reader.txt"}
+        planned_writes: list[tuple[str, bytes]] = [] if publish_only else [("FULL_Reader.txt", full_rdr_bytes)]
+        seen_lower: set[str] = set() if publish_only else {"full_reader.txt"}
 
         def _stage_write(fname: str, payload: bytes) -> None:
             low = fname.lower()
@@ -695,12 +706,12 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                 fname = f"PUBLISH{ext}"
                 _stage_write(fname, "\n\n".join(x[1] for x in rendered_list).encode("utf-8"))
 
-        # Optional 3rd companion FULL_Reader (.md or .epub) filtered by HOLD
+        # Optional 3rd companion FULL_Reader (.md or .epub) filtered by HOLD (skipped when --publish-only)
         rdr_fmt = args.reader_format or profile["export_profile"].get("full_reader_format", "plain_txt")
-        if rdr_fmt == "markdown":
+        if not publish_only and rdr_fmt == "markdown":
             full_md_blocks = [f"# {spans[ch].heading_line}\n\n" + "\n\n".join(ln.strip() for ln in spans[ch].normalized_text.splitlines()[1:] if ln.strip()) for ch in full_reader_chs]
             _stage_write("FULL_Reader.md", ("\n\n---\n\n".join(full_md_blocks) + "\n").encode("utf-8"))
-        elif rdr_fmt == "epub":
+        elif not publish_only and rdr_fmt == "epub":
             eff = profile.get("effective_config", {})
             toc_title = eff.get("target_toc_title")
             rtl = bool(eff.get("target_rtl", False))
@@ -779,11 +790,16 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             "batch_id": args.batch,
             "publish_format": pub_fmt,
             "publish_chapters": pub_chapters,
+            "publish_only": publish_only,
+            "full_reader_omitted": publish_only,
+            "source_reader_relpath": f"batches/{args.batch}/Reader_CURRENT.txt",
             "verification_level": verification_level,
             "semantic_verified": all_sem_verified,
             "audited_chapters": list(bstate.get("audited_chapters", [])),
             "reader_current_sha": live_rdr_sha,
             "excluded_hold_chapters": sorted(ch for ch in hold_set if ch in spans),
+            "ceo_override_posted": bool(args.ceo_override_posted),
+            "ceo_override_reason": override_reason or None,
             "files": written_files,
             "zip_sha256": zip_sha,
             "exported_at": c.utc_now_iso(),
@@ -982,7 +998,9 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_exp = sub.add_parser("w5-export")
     p_exp.add_argument("--novel", required=True)
     p_exp.add_argument("--batch", required=True)
-    p_exp.add_argument("--publish-range", required=True)
+    p_exp.add_argument("--publish-range", default=None)
+    p_exp.add_argument("--chapters", default=None, help="Discrete/mixed chapter selection e.g. 102,107,144")
+    p_exp.add_argument("--publish-only", action="store_true", help="Omit FULL_Reader copy (records canonical Reader_CURRENT.txt SHA in receipt)")
     p_exp.add_argument("--out-dir", required=True)
     p_exp.add_argument("--out-zip", default=None)
     p_exp.add_argument("--publish-format", default=None, choices=["plain_txt", "markdown", "epub", "custom"])
@@ -990,6 +1008,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_exp.add_argument("--custom-template", default=None)
     p_exp.add_argument("--maintenance-tier", default="micro_fix", choices=["micro_fix", "batch_patch", "canon_revision"])
     p_exp.add_argument("--ceo-override-posted", action="store_true")
+    p_exp.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (no manual JSON receipt required)")
     p_exp.add_argument("--ceo-republish-receipt", default=None)
 
     p_fr = sub.add_parser("freeze-exports")

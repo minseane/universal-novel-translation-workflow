@@ -777,6 +777,132 @@ def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
     return {"status": "OK", "family_id": family_id, "direction": direction, "hits": len(hits), "out_path": str(out_p)}
 
 
+def cmd_sweep_posted(args: Any, workspace: Path) -> dict[str, Any]:
+    """Read-only Scope-2 sweep across latest POSTED reader files from CHAPTER_MAP.csv (0 writes to posted files)."""
+    nd = c.get_novel_dir(workspace, args.novel)
+    profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+    edition_id = str(getattr(args, "edition", None) or profile["primary_edition_id"]).strip()
+    c.validate_safe_id(edition_id, "edition_id", max_len=40)
+
+    pat_p = c.check_input_path(
+        args.pattern_file,
+        workspace,
+        novel_id=args.novel,
+        allowed_roots=(nd, workspace / "user_config", _REPO_ROOT / "presets"),
+    )
+    pat_obj = vs.strict_json_loads(c.read_utf8_strict(pat_p))
+    if not isinstance(pat_obj, dict):
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", "Pattern file must contain a JSON object.")
+    family_id, patterns, _src_patterns, _pat_direction = _compile_sweep_patterns(pat_obj, pat_p)
+    if not patterns:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", "sweep-posted requires non-empty patterns[] in pattern file.")
+
+    wanted_chs: set[int] | None = None
+    if getattr(args, "chapters", None):
+        wanted_chs = set(c.parse_chapter_selection(args.chapters))
+
+    cmap = c.load_chapter_map(nd)
+    posted_rows = c.posted_chapters_for_edition(cmap, edition_id)
+    openers = c.get_dialogue_openers(profile)
+    heading_re = c.get_target_heading_regex(profile)
+    num_re = c.get_target_number_regex(profile)
+
+    # Deduplicate file reads by normalized posted_reader_relpath
+    file_to_chapters: dict[str, list[int]] = {}
+    unreadable_chapters: list[dict[str, Any]] = []
+    for ch in sorted(posted_rows):
+        if wanted_chs is not None and ch not in wanted_chs:
+            continue
+        rel = str(posted_rows[ch].get("posted_reader_relpath") or "").strip()
+        if not rel:
+            unreadable_chapters.append({"chapter_id": ch, "reason": "no_posted_reader_relpath"})
+            continue
+        file_to_chapters.setdefault(rel, []).append(ch)
+
+    hits: list[dict[str, Any]] = []
+    scanned_chapters: list[int] = []
+    scanned_files: list[str] = []
+    for rel, ch_list in sorted(file_to_chapters.items()):
+        try:
+            fp = c.assert_no_junction_escape(nd / rel, nd)
+        except c.UNTWError:
+            for ch in ch_list:
+                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "path_containment_violation"})
+            continue
+        if not fp.is_file():
+            for ch in ch_list:
+                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "file_missing"})
+            continue
+        scanned_files.append(rel)
+        spans = {
+            s.chapter_num: s
+            for s in c.parse_chapters_from_bytes(
+                c.read_bytes_strict(fp),
+                heading_re,
+                dialogue_openers=openers,
+                target_number_regex=num_re,
+            )
+        }
+        for ch in ch_list:
+            sp = spans.get(ch)
+            if sp is None:
+                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "chapter_missing_in_file"})
+                continue
+            scanned_chapters.append(ch)
+            lines = sp.normalized_text.splitlines()
+            for idx, ln in enumerate(lines):
+                ctx = "\n".join(lines[max(0, idx - 1) : min(len(lines), idx + 2)])
+                for pid, pat in patterns:
+                    for m in pat.finditer(ln):
+                        if m.start() == m.end():
+                            raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Zero-width match forbidden ({pid!r})")
+                        hits.append(
+                            {
+                                "hit_id": f"posted_sweep_{len(hits) + 1:04d}",
+                                "advisory": True,
+                                "read_only": True,
+                                "edition_id": edition_id,
+                                "family_id": family_id,
+                                "pattern_id": pid,
+                                "chapter_id": ch,
+                                "file": rel,
+                                "line": idx + 1,
+                                "abs_line": sp.start_line + idx,
+                                "matched_text": m.group(0),
+                                "match_pattern": pat.pattern,
+                                "before": ln,
+                                "context": ctx,
+                            }
+                        )
+
+    out_path_str: str | None = None
+    if getattr(args, "out", None):
+        st_root = nd / "staging"
+        st_root.mkdir(parents=True, exist_ok=True)
+        out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=st_root)
+        c.atomic_write_bytes(
+            out_p,
+            ("\n".join(json.dumps(h, ensure_ascii=False) for h in hits) + ("\n" if hits else "")).encode("utf-8"),
+            allowed_root=nd,
+        )
+        out_path_str = str(out_p)
+
+    return {
+        "status": "OK",
+        "read_only": True,
+        "advisory_only": True,
+        "novel_id": args.novel,
+        "edition_id": edition_id,
+        "family_id": family_id,
+        "scanned_files": scanned_files,
+        "scanned_chapters": sorted(scanned_chapters),
+        "unreadable_or_unlinked_chapters": unreadable_chapters,
+        "total_hits": len(hits),
+        "out_path": out_path_str,
+        "hits": hits if out_path_str is None else hits[:50],
+    }
+
+
 def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     parser = c.UNTWArgumentParser(prog="radar.py", description="UNTW Deterministic Multilang Radar & Family Sweeper")
     parser.add_argument("--workspace", default=None)
@@ -790,17 +916,31 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
 
     p_sw = sub.add_parser("sweep-family")
     p_sw.add_argument("--novel", required=True)
-    p_sw.add_argument("--batch", required=True)
+    p_sw.add_argument("--batch", default=None)
     p_sw.add_argument("--pattern-file", required=True)
-    p_sw.add_argument("--out", required=True)
+    p_sw.add_argument("--out", default=None)
     p_sw.add_argument("--direction", choices=("target", "target_to_source_reverse"), default=None)
+    p_sw.add_argument("--posted-history", action="store_true", help="Read-only scan across POSTED chapters from CHAPTER_MAP.csv")
+    p_sw.add_argument("--edition", default=None)
+    p_sw.add_argument("--chapters", default=None)
+
+    p_sp = sub.add_parser("sweep-posted")
+    p_sp.add_argument("--novel", required=True)
+    p_sp.add_argument("--pattern-file", required=True)
+    p_sp.add_argument("--edition", default=None)
+    p_sp.add_argument("--chapters", default=None)
+    p_sp.add_argument("--out", default=None)
 
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)
     with c.helper_lease(workspace, op=f"radar:{args.subcmd}"):
         if args.subcmd == "scan":
             res = cmd_scan(args, workspace)
+        elif args.subcmd == "sweep-posted" or (args.subcmd == "sweep-family" and bool(getattr(args, "posted_history", False))):
+            res = cmd_sweep_posted(args, workspace)
         elif args.subcmd == "sweep-family":
+            if not args.batch or not args.out:
+                raise c.UNTWError(c.EXIT_USAGE, "CLI_USAGE_ERROR", "sweep-family requires --batch and --out unless --posted-history is set.")
             res = cmd_sweep_family(args, workspace)
         else:
             raise c.UNTWError(c.EXIT_USAGE, "UNKNOWN_SUBCOMMAND", f"Unknown subcommand {args.subcmd}")

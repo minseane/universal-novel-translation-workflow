@@ -1436,6 +1436,26 @@ def parse_range_expr(expr: str) -> tuple[int, int]:
     return start, end
 
 
+def parse_chapter_selection(expr: str) -> list[int]:
+    """Parse discrete/mixed chapter selection (e.g. '102,107,144' or '102,105-107') into sorted unique ints."""
+    raw = fold_digits((expr or "").strip())
+    if not raw:
+        raise UNTWError(EXIT_USAGE, "INVALID_CHAPTER_SELECTION", "Empty chapter selection.")
+    chapters: set[int] = set()
+    for part in raw.split(","):
+        tok = part.strip()
+        if not tok:
+            raise UNTWError(EXIT_USAGE, "INVALID_CHAPTER_SELECTION", f"Empty token in chapter selection: {expr!r}")
+        s_ch, e_ch = parse_range_expr(tok)
+        for ch in range(s_ch, e_ch + 1):
+            chapters.add(ch)
+            if len(chapters) > MAX_BATCH_CHAPTER_SPAN:
+                raise UNTWError(EXIT_USAGE, "INVALID_CHAPTER_SELECTION", f"Chapter selection exceeds {MAX_BATCH_CHAPTER_SPAN} chapters.")
+    if not chapters:
+        raise UNTWError(EXIT_USAGE, "INVALID_CHAPTER_SELECTION", f"No chapters parsed from {expr!r}")
+    return sorted(chapters)
+
+
 @dataclass(frozen=True)
 class ChapterSpan:
     chapter_num: int

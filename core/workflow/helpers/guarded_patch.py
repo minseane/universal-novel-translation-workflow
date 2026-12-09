@@ -593,11 +593,47 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
         new_bytes = bytes(buf)
         new_sha = c.sha256_bytes(new_bytes)
         delta_id = f"rdr_{uuid.uuid4().hex[:10]}"
+        now_ts = c.utc_now_iso()
         bstate["reader_current_sha"] = new_sha
-        bstate["updated_at"] = c.utc_now_iso()
+        bstate["updated_at"] = now_ts
+
+        touched_posted_chs = sorted({int(e["chapter_id"]) for e in receipt_edits if int(e["chapter_id"]) in posted_chapters})
+        override_reason = str(getattr(args, "reason", None) or "").strip()
+        posted_backup_rel: str | None = None
+        updated_posted_chs: list[int] = []
+        wal_targets: list[tuple[Path, bytes]] = [
+            (rdr_path, new_bytes),
+            (bd / "history" / "Reader_LAST_COMMITTED.txt", new_bytes),
+        ]
+
+        if touched_posted_chs and bool(args.ceo_override_posted):
+            ts_compact = now_ts.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
+            bak_name = f"{args.batch}_PRE_ERRATA_{ts_compact}_{live_sha[:8]}.txt"
+            bak_dir = nd / "history" / "posted_readers"
+            bak_dir.mkdir(parents=True, exist_ok=True)
+            bak_p = c.assert_no_junction_escape(bak_dir / bak_name, nd)
+            posted_backup_rel = bak_p.relative_to(Path(os.path.realpath(nd))).as_posix()
+            wal_targets.append((bak_p, raw_bytes))
+            if override_reason:
+                new_spans_by_ch = {s.chapter_num: s for s in full_reparsed}
+                ed_id = bstate["edition_id"]
+                cmap_mutated = False
+                for row in cmap:
+                    if row.get("edition_id") == ed_id and row.get("posted", "").strip().lower() == "true":
+                        rch = int(row["canonical_chapter"])
+                        if rch in touched_posted_chs and rch in new_spans_by_ch:
+                            row["chapter_byte_sha256"] = new_spans_by_ch[rch].byte_sha256
+                            if not str(row.get("posted_reader_relpath") or "").strip():
+                                row["posted_reader_relpath"] = f"batches/{args.batch}/Reader_CURRENT.txt"
+                            if row.get("status") == "ADOPTED_EXTERNAL_POSTED":
+                                row["status"] = "NORMAL"
+                            updated_posted_chs.append(rch)
+                            cmap_mutated = True
+                if cmap_mutated:
+                    wal_targets.append((nd / "CHAPTER_MAP.csv", c.format_csv_bytes(vs.CHAPTER_MAP_HEADER, cmap)))
 
         all_prov = prov_items + new_prov
-        delta_rec = {
+        delta_rec: dict[str, Any] = {
             "schema_version": 1,
             "delta_id": delta_id,
             "kind": "reader_patch",
@@ -605,22 +641,37 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
             "before_sha": live_sha,
             "after_sha": new_sha,
             "hunks": receipt_edits,
-            "timestamp": bstate["updated_at"],
+            "timestamp": now_ts,
         }
+        if posted_backup_rel:
+            delta_rec["posted_backup_relpath"] = posted_backup_rel
+        if override_reason:
+            delta_rec["ceo_override_reason"] = override_reason
+        if updated_posted_chs:
+            delta_rec["updated_posted_chapters"] = sorted(updated_posted_chs)
+
+        wal_targets.extend(
+            [
+                (bd / "history" / "provenance.jsonl", _format_jsonl_bytes(all_prov)),
+                (bd / "history" / f"delta_{delta_id}.json", (json.dumps(delta_rec, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+                (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+            ]
+        )
 
         c.run_wal_transaction(
             nd,
             bd / "history",
-            [
-                (rdr_path, new_bytes),
-                (bd / "history" / "Reader_LAST_COMMITTED.txt", new_bytes),
-                (bd / "history" / "provenance.jsonl", _format_jsonl_bytes(all_prov)),
-                (bd / "history" / f"delta_{delta_id}.json", (json.dumps(delta_rec, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
-                (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
-            ],
+            wal_targets,
             op_name="apply_reader",
         )
-    return {"status": "OK", "delta_id": delta_id, "before_sha": live_sha, "after_sha": new_sha, "edits": receipt_edits}
+    res_out: dict[str, Any] = {"status": "OK", "delta_id": delta_id, "before_sha": live_sha, "after_sha": new_sha, "edits": receipt_edits}
+    if posted_backup_rel:
+        res_out["posted_backup_relpath"] = posted_backup_rel
+    if override_reason:
+        res_out["ceo_override_reason"] = override_reason
+    if updated_posted_chs:
+        res_out["updated_posted_chapters"] = sorted(updated_posted_chs)
+    return res_out
 
 
 # ---------------------------------------------------------------------------
@@ -2208,6 +2259,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_ar.add_argument("--batch", required=True)
     p_ar.add_argument("--patch-file", required=True)
     p_ar.add_argument("--ceo-override-posted", action="store_true")
+    p_ar.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (enables atomic CHAPTER_MAP.csv sync without manual JSON receipt)")
     p_ar.add_argument("--ceo-lock-receipt", default=None)
     p_ar.add_argument("--override-protected-provenance", action="store_true")
 

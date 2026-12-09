@@ -313,5 +313,98 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
                 self.assertEqual(r_rst["reason"], "interval_not_elapsed")
 
 
+class TestBuild2WP5SurgicalPostedErrataUNTW(unittest.TestCase):
+    """Coverage of WP5 2-scope POSTED errata on UNTW: auto-backup, WAL CHAPTER_MAP, --publish-only, --chapters, sweep-posted."""
+
+    def test_scope1_surgical_errata_and_scope2_readonly_sweep_posted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_isolated_ws(Path(tmp))
+            rc, _, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_UERR", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "cultivation_eastern_fantasy", "--w3-lane", "agent_direct"])
+            self.assertEqual(rc, 0)
+            nd = ws / "novels" / "SYNTH_UERR"
+            prof_p = nd / "NOVEL_PROFILE.json"
+            prof = json.loads(prof_p.read_text(encoding="utf-8"))
+            prof["source_authority_state"] = "PINNED_PRIMARY"
+            prof_p.write_text(json.dumps(prof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            rc, st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_UERR", "--range", "1-3", "--session", "S1"])
+            self.assertEqual(rc, 0, st)
+            bid = st["batch_id"]
+            bd = nd / "batches" / bid
+            rdr_txt = "Chương 1: Một\n\nLỗi cũ ở chương một.\n\nChương 2: Hai\n\nNội dung chương hai.\n\nChương 3: Ba\n\nLỗi cũ ở chương ba.\n"
+            (bd / "RAW0.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+            (bd / "Reader_CURRENT.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+            rsha = c.sha256_file(bd / "Reader_CURRENT.txt")
+            bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            bs["raw0_sha"] = rsha
+            bs["reader_current_sha"] = rsha
+            bs["lifecycle_flags"]["release_ready"] = True
+            bs["lifecycle_flags"]["semantic_verified"] = True
+            for ch_k in ("1", "2", "3"):
+                bs["chapters"][ch_k]["state"] = "verified"
+                bs["chapters"][ch_k]["input_sha256"] = rsha
+            (bd / "BATCH_STATE.json").write_text(json.dumps(bs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            # Mark ch 1,3 posted using discrete --chapters
+            rc, mp, _ = batch._dispatch(["--workspace", str(ws), "mark-posted", "--novel", "SYNTH_UERR", "--batch", bid, "--chapters", "1,3", "--reader", str(bd / "Reader_CURRENT.txt")])
+            self.assertEqual(rc, 0, mp)
+
+            # Scope 2: read-only sweep-posted finds ch 1 & 3 with 0 mutations
+            pat_f = nd / "staging" / "pat_err.json"
+            pat_f.parent.mkdir(parents=True, exist_ok=True)
+            pat_f.write_text(json.dumps({"family_id": "ERR_OLD", "patterns": ["Lỗi cũ"]}), encoding="utf-8")
+            rc, sp_res, _ = radar._dispatch(["--workspace", str(ws), "sweep-posted", "--novel", "SYNTH_UERR", "--pattern-file", str(pat_f)])
+            self.assertEqual(rc, 0, sp_res)
+            self.assertTrue(sp_res["read_only"])
+            self.assertEqual(sp_res["total_hits"], 2)
+            self.assertEqual([h["chapter_id"] for h in sp_res["hits"]], [1, 3])
+            self.assertEqual(c.sha256_file(bd / "Reader_CURRENT.txt"), rsha)
+
+            # Scope 1: apply-reader --ceo-override-posted --reason auto-backs up & updates CHAPTER_MAP.csv atomically!
+            pf = bd / "staging" / "err_patch.json"
+            pf.write_text(json.dumps({
+                "expected_before_sha": rsha,
+                "hunks": [
+                    {"chapter_id": 1, "expected_before": "Lỗi cũ ở chương một.", "after": "Bản đã vá ở chương một."},
+                    {"chapter_id": 3, "expected_before": "Lỗi cũ ở chương ba.", "after": "Bản đã vá ở chương ba."},
+                ],
+            }), encoding="utf-8")
+            rc, ap, _ = guarded_patch._dispatch([
+                "--workspace", str(ws), "apply-reader",
+                "--novel", "SYNTH_UERR", "--batch", bid, "--patch-file", str(pf),
+                "--ceo-override-posted", "--reason", "Confirmed errata C1 & C3",
+            ])
+            self.assertEqual(rc, 0, ap)
+            self.assertEqual(ap["updated_posted_chapters"], [1, 3])
+            bak_p = nd / ap["posted_backup_relpath"]
+            self.assertTrue(bak_p.is_file())
+            self.assertEqual(c.sha256_file(bak_p), rsha)
+
+            # Refresh release_ready binding on new SHA & export --chapters 1,3 --publish-only!
+            after_sha = ap["after_sha"]
+            bs2 = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            bs2["lifecycle_flags"]["release_ready"] = True
+            for ch_k in ("1", "2", "3"):
+                bs2["chapters"][ch_k]["state"] = "verified"
+                bs2["chapters"][ch_k]["input_sha256"] = after_sha
+            (bd / "BATCH_STATE.json").write_text(json.dumps(bs2, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            exp_dir = bd / "exports" / "errata_c1_3"
+            rc, exp_res, _ = export._dispatch([
+                "--workspace", str(ws), "w5-export",
+                "--novel", "SYNTH_UERR", "--batch", bid,
+                "--chapters", "1,3", "--publish-only",
+                "--out-dir", str(exp_dir),
+                "--ceo-override-posted", "--reason", "Publish errata C1 & C3",
+            ])
+            self.assertEqual(rc, 0, exp_res)
+            self.assertFalse((exp_dir / "FULL_Reader.txt").exists())
+            rcpt = json.loads((exp_dir / "export_receipt.json").read_text(encoding="utf-8"))
+            self.assertTrue(rcpt["publish_only"])
+            self.assertTrue(rcpt["full_reader_omitted"])
+            self.assertEqual(rcpt["publish_chapters"], [1, 3])
+            self.assertEqual(rcpt["reader_current_sha"], after_sha)
+
+
 if __name__ == "__main__":
     unittest.main()

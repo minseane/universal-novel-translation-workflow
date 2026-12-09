@@ -256,36 +256,36 @@
       "bytes": 49
     },
     "core/workflow/helpers/_common.py": {
-      "sha256": "bc6e16e3b85d84dd6f151e822643db6283b33da929134c36e90f33b321b2492c",
-      "bytes": 83765
+      "sha256": "b5b82e3e6fd4176f2ba97f23928b5bfb51848fb745a0c3649d24f7e8285b4c06",
+      "bytes": 84768
     },
     "core/workflow/helpers/_os_lock.py": {
       "sha256": "ca4f2852e6c06cac3ea21ad7862d3ba3e58611fd270da8c3939ce3fe7cb4c001",
       "bytes": 9175
     },
     "core/workflow/helpers/batch.py": {
-      "sha256": "23eff33321431b5d9b16c9f86a6cd9323d8df0240c25fa149f590f3c6f0fd55a",
-      "bytes": 236217
+      "sha256": "044d3350a5f41331b0c1b03e05be04ea9c59cacacaa9f853c2d7cdf33d899a23",
+      "bytes": 237172
     },
     "core/workflow/helpers/CLI_INTERFACE.md": {
       "sha256": "9051af741dacc63d5b2f4f6f112796d63f368109af78ab7160307d0e3b4a3a16",
       "bytes": 15403
     },
     "core/workflow/helpers/export.py": {
-      "sha256": "311fad1819fdd2070a645d3f34428af86c54140f6ac3f9799cca45718abb7b8b",
-      "bytes": 52710
+      "sha256": "8a60df3ec569ac367a7e44958bcdc477fe071a1f3c0b353330a65f0f99c17b1a",
+      "bytes": 54127
     },
     "core/workflow/helpers/guarded_patch.py": {
-      "sha256": "2c027be515b77a752eeb92073c9d26dc0495c8447129f0b8e445bb7002428edb",
-      "bytes": 123880
+      "sha256": "33b6163e345e719cffcf32bc6ea946541b8882716057d51edac5e54e8621862f",
+      "bytes": 126794
     },
     "core/workflow/helpers/integrity.py": {
       "sha256": "2c104b03cf2338c231e898a17315786327ed125b99aefc64a485498b7eab64a5",
       "bytes": 169713
     },
     "core/workflow/helpers/radar.py": {
-      "sha256": "10897e6fd5b1896514c2b6a4d8f34455e5437c4378a7efe6b8588167b28b78d1",
-      "bytes": 41427
+      "sha256": "34683ce73a431f0b39af8c3f7a21baa4aa67e617e6c2e868be572f745b147ca8",
+      "bytes": 47884
     },
     "core/workflow/schemas/ACTIVE_BATCHES.schema.json": {
       "sha256": "f3cc12472cc2a73542dc45b3467067a7807bf89d73420f3df648c1614b3baacc",
@@ -376,8 +376,8 @@
       "bytes": 6792
     },
     "core/workflow/stages/W5_CORRECTION_EXPORT.md": {
-      "sha256": "39e4b05a1f4c7c9fb1e4b474c418f8e14b934d8ed0c5617c2ce3a14f474a845c",
-      "bytes": 3135
+      "sha256": "06cb15ae5f05d479d8d34e89dadd7e1040dabc2de7bb4d683402aa93122a224f",
+      "bytes": 4724
     },
     "core/workflow/stages/W6_LEARNING.md": {
       "sha256": "57bd5d4d34387dd68ae3c311ac644bb1389e46002542c4358c9bdb0c65373064",
@@ -452,8 +452,8 @@
       "bytes": 187
     },
     "core/workflow/tests/test_build2_parity.py": {
-      "sha256": "c2edb395586aad3ad377a0e6749c597846a9c49546b9cdeca23da75b83bb2f41",
-      "bytes": 20197
+      "sha256": "e2ef6969ee002e93d6c6bcb30c63287bae78f454cb430db4e9daa7cbd469d208",
+      "bytes": 25982
     },
     "core/workflow/tests/test_e2e_lifecycle.py": {
       "sha256": "a27a4b7e0cfa3dd369aa3c49998272a0e25c873892bfc9dea8eacf67c77ecdbd",

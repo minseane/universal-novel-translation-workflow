@@ -4457,7 +4457,17 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
 def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
-    s_ch, e_ch = c.parse_range_expr(args.range)
+    raw_rng = getattr(args, "range", None)
+    raw_chs = getattr(args, "chapters", None)
+    if bool(raw_rng) == bool(raw_chs):
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_MARK_POSTED_SCOPE", "Specify exactly one of --range or --chapters.")
+    if raw_chs:
+        target_chapters = c.parse_chapter_selection(raw_chs)
+    else:
+        s_ch, e_ch = c.parse_range_expr(raw_rng)
+        target_chapters = list(range(s_ch, e_ch + 1))
+    override_posted = bool(getattr(args, "ceo_override_posted", False))
+    override_reason = str(getattr(args, "reason", None) or "").strip()
     rdr_path = c.check_input_path(args.reader, workspace, novel_id=args.novel, allowed_root=nd)
     rdr_rel = rdr_path.relative_to(Path(os.path.realpath(nd))).as_posix()
 
@@ -4518,7 +4528,7 @@ def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
         active_set = set(bstate["active_chapters"])
         hold_set = set(bstate["chapters_hold"])
         releasable_set = set(bstate["releasable_chapters"])
-        for ch in range(s_ch, e_ch + 1):
+        for ch in target_chapters:
             if ch not in active_set:
                 raise c.UNTWError(
                     c.EXIT_CONFLICT,
@@ -4569,11 +4579,13 @@ def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
                 if row["status"] != "ADOPTED_EXTERNAL_POSTED" and row["chapter_byte_sha256"] == sp.byte_sha256:
                     posted_set.add(ch)
                     continue
-                if republish_chapter_map is None or republish_chapter_map.get(ch) != sp.byte_sha256:
+                receipt_ok = republish_chapter_map is not None and republish_chapter_map.get(ch) == sp.byte_sha256
+                direct_ok = bool(override_posted and override_reason)
+                if not (receipt_ok or direct_ok):
                     raise c.UNTWError(
                         c.EXIT_CONFLICT,
                         "POSTED_SHA_CONFLICT",
-                        f"Chapter {ch} already POSTED (status={row['status']!r}); matching --ceo-republish-receipt binding exact expected_new_sha is required.",
+                        f"Chapter {ch} already POSTED (status={row['status']!r}); requires --ceo-republish-receipt or --ceo-override-posted --reason \"...\".",
                     )
                 if row["status"] == "ADOPTED_EXTERNAL_POSTED":
                     row["status"] = "NORMAL"
@@ -4861,8 +4873,11 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_mp = sub.add_parser("mark-posted")
     p_mp.add_argument("--novel", required=True)
     p_mp.add_argument("--batch", required=True)
-    p_mp.add_argument("--range", required=True)
+    p_mp.add_argument("--range", default=None)
+    p_mp.add_argument("--chapters", default=None, help="Discrete/mixed chapter selection e.g. 102,107,144")
     p_mp.add_argument("--reader", required=True)
+    p_mp.add_argument("--ceo-override-posted", action="store_true")
+    p_mp.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (no manual JSON receipt required)")
     p_mp.add_argument("--ceo-republish-receipt", default=None)
 
     args = parser.parse_args(argv)
