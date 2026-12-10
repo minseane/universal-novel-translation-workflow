@@ -46,6 +46,10 @@
     "non_blocking_count": { "type": "integer", "minimum": 0 },
     "escalate_reason": { "type": ["string", "null"] },
     "session_handle": { "type": ["string", "null"] },
-    "covered_scope": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+    "worker_session_ref": { "type": ["string", "null"] },
+    "covered_scope": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "selected_tools": { "type": "array", "items": { "type": "object" } },
+    "tool_omission_rationale": { "type": "array", "items": { "type": "object" } },
+    "tool_receipts": { "type": "array", "items": { "type": "object" } }
   }
 }

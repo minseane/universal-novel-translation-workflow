@@ -262,6 +262,7 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         out.setdefault("external_ai_assist", False)
         out.setdefault("external_ai_tools", [])
         out.setdefault("onboarding_env_captured", False)
+        out.setdefault("tool_decisions", {})
         out.setdefault("update_reminder_enabled", True)
         out.setdefault("update_reminder_interval_days", 21)
         out.setdefault("last_update_reminder_at", None)
@@ -337,6 +338,19 @@ def validate_document(kind: str, payload: Any, *, apply_defaults: bool = False) 
                             f"active_batches[{entry['batch_id']}]: overlapping range with {o_bid} on edition {ed}"
                         )
                 ranges_by_ed.setdefault(ed, []).append((rr["start"], rr["end"], entry["batch_id"]))
+
+    elif kind == "TASK_RESULT" and not errors:
+        if any(data.get(k) for k in ("selected_tools", "tool_omission_rationale", "tool_receipts")):
+            from core.workflow.helpers.tool_obligations import validate_tool_obligations  # noqa: PLC0415
+
+            t_res = validate_tool_obligations(
+                selected_tools=data.get("selected_tools") or (),
+                tool_omission_rationale=data.get("tool_omission_rationale") or (),
+                tool_receipts=data.get("tool_receipts") or (),
+                require_receipts=True,
+            )
+            for err in t_res["errors"]:
+                errors.append(f"TASK_RESULT_TOOL_OBLIGATION:{err}")
 
     elif kind == "EGRESS_CONSENT" and not errors:
         for idx, item in enumerate(data["allowed_files"]):

@@ -19,6 +19,7 @@
   - `<path>`: `<sha256>`
 - Output Contract:
   - Write staged output to `<exact staging path>` (or emit structured findings in transcript if `read_only_transcript`)
-  - Return valid `TASK_RESULT` JSON (`status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT`, optional `session_handle` + `covered_scope[]`, `summary_lines <= 30`)
+  - Return valid `TASK_RESULT` JSON (`status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT`, optional `session_handle` + `worker_session_ref` + `covered_scope[]`, `summary_lines <= 30`, plus `selected_tools[]` / `tool_omission_rationale[]` / `tool_receipts[]` whenever applicable tools exist)
+  - Tool Execution Integrity: every `selected_tools[]` item MUST close with a machine-checkable `tool_receipts[]` entry (`locator` + `exit_code=0` + `output_sha256` + `primary_verified` for cloud, OR `FALLBACK_JUSTIFIED`/`SKIPPED_SCOPE_CHANGED`/`UNAVAILABLE`/`DECLINED` with concrete `reason` + `fallback_used`; `--version`/`--help`/bare `"USED"` is rejected)
   - Recovery (`RESUME FIRST — RE-DISPATCH LAST`): on quota/429/compaction, check native runtime session -> read-only transcript -> disk receipt; resume existing handle in-place and re-dispatch ONLY unfinished remainders if resume is unavailable.
 ```

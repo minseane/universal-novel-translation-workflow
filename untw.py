@@ -115,6 +115,7 @@ def _print_help() -> None:
         "  export     W5 multi-format & EPUB 3 export, freeze-exports & spoiler-free /wiki export\n"
         "  radar      Deterministic Layer-1 multilang radar & Layer-3 family sweep\n"
         "  diagnose   Read-only workspace, Python, helper-import, WAL/lock & Tier-3 health check (0 writes)\n"
+        "  context-budget  One-call read-only context budget & workload estimator (Main + subagents, 0 writes)\n"
         "  lint       Run harness integrity & leak sensor (tools/lint_harness.py)\n"
         "  bridges    Check or regenerate 5-ADE subagent bridges (tools/sync_agent_bridges.py)\n"
         "  --version  Print UNTW version\n"
@@ -369,6 +370,13 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "diagnose":
         return _run_diagnose(args[1:], env_val)
+    if args and args[0] == "context-budget":
+        default_str = str(DEFAULT_ROOT)
+        if not sys.path or sys.path[0] != default_str:
+            sys.path.insert(0, default_str)
+        from core.workflow.helpers import context_budget as _cb  # noqa: PLC0415
+
+        return int(_cb.main(args[1:]))
 
     env_root: Path | None = None
     if env_val is not None and env_val != "":

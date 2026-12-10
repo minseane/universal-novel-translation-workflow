@@ -27,6 +27,20 @@
     "external_ai_assist": { "type": "boolean" },
     "external_ai_tools": { "type": "array", "items": { "type": "string", "minLength": 1 } },
     "onboarding_env_captured": { "type": "boolean" },
+    "tool_decisions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["decision"],
+        "properties": {
+          "decision": { "enum": ["allow", "global_never", "project_only", "defer"] },
+          "scope_id": { "type": ["string", "null"] },
+          "trigger": { "type": ["string", "null"] },
+          "updated_at": { "type": ["string", "null"] }
+        }
+      }
+    },
     "default_w3_lane": { "type": ["string", "null"], "enum": ["external_adapter", "agent_direct", null] },
     "default_w3_adapter": {
       "type": ["string", "null"],

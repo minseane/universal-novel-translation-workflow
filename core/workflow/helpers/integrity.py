@@ -290,17 +290,55 @@ def cmd_check_egress_consent(args: Any, workspace: Path) -> dict[str, Any]:
             res["staged_files"] = staged_targets
             res["staged_manifest"] = staged_manifest
         if bind_path is not None:
-            binding_doc = {
+            existing_doc: dict[str, Any] = {}
+            if bind_path.is_file():
+                try:
+                    parsed_prev = json.loads(c.read_bytes_strict(bind_path).decode("utf-8"))
+                    if isinstance(parsed_prev, dict):
+                        existing_doc = parsed_prev
+                except (OSError, ValueError, UnicodeDecodeError):
+                    existing_doc = {}
+            req_nb_id = str(args.notebook_id or "").strip()
+            prev_same_scope = (
+                existing_doc.get("novel_id") == args.novel
+                and existing_doc.get("service") == args.service
+            )
+            prev_nb_id = str(existing_doc.get("notebook_id") or "").strip() if prev_same_scope else ""
+            effective_nb_id = req_nb_id or prev_nb_id
+            remote_sources: dict[str, Any] = {}
+            query_receipts: list[Any] = []
+            archived_bindings: list[Any] = list(existing_doc.get("archived_bindings") or []) if prev_same_scope else []
+            if prev_same_scope:
+                prev_remote = existing_doc.get("remote_sources")
+                prev_queries = existing_doc.get("query_receipts")
+                if not prev_nb_id or not req_nb_id or prev_nb_id == req_nb_id:
+                    if isinstance(prev_remote, dict):
+                        remote_sources = dict(prev_remote)
+                    if isinstance(prev_queries, list):
+                        query_receipts = list(prev_queries)
+                elif isinstance(prev_remote, dict) or isinstance(prev_queries, list):
+                    archived_bindings.append({
+                        "notebook_id": prev_nb_id,
+                        "bound_at": existing_doc.get("bound_at"),
+                        "remote_sources": dict(prev_remote) if isinstance(prev_remote, dict) else {},
+                        "query_receipts": list(prev_queries) if isinstance(prev_queries, list) else [],
+                    })
+            binding_doc: dict[str, Any] = {
                 "schema_version": 1,
                 "novel_id": args.novel,
                 "service": args.service,
-                "notebook_id": args.notebook_id or "",
+                "notebook_id": effective_nb_id,
                 "consent_sha256": consent_sha,
                 "verified_files": res["verified_files"],
+                "remote_sources": remote_sources,
+                "query_receipts": query_receipts,
                 "bound_at": c.utc_now_iso(),
             }
+            if archived_bindings:
+                binding_doc["archived_bindings"] = archived_bindings
             c.atomic_write_json(bind_path, binding_doc, allowed_root=nd)
             res["binding_path"] = str(bind_path)
+            res["binding_merged_existing"] = bool(prev_same_scope and (remote_sources or query_receipts))
         return res
 
     if args.stage_chunks_dir or args.write_binding:

@@ -1393,16 +1393,20 @@ def cmd_scan_adoption_inputs(args: Any, workspace: Path) -> dict[str, Any]:
 
 def cmd_prefs(args: Any, workspace: Path) -> dict[str, Any]:
     uc_dir = workspace / "user_config"
-    uc_dir.mkdir(parents=True, exist_ok=True)
-    pfile = c.assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
 
     if args.subcmd == "prefs-get":
+        if not uc_dir.exists():
+            prefs = vs.apply_legacy_defaults("USER_PREFERENCES", {"schema_version": 1})
+            return {"status": "OK", "preferences": prefs}
+        pfile = c.assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
         if pfile.is_file():
             prefs = c.load_json_validated(pfile, "USER_PREFERENCES", apply_defaults=True)
         else:
             prefs = vs.apply_legacy_defaults("USER_PREFERENCES", {"schema_version": 1})
         return {"status": "OK", "preferences": prefs}
 
+    uc_dir.mkdir(parents=True, exist_ok=True)
+    pfile = c.assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
     lock_p = c.assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
     with c._os_lock.acquire_stable_lock(lock_p, op="prefs_write"):
         if pfile.is_file():
@@ -1423,10 +1427,23 @@ def cmd_prefs(args: Any, workspace: Path) -> dict[str, Any]:
             prefs["host_environment"] = args.host_environment or None
         if getattr(args, "external_ai_assist", None) is not None:
             prefs["external_ai_assist"] = args.external_ai_assist == "on"
-        if getattr(args, "external_ai_tools", None):
+        if getattr(args, "external_ai_tools", None) is not None:
             prefs["external_ai_tools"] = [str(x).strip() for x in args.external_ai_tools if str(x).strip()]
         if getattr(args, "onboarding_env_captured", False):
             prefs["onboarding_env_captured"] = True
+        tool_decisions_args = getattr(args, "tool_decision", None) or []
+        if tool_decisions_args:
+            from core.workflow.helpers import tool_obligations as _to  # noqa: PLC0415
+
+            td_map = dict(prefs.get("tool_decisions") or {})
+            now_iso = c.utc_now_iso()
+            for spec in tool_decisions_args:
+                try:
+                    canonical, entry = _to.parse_tool_decision_spec(spec, updated_at=now_iso)
+                except ValueError as exc:
+                    raise c.UNTWError(c.EXIT_USAGE, "INVALID_TOOL_DECISION", str(exc)) from exc
+                td_map[canonical] = entry
+            prefs["tool_decisions"] = td_map
         if getattr(args, "default_w3_lane", None) is not None:
             prefs["default_w3_lane"] = args.default_w3_lane or None
         if getattr(args, "default_w3_adapter", None) is not None:
@@ -6679,6 +6696,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_ps.add_argument("--external-ai-assist", choices=["on", "off"], default=None)
     p_ps.add_argument("--external-ai-tools", nargs="*", default=None)
     p_ps.add_argument("--onboarding-env-captured", action="store_true")
+    p_ps.add_argument("--tool-decision", action="append", default=[], help="Durable tool decision: <tool>=<allow|global_never|project_only:id|defer[:trigger]>")
     p_ps.add_argument("--default-w3-lane", choices=["external_adapter", "agent_direct", ""], default=None)
     p_ps.add_argument("--default-w3-adapter", choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct", ""], default=None)
     p_ps.add_argument("--update-reminder", choices=["on", "off"], default=None)
