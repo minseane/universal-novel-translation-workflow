@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UNTW W5 Multi-Format & EPUB 3 Export Gate, Level-3 Freeze & Spoiler-Free /wiki Export."""
+"""UNTW W5 Multi-Format & EPUB 3 Export Gate & Level-3 Freeze."""
 
 from __future__ import annotations
 
@@ -124,20 +124,6 @@ def _safe_format_template(tpl: str, values: dict[str, Any], allowed_fields: froz
             raise c.UNTWError(c.EXIT_USAGE, "INVALID_TEMPLATE_SPEC", f"{label} rendered placeholder {{{field_name}}} exceeds safe length.")
         out.append(rendered_val)
     return "".join(out)
-
-
-def _md_escape_cell(val: Any) -> str:
-    return (
-        str(val)
-        .replace("\r\n", " ")
-        .replace("\r", " ")
-        .replace("\n", " ")
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("|", "\\|")
-        .strip()
-    )
 
 
 def _extract_heading_subtitle(heading: str) -> str:
@@ -904,159 +890,8 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
     return {"status": "OK", **receipt}
 
 
-def cmd_glossary_export(args: Any, workspace: Path) -> dict[str, Any]:
-    """Spoiler-free /wiki export: strict public allowlist, fail-closed on null/ambiguous first_use."""
-    nd = c.get_novel_dir(workspace, args.novel)
-    profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
-    cmap = c.load_chapter_map(nd)
-    eff_edition = getattr(args, "edition", None) or profile["primary_edition_id"]
-    omit_summaries = bool(getattr(args, "omit_summaries", False))
-
-    posted_chapter_set: set[int] | None = None
-    if args.up_to_chapter is not None:
-        cutoff = int(args.up_to_chapter)
-    else:
-        posted_chapter_set = {
-            int(r["canonical_chapter"])
-            for r in cmap
-            if r.get("posted", "").lower() == "true" and (not r.get("edition_id") or r.get("edition_id") == eff_edition)
-        }
-        cutoff = max(posted_chapter_set, default=0)
-
-    public_entries: list[dict[str, Any]] = []
-    legacy_missing_first_use: list[dict[str, Any]] = []
-    for t in mg.get("terms", []):
-        if t.get("decision_status") == "deprecated":
-            continue
-        fu = t.get("first_use")
-        prov_str = str(t.get("provenance", "")).strip().lower()
-        is_adopted_legacy = prov_str.startswith("adopted_") or str(t.get("remark", "")).strip().lower().startswith("adopted_from:")
-        if fu is None or not vs.is_strict_int(fu) or fu < 1:
-            if is_adopted_legacy:
-                legacy_missing_first_use.append(
-                    {
-                        "source": t["source"],
-                        "target": t["target"],
-                        "category": t["category"],
-                        "canonical_id": t["canonical_id"],
-                    }
-                )
-                continue
-            raise c.UNTWError(
-                c.EXIT_GATE_BLOCKED,
-                "AMBIGUOUS_FIRST_USE",
-                f"Active glossary term {t.get('canonical_id')!r} ({t.get('source')!r}) has null/ambiguous first_use; failing closed to prevent spoilers.",
-            )
-        if posted_chapter_set is not None:
-            if fu not in posted_chapter_set:
-                continue
-        elif fu > cutoff:
-            continue
-        # Strict public allowlist ONLY (strips remark, negative_guards, change_history, provenance & future-chapter senses!)
-        eligible_senses: list[dict[str, Any]] = []
-        for s in t.get("senses") or []:
-            if not isinstance(s, dict):
-                continue
-            s_fu = s.get("first_use")
-            if s_fu is not None and vs.is_strict_int(s_fu):
-                if posted_chapter_set is not None:
-                    if s_fu not in posted_chapter_set:
-                        continue
-                elif s_fu > cutoff:
-                    continue
-            meaning = str(s.get("meaning", ""))
-            # Strip any spoiler-tagged clauses (including multiline spoilers)
-            if re.search(r"(?i)\[\s*spoiler", meaning):
-                meaning = re.sub(r"(?is)\[\s*spoiler[^\]]*\].*$", "", meaning).strip()
-            eligible_senses.append({**s, "meaning": meaning})
-        summary = eligible_senses[0]["meaning"] if eligible_senses else ""
-        public_entries.append(
-            {
-                "source": t["source"],
-                "target": t["target"],
-                "category": t["category"],
-                "summary": summary,
-                "first_use": fu,
-            }
-        )
-    public_entries.sort(key=lambda x: (x["first_use"], x["category"], x["target"]))
-
-    if args.format == "md":
-        if omit_summaries:
-            lines = [f"# Glossary & Cast Wiki (Up to Chapter {cutoff})", "", "| Term | Original | Category | First Appearance |", "|---|---|---|---|"]
-            for e in public_entries:
-                lines.append(f"| {_md_escape_cell(e['target'])} | {_md_escape_cell(e['source'])} | `{_md_escape_cell(e['category'])}` | Ch. {e['first_use']} |")
-        else:
-            lines = [f"# Glossary & Cast Wiki (Up to Chapter {cutoff})", "", "| Term | Original | Category | First Appearance | Summary |", "|---|---|---|---|---|"]
-            for e in public_entries:
-                lines.append(
-                    f"| {_md_escape_cell(e['target'])} | {_md_escape_cell(e['source'])} | `{_md_escape_cell(e['category'])}` | Ch. {e['first_use']} | {_md_escape_cell(e['summary'])} |"
-                )
-        rendered = "\n".join(lines) + "\n"
-    else:
-        lines = [f"Glossary & Cast Wiki (Up to Chapter {cutoff})", ""]
-        for e in public_entries:
-            if omit_summaries:
-                lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, Ch. {e['first_use']}]")
-            else:
-                lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, Ch. {e['first_use']}]: {e['summary']}")
-        rendered = "\n".join(lines) + "\n"
-
-    if legacy_missing_first_use and getattr(args, "include_legacy_unnumbered", False):
-        if args.format == "md":
-            rendered += "\n## Adopted Legacy Terms (First Appearance Unassigned)\n\n| Term | Original | Category |\n|---|---|---|\n"
-            for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
-                rendered += f"| {_md_escape_cell(e['target'])} | {_md_escape_cell(e['source'])} | `{_md_escape_cell(e['category'])}` |\n"
-        else:
-            rendered += "\nAdopted Legacy Terms (First Appearance Unassigned)\n"
-            for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
-                rendered += f"- {e['target']} ({e['source']}) [{e['category']}]\n"
-
-    out_str: str | None = None
-    if args.out:
-        out_p = c.assert_safe_report_output(
-            c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=nd),
-            nd,
-        )
-        rel_out = out_p.relative_to(Path(os.path.realpath(nd))).as_posix()
-        rel_cf = rel_out.casefold()
-        if rel_cf.startswith(("batches/", "source/", "history/")):
-            raise c.UNTWError(
-                c.EXIT_CONFLICT,
-                "FORBIDDEN_OUTPUT_PATH",
-                f"glossary-export cannot overwrite protected batch/source/authority path: {rel_out}",
-            )
-        out_real = Path(os.path.realpath(out_p))
-        for r in cmap:
-            if str(r.get("posted", "")).strip().lower() == "true":
-                prel = str(r.get("posted_reader_relpath") or "").strip()
-                if prel:
-                    try:
-                        if Path(os.path.realpath(nd / prel)) == out_real:
-                            raise c.UNTWError(
-                                c.EXIT_CONFLICT,
-                                "FORBIDDEN_OUTPUT_PATH",
-                                f"glossary-export cannot overwrite POSTED snapshot: {prel}",
-                            )
-                    except OSError:
-                        pass
-        c.atomic_write_bytes(out_p, rendered.encode("utf-8"), allowed_root=nd)
-        out_str = str(out_p)
-    return {
-        "status": "OK",
-        "edition_id": eff_edition,
-        "omit_summaries": omit_summaries,
-        "up_to_chapter": cutoff,
-        "exported_terms": len(public_entries),
-        "legacy_terms_missing_first_use": len(legacy_missing_first_use),
-        "out_path": out_str,
-        "content": rendered,
-    }
-
-
 def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
-    parser = c.UNTWArgumentParser(prog="export.py", description="UNTW W5 Export, Freeze & Spoiler-Free Wiki Helper")
+    parser = c.UNTWArgumentParser(prog="export.py", description="UNTW W5 Export & Freeze Helper")
     parser.add_argument("--workspace", default=None)
     parser.add_argument("--json", action="store_true")
     sub = parser.add_subparsers(dest="subcmd", required=True)
@@ -1082,15 +917,6 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_fr.add_argument("--batch", required=True)
     p_fr.add_argument("--reason", default=None)
 
-    p_gl = sub.add_parser("glossary-export")
-    p_gl.add_argument("--novel", required=True)
-    p_gl.add_argument("--edition", default=None)
-    p_gl.add_argument("--up-to-chapter", type=int, default=None)
-    p_gl.add_argument("--format", default="md", choices=["md", "txt"])
-    p_gl.add_argument("--out", default=None)
-    p_gl.add_argument("--omit-summaries", action="store_true")
-    p_gl.add_argument("--include-legacy-unnumbered", action="store_true")
-
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)
     with c.helper_lease(workspace, op=f"export:{args.subcmd}"):
@@ -1098,8 +924,6 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_w5_export(args, workspace)
         elif args.subcmd == "freeze-exports":
             res = cmd_freeze_exports(args, workspace)
-        elif args.subcmd == "glossary-export":
-            res = cmd_glossary_export(args, workspace)
         else:
             raise c.UNTWError(c.EXIT_USAGE, "UNKNOWN_SUBCOMMAND", f"Unknown subcommand {args.subcmd}")
     return c.EXIT_OK, res, bool(args.json)

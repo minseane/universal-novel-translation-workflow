@@ -23,7 +23,6 @@
 | `/level` | Switch adaptive guidance level | `core/workflow/COMMUNICATION_PROTOCOL.md` | `python -B untw.py batch prefs-get \| prefs-set \| check-update-reminder` · `context-budget --json` |
 | `/compare` | 0-token source/raw0/reader diff | `core/workflow/stages/W5_CORRECTION_EXPORT.md` | `python -B untw.py batch diff-view --layout stacked\|html\|table` |
 | `/save-edits` | Lock manual Reader edits (`E_reverts_fix`) | `core/workflow/stages/W5_CORRECTION_EXPORT.md` | `python -B untw.py patch sync-manual-edit` |
-| `/wiki` | Spoiler-free glossary export | `core/workflow/stages/W5_CORRECTION_EXPORT.md` | `python -B untw.py export glossary-export [--up-to-chapter <N>]` |
 | `/upgrade` | Safe upstream upgrade | `UPGRADE.md` + `untw-lesson-repair` | `python -B untw.py diagnose --json` · `lint --strict` · `bridges --check` · `batch prefs-set --mark-update-checked` |
 
 ## 3. W4 vs W6 Tier-2/Tier-3 Write Boundary (`P0-3`)

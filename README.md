@@ -45,7 +45,6 @@ Translating 5 chapters with AI is easy. Translating a 500-chapter webnovel or li
 - **Your Manual Edits & Published Chapters Are Sacred — Yet Safely Patchable:** Polish any line yourself and save it with `/save-edits` so AI reviewers never overwrite your phrasing. Once chapters are marked published, UNTW locks them against accidental edits — and when readers report a typo in published chapters, UNTW automatically backs up the original snapshot, patches only the requested chapters, and exports publish-only updates cleanly.
 - **Full Transparency — You Always Have the Final Say:** Never guess what an AI proofreader changed. Review every suggested edit side by side in full, approve or reject anything in one reply, or open an offline HTML comparison page with `/compare`.
 - **Ready for 16 Target Languages & 7 Popular Genres:** Start from Chinese, Japanese, Korean, or English novels and translate into **16 target languages** (*English, Vietnamese, Chinese, Japanese, Korean, Spanish, Indonesian, Portuguese, Russian, Thai, French, German, Arabic (RTL), Turkish, Italian, and Hindi*) across **7 genres** (*Xianxia/Wuxia, LitRPG/Isekai, Romance/Slice of Life, Sci-Fi/Mystery, Historical/Military, Mythology/Horror, and General Fiction*) — or create your own custom presets that survive future upgrades.
-- **One-Command Spoiler-Free Character Wiki (`/wiki`):** Generate a clean character & terminology guide for your readers up to any chapter (e.g., *up to Chapter 50*) with later plot spoilers automatically hidden.
 - **Resume Exactly Where You Stopped:** Hit a rate limit or close your editor mid-batch? UNTW picks up from the exact unfinished chapter so you never pay to re-translate completed work.
 - **100% Local & Private by Default:** Your manuscripts, glossaries, and settings stay strictly on your own computer — never pushed to GitHub or uploaded to any cloud service unless you explicitly choose to.
 
@@ -119,7 +118,6 @@ Talk naturally in your own language — or type any of these shortcuts:
 | `/w6` | Turn recurring fixes into permanent style & glossary lessons for future batches. |
 | `/compare` | Compare *Original / First Draft / Polished Draft* side by side in terminal or local HTML. |
 | `/save-edits` | Lock manual edits you made in your text editor so AI reviewers never undo them. |
-| `/wiki` | Export a spoiler-free character & terminology guide up to any chapter number. |
 | `/level` | Choose how much guidance you want (`beginner`, `standard`, `veteran`, or `off`). |
 | `/upgrade` | Update UNTW safely without touching your novels or personal settings (see [UPGRADE.md](UPGRADE.md)). |
 

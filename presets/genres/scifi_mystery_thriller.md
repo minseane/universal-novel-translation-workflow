@@ -10,7 +10,7 @@
 In mysteries, forensics, and hard sci-fi, **precision IS the plot** — a single slipped timestamp, flipped direction, leaked spoiler, or "smoothed" contradiction can ruin a 200-chapter puzzle:
 - **`[HARD]` Anti-Disambiguation Law:** If the source intentionally withholds a suspect's gender, height, identity, or exact phrasing via neutral pronouns, shadowy wording, or a verbal pun, **the translation MUST preserve the exact same ambiguity!** (e.g., NEVER render `"a hooded figure in a dark raincoat"` as `"a man in a dark raincoat"`!)
 - **`[HARD]` Anti-Rationalization Law (Do NOT "Fix" Witness Contradictions!):** If a witness gives a subtly inconsistent timestamp (`10:15` vs `10:20`) or contradicts an earlier physical clue, **preserve the discrepancy verbatim** — it is almost certainly an intentional alibi crack!
-- **`[HARD]` Anti-Spoiler Glossary & `/wiki` Lock:** NEVER reveal future culprits, undercover identities, or twist explanations inside `MASTER_GLOSSARY.json` notes, `first_use` metadata, or translator asides!
+- **`[HARD]` Anti-Spoiler Glossary Lock:** NEVER reveal future culprits, undercover identities, or twist explanations inside `MASTER_GLOSSARY.json` notes, `first_use` metadata, or translator asides!
 - **`[HARD]` Quantified Evidence & Modality Are Blocking:** Every timestamp, distance, left/right anatomy side, ante-mortem vs post-mortem wound distinction, weapon caliber, orbital metric, and epistemic hedge (`allegedly`, `probably`, `not necessarily`, `suspect` vs `culprit`) must match source 100%.
 
 ---
@@ -59,4 +59,4 @@ In mysteries, forensics, and hard sci-fi, **precision IS the plot** — a single
 - [ ] `100%` of timestamps, measurements, anatomical directions, ante/post-mortem clues, and sci-fi specs verified (`0` flips).
 - [ ] `0` premature disambiguation of masked/hidden culprits (gender, identity, wordplay) and `0` "fixed" witness contradictions.
 - [ ] `0` `suspect -> killer` errors; epistemic hedges (`maybe`, `apparently`, `around`) preserved verbatim.
-- [ ] Forensic, legal, and sci-fi terminology 100% locked in `MASTER_GLOSSARY.json` with `0` spoilers in `/wiki` notes.
+- [ ] Forensic, legal, and sci-fi terminology 100% locked in `MASTER_GLOSSARY.json` with `0` spoilers in glossary notes.

@@ -87,7 +87,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             "validate-w3-chunk", "merge-w3-direct", "intake-raw0", "check-a51",
             "system-stage", "system-apply", "system-recover",
             "apply-reader", "sync-manual-edit", "commit-deltas", "rollback", "compact-history",
-            "w5-export", "freeze-exports", "glossary-export",
+            "w5-export", "freeze-exports",
             "scan", "sweep-family",
             "--strict", "--core-only", "--scan-archive", "--check", "--apply",
         ]
@@ -519,12 +519,11 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             self.assertEqual((cdir / "SOURCE" / "a" / "chunk.txt").read_text(encoding="utf-8"), "ALPHA_CONTENT\n")
             self.assertEqual((cdir / "SOURCE" / "b" / "chunk.txt").read_text(encoding="utf-8"), "BETA_CONTENT\n")
 
-            # Stage-context w1 blocked from mutating CANON_STYLE.md; convert-source & glossary-export blocked from RAW0.txt
+            # Stage-context w1 blocked from mutating CANON_STYLE.md; convert-source blocked from RAW0.txt
             d_bad = bd / "staging" / "d_w1_style.jsonl"
             d_bad.write_text(json.dumps({"target_file": "CANON_STYLE.md", "append_rule": "unauthorized"}) + "\n", encoding="utf-8")
             self.assertEqual(guarded_patch.main(["--workspace", str(ws), "commit-deltas", "--novel", "reg_n", "--deltas", str(d_bad), "--stage-context", "w1"]), c.EXIT_GATE_BLOCKED)
             self.assertEqual(batch.main(["--workspace", str(ws), "convert-source", "--input", str(src), "--out", str(bd / "RAW0.txt")]), c.EXIT_CONFLICT)
-            self.assertEqual(export.main(["--workspace", str(ws), "glossary-export", "--novel", "reg_n", "--out", str(bd / "RAW0.txt")]), c.EXIT_CONFLICT)
 
             # WAL unknown status fails closed without deleting files; orphan .intent_stage_* cleaned up
             orphan = nd / "history" / ".intent_stage_orphan_precommit"
@@ -655,7 +654,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             # Full workspace regressions: helper_lease corrupt fail-closed, WAL STAGING corrupt, Reader duplicate+delete rollback,
             # sync-manual-edit difflib middle-line delete + stale invalidation, Tier-2 rollback superseded guard,
             # multi-MD restore_full -> S0, strict bool "false" receipts, check-source same-SHA NOOP on W4,
-            # frozen --out-zip guard, multiline /wiki spoiler strip, case-insensitive .PY Tier-3 guard, system-recover missing .bak
+            # frozen --out-zip guard, case-insensitive .PY Tier-3 guard, system-recover missing .bak
             ws = troot / "ws"
             ws.mkdir()
             for rel in ("core", "presets", "tools", "assets", "docs", ".agents", ".claude", ".codex", ".cursor", ".github", ".opencode"):
@@ -767,7 +766,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             bad_hold.write_text(json.dumps({"approved": "false", "batch_id": "C1_1"}), encoding="utf-8")
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-hold", "--novel", "r2_n", "--batch", "C1_1", "--chapters", "1-1", "--ceo-hold-receipt", str(bad_hold)]), c.EXIT_GATE_BLOCKED)
 
-            # Tier-2 rollback superseded guard + multi-MD restore_full -> S0 + multiline /wiki spoiler strip
+            # Tier-2 rollback superseded guard + multi-MD restore_full -> S0
             def _mk_term(cid: str, src_s: str, dst_s: str, meaning: str) -> dict:
                 return {
                     "canonical_id": cid, "source": src_s, "source_variants": [], "target": dst_s,
@@ -789,13 +788,6 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             )
             rc1, r1, _ = guarded_patch._dispatch(["--workspace", str(ws), "commit-deltas", "--novel", "r2_n", "--deltas", str(d1), "--stage-context", "w4", "--gate1-approved"])
             self.assertEqual(rc1, 0)
-            # Multiline spoiler stripped from /wiki
-            wiki_f = nd / "staging" / "wiki_sp.md"
-            self.assertEqual(export.main(["--workspace", str(ws), "glossary-export", "--novel", "r2_n", "--up-to-chapter", "1", "--out", str(wiki_f)]), 0)
-            wtxt = wiki_f.read_text(encoding="utf-8")
-            self.assertIn("Safe desc", wtxt)
-            self.assertNotIn("Hidden line 1", wtxt)
-            self.assertNotIn("Hidden line 2", wtxt)
 
             # Commit D2 modifying MASTER_GLOSSARY -> rolling back D1 MUST fail closed (ROLLBACK_SUPERSEDED_BY_NEWER_DELTA)!
             d2 = bd / "staging" / "d2.jsonl"

@@ -184,16 +184,6 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
             self.assertEqual(rc, 0, gq)
             self.assertEqual(gq["total_matches"], 1)
 
-            # /wiki NEW-10: --edition, --omit-summaries, escape | and \n
-            rc, wk_omit, _ = export._dispatch(["--workspace", str(ws), "glossary-export", "--novel", "SYNTH_R4", "--up-to-chapter", "5", "--omit-summaries"])
-            self.assertEqual(rc, 0, wk_omit)
-            self.assertEqual(wk_omit["exported_terms"], 2)
-            rc, wk, _ = export._dispatch(["--workspace", str(ws), "glossary-export", "--novel", "SYNTH_R4", "--up-to-chapter", "5"])
-            self.assertEqual(rc, 0, wk)
-            wk_md = wk.get("markdown") or wk.get("content") or ""
-            self.assertIn("Pipe\\|Cell", wk_md)
-            self.assertNotIn("Line1\nPipe", wk_md)
-
             # Start batch & test radar advisory checks + diff-view + apply-reader UNSYNCED_MANUAL_EDIT
             rc, st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_R4", "--range", "1-2", "--session", "S1"])
             bid = st["batch_id"]
@@ -426,10 +416,9 @@ class TestBuild2WP5SurgicalPostedErrataUNTW(unittest.TestCase):
             rc_cl, cl_res, _ = batch._dispatch(["--workspace", str(ws), "close", "--novel", "SYNTH_UERR", "--batch", bid, "--session", "S1"])
             self.assertEqual(rc_cl, 0, cl_res)
 
-            # Tier-1 Blind QA P2 guards: width bomb blocked, <br> escaped, not_posted classified as draft, E04 compound review advisory
+            # Tier-1 Blind QA P2 guards: width bomb blocked, not_posted classified as draft, E04 compound review advisory
             with self.assertRaises(c.UNTWError):
                 export._safe_format_template("{chapter:9999999d}", {"chapter": 1}, allowed_fields={"chapter"}, label="test")
-            self.assertEqual(export._md_escape_cell("A<br>B|C"), "A&lt;br&gt;B\\|C")
             self.assertEqual(batch._classify_adoption_hint(Path("Reader_not_posted.txt"), None), "translated_draft_candidate")
             e04 = guarded_patch._find_related_compound_review_candidates(
                 [
@@ -525,7 +514,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
             a_errs = ainiee.AiNieeAdapter().verify_delivery(delivery_dir=ad, master_glossary=mg, novel_profile={})
             self.assertTrue(any("ceo_lock" in e for e in a_errs), a_errs)
 
-        # 3. /wiki blocks Windows case-insensitive Batches/ path & build-review-pkg rejects invalid JSON/oversized item
+        # 3. build-review-pkg rejects invalid JSON/oversized item & sweep-posted blocks overwrite
         with tempfile.TemporaryDirectory() as tmp:
             ws = _make_isolated_ws(Path(tmp))
             batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_T2", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "cultivation_eastern_fantasy", "--w3-lane", "agent_direct"])
@@ -537,9 +526,6 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
             _, st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_T2", "--range", "1-1", "--session", "S1", "--w3-lane", "agent_direct"])
             bid = st["batch_id"]
             bd = nd / "batches" / bid
-            with self.assertRaises(c.UNTWError) as ctx_w:
-                export._dispatch(["--workspace", str(ws), "glossary-export", "--novel", "SYNTH_T2", "--out", str(nd / "Batches" / bid / "Reader_CURRENT.txt")])
-            self.assertEqual(ctx_w.exception.code, "FORBIDDEN_OUTPUT_PATH")
 
             bad_items = bd / "staging" / "bad_items.json"
             bad_items.write_text(json.dumps({"findings": []}), encoding="utf-8")

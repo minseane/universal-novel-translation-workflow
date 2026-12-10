@@ -62,10 +62,7 @@ Switch lanes anytime per batch by saying *"Run this batch with Lane B direct tra
    - Runs `python -B untw.py patch sync-manual-edit --novel <novel_id> --batch <batch_id>`.
    - Protects every manually edited sentence with **`E_reverts_fix`** (`actor: "user_manual_edit"`) so AI reviewers never overwrite your phrasing, while blocking accidental edits to `POSTED` chapters.
    - At the start of `/w5`, if UNTW detects unsynced disk changes, it asks one quick question before exporting.
-3. **Export Spoiler-Free Glossary Wiki — `/wiki [up_to_chapter]`** *(or "Export a character wiki up to chapter 50")*
-   - Runs `python -B untw.py export glossary-export --novel <novel_id> --up-to-chapter 50 --format md` (when `--up-to-chapter` is omitted, defaults to the latest `POSTED` chapter cutoff; supports `--edition`, `--omit-summaries`, and `--include-legacy-unnumbered`).
-   - Exports only public fields (`source, target, category, summary, first_use`), escapes Markdown table separators safely, strips internal notes, and fails closed (`AMBIGUOUS_FIRST_USE`) unless legacy unnumbered terms are explicitly opted in.
-4. **Two-Scope Surgical Errata for `POSTED` Chapters (`W5`)**
+3. **Two-Scope Surgical Errata for `POSTED` Chapters (`W5`)**
    - **Scope 1 (in-scope / authorized chapters):** Automatically backs up the pre-edit snapshot under `history/posted_readers/`, applies atomic WAL patches with `--ceo-override-posted --reason "..."` (or legacy `--ceo-republish-receipt` for scripted audits), and supports discrete `--chapters 102,107,144` plus `--publish-only` export (no duplicate `FULL_Reader.txt`).
    - **Scope 2 (older published chapters outside the current batch):** Always scans read-only first (`python -B untw.py radar sweep-posted --novel <id> --term "..."`) and asks explicit user confirmation before expanding edits.
 

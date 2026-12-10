@@ -264,7 +264,7 @@ def assert_safe_report_output(
     *,
     forbidden_paths: tuple[Path, ...] | list[Path] = (),
 ) -> Path:
-    """Block report/wiki exports from overwriting canonical novel authority files, SOURCE, history, or locks."""
+    """Block report exports from overwriting canonical novel authority files, SOURCE, history, or locks."""
     resolved = assert_no_junction_escape(out_path, novel_dir)
     nd_real = Path(os.path.realpath(novel_dir))
     rel = resolved.relative_to(nd_real).as_posix()

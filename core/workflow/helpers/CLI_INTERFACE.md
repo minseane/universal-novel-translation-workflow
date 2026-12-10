@@ -12,7 +12,7 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 ## Standard Exit Codes
 - `0` — `OK / NOOP`
 - `2` — `USAGE / SCHEMA_ERROR`
-- `3` — `GATE_BLOCKED` (`EGRESS_CONSENT_REQUIRED`, `PUA_OBFUSCATION_DETECTED`, `RETENTION_DROP_EXCEEDED`, `BODY_MISSING_GATE`, `TITLE_ONLY_GATE`, `DUPLICATE_CHAPTER_HEADING`, `A51` unmet, `AMBIGUOUS_FIRST_USE`, `QUEUED_FOR_HUMAN_REVIEW`, `ROLLOVER_NOT_ROLLBACKABLE`, `HEADING_CORRUPTION_BLOCKED`)
+- `3` — `GATE_BLOCKED` (`EGRESS_CONSENT_REQUIRED`, `PUA_OBFUSCATION_DETECTED`, `RETENTION_DROP_EXCEEDED`, `BODY_MISSING_GATE`, `TITLE_ONLY_GATE`, `DUPLICATE_CHAPTER_HEADING`, `A51` unmet, `QUEUED_FOR_HUMAN_REVIEW`, `ROLLOVER_NOT_ROLLBACKABLE`, `HEADING_CORRUPTION_BLOCKED`)
 - `4` — `LOCK_BUSY` (non-blocking `.novel.lock` or `.system.lock` contention or Tier-3 recovery pending)
 - `5` — `CONFLICT_OR_GUARD_VIOLATION` (`EXISTING_NOVEL_DISPATCH`, `E_REVERTS_FIX`, `NEGATIVE_KEEP_VIOLATION`, `CEO_LOCK_VIOLATION`, `AMBIGUOUS_HUNK_LOCUS`, `HUNK_LOCUS_MISMATCH`, `CROSS_SESSION_PENDING_CONFLICT`, `MISSING_PRESET_SNAPSHOT_BASELINE`, `POSTED_*`, `STALE_ATTEMPT_REJECTED`, `NEWTERMS_CONFLICT`, `FROZEN_EXPORT_IMMUTABLE`, `UNSYNCED_MANUAL_EDIT`, `PATH_CONTAINMENT_VIOLATION`, `CROSS_NOVEL_PATH_FORBIDDEN`)
 - `6` — `IO_OR_ENCODING_ERROR`
@@ -85,7 +85,6 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 |---|---|---|
 | `w5-export` | `--novel --batch [--publish-range \| --chapters] [--publish-only] --out-dir [--out-zip --publish-format --reader-format --custom-template --maintenance-tier --ceo-override-posted --reason <str> --ceo-republish-receipt]` | Multi-format (`plain_txt`, `markdown`, validated RTL/LTR EPUB 3, declarative JSON `custom` supporting `split_mode: "every_n_chapters"` and strict `{chapter}`/`{title}` `string.Formatter`), supports discrete `--chapters` and `--publish-only`, excludes `chapters_hold` from `FULL_Reader` AFTER full `POSTED` byte-SHA verification (`excluded_hold_chapters`), honest `verification_level`. |
 | `freeze-exports` | `--novel --batch [--reason]` | Freezes verified prior exports (`FROZEN_EXPORT_IMMUTABLE`). |
-| `glossary-export` | `--novel [--up-to-chapter --edition --format md\|txt --omit-summaries --include-legacy-unnumbered --out]` | `/wiki`: public allowlist only, defaults cutoff to latest `POSTED` chapter for `--edition`, escapes Markdown `\|`/`\n`, fail-closed `AMBIGUOUS_FIRST_USE` (exit `3`), filters `first_use <= N`. |
 
 ## 5. `radar` (`core/workflow/helpers/radar.py`)
 

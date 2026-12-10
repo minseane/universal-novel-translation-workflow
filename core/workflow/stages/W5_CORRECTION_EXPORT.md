@@ -1,11 +1,10 @@
 # Stage `W5` — Correction, 3-Tier Maintenance, Utilities & Export (`JOB4_FILE_OPS`)
 
-## Entry Check & Three On-Demand Utilities
+## Entry Check & Two On-Demand Utilities
 - **Unsynced Manual Edit Check:** At W5 start, if `Reader_CURRENT.txt` SHA on disk differs from `BATCH_STATE.json#reader_current_sha`, ask 1 concise question and run `/save-edits` (`guarded_patch.py sync-manual-edit`) before exporting.
-- **Three Optional Utilities (`0` overhead unless invoked):**
+- **Two Optional Utilities (`0` overhead unless invoked):**
   1. **`/compare <chapters>` (`batch.py diff-view --layout stacked|html|table`):** Default `stacked` omits `RAW0` when identical to `Reader`; `html` writes a self-contained 2-column HTML diff with strict `html.escape()`.
   2. **`/save-edits` (`guarded_patch.py sync-manual-edit`):** Diffs manual disk edits against committed baseline, fails closed on `POSTED` changes or altered headings, and locks edited lines under `actor: "user_manual_edit"` (`E_reverts_fix`) without polluting `NEGATIVE_KEEP.jsonl`.
-  3. **`/wiki [up_to_chapter]` (`export.py glossary-export --up-to-chapter <N> [--include-legacy-unnumbered] --format md|txt`):** Exports public allowlist (`source, target, category, summary, first_use`) strictly up to chapter `N` (with explicit opt-in `--include-legacy-unnumbered` for legacy terms), stripping internal remarks and failing closed (`AMBIGUOUS_FIRST_USE`) if any active term lacks a valid integer `first_use`.
 
 ## Three-Tier Post-Export Maintenance & Export Gates
 1. **Level 1 (`micro_fix`):** Surgical single-span fix via `guarded_patch.py apply-reader` + re-export (`0` extra QA ceremony on trivial non-blocking slips).

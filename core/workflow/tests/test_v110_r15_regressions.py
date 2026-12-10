@@ -554,7 +554,7 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertTrue(res_p["preferences"]["external_ai_assist"])
             self.assertEqual(res_p["preferences"]["external_ai_tools"], ["codex"])
 
-            # Custom user preset scaffold + init-novel -> /wiki, /save-edits, /compare & render-gate-report G09
+            # Custom user preset scaffold + init-novel -> /save-edits, /compare & render-gate-report G09
             self.assertEqual(batch.main(["--workspace", str(ws), "preset-scaffold", "--kind", "genre", "--scope", "user", "--slug", "custom_wuxia"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "u_demo", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "custom_wuxia"]), 0)
             nd = ws / "novels" / "u_demo"
@@ -605,7 +605,7 @@ class TestV110R15Regressions(unittest.TestCase):
                 if (REPO_ROOT / rf).exists():
                     shutil.copy2(REPO_ROOT / rf, ws / rf)
 
-            # 1. render-gate-report lock/canonical guards, dynamic backtick fence, /wiki lock guard, diff-master & unhold
+            # 1. render-gate-report lock/canonical guards, dynamic backtick fence, diff-master & unhold
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "h_demo", "--source-lang", "zh", "--target-lang", "vi", "--w3-lane", "agent_direct"]), 0)
             nd = ws / "novels" / "h_demo"
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "h_demo", "--range", "1-3", "--session", "s1"]), 0)
@@ -636,7 +636,6 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertEqual(batch.main(["--workspace", str(ws), "render-gate-report", "--novel", "h_demo", "--batch", "C1_3", "--input", str(gate_in), "--out-md", str(ok_md), "--out-manifest", str(ok_md)]), c.EXIT_CONFLICT)
             self.assertEqual(batch.main(["--workspace", str(ws), "render-gate-report", "--novel", "h_demo", "--batch", "C1_3", "--input", str(gate_in), "--out-md", str(ok_md)]), 0)
             self.assertIn("````text", ok_md.read_text(encoding="utf-8"))
-            self.assertEqual(export.main(["--workspace", str(ws), "glossary-export", "--novel", "h_demo", "--out", str(nd / ".novel.lock")]), c.EXIT_CONFLICT)
 
             # diff-master invalidates chapters cleanly for glossary alias / NEGATIVE_KEEP / NOVEL_PROFILE changes; unhold NOOP & non-held preservation
             d_alias = bd / "staging" / "d_alias.jsonl"

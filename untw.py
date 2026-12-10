@@ -112,7 +112,7 @@ def _print_help() -> None:
         "  batch      Novel onboarding, probing, converting, cleaning, W3 planning & batch lifecycle\n"
         "  integrity  Checksums, Data-Egress Gate, W2/W3/RAW0/A51 verification & Tier-3 patching\n"
         "  patch      Guarded Reader patching, Tier-2 7-file delta commits, /save-edits & compaction\n"
-        "  export     W5 multi-format & EPUB 3 export, freeze-exports & spoiler-free /wiki export\n"
+        "  export     W5 multi-format & EPUB 3 export & freeze-exports\n"
         "  radar      Deterministic Layer-1 multilang radar & Layer-3 family sweep\n"
         "  diagnose   Read-only workspace, Python, helper-import, WAL/lock & Tier-3 health check (0 writes)\n"
         "  context-budget  One-call read-only context budget & workload estimator (Main + subagents, 0 writes)\n"

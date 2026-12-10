@@ -375,7 +375,7 @@ class TestHelpersAndLocks(unittest.TestCase):
             # Applying without --human-review-receipt MUST fail closed!
             self.assertEqual(integrity.main(["--workspace", str(ws), "system-apply", "--patch-id", "patch_eval_01", "--qa-receipt", str(qa_r)]), c.EXIT_GATE_BLOCKED)
 
-    def test_vertical_slice_e2e_compare_save_edits_wiki_spot_checked_contaminated_and_rollover(self) -> None:
+    def test_vertical_slice_e2e_compare_save_edits_spot_checked_contaminated_and_rollover(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = _make_isolated_workspace(Path(tmp))
             self.assertEqual(
@@ -406,19 +406,10 @@ class TestHelpersAndLocks(unittest.TestCase):
             )
             self.assertEqual(guarded_patch.main(["--workspace", str(ws), "commit-deltas", "--novel", "slice_demo", "--deltas", str(d_mg), "--stage-context", "w4", "--gate1-approved"]), 0)
 
-            # /wiki anti-spoiler filter (up_to_chapter=2 excludes first_use=5 and strips INTERNAL_SECRET_NOTE)
-            wiki_out = nd / "staging" / "wiki.md"
-            self.assertEqual(export.main(["--workspace", str(ws), "glossary-export", "--novel", "slice_demo", "--up-to-chapter", "2", "--out", str(wiki_out)]), 0)
-            wiki_txt = wiki_out.read_text(encoding="utf-8")
-            self.assertIn("Lin Feng", wiki_txt)
-            self.assertNotIn("Ancient Blade", wiki_txt)
-            self.assertNotIn("INTERNAL_SECRET_NOTE", wiki_txt)
-
-            # /wiki fail-closed on null first_use
+            # Confirm first_use=None remains valid in MASTER_GLOSSARY.json
             d_null = bd / "staging" / "mg_null.jsonl"
             d_null.write_text(json.dumps({"target_file": "MASTER_GLOSSARY.json", "op": "upsert", "term": _sample_term("T3", "迷雾", "Mist", first_use=None)}) + "\n", encoding="utf-8")
             self.assertEqual(guarded_patch.main(["--workspace", str(ws), "commit-deltas", "--novel", "slice_demo", "--deltas", str(d_null), "--stage-context", "w4", "--gate1-approved"]), 0)
-            self.assertEqual(export.main(["--workspace", str(ws), "glossary-export", "--novel", "slice_demo", "--up-to-chapter", "2"]), c.EXIT_GATE_BLOCKED)
 
             # W2 TBL delivery + verify-w2-delivery
             deliv_dir = bd / "deliveries" / "d01"
