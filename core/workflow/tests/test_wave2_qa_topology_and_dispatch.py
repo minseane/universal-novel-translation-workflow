@@ -118,6 +118,20 @@ class UNTWWave2TopologyAndDispatchTests(unittest.TestCase):
             ]
             self.assertEqual(radar.expand_compact_radar_records(radar.compact_radar_records(recs)), recs)
 
+            rad_in = bd / "staging" / "radar_in.jsonl"
+            rad_out = bd / "staging" / "radar_compact.jsonl"
+            rad_in.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in recs) + "\n", encoding="utf-8")
+            rc_cv, res_cv, _ = radar._dispatch([
+                "--workspace", str(ws), "compact-view",
+                "--novel", novel, "--batch", bid,
+                "--in", str(rad_in), "--out", str(rad_out),
+                "--chapters", "1,1",
+            ])
+            self.assertEqual(rc_cv, 0, res_cv)
+            self.assertEqual(res_cv["record_count"], 1)
+            written = [json.loads(ln) for ln in rad_out.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual(radar.expand_compact_radar_records(written), [recs[0]])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1020,8 +1020,7 @@ def cmd_compact_view(args: Any, workspace: Path) -> dict[str, Any]:
     raw_bytes = c.read_bytes_strict(in_p)
     records = [vs.strict_json_loads(ln) for ln in raw_bytes.decode("utf-8").splitlines() if ln.strip()]
     if getattr(args, "chapters", None):
-        s_ch, e_ch = c.parse_range_expr(args.chapters)
-        ch_set = set(range(s_ch, e_ch + 1))
+        ch_set = set(c.parse_chapter_selection(args.chapters))
         records = [r for r in records if r.get("chapter_id") in ch_set]
     compact = compact_radar_records(records)
     comp_bytes = "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in compact).encode("utf-8")
