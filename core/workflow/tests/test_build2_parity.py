@@ -132,7 +132,7 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
             self.assertEqual(len(manifest["waves"]), 1)
             self.assertTrue(len(manifest["waves"][0]["review_package_sha256"]) == 64)
 
-    def test_radar_parity_export_new10_r0405_diff_view_adoption_and_unsynced_guard(self) -> None:
+    def test_radar_parity_export_new10_r0405_adoption_and_unsynced_guard(self) -> None:
         # Chinese numeral shorthand parity
         self.assertEqual(c.parse_chinese_numeral("三百五"), 305)
         self.assertEqual(c.parse_chinese_numeral("三百五", colloquial_shorthand=True), 350)
@@ -184,7 +184,7 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
             self.assertEqual(rc, 0, gq)
             self.assertEqual(gq["total_matches"], 1)
 
-            # Start batch & test radar advisory checks + diff-view + apply-reader UNSYNCED_MANUAL_EDIT
+            # Start batch & test radar advisory checks + apply-reader UNSYNCED_MANUAL_EDIT
             rc, st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_R4", "--range", "1-2", "--session", "S1"])
             bid = st["batch_id"]
             bd = nd / "batches" / bid
@@ -218,14 +218,6 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
                 fc = f.get("check")
                 if fc in {"glossary_longest_match", "reverse_glossary_leak", "mixed_source_target", "double_bracket", "duplicate_paragraph", "zh_ocr_artifact"}:
                     self.assertEqual(f.get("severity"), "info", f)
-
-            # diff-view R04-04: explicit [MISSING] + truncated label
-            rc, dv, _ = batch._dispatch(["--workspace", str(ws), "diff-view", "--novel", "SYNTH_R4", "--batch", bid, "--chapters", "1-2", "--layout", "table"])
-            self.assertEqual(rc, 0, dv)
-            self.assertEqual(dv["missing_source_chapters"], [2])
-            self.assertEqual(dv["missing_reader_chapters"], [2])
-            self.assertTrue(dv["table_preview_truncated_label"])
-            self.assertIn("[MISSING]", dv["preview"])
 
             # UNSYNCED_MANUAL_EDIT on apply-reader when user edits Reader_CURRENT without /save-edits
             (bd / "Reader_CURRENT.txt").write_text(rdr_txt.replace("chạy ra", "bước ra"), encoding="utf-8", newline="\n")

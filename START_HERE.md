@@ -53,16 +53,13 @@ Switch lanes anytime per batch by saying *"Run this batch with Lane B direct tra
 
 ---
 
-## 4. Three On-Demand Utilities (`0` Overhead Until Called)
+## 4. On-Demand Utilities (`0` Overhead Until Called)
 
-1. **Compare Drafts — `/compare <chapters>`** *(or "Compare chapters 1-3 side by side in HTML")*
-   - Runs `python -B untw.py batch diff-view --novel <novel_id> --batch <batch_id> --chapters 1-3 --layout stacked` (also supports `--layout html` and `--layout table`).
-   - Default `stacked` hides `[RAW0]` automatically when identical to `[READER]`; `html` creates a self-contained, XSS-safe 2-column page you can open locally.
-2. **Lock Your Manual Edits — `/save-edits`** *(or "Save the edits I just made to Reader_CURRENT.txt")*
+1. **Lock Your Manual Edits — `/save-edits`** *(or "Save the edits I just made to Reader_CURRENT.txt")*
    - Runs `python -B untw.py patch sync-manual-edit --novel <novel_id> --batch <batch_id>`.
    - Protects every manually edited sentence with **`E_reverts_fix`** (`actor: "user_manual_edit"`) so AI reviewers never overwrite your phrasing, while blocking accidental edits to `POSTED` chapters.
    - At the start of `/w5`, if UNTW detects unsynced disk changes, it asks one quick question before exporting.
-3. **Two-Scope Surgical Errata for `POSTED` Chapters (`W5`)**
+2. **Two-Scope Surgical Errata for `POSTED` Chapters (`W5`)**
    - **Scope 1 (in-scope / authorized chapters):** Automatically backs up the pre-edit snapshot under `history/posted_readers/`, applies atomic WAL patches with `--ceo-override-posted --reason "..."` (or legacy `--ceo-republish-receipt` for scripted audits), and supports discrete `--chapters 102,107,144` plus `--publish-only` export (no duplicate `FULL_Reader.txt`).
    - **Scope 2 (older published chapters outside the current batch):** Always scans read-only first (`python -B untw.py radar sweep-posted --novel <id> --term "..."`) and asks explicit user confirmation before expanding edits.
 

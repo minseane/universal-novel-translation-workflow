@@ -554,7 +554,7 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertTrue(res_p["preferences"]["external_ai_assist"])
             self.assertEqual(res_p["preferences"]["external_ai_tools"], ["codex"])
 
-            # Custom user preset scaffold + init-novel -> /save-edits, /compare & render-gate-report G09
+            # Custom user preset scaffold + init-novel -> /save-edits & render-gate-report G09
             self.assertEqual(batch.main(["--workspace", str(ws), "preset-scaffold", "--kind", "genre", "--scope", "user", "--slug", "custom_wuxia"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "u_demo", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "custom_wuxia"]), 0)
             nd = ws / "novels" / "u_demo"

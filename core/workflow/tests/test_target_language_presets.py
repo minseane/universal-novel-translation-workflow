@@ -409,7 +409,7 @@ class TestTargetLanguagePresets(unittest.TestCase):
         self.assertEqual(len(locked_hits), 1)
         self.assertEqual(locked_hits[0]["severity"], "info")
 
-    def test_05_epub3_rtl_arabic_16_toc_titles_and_diff_view_rtl(self) -> None:
+    def test_05_epub3_rtl_arabic_16_toc_titles(self) -> None:
         # All 16 target presets expose localized toc_title matching export.TOC_TITLE_BY_LANG
         for lang in TARGET_LANGS:
             pr = vs.strict_json_loads((REPO_ROOT / "presets" / "target_languages" / lang / "profile.json").read_text(encoding="utf-8"))
@@ -509,13 +509,6 @@ class TestTargetLanguagePresets(unittest.TestCase):
             with self.assertRaises(c.UNTWError) as ctx_rtl:
                 export.verify_epub3_export_gate(bad_buf.getvalue(), "ar", 1, expected_rtl=True)
             self.assertEqual(ctx_rtl.exception.code, "EPUB3_RTL_CHAPTER_MISSING")
-
-            # Verify diff-view HTML emits lang='ar' and dir='rtl'
-            diff_html = bd / "staging" / "ar_diff.html"
-            self.assertEqual(batch.main(["--workspace", str(ws), "diff-view", "--novel", "ar_demo", "--batch", "C1_1", "--chapters", "1-1", "--layout", "html", "--out", str(diff_html)]), 0)
-            htxt = diff_html.read_text(encoding="utf-8")
-            self.assertIn("lang='ar'", htxt)
-            self.assertIn("dir='rtl'", htxt)
 
     def test_06_eight_script_consumer_pipeline_and_cross_script_latin_matrix(self) -> None:
         fixtures = vs.strict_json_loads((FIXTURES_DIR / "target_language_fixtures.json").read_text(encoding="utf-8"))["languages"]

@@ -79,7 +79,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         expected_subcmds = [
             "init-novel", "init-preset-snapshot", "preset-list", "preset-scaffold",
             "scan-adoption-inputs", "prefs-get", "prefs-set", "probe-source", "convert-source",
-            "clean-source", "glossary-query", "estimate", "diff-view", "parse-range",
+            "clean-source", "glossary-query", "estimate", "parse-range",
             "start", "switch-w3-lane", "resume", "close",
             "check-source", "pending-terms", "w3-plan", "w3-next", "slice-window", "diff-master",
             "mark-reviewed", "mark-hold", "unhold", "render-gate-report", "mark-posted",

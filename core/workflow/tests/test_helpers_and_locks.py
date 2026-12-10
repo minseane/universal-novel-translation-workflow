@@ -446,13 +446,6 @@ class TestHelpersAndLocks(unittest.TestCase):
             )
             self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "slice_demo", "--batch", "C1_2", "--raw0", str(raw0_in), "--delivery-id", "d01"]), 0)
 
-            # /compare HTML XSS escape
-            cmp_html = bd / "staging" / "compare.html"
-            self.assertEqual(batch.main(["--workspace", str(ws), "diff-view", "--novel", "slice_demo", "--batch", "C1_2", "--chapters", "1-1", "--layout", "html", "--out", str(cmp_html)]), 0)
-            html_out = cmp_html.read_text(encoding="utf-8")
-            self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html_out)
-            self.assertNotIn("<script>alert(1)</script>", html_out)
-
             # /save-edits manual edit -> E_reverts_fix protection!
             rdr_p = bd / "Reader_CURRENT.txt"
             rdr_p.write_text(rdr_p.read_text(encoding="utf-8").replace("gripping <script>alert(1)</script> his long sword", "gripping his forged steel sword"), encoding="utf-8")

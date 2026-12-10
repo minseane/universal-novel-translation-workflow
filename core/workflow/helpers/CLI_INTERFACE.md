@@ -35,7 +35,6 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 | `clean-source` | `--novel --source [--source-encoding --out --dry-run --apply --allow-above-posted-only]` | 2-phase hygiene using `effective_config.hygiene_patterns`, 2-in-1 guard, `>3%` retention red stop, `<= max_posted_ch` guard. |
 | `glossary-query` | `--novel [--query --text-file --category --scope <all\|global\|contextual> --limit --cursor --expected-authority-sha]` | Fail-closed paginated query (`total_matches`, `has_more`, `truncated`, `next_cursor` w/ `filter_fingerprint`, full `senses`/`witness`/`negative_guards`/`remark` without loading full JSON). |
 | `estimate` | `--novel --source` | 0-token pre-flight char/token estimator for `full_mode`, `light_mode`, `flagged_only`, and `agent_direct`. |
-| `diff-view` | `--novel --batch --chapters [--layout stacked\|html\|table --out]` | `/compare` 0-token diff (default `stacked` hides identical `RAW0`; `html` escapes all novel text via `html.escape()`, stamps target `lang`/`dir`). |
 | `parse-range` | `--expr` | Canonicalizes range expression -> `C<start>_<end>`. |
 | `start` | `--novel --range --session [--edition --bridge-receipt --w3-lane --w3-adapter --qa-mode --review-scope]` | Bridge Guard, inclusive range & dir lock in `ACTIVE_BATCHES.json`, WAL-atomic `BATCH_STATE.json` + `authority_snapshot_at_start.json`. |
 | `switch-w3-lane` | `--novel --batch --lane <external_adapter|agent_direct> [--adapter <name>]` | Switches active batch W3 lane cleanly before `raw0_sha != None`. |

@@ -1,10 +1,9 @@
 # Stage `W5` — Correction, 3-Tier Maintenance, Utilities & Export (`JOB4_FILE_OPS`)
 
-## Entry Check & Two On-Demand Utilities
+## Entry Check & On-Demand Utility
 - **Unsynced Manual Edit Check:** At W5 start, if `Reader_CURRENT.txt` SHA on disk differs from `BATCH_STATE.json#reader_current_sha`, ask 1 concise question and run `/save-edits` (`guarded_patch.py sync-manual-edit`) before exporting.
-- **Two Optional Utilities (`0` overhead unless invoked):**
-  1. **`/compare <chapters>` (`batch.py diff-view --layout stacked|html|table`):** Default `stacked` omits `RAW0` when identical to `Reader`; `html` writes a self-contained 2-column HTML diff with strict `html.escape()`.
-  2. **`/save-edits` (`guarded_patch.py sync-manual-edit`):** Diffs manual disk edits against committed baseline, fails closed on `POSTED` changes or altered headings, and locks edited lines under `actor: "user_manual_edit"` (`E_reverts_fix`) without polluting `NEGATIVE_KEEP.jsonl`.
+- **Optional Utility (`0` overhead unless invoked):**
+  1. **`/save-edits` (`guarded_patch.py sync-manual-edit`):** Diffs manual disk edits against committed baseline, fails closed on `POSTED` changes or altered headings, and locks edited lines under `actor: "user_manual_edit"` (`E_reverts_fix`) without polluting `NEGATIVE_KEEP.jsonl`.
 
 ## Three-Tier Post-Export Maintenance & Export Gates
 1. **Level 1 (`micro_fix`):** Surgical single-span fix via `guarded_patch.py apply-reader` + re-export (`0` extra QA ceremony on trivial non-blocking slips).

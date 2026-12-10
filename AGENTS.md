@@ -21,7 +21,6 @@
 | `/w5` | Maintenance & multi-format export | `core/workflow/stages/W5_CORRECTION_EXPORT.md` + `untw-file-integrity` | `python -B untw.py radar sweep-posted` · `export w5-export \| freeze-exports` · `batch mark-posted` |
 | `/w6` | Post-close learning & Tier-3 QA | `core/workflow/stages/W6_LEARNING.md` + `untw-lesson-repair` | `python -B untw.py patch commit-deltas \| compact-history` · `integrity system-stage \| system-apply` |
 | `/level` | Switch adaptive guidance level | `core/workflow/COMMUNICATION_PROTOCOL.md` | `python -B untw.py batch prefs-get \| prefs-set \| check-update-reminder` · `context-budget --json` |
-| `/compare` | 0-token source/raw0/reader diff | `core/workflow/stages/W5_CORRECTION_EXPORT.md` | `python -B untw.py batch diff-view --layout stacked\|html\|table` |
 | `/save-edits` | Lock manual Reader edits (`E_reverts_fix`) | `core/workflow/stages/W5_CORRECTION_EXPORT.md` | `python -B untw.py patch sync-manual-edit` |
 | `/upgrade` | Safe upstream upgrade | `UPGRADE.md` + `untw-lesson-repair` | `python -B untw.py diagnose --json` · `lint --strict` · `bridges --check` · `batch prefs-set --mark-update-checked` |
 

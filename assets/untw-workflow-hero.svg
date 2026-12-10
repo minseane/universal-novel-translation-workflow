@@ -110,7 +110,7 @@
 <g class="ico" transform="translate(629.0,354.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5"/><path d="M12 15V4"/><path d="M8 8l4-4 4 4"/><path d="M8 17h8"/></g>
 <text class="t-title" x="385" y="414">Export &amp; Publish E-Books</text>
 <text class="t-body" x="385" y="442">Publish clean TXT, MD, or EPUB 3</text>
-<text class="t-body" x="385" y="464">Surgical errata &amp; 3-column /compare</text>
+<text class="t-body" x="385" y="464">Surgical errata &amp; locked /save-edits</text>
 <path class="chev" d="M 683.0 418.0 L 691.5 425.0 L 683.0 432.0"/>
 <rect class="tile-loop" x="702" y="336" width="306" height="178" rx="14"/>
 <rect class="badge-loop" x="720" y="354" width="66" height="26" rx="8"/>

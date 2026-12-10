@@ -2155,7 +2155,7 @@ def cmd_clean_source(args: Any, workspace: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Subcommand: glossary-query, estimate, diff-view (/compare)
+# Subcommand: glossary-query, estimate
 # ---------------------------------------------------------------------------
 
 def cmd_glossary_query(args: Any, workspace: Path) -> dict[str, Any]:
@@ -2307,133 +2307,6 @@ def cmd_estimate(args: Any, workspace: Path) -> dict[str, Any]:
             "lane_b_agent_direct": {"est_total_tokens": est_src_tokens * 2 + est_dst_tokens * 2},
         },
         "recommendation": "Use 20-30 chapter batches for metered API keys." if est_src_tokens > 40000 else "Single batch fits cleanly.",
-    }
-
-
-def cmd_diff_view(args: Any, workspace: Path) -> dict[str, Any]:
-    nd = c.get_novel_dir(workspace, args.novel)
-    bd = c.get_batch_dir(nd, args.batch)
-    profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-    eff = profile.get("effective_config", {})
-    tgt_lang = str(profile.get("target_language") or "en")
-    dir_attr = "rtl" if eff.get("target_rtl") or tgt_lang.split("-", 1)[0].lower() == "ar" else "ltr"
-    openers = c.get_dialogue_openers(profile)
-    num_re = c.get_target_number_regex(profile)
-    start_ch, end_ch = c.parse_range_expr(args.chapters)
-    wanted = set(range(start_ch, end_ch + 1))
-
-    src_spans = {
-        s.chapter_num: s.normalized_text
-        for s in c.parse_chapters_from_bytes(
-            c.read_bytes_strict(bd / "SOURCE_CLEAN.txt"),
-            profile["chapter_heading_regex"],
-            false_heading_guards=profile.get("false_heading_guards", []),
-            dialogue_openers=openers,
-        )
-    }
-    raw0_p = bd / "RAW0.txt"
-    if raw0_p.exists() or os.path.islink(raw0_p):
-        raw0_spans = {
-            s.chapter_num: s.normalized_text
-            for s in c.parse_chapters_from_bytes(
-                c.read_bytes_strict(raw0_p),
-                c.get_target_heading_regex(profile),
-                dialogue_openers=openers,
-                target_number_regex=num_re,
-            )
-        }
-    else:
-        raw0_spans = {}
-    rdr_spans = {
-        s.chapter_num: s.normalized_text
-        for s in c.parse_chapters_from_bytes(
-            c.read_bytes_strict(bd / "Reader_CURRENT.txt"),
-            c.get_target_heading_regex(profile),
-            dialogue_openers=openers,
-            target_number_regex=num_re,
-        )
-    }
-
-    layout = args.layout
-    sorted_wanted = sorted(wanted)
-    missing_source = [ch for ch in sorted_wanted if ch not in src_spans]
-    missing_raw0 = [ch for ch in sorted_wanted if ch not in raw0_spans]
-    missing_reader = [ch for ch in sorted_wanted if ch not in rdr_spans]
-    preview_limit = 120
-    chunks_out: list[str] = []
-    if layout == "html":
-        rows_html: list[str] = []
-        for ch in sorted_wanted:
-            src_raw = src_spans.get(ch)
-            raw_raw = raw0_spans.get(ch)
-            rdr_raw = rdr_spans.get(ch)
-            src_col = "<em>[MISSING]</em>" if src_raw is None else f"<pre>{html.escape(src_raw)}</pre>"
-            if raw_raw is None:
-                raw_col = "<em>[RAW0 MISSING]</em>"
-            elif rdr_raw is not None and raw_raw == rdr_raw:
-                raw_col = "<em>(identical to Reader)</em>"
-            else:
-                raw_col = f"<pre dir='{dir_attr}'>{html.escape(raw_raw)}</pre>"
-            rdr_col = "<em>[MISSING]</em>" if rdr_raw is None else f"<pre>{html.escape(rdr_raw)}</pre>"
-            rows_html.append(
-                f"<tr><td dir='auto'><strong>Ch {ch}</strong>{src_col}</td>"
-                f"<td dir='{dir_attr}'>{raw_col}<hr/>{rdr_col}</td></tr>"
-            )
-        rendered = (
-            f"<!DOCTYPE html><html lang='{html.escape(tgt_lang)}' dir='{dir_attr}'><head><meta charset='utf-8'/>"
-            "<title>UNTW Diff View</title>"
-            "<style>body{font-family:system-ui,sans-serif;margin:16px}table{width:100%;border-collapse:collapse}"
-            "td{width:50%;vertical-align:top;border:1px solid #cbd5e1;padding:10px}pre{white-space:pre-wrap;margin:0}</style>"
-            f"</head><body><h1>UNTW Diff View ({html.escape(args.novel)} / {html.escape(args.batch)})</h1>"
-            f"<table>{''.join(rows_html)}</table></body></html>\n"
-        )
-    elif layout == "table":
-        lines = [
-            f"| Chapter | Source (preview <= {preview_limit} chars) | Reader (preview <= {preview_limit} chars) |",
-            "|---|---|---|",
-        ]
-        for ch in sorted_wanted:
-            def _tbl_preview(val: str | None) -> str:
-                if val is None:
-                    return "[MISSING]"
-                flat = val.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
-                if len(flat) > preview_limit:
-                    return flat[:preview_limit] + "… [truncated]"
-                return flat
-            lines.append(f"| {ch} | {_tbl_preview(src_spans.get(ch))} | {_tbl_preview(rdr_spans.get(ch))} |")
-        rendered = "\n".join(lines) + "\n"
-    else:
-        for ch in sorted_wanted:
-            s_raw = src_spans.get(ch)
-            r0_raw = raw0_spans.get(ch)
-            rd_raw = rdr_spans.get(ch)
-            s_txt = "[MISSING]" if s_raw is None else s_raw.strip()
-            raw_txt = "[MISSING]" if r0_raw is None else r0_raw.strip()
-            rdr_txt = "[MISSING]" if rd_raw is None else rd_raw.strip()
-            block = [f"=== Chapter {ch} ===", "[SOURCE]", s_txt]
-            if raw_txt != rdr_txt:
-                block.extend(["[RAW0]", raw_txt])
-            block.extend(["[READER]", rdr_txt])
-            chunks_out.append("\n".join(block))
-        rendered = "\n\n".join(chunks_out) + "\n"
-
-    out_path_str: str | None = None
-    if args.out:
-        out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd / "staging")
-        c.atomic_write_bytes(out_p, rendered.encode("utf-8"), allowed_root=bd / "staging")
-        out_path_str = str(out_p)
-    return {
-        "status": "OK",
-        "layout": layout,
-        "table_preview_truncated_label": layout == "table",
-        "lang": tgt_lang,
-        "dir": dir_attr,
-        "chapters": sorted_wanted,
-        "missing_source_chapters": missing_source,
-        "missing_raw0_chapters": missing_raw0,
-        "missing_reader_chapters": missing_reader,
-        "out_path": out_path_str,
-        "preview": rendered[:2000],
     }
 
 
@@ -7111,13 +6984,6 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_est.add_argument("--novel", required=True)
     p_est.add_argument("--source", required=True)
 
-    p_dv = sub.add_parser("diff-view")
-    p_dv.add_argument("--novel", required=True)
-    p_dv.add_argument("--batch", required=True)
-    p_dv.add_argument("--chapters", required=True)
-    p_dv.add_argument("--layout", default="stacked", choices=["stacked", "html", "table"])
-    p_dv.add_argument("--out", default=None)
-
     p_rng = sub.add_parser("parse-range")
     p_rng.add_argument("--expr", required=True)
 
@@ -7319,8 +7185,6 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_glossary_query(args, workspace)
         elif args.subcmd == "estimate":
             res = cmd_estimate(args, workspace)
-        elif args.subcmd == "diff-view":
-            res = cmd_diff_view(args, workspace)
         elif args.subcmd == "start":
             res = cmd_start(args, workspace)
         elif args.subcmd == "switch-w3-lane":

@@ -1,6 +1,6 @@
 # Claude Code Bridge — UNTW
 
-Read `AGENTS.md` and `.agents/rules/untw-safety-invariants.md` in full before executing any workflow command (`/new`, `/clean-source`, `/w1`..`/w6`, `/level`, `/compare`, `/save-edits`, `/upgrade`).
+Read `AGENTS.md` and `.agents/rules/untw-safety-invariants.md` in full before executing any workflow command (`/new`, `/clean-source`, `/w1`..`/w6`, `/level`, `/save-edits`, `/upgrade`).
 
 - Canonical rules & command map: `@AGENTS.md`
 - Safety invariants: `@.agents/rules/untw-safety-invariants.md`
