@@ -2021,15 +2021,37 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 ) or ("qa2_waves" in mdoc)
                 if is_v2_manifest:
                     qa2_w_raw = mdoc.get("qa2_waves")
+                    if dscope_val is not None and not isinstance(dscope_val, dict):
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "INVALID_REVIEW_PKG_MANIFEST",
+                            f"{mp.name} v2 manifest requires dual_review_scope to be an object.",
+                        )
+                    scope_fids_v2: set[str] = set()
+                    if isinstance(dscope_val, dict):
+                        if "finding_ids" in dscope_val:
+                            raw_sfids = dscope_val.get("finding_ids")
+                            if not isinstance(raw_sfids, list) or any(not isinstance(x, str) or not x.strip() for x in raw_sfids):
+                                raise c.UNTWError(
+                                    c.EXIT_GATE_BLOCKED,
+                                    "INVALID_REVIEW_PKG_MANIFEST",
+                                    f"{mp.name} v2 dual_review_scope.finding_ids must be a list of non-empty strings.",
+                                )
+                            scope_fids_v2 = {x.strip() for x in raw_sfids}
+                        if "chapters" in dscope_val:
+                            raw_schs = dscope_val.get("chapters")
+                            if not isinstance(raw_schs, list) or any(not vs.is_strict_int(xc) for xc in raw_schs):
+                                raise c.UNTWError(
+                                    c.EXIT_GATE_BLOCKED,
+                                    "INVALID_REVIEW_PKG_MANIFEST",
+                                    f"{mp.name} v2 dual_review_scope.chapters must be a list of integers.",
+                                )
                     if not isinstance(qa2_w_raw, list):
                         raise c.UNTWError(
                             c.EXIT_GATE_BLOCKED,
                             "INVALID_REVIEW_PKG_MANIFEST",
                             f"{mp.name} v2 manifest requires qa2_waves to be a list.",
                         )
-                    scope_fids_v2: set[str] = set()
-                    if isinstance(dscope_val, dict) and isinstance(dscope_val.get("finding_ids"), list):
-                        scope_fids_v2 = {str(x).strip() for x in dscope_val["finding_ids"] if isinstance(x, str) and x.strip()}
                     if scope_fids_v2 and not qa2_w_raw:
                         raise c.UNTWError(
                             c.EXIT_GATE_BLOCKED,
@@ -2190,7 +2212,13 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                         require_phase2a = True
             return req_n, require_phase2a
 
-        def _evidence_binds_session(entry: dict[str, Any], *, expected_verdicts: set[str] | None = None) -> bool:
+        def _evidence_binds_session(
+            entry: dict[str, Any],
+            *,
+            expected_verdicts: set[str] | None = None,
+            expected_review_modes: set[str] | None = None,
+            require_explicit_review_mode: bool = False,
+        ) -> bool:
             sid_chk = str(entry.get("session_id") or "").strip()
             ev_ref = entry.get("evidence_ref")
             fid_e = entry.get("finding_id")
@@ -2243,6 +2271,13 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     continue
                 if expected_verdicts is not None and str(r_item.get("verdict") or "") not in expected_verdicts:
                     continue
+                if expected_review_modes is not None:
+                    r_ev_mode = str(r_item.get("review_mode") or "").strip()
+                    if r_ev_mode:
+                        if r_ev_mode not in expected_review_modes:
+                            continue
+                    elif require_explicit_review_mode:
+                        continue
                 return True
             return False
 
@@ -2490,11 +2525,16 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                                 f"review_pkg_manifest.json is present; aggregated blocking finding {fid_s!r} on chapter {ch_lbl} requires review_package_sha256 on INDEPENDENT PASS.",
                             )
                         passing_indep_live_sessions.add(sid)
-                        if _evidence_binds_session(i_last, expected_verdicts={"PASS"}):
+                        if _evidence_binds_session(i_last, expected_verdicts={"PASS"}, expected_review_modes={"INDEPENDENT"}):
                             passing_indep_bound_sessions.add(sid)
                     elif i_last.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
                         failing_sessions.add(sid)
-                        if _evidence_binds_session(i_last, expected_verdicts={"FAIL", "BLOCKED", "HOLD"}):
+                        if _evidence_binds_session(
+                            i_last,
+                            expected_verdicts={"FAIL", "BLOCKED", "HOLD"},
+                            expected_review_modes={"INDEPENDENT"},
+                            require_explicit_review_mode=True,
+                        ):
                             failing_bound_sessions.add(sid)
                             indep_failing_bound_sessions.add(sid)
                 rt_recs = redteam_recs_by_key_sess.get((ch_lbl, fid_s, sid)) or []
@@ -2502,12 +2542,12 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     rt_last = rt_recs[-1]
                     if rt_last.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
                         failing_sessions.add(sid)
-                        if _evidence_binds_session(rt_last, expected_verdicts={"FAIL", "BLOCKED", "HOLD"}):
+                        if _evidence_binds_session(rt_last, expected_verdicts={"FAIL", "BLOCKED", "HOLD"}, expected_review_modes={"REDTEAM_CHALLENGE"}):
                             failing_bound_sessions.add(sid)
                     elif rt_last.get("verdict") == "PASS" and rt_last.get("reader_readback_sha") == live_reader_sha:
                         # T2-P1-5: Evidence-bound withdrawn REDTEAM_CHALLENGE counts toward 2-reviewer participation
                         # (still NEVER clears an INDEPENDENT FAIL or satisfies the INDEPENDENT PASS requirement alone!)
-                        if _evidence_binds_session(rt_last, expected_verdicts={"PASS"}):
+                        if _evidence_binds_session(rt_last, expected_verdicts={"PASS"}, expected_review_modes={"REDTEAM_CHALLENGE"}):
                             redteam_cleared_bound_sessions.add(sid)
 
             # Also capture any non-PASS rsha=None session in sess_unres (F02: HOLD/REJECT/FAIL on live input_sha256)

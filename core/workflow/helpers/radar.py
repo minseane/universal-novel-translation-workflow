@@ -981,7 +981,7 @@ def compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]
     """Lossless worker-facing W4 radar view: versioned envelope avoids any key collision with original records."""
     out: list[dict[str, Any]] = []
     for rec in records:
-        if "_radar_compact_v" in rec:
+        if "_radar_compact_v" in rec or "_wrapped" in rec:
             out.append({"_radar_compact_v": 1, "_wrapped": True, "record": dict(rec)})
             continue
         cr = dict(rec)

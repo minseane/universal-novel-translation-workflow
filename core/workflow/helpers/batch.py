@@ -3607,6 +3607,12 @@ def cmd_w3_next(args: Any, workspace: Path) -> dict[str, Any]:
                 target_chunks = [ch for ch in chunks if ch["chunk_id"] == args.chunk]
                 if not target_chunks:
                     raise c.UNTWError(c.EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {args.chunk!r} not found in W3 plan.")
+                if attach_wo_id and target_chunks[0].get("work_order_id") != attach_wo_id:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "WORK_ORDER_MISMATCH",
+                        f"Chunk {args.chunk!r} does not belong to --work-order-id {attach_wo_id!r}.",
+                    )
                 if attach_only and target_chunks[0].get("status") != "claimed":
                     raise c.UNTWError(
                         c.EXIT_CONFLICT,
@@ -6120,8 +6126,8 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
     src_spans_map: dict[int, c.ChapterSpan] = {}
     rdr_spans_map: dict[int, c.ChapterSpan] = {}
     rdr_all_lines: list[str] = []
-    src_p = bd / "SOURCE_CLEAN.txt"
-    rdr_p = bd / "Reader_CURRENT.txt"
+    src_p = c.assert_no_junction_escape(bd / "SOURCE_CLEAN.txt", bd)
+    rdr_p = c.assert_no_junction_escape(bd / "Reader_CURRENT.txt", bd)
     if src_p.is_file():
         for sp in c.parse_chapters_from_bytes(
             c.read_bytes_strict(src_p),
@@ -6552,7 +6558,7 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
                     "bytes": len(qb),
                 })
 
-            def _qa2_payload_bytes(chs_in: list[int], its_in: list[dict[str, Any]], w_idx: int) -> int:
+            def _qa2_payload_bytes_raw(chs_in: list[int], its_in: list[dict[str, Any]], w_idx: int) -> bytes:
                 q_wchs = sorted(ch for ch in set(chs_in) if ch > 0)
                 q_payload = {
                     "schema_version": 1,
@@ -6566,18 +6572,24 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
                     "item_count": len(its_in),
                     "items": list(its_in),
                 }
-                return len((json.dumps(q_payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+                return (json.dumps(q_payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+            def _qa2_payload_bytes(chs_in: list[int], its_in: list[dict[str, Any]], w_idx: int) -> int:
+                return len(_qa2_payload_bytes_raw(chs_in, its_in, w_idx))
+
+            def _assert_qa2_item_fits(ck_val: int, item_obj: dict[str, Any], w_idx: int) -> None:
+                sb = _qa2_payload_bytes([ck_val] if ck_val > 0 else [], [item_obj], w_idx)
+                if sb > wave_max_bytes:
+                    raise c.UNTWError(
+                        c.EXIT_USAGE,
+                        "REVIEW_ITEM_EXCEEDS_WAVE_BUDGET",
+                        f"QA2 review item {_u_fid(item_obj)!r} ({sb} B) exceeds --wave-max-bytes ({wave_max_bytes} B) at wave {w_idx}.",
+                    )
 
             for ck in sorted(q_by_ch):
                 grp = q_by_ch[ck]
                 for it in grp:
-                    single_b = _qa2_payload_bytes([ck] if ck > 0 else [], [it], len(qa2_waves_out) + 1)
-                    if single_b > wave_max_bytes:
-                        raise c.UNTWError(
-                            c.EXIT_USAGE,
-                            "REVIEW_ITEM_EXCEEDS_WAVE_BUDGET",
-                            f"QA2 review item {_u_fid(it)!r} ({single_b} B) exceeds --wave-max-bytes ({wave_max_bytes} B).",
-                        )
+                    _assert_qa2_item_fits(ck, it, len(qa2_waves_out) + 1)
                 grp_fits_alone = len(grp) <= wave_max_items and _qa2_payload_bytes([ck] if ck > 0 else [], grp, len(qa2_waves_out) + 1) <= wave_max_bytes
                 if grp_fits_alone:
                     cand_chs = q_cur_chs + ([ck] if ck not in q_cur_chs else [])
@@ -6585,19 +6597,22 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
                     if q_cur_items and (len(cand_its) > wave_max_items or _qa2_payload_bytes(cand_chs, cand_its, len(qa2_waves_out) + 1) > wave_max_bytes):
                         _flush_qa2_wave()
                         q_cur_chs, q_cur_items = [], []
-                    if ck not in q_cur_chs:
-                        q_cur_chs.append(ck)
-                    q_cur_items.extend(grp)
-                else:
-                    for it in grp:
-                        cand_chs = q_cur_chs + ([ck] if ck not in q_cur_chs else [])
-                        cand_its = q_cur_items + [it]
-                        if q_cur_items and (len(cand_its) > wave_max_items or _qa2_payload_bytes(cand_chs, cand_its, len(qa2_waves_out) + 1) > wave_max_bytes):
-                            _flush_qa2_wave()
-                            q_cur_chs, q_cur_items = [], []
+                    # Re-check after potential wave index increment (e.g. wave 9 -> 10 adds 1 byte)
+                    if _qa2_payload_bytes([ck] if ck > 0 else [], grp, len(qa2_waves_out) + 1) <= wave_max_bytes:
                         if ck not in q_cur_chs:
                             q_cur_chs.append(ck)
-                        q_cur_items.append(it)
+                        q_cur_items.extend(grp)
+                        continue
+                for it in grp:
+                    cand_chs = q_cur_chs + ([ck] if ck not in q_cur_chs else [])
+                    cand_its = q_cur_items + [it]
+                    if q_cur_items and (len(cand_its) > wave_max_items or _qa2_payload_bytes(cand_chs, cand_its, len(qa2_waves_out) + 1) > wave_max_bytes):
+                        _flush_qa2_wave()
+                        q_cur_chs, q_cur_items = [], []
+                    _assert_qa2_item_fits(ck, it, len(qa2_waves_out) + 1)
+                    if ck not in q_cur_chs:
+                        q_cur_chs.append(ck)
+                    q_cur_items.append(it)
             _flush_qa2_wave()
 
     negative_space_manifest: dict[str, Any] | None = None

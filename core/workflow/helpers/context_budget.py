@@ -85,7 +85,7 @@ def _resolve_antigravity_log(session_id: str, app_data_dir: str | Path | None = 
 
 
 def _path_has_reparse_or_escape(target_path: Path, boundary_root: Path | None = None) -> bool:
-    """Reject symlinks/junctions on target or any path component under boundary_root and verify containment."""
+    """Reject symlinks/junctions on target or ancestor path components and verify containment."""
     if _is_reparse_or_symlink(target_path):
         return True
     if boundary_root is not None:
@@ -107,6 +107,18 @@ def _path_has_reparse_or_escape(target_path: Path, boundary_root: Path | None = 
                 return True
         except (OSError, ValueError):
             return True
+    else:
+        abs_target = Path(os.path.abspath(str(target_path)))
+        darwin_os_links = {"/var", "/tmp", "/etc"} if sys.platform == "darwin" else set()
+        parts = abs_target.parts
+        if parts:
+            cur = Path(parts[0])
+            for part in parts[1:]:
+                cur = cur / part
+                if darwin_os_links and str(cur) in darwin_os_links:
+                    continue
+                if _is_reparse_or_symlink(cur):
+                    return True
     return False
 
 

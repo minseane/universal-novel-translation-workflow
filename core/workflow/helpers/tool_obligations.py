@@ -208,13 +208,19 @@ def _verify_local_artifact_sha(workspace_root: Path, locator: str, expected_sha:
     if not cur.is_file():
         return False, f"artifact file does not exist: {locator!r}"
     h = hashlib.sha256()
-    with cur.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
+    try:
+        with cur.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+    except OSError as exc:
+        return False, f"cannot read artifact {locator!r}: {exc}"
     actual = h.hexdigest().lower()
     if actual != expected_sha.lower():
         return False, f"artifact sha256 mismatch for {locator!r}"
     return True, None
+
+
+EGRESS_REQUIRED_TOOLS: frozenset[str] = frozenset({"notebooklm", "web_ai"})
 
 
 def validate_tool_obligations(
@@ -227,6 +233,7 @@ def validate_tool_obligations(
     expected_authority_sha: str | None = None,
     egress_approved_tools: set[str] | frozenset[str] | None = None,
     egress_approved_refs: dict[str, set[str] | frozenset[str]] | None = None,
+    egress_required_tools: set[str] | frozenset[str] = EGRESS_REQUIRED_TOOLS,
     workspace_root: Path | str | None = None,
     artifact_verifier: Callable[[str, str, dict[str, Any]], tuple[bool, str | None]] | None = None,
     verified_connector_receipts: dict[str, str] | None = None,
@@ -235,6 +242,12 @@ def validate_tool_obligations(
 ) -> dict[str, Any]:
     """Validate Stage A (Selection Fit) + Stage B (Anti-Fabrication Execution Receipts)."""
     errors: list[str] = []
+
+    required_egress_norm: set[str] = set()
+    for raw_req_et in (egress_required_tools or ()):
+        nt_req = _try_normalize_tool_id(raw_req_et)
+        if nt_req:
+            required_egress_norm.add(nt_req)
 
     approved_egress_norm: set[str] | None = None
     if egress_approved_tools is not None:
@@ -270,7 +283,14 @@ def validate_tool_obligations(
         expected_ev = str(item.get("expected_evidence") or "").strip()
         if not cap or not scope or not expected_ev:
             errors.append(f"INCOMPLETE_SELECTED_TOOL:{tid}:requires capability, scope, expected_evidence")
-        requires_egress = bool(item.get("requires_egress", False))
+        cap_l = cap.lower()
+        policy_requires_egress = (
+            tid in required_egress_norm
+            or "egress" in cap_l
+            or "notebooklm" in cap_l
+            or "web_ai" in cap_l
+        )
+        requires_egress = bool(item.get("requires_egress", False)) or policy_requires_egress
         consent_ref = str(item.get("consent_ref") or "").strip()
         if requires_egress:
             if not consent_ref:
