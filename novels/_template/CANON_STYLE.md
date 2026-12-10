@@ -6,6 +6,7 @@
 - Preserve narrator cadence, character sociolects, and intentional register shifts.
 - Do not flatten rough, archaic, terse, or idiosyncratic dialogue into generic polished prose.
 - Respect multi-interlocutor isolation: track who addresses whom inside group scenes and honor shift-triggers cleanly.
+- **Explicit Shift-Trigger Rule (Zero Silent Drift):** A locked character pair's addressing/pronouns may shift ONLY at a documented `Chapter Range` milestone below or when the source text depicts an explicit relationship shift, emotional escalation/sarcasm, disguise/identity reveal, or public-vs-private register switch — never silently drift mid-scene or mid-chapter.
 
 | Speaker | Addressee | Chapter Range | Self-Reference | Address Form | Shift Trigger / Context |
 |---|---|---|---|---|---|

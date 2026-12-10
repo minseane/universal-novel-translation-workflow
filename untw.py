@@ -8,6 +8,7 @@ forces GIT_TERMINAL_PROMPT=0 on child git calls, and dispatches helper modules.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sys
@@ -98,8 +99,12 @@ def warn_if_long_windows_path(root: Path) -> None:
 
 
 def _print_help() -> None:
+    try:
+        from core import __version__ as _ver
+    except Exception:
+        _ver = "1.3.0"
     sys.stdout.write(
-        "Universal Novel Translation Workflow (UNTW v1.2.1)\n"
+        f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
         "Usage:\n"
         "  python -B untw.py <group> [args...]\n\n"
@@ -109,10 +114,246 @@ def _print_help() -> None:
         "  patch      Guarded Reader patching, Tier-2 7-file delta commits, /save-edits & compaction\n"
         "  export     W5 multi-format & EPUB 3 export, freeze-exports & spoiler-free /wiki export\n"
         "  radar      Deterministic Layer-1 multilang radar & Layer-3 family sweep\n"
+        "  diagnose   Read-only workspace, Python, helper-import, WAL/lock & Tier-3 health check (0 writes)\n"
         "  lint       Run harness integrity & leak sensor (tools/lint_harness.py)\n"
         "  bridges    Check or regenerate 5-ADE subagent bridges (tools/sync_agent_bridges.py)\n"
         "  --version  Print UNTW version\n"
     )
+
+
+def _is_reparse_or_symlink_safe(p: Path) -> bool:
+    try:
+        if p.is_symlink():
+            return True
+        st = os.lstat(p)
+        attrs = getattr(st, "st_file_attributes", 0)
+        return bool(attrs & 0x400)
+    except OSError:
+        return True
+
+
+def _is_within_real(target: Path, base_real: str) -> bool:
+    try:
+        t_real = os.path.realpath(str(target))
+        return os.path.commonpath([os.path.normcase(t_real), os.path.normcase(base_real)]) == os.path.normcase(base_real)
+    except (OSError, ValueError):
+        return False
+
+
+def _run_diagnose(rest: list[str], env_val: str | None) -> int:
+    """Read-only workspace & runtime diagnostic (strictly separated from recovery; 0 writes/locks/bytecode)."""
+    sys.dont_write_bytecode = True
+    as_json = "--json" in rest
+    novel_filter = _extract_cli_path_arg(rest, "--novel")
+    explicit_ws = _extract_cli_path_arg(rest, "--workspace")
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    py_supported = (3, 11) <= sys.version_info[:2] <= (3, 15)
+    issues: list[str] = []
+    next_steps: list[str] = []
+    if not py_supported:
+        issues.append(f"PYTHON_VERSION_UNSUPPORTED:{py_ver} (supported: 3.11-3.15)")
+        next_steps.append("Install or select Python 3.11-3.15 on PATH (see UPGRADE.md).")
+
+    ws_root: Path | None = None
+    ws_valid = False
+    ws_err: str | None = None
+    if explicit_ws is not None:
+        cand = Path(explicit_ws).resolve()
+    elif env_val is not None and env_val != "":
+        cand = Path(env_val).resolve()
+    else:
+        cand = DEFAULT_ROOT
+    marker = cand / "core" / "WORKSPACE.json"
+    if _is_site_packages_path(cand):
+        ws_err = f"SITE_PACKAGES_WORKSPACE_FORBIDDEN:{cand}"
+    elif not cand.is_dir() or _is_reparse_or_symlink_safe(cand / "core") or _is_reparse_or_symlink_safe(marker) or not marker.is_file():
+        ws_err = f"MISSING_WORKSPACE_JSON:{cand}"
+    else:
+        try:
+            wdoc = json.loads(marker.read_text(encoding="utf-8"))
+            if (
+                isinstance(wdoc, dict)
+                and type(wdoc.get("schema_version")) is int
+                and wdoc.get("schema_version") == 1
+                and isinstance(wdoc.get("workspace_id"), str)
+                and wdoc["workspace_id"].strip()
+            ):
+                ws_root = cand
+                ws_valid = True
+            else:
+                ws_err = "INVALID_WORKSPACE_JSON_SCHEMA"
+        except Exception as exc:
+            ws_err = f"CORRUPT_WORKSPACE_JSON:{exc}"
+    if ws_err:
+        issues.append(ws_err)
+        next_steps.append("Run from UNTW repo root or pass --workspace <path> (Class 0 bootstrap fallback).")
+
+    default_str = str(DEFAULT_ROOT)
+    if not sys.path or sys.path[0] != default_str:
+        sys.path.insert(0, default_str)
+    try:
+        from core import __version__ as _untw_ver
+    except Exception:
+        _untw_ver = "unknown"
+
+    helper_map = {
+        "batch": "core.workflow.helpers.batch",
+        "integrity": "core.workflow.helpers.integrity",
+        "patch": "core.workflow.helpers.guarded_patch",
+        "export": "core.workflow.helpers.export",
+        "radar": "core.workflow.helpers.radar",
+    }
+    helper_imports: dict[str, str] = {}
+    for h_key, mod_name in helper_map.items():
+        try:
+            importlib.import_module(mod_name)
+            helper_imports[h_key] = "ok"
+        except Exception as exc:
+            helper_imports[h_key] = f"error:{type(exc).__name__}:{exc}"
+            issues.append(f"HELPER_IMPORT_FAILED:{h_key}")
+
+    sys_versions_ok = False
+    tier3_journal_pending = False
+    pending_t3_count = 0
+    novels_report: list[dict[str, object]] = []
+    if ws_root is not None:
+        ws_real = os.path.realpath(str(ws_root))
+        sp = ws_root / "core" / "shared" / "system_patches"
+        sv_f = sp / "SYSTEM_VERSIONS.json"
+        sys_versions_ok = (not _is_reparse_or_symlink_safe(sp)) and (not _is_reparse_or_symlink_safe(sv_f)) and sv_f.is_file() and _is_within_real(sv_f, ws_real)
+        if not sys_versions_ok:
+            issues.append("MISSING_SYSTEM_VERSIONS_JSON")
+        pend_dir = sp / "pending"
+        if not _is_reparse_or_symlink_safe(pend_dir) and pend_dir.is_dir() and _is_within_real(pend_dir, ws_real):
+            try:
+                p_items = [p for p in pend_dir.iterdir() if not _is_reparse_or_symlink_safe(p) and p.is_file() and _is_within_real(p, ws_real)]
+            except OSError as exc:
+                p_items = []
+                issues.append(f"DIAGNOSE_IO_ERROR:pending:{exc}")
+            tier3_journal_pending = any(p.name.endswith("journal.json") for p in p_items)
+            pending_t3_count = sum(1 for p in p_items if p.name.endswith(".json") and not p.name.endswith("journal.json") and not p.name.startswith("."))
+            if tier3_journal_pending:
+                issues.append("TIER3_SWAP_JOURNAL_PENDING")
+                next_steps.append("Run 'python -B untw.py integrity system-recover --patch-id <id> --json'.")
+        novels_dir = ws_root / "novels"
+        if not _is_reparse_or_symlink_safe(novels_dir) and novels_dir.is_dir() and _is_within_real(novels_dir, ws_real):
+            try:
+                novel_dirs = sorted(novels_dir.iterdir())
+            except OSError as exc:
+                novel_dirs = []
+                issues.append(f"DIAGNOSE_IO_ERROR:novels:{exc}")
+            for nd in novel_dirs:
+                if _is_reparse_or_symlink_safe(nd) or not nd.is_dir() or nd.name == "_template" or not _is_within_real(nd, ws_real):
+                    continue
+                if novel_filter and nd.name.casefold() != novel_filter.casefold():
+                    continue
+                nd_real = os.path.realpath(str(nd))
+                ab_p = nd / "ACTIVE_BATCHES.json"
+                active_cnt: int | None = 0
+                ab_err = None
+                if ab_p.exists() or ab_p.is_symlink():
+                    if _is_reparse_or_symlink_safe(ab_p) or not ab_p.is_file() or not _is_within_real(ab_p, nd_real):
+                        active_cnt = None
+                        ab_err = "UNSAFE_ACTIVE_BATCHES_LINK"
+                        issues.append(f"UNSAFE_ACTIVE_BATCHES_LINK:{nd.name}")
+                    else:
+                        try:
+                            ab_d = json.loads(ab_p.read_text(encoding="utf-8"))
+                            if isinstance(ab_d, dict) and isinstance(ab_d.get("active_batches"), list):
+                                active_cnt = len(ab_d["active_batches"])
+                            else:
+                                active_cnt = None
+                                ab_err = "INVALID_ACTIVE_BATCHES_SCHEMA"
+                                issues.append(f"CORRUPT_ACTIVE_BATCHES:{nd.name}")
+                        except Exception as exc:
+                            active_cnt = None
+                            ab_err = str(exc)
+                            issues.append(f"CORRUPT_ACTIVE_BATCHES:{nd.name}")
+                wal_intents: list[Path] = []
+                wal_unverified = False
+                hist_dirs: list[Path] = []
+                nhist = nd / "history"
+                if nhist.exists() or nhist.is_symlink():
+                    if _is_reparse_or_symlink_safe(nhist) or not nhist.is_dir() or not _is_within_real(nhist, nd_real):
+                        wal_unverified = True
+                        issues.append(f"UNSAFE_WAL_DIR_LINK:{nd.name}:history")
+                    else:
+                        hist_dirs.append(nhist)
+                batches_d = nd / "batches"
+                if batches_d.exists() or batches_d.is_symlink():
+                    if _is_reparse_or_symlink_safe(batches_d) or not batches_d.is_dir() or not _is_within_real(batches_d, nd_real):
+                        wal_unverified = True
+                        issues.append(f"UNSAFE_WAL_DIR_LINK:{nd.name}:batches")
+                    else:
+                        try:
+                            b_children = sorted(batches_d.iterdir())
+                        except OSError as exc:
+                            b_children = []
+                            wal_unverified = True
+                            issues.append(f"DIAGNOSE_IO_ERROR:{nd.name}:batches:{exc}")
+                        for bdir in b_children:
+                            if _is_reparse_or_symlink_safe(bdir) or not bdir.is_dir() or not _is_within_real(bdir, nd_real):
+                                wal_unverified = True
+                                issues.append(f"UNSAFE_WAL_DIR_LINK:{nd.name}:batches/{bdir.name}")
+                                continue
+                            bhist = bdir / "history"
+                            if bhist.exists() or bhist.is_symlink():
+                                if _is_reparse_or_symlink_safe(bhist) or not bhist.is_dir() or not _is_within_real(bhist, nd_real):
+                                    wal_unverified = True
+                                    issues.append(f"UNSAFE_WAL_DIR_LINK:{nd.name}:batches/{bdir.name}/history")
+                                else:
+                                    hist_dirs.append(bhist)
+                for hdir in hist_dirs:
+                    try:
+                        ip_list = sorted(hdir.glob("intent_*.json"))
+                    except OSError as exc:
+                        wal_unverified = True
+                        issues.append(f"DIAGNOSE_IO_ERROR:{nd.name}:history:{exc}")
+                        continue
+                    for ip in ip_list:
+                        if _is_reparse_or_symlink_safe(ip) or not ip.is_file() or not _is_within_real(ip, nd_real):
+                            wal_unverified = True
+                            issues.append(f"UNSAFE_WAL_FILE_LINK:{nd.name}:{ip.name}")
+                            continue
+                        wal_intents.append(ip)
+                if wal_intents:
+                    issues.append(f"PENDING_WAL_INTENTS:{nd.name}:{len(wal_intents)}")
+                    next_steps.append(f"Run 'python -B untw.py batch resume --novel {nd.name} --batch <id> --session <sid> --json' to recover WAL intents.")
+                novels_report.append({
+                    "novel_id": nd.name,
+                    "active_batches": active_cnt,
+                    "pending_wal_intents": None if wal_unverified else len(wal_intents),
+                    "active_batches_error": ab_err,
+                })
+
+    status = "OK" if not issues else ("ERROR" if (not py_supported or not ws_valid or any(v != "ok" for v in helper_imports.values())) else "WARN")
+    payload = {
+        "status": status,
+        "read_only": True,
+        "operation": "untw.diagnose",
+        "untw_version": _untw_ver,
+        "python_version": py_ver,
+        "python_supported": py_supported,
+        "platform": sys.platform,
+        "workspace_root": str(ws_root) if ws_root is not None else str(cand),
+        "workspace_valid": ws_valid,
+        "system_versions_present": sys_versions_ok,
+        "tier3_recovery_pending": tier3_journal_pending,
+        "pending_tier3_patches": pending_t3_count,
+        "helper_imports": helper_imports,
+        "novels": novels_report,
+        "issues": issues,
+        "recommended_next_steps": next_steps,
+    }
+    if as_json:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    else:
+        sys.stdout.write(f"UNTW diagnose [{status}] (read-only) | UNTW v{_untw_ver} | Python {py_ver} | workspace_valid={ws_valid} | issues={len(issues)}\n")
+        for iss in issues:
+            sys.stdout.write(f"  - ISSUE: {iss}\n")
+        for step in next_steps:
+            sys.stdout.write(f"  - NEXT:  {step}\n")
+    return 0 if status != "ERROR" else 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -125,12 +366,15 @@ def main(argv: list[str] | None = None) -> int:
 
     os.environ["GIT_TERMINAL_PROMPT"] = "0"
     env_val = os.environ.get("UNTW_ROOT")
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "diagnose":
+        return _run_diagnose(args[1:], env_val)
+
     env_root: Path | None = None
     if env_val is not None and env_val != "":
         env_root = Path(env_val).resolve()
         _validate_workspace_marker(env_root, f"UNTW_ROOT={env_val!r}")
 
-    args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in {"-h", "--help", "help"}:
         _print_help()
         return 0
@@ -216,8 +460,6 @@ def main(argv: list[str] | None = None) -> int:
     mod_name = helper_map[group]
     if root is not None and not _has_cli_flag(rest, "--workspace") and not is_sub_help:
         rest = ["--workspace", str(root)] + rest
-
-    import importlib  # noqa: PLC0415
 
     mod = importlib.import_module(mod_name)
     return int(mod.main(rest))

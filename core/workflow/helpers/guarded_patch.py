@@ -312,6 +312,7 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
         buf = bytearray(raw_bytes)
         new_prov: list[dict[str, Any]] = []
         receipt_edits: list[dict[str, Any]] = []
+        reindexed_nk_warnings: list[dict[str, Any]] = []
 
         for idx, h in enumerate(hunks):
             ch = int(h["chapter_id"])
@@ -570,12 +571,58 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
                     bstate["chapters"][str(ch)]["state"] = "stale"
                     bstate["lifecycle_flags"]["release_ready"] = False
                     bstate["lifecycle_flags"]["semantic_verified"] = False
+            line_delta = after_applied.count("\n") - before_applied.count("\n")
+            orig_ne_cnt = sum(1 for ln in orig_region.splitlines() if ln.strip())
+            new_ne_cnt = sum(1 for ln in new_region.splitlines() if ln.strip())
+            nonempty_delta = new_ne_cnt - orig_ne_cnt
+            line_count_changed = (line_delta != 0) or (nonempty_delta != 0)
+            if line_delta != 0 or nonempty_delta != 0:
+                split_abs_line = span.start_line + end_rel_line - 1
+                split_ne_idx = line_nonempty_map[end_rel_line - 1] if 1 <= end_rel_line <= len(line_nonempty_map) else 0
+                if split_ne_idx == 0:
+                    # Filled/cleared blank line: locate previous non-empty index before end_rel_line
+                    for prev_i in range(min(end_rel_line, len(line_nonempty_map)) - 1, -1, -1):
+                        if line_nonempty_map[prev_i] > 0:
+                            split_ne_idx = line_nonempty_map[prev_i]
+                            break
+                for nk in nk_items:
+                    nk_ch = nk.get("chapter_id")
+                    nk_mode = str(nk.get("coord_mode") or "")
+                    nk_ref = str(nk.get("anchor_ref") or "").strip()
+                    if line_delta != 0 and nk_mode == "absolute_line":
+                        m_abs = re.search(r"(\d+)", nk_ref)
+                        if m_abs and int(m_abs.group(1)) > split_abs_line:
+                            reindexed_nk_warnings.append(
+                                {
+                                    "keep_id": nk.get("keep_id"),
+                                    "chapter_id": nk_ch,
+                                    "coord_mode": nk_mode,
+                                    "anchor_ref": nk_ref,
+                                    "line_delta": line_delta,
+                                    "edit_chapter_id": ch,
+                                }
+                            )
+                    elif nonempty_delta != 0 and nk_mode == "nonempty_index" and nk_ch is not None and int(nk_ch) == ch:
+                        m_ne = re.search(r"(\d+)", nk_ref)
+                        if m_ne and int(m_ne.group(1)) > split_ne_idx:
+                            reindexed_nk_warnings.append(
+                                {
+                                    "keep_id": nk.get("keep_id"),
+                                    "chapter_id": nk_ch,
+                                    "coord_mode": nk_mode,
+                                    "anchor_ref": nk_ref,
+                                    "nonempty_delta": nonempty_delta,
+                                    "edit_chapter_id": ch,
+                                }
+                            )
+
             entry = {
                 "chapter_id": ch,
                 "actor": actor,
                 "match_pos": match_pos,
                 "before": before_applied,
                 "after": after_applied,
+                "line_count_changed": line_count_changed,
                 "reason": str(h.get("reason", "")),
                 "timestamp": c.utc_now_iso(),
             }
@@ -672,6 +719,8 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
             op_name="apply_reader",
         )
     res_out: dict[str, Any] = {"status": "OK", "delta_id": delta_id, "before_sha": live_sha, "after_sha": new_sha, "edits": receipt_edits}
+    if reindexed_nk_warnings:
+        res_out["reindexed_negative_keep_warnings"] = reindexed_nk_warnings
     if posted_backup_rel:
         res_out["posted_backup_relpath"] = posted_backup_rel
     if override_reason:

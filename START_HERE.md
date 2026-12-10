@@ -12,11 +12,14 @@ Need the visual overview first? Open the Quick Start PDF ([English](docs/QUICK_S
 
 ```bash
 python -B untw.py --help
+python -B untw.py diagnose --json
 python -B tools/lint_harness.py --strict
 python -B tools/sync_agent_bridges.py --check
 ```
 
-All three commands require **zero pip packages** and work identically on Windows, macOS, and Linux. Always run from a full UNTW workspace (`git clone` or extracted Release `source.zip`); if you optionally install the Python package locally (`pip install --no-deps .`), pass `UNTW_ROOT=<workspace>` or `--workspace <workspace>`.
+All four commands require **zero pip packages** and work identically on Windows, macOS, and Linux. Always run from a full UNTW workspace (`git clone` or extracted Release `source.zip`); if you optionally install the Python package locally (`pip install --no-deps .`), pass `UNTW_ROOT=<workspace>` or `--workspace <workspace>`.
+
+> **If something goes wrong at any stage (`/new` -> `W6`):** Run `python -B untw.py diagnose --json` first (100% read-only — zero file writes or locks). If Python itself (`3.11–3.15`) is missing or `untw.py` cannot start (Class 0 bootstrap issue), check `python --version`, confirm you are inside the UNTW folder containing `core/WORKSPACE.json`, and follow [UPGRADE.md](UPGRADE.md) or [core/workflow/COMMUNICATION_PROTOCOL.md](core/workflow/COMMUNICATION_PROTOCOL.md) — your `novels/` and `user_config/` folders stay untouched.
 
 ---
 

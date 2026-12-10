@@ -412,6 +412,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             (bd / "history" / "Reader_LAST_COMMITTED.txt").write_text(rdr_init, encoding="utf-8")
             rsha_reg = c.sha256_file(bd / "Reader_CURRENT.txt")
             bs_reg = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+            bs_reg["raw0_sha"] = rsha_reg
             bs_reg["reader_current_sha"] = rsha_reg
             (bd / "BATCH_STATE.json").write_text(json.dumps(bs_reg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "reg_n", "--batch", "C1_2", "--chapters", "1-2", "--input-sha", rsha_reg]), 0)

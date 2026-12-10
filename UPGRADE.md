@@ -14,9 +14,10 @@ Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
 
 ---
 
-## Upgrading from `v1.2.0` to `v1.2.1`
-- **Zero forced migration:** All existing `v1.2.0` novels, verified `W2` deliveries (`agent_direct` or external adapters), and paused batches continue cleanly.
-- **Runtime `/w6` `system-apply` vs Upstream/Owner Git Upgrades:** Runtime `/w6` `integrity.py system-apply` always requires `ACTIVE_BATCHES == []` across all novels so agents cannot hot-swap `.py` files mid-batch. For backward-compatible upstream/owner PATCH Git upgrades (zero schema breaks, verified via isolated tests), pulling at a clean stage boundary is safe strictly when `0` helper leases and `0` pending WAL intents exist.
+## Upgrading from `v1.2.1` to `v1.3.0`
+- **Zero forced migration:** All existing `v1.2.x` novels, verified `W2` deliveries (`agent_direct` or external adapters), and paused batches continue cleanly.
+- **Local Owner vs Upstream Maintainer & Runtime Quiescence:** As the **local installation owner**, you own `novels/` and `user_config/` and may run read-only diagnostics (`python -B untw.py diagnose --json`), WAL recovery (`batch resume`), or rollback anytime without waiting for upstream developers. Runtime `/w6` `integrity.py system-apply` always requires `ACTIVE_BATCHES == []` across all novels so agents cannot hot-swap `.py` files mid-batch. For backward-compatible upstream/owner Git upgrades (zero schema breaks, verified via isolated tests), pulling at a clean stage boundary is safe strictly when `0` helper leases and `0` pending WAL intents exist.
+- **Proportional Verification:** UNTW's full test suite (`unittest discover -s core/workflow/tests -t .`) runs in `~7–10s`, so keep full discovery enabled for upgrades, `/w6` `system-apply`, and release checks; for routine incident checks without Core edits, run `python -B untw.py diagnose --json` (read-only) before choosing a recovery command. If Python `3.11–3.15` or helper imports fail (Class 0 bootstrap), verify `python --version` and restore tracked Core via Git or clean sibling ZIP extract while keeping `novels/` and `user_config/` intact.
 
 ## Path A — Git Checkout Upgrade (Recommended)
 
@@ -36,6 +37,7 @@ Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
 3. Verify harness integrity, tests, and reset the offline update reminder cycle after pulling:
    ```bash
    python -B untw.py --version
+   python -B untw.py diagnose --json
    python -B tools/lint_harness.py --strict
    python -B tools/sync_agent_bridges.py --check
    python -B -W error::DeprecationWarning -m unittest discover -s core/workflow/tests -t . -v

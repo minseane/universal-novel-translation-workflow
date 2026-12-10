@@ -252,7 +252,10 @@ class TestE05EvolutionUNTW(unittest.TestCase):
             b3_txt = (w3_dir / "bundle_chunk_003_a1.md").read_text(encoding="utf-8")
             self.assertEqual(sw3["provisional_newterms_count"], 3)
             self.assertEqual(sw3["provisional_newterms_total"], 4)
-            self.assertEqual(len(sw3["provisional_newterms_pins"]), 2)
+            self.assertEqual(len(sw3["provisional_newterms_digest_sha256"]), 64)
+            self.assertEqual(sw3["provisional_newterms_pinned_up_to"], "chunk_002")
+            self.assertEqual(sw3["provisional_newterms_pinned_count"], 2)
+            self.assertNotIn("provisional_newterms_pins", sw3)
             self.assertIn("玄墨谷", b3_txt)
             self.assertIn("青霜老祖", b3_txt)
             self.assertIn("白雾桥", b3_txt)
@@ -702,6 +705,437 @@ class TestE05EvolutionUNTW(unittest.TestCase):
                     "--chapters", "1-2", "--mode", "w4-semantic", "--out-dir", str(blind_dir),
                 ])
             self.assertEqual(ctx_cor.exception.code, "BLIND_DIR_PROTECTED")
+
+
+class TestUNTWv130ParityAndHardening(unittest.TestCase):
+    def _ledger_rec(
+        self,
+        op_id: str,
+        ch: int | None,
+        state: str,
+        *,
+        input_sha: str | None = None,
+        reader_sha: str | None = None,
+        finding_id: str | None = None,
+        action_status: str = "FIX",
+        review_mode: str = "INDEPENDENT",
+        verdict: str = "PASS",
+        blocking_level: str = "NONE",
+        session_id: str = "S_QA1",
+        review_pkg_sha: str | None = None,
+        evidence_ref: str | None = None,
+        adjudication_receipt_ref: str | None = None,
+    ) -> dict:
+        rec = {
+            "operation_id": op_id,
+            "pass_id": "P1",
+            "chapter_id": ch,
+            "state": state,
+            "input_sha256": input_sha,
+            "coord_mode": "anchor_quote",
+            "action": "verify",
+            "family_id": None,
+            "finding_id": finding_id,
+            "root_issue_id": None,
+            "candidate_key": None,
+            "owner_job": "JOB3_REVIEW_ONLY",
+            "consumer": "check_a51",
+            "action_status": action_status,
+            "review_mode": review_mode,
+            "verdict": verdict,
+            "review_package_sha256": review_pkg_sha,
+            "reader_readback_sha": reader_sha,
+            "blocking_level": blocking_level,
+            "fix_loop_count": 0,
+            "scope_expansion_reason": None,
+            "evidence_ref": evidence_ref,
+            "readback_sha": reader_sha,
+            "session_id": session_id,
+            "timestamp": "2026-12-10T00:00:00Z",
+        }
+        if adjudication_receipt_ref is not None:
+            rec["adjudication_receipt_ref"] = adjudication_receipt_ref
+        return rec
+
+    def _seed_w4_ready_batch(self, ws: Path, novel_id: str) -> tuple[Path, Path, str, str]:
+        nd, bd, bid = _seed_batch(
+            ws,
+            novel_id,
+            [
+                (1, "Start", "林风来到青云城。\n\n他在城门口停下。\n\n远处的玄冰塔闪耀着寒光。\n\n林风默默记下此事。\n\n天色渐晚。\n\n街上行人稀少。\n\n最后他走进了黑石客栈。"),
+            ],
+            terms=[
+                _make_term("T1", "青云城", "Azure Cloud City", category="entity.location", gender="unknown"),
+                _make_term("T2", "玄冰塔", "Frostspire Tower", category="entity.location", gender="unknown"),
+                _make_term("T3", "黑石客栈", "Blackstone Inn", category="entity.location", gender="unknown"),
+            ],
+        )
+        mg_p = nd / "MASTER_GLOSSARY.json"
+        mg = json.loads(mg_p.read_text(encoding="utf-8"))
+        mg["terms"][2]["target_lock"] = "ceo_lock"
+        mg["terms"][2]["authority_tier"] = "ceo_locked"
+        mg_p.write_text(json.dumps(mg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        prof = json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+        ddir = bd / "deliveries" / "DEL_1"
+        AgentDirectAdapter().serialize_delivery(
+            out_dir=ddir,
+            source_clean_path=bd / "SOURCE_CLEAN.txt",
+            master_glossary=mg,
+            novel_profile=prof,
+            style_text="Keep tone crisp.",
+            batch_id=bid,
+        )
+        w2d = bd / "staging" / "w2d.json"
+        _write_json(w2d, {"decisions": []})
+        rcpt = bd / "deliveries" / "DEL_1_receipt.json"
+        _write_json(
+            rcpt,
+            {
+                "novel_id": novel_id,
+                "edition_id": "ed1",
+                "batch_id": bid,
+                "delivery_id": "DEL_1",
+                "lineage_proven": True,
+                "master_sha256": c.sha256_file(mg_p),
+                "source_clean_sha": c.sha256_file(bd / "SOURCE_CLEAN.txt"),
+            },
+        )
+        integrity._dispatch([
+            "--workspace", str(ws), "verify-w2-delivery", "--novel", novel_id, "--batch", bid,
+            "--out-dir", str(ddir), "--delivery-receipt", str(rcpt), "--w2-decisions", str(w2d),
+        ])
+        batch._dispatch(["--workspace", str(ws), "w3-plan", "--novel", novel_id, "--batch", bid, "--chunk-size", "1"])
+        batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", novel_id, "--batch", bid])
+        w3_dir = bd / "staging" / "w3_chunks"
+        rdr_txt = (
+            "Chapter 1: Start\n\n"
+            "Lin Feng arrived at Azure Cloud City.\n\n"
+            "He stopped at the city gate.\n\n"
+            "In the distance, Frostspire Tower gleamed coldly.\n\n"
+            "Lin Feng quietly remembered this.\n\n"
+            "Night gradually fell.\n\n"
+            "Few pedestrians walked the street.\n\n"
+            "At last he entered Blackstone Inn.\n"
+        )
+        (w3_dir / "chunk_001_1.txt").write_text(rdr_txt, encoding="utf-8")
+        integrity._dispatch(["--workspace", str(ws), "validate-w3-chunk", "--novel", novel_id, "--batch", bid, "--chunk", "chunk_001"])
+        integrity._dispatch(["--workspace", str(ws), "merge-w3-direct", "--novel", novel_id, "--batch", bid])
+        integrity._dispatch([
+            "--workspace", str(ws), "intake-raw0", "--novel", novel_id, "--batch", bid,
+            "--raw0", str(bd / "staging" / "W3_DIRECT_MERGED_RAW0.txt"), "--delivery-id", "DEL_1",
+        ])
+        live_sha = c.sha256_file(bd / "Reader_CURRENT.txt")
+        batch._dispatch(["--workspace", str(ws), "diff-master", "--novel", novel_id, "--batch", bid])
+        batch._dispatch([
+            "--workspace", str(ws), "mark-reviewed", "--novel", novel_id, "--batch", bid,
+            "--chapters", "1-1", "--input-sha", live_sha,
+        ])
+        return nd, bd, bid, live_sha
+
+    def test_f02_redteam_adjudication_expected_reviewers_and_delivery_parity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            nd, bd, bid, live_sha = self._seed_w4_ready_batch(ws, "u13_a51")
+            ledger_p = bd / "QA_LEDGER.jsonl"
+
+            def _write_ledger(entries: list[dict]) -> None:
+                ledger_p.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in entries) + "\n", encoding="utf-8")
+
+            base = [
+                self._ledger_rec("op_r", 1, "radar_done", input_sha=live_sha, reader_sha=live_sha, review_mode="RADAR", verdict="PASS", action_status="FIX", session_id="S_RAD"),
+                self._ledger_rec("op_s", 1, "semantic_reviewed", input_sha=live_sha, reader_sha=live_sha, review_mode="INDEPENDENT", verdict="PASS", action_status="FIX", session_id="S_QA1"),
+                self._ledger_rec("op_sum", None, "summary", action_status="SUMMARY", review_mode="SELF_REVIEW", verdict="INFO", session_id="S_MAIN"),
+            ]
+
+            # 1. F02: session 1 rsha=None HOLD on blocking finding MUST NOT be masked by session 2 INDEPENDENT PASS
+            _write_ledger(base + [
+                self._ledger_rec("f_hold", 1, "hold", input_sha=live_sha, reader_sha=None, finding_id="F_01", action_status="UNRESOLVED", review_mode="INDEPENDENT", verdict="HOLD", blocking_level="A", session_id="S_QA2"),
+                self._ledger_rec("f_pass", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1"),
+            ])
+            with self.assertRaises(c.UNTWError) as ctx_f02:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_f02.exception.code, "INDEPENDENT_PASS_REQUIRED")
+
+            # 2. REDTEAM_CHALLENGE cannot self-certify verified/FIX
+            _write_ledger(base + [
+                self._ledger_rec("rt_bad", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_02", action_status="FIX", review_mode="REDTEAM_CHALLENGE", verdict="PASS", blocking_level="A", session_id="S_QA2"),
+            ])
+            with self.assertRaises(c.UNTWError) as ctx_rt:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_rt.exception.code, "REDTEAM_SELF_CLOSE_FORBIDDEN")
+
+            # 3. Q1 adjudication_receipt anti-waiver: fails without live QA 1 INDEPENDENT PASS, passes with valid QA 1 PASS + bound receipt
+            adj_p = bd / "staging" / "adj_F01.json"
+            _write_json(adj_p, {
+                "ceo_approved": True,
+                "novel_id": "u13_a51",
+                "batch_id": bid,
+                "chapter_id": 1,
+                "finding_id": "F_01",
+                "live_reader_sha": live_sha,
+                "disputing_sessions": ["S_QA1", "S_QA2"],
+                "primary_evidence_summary": "SOURCE_CLEAN confirms Azure Cloud City matches canonical locked term.",
+                "decision_basis": "primary_source_and_glossary",
+            })
+            # Without QA 1 PASS -> blocked (OPEN blocked as OPEN_WARNING_REMAINS; UNRESOLVED blocked as INDEPENDENT_PASS_REQUIRED)
+            _write_ledger(base + [
+                self._ledger_rec("f_fail_only", 1, "patched", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="UNRESOLVED", review_mode="REDTEAM_CHALLENGE", verdict="FAIL", blocking_level="A", session_id="S_QA2", adjudication_receipt_ref="staging/adj_F01.json"),
+            ])
+            with self.assertRaises(c.UNTWError) as ctx_no_qa1:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_no_qa1.exception.code, "INDEPENDENT_PASS_REQUIRED")
+
+            # With valid QA 1 INDEPENDENT PASS + preserved QA 2 REDTEAM_CHALLENGE FAIL + bound receipt -> PASS
+            _write_ledger(base + [
+                self._ledger_rec("f_qa1_pass", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", adjudication_receipt_ref="staging/adj_F01.json"),
+                self._ledger_rec("f_qa2_fail", 1, "patched", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="OPEN", review_mode="REDTEAM_CHALLENGE", verdict="FAIL", blocking_level="A", session_id="S_QA2"),
+            ])
+            rc, res_adj, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(rc, 0)
+            self.assertEqual(res_adj["gate"], "A51_PASS")
+            self.assertEqual(len(res_adj["adjudicated_findings"]), 1)
+
+            # 4. Delivery file tamper MUST fail closed in check-a51
+            brief_p = bd / "deliveries" / "DEL_1" / "W3_DIRECT_BRIEF.md"
+            orig_brief = brief_p.read_bytes()
+            brief_p.write_bytes(orig_brief + b"\nTAMPERED\n")
+            with self.assertRaises(c.UNTWError) as ctx_del:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_del.exception.code, "DELIVERY_RECEIPT_DRIFT")
+            brief_p.write_bytes(orig_brief)
+
+            # 5. RAW0.txt tamper MUST fail closed in check-a51
+            raw0_p = bd / "RAW0.txt"
+            orig_raw0 = raw0_p.read_bytes()
+            raw0_p.write_bytes(orig_raw0 + b"\nTAMPER\n")
+            with self.assertRaises(c.UNTWError) as ctx_r0:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_r0.exception.code, "RAW0_SHA_MISMATCH")
+            raw0_p.write_bytes(orig_raw0)
+
+            # 6. build-review-pkg --review-topology redteam rejects --expected-reviewers 1; accepts 2 + enforces evidence-bound session_id
+            items_p = bd / "staging" / "rt_items.json"
+            _write_json(items_p, [{"finding_id": "F_01", "chapter_id": 1, "line": 3, "blocking_level": "A", "reader": "Lin Feng arrived at Azure Cloud City."}])
+            with self.assertRaises(c.UNTWError) as ctx_er:
+                batch._dispatch([
+                    "--workspace", str(ws), "build-review-pkg", "--novel", "u13_a51", "--batch", bid,
+                    "--items", str(items_p), "--out-dir", str(bd / "staging" / "pkg_bad"),
+                    "--review-topology", "redteam", "--expected-reviewers", "1",
+                ])
+            self.assertEqual(ctx_er.exception.code, "INVALID_EXPECTED_REVIEWERS")
+
+            pkg_dir = bd / "staging" / "pkg_rt"
+            _, pkg_res, _ = batch._dispatch([
+                "--workspace", str(ws), "build-review-pkg", "--novel", "u13_a51", "--batch", bid,
+                "--items", str(items_p), "--out-dir", str(pkg_dir),
+                "--authority-scope", "scene", "--scene-radius", "1", "--review-topology", "redteam",
+            ])
+            self.assertEqual(pkg_res["recommended_topology"], "2_PRIMARY_PLUS_REDTEAM")
+            self.assertEqual(pkg_res["expected_reviewers"], 2)
+            self.assertEqual(pkg_res["authority_scope_effective"], "scene")
+            sauth = json.loads((pkg_dir / "shared_authority_compact.json").read_text(encoding="utf-8"))
+            term_srcs = {t["source"] for t in sauth["terms"]}
+            self.assertIn("青云城", term_srcs)
+            # ceo_lock term Blackstone Inn is retained via chapter SOURCE safety net!
+            self.assertIn("黑石客栈", term_srcs)
+
+            # Missing line coordinates auto-falls back to chapter scope
+            items_noln = bd / "staging" / "noln_items.json"
+            _write_json(items_noln, [{"finding_id": "F_02", "chapter_id": 1, "reader": "Azure Cloud City"}])
+            _, pkg_fb, _ = batch._dispatch([
+                "--workspace", str(ws), "build-review-pkg", "--novel", "u13_a51", "--batch", bid,
+                "--items", str(items_noln), "--out-dir", str(bd / "staging" / "pkg_fb"),
+                "--authority-scope", "scene",
+            ])
+            self.assertEqual(pkg_fb["authority_scope_effective"], "chapter")
+            self.assertEqual(pkg_fb["authority_scope_fallback_reason"], "missing_item_line_coordinates")
+
+            # Tier-1 P1-5: Tampering shared_authority_compact.json MUST fail closed in check-a51
+            sa_p = pkg_dir / "shared_authority_compact.json"
+            orig_sa = sa_p.read_bytes()
+            sa_p.write_bytes(orig_sa + b"\n")
+            with self.assertRaises(c.UNTWError) as ctx_sa:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_sa.exception.code, "REVIEW_PACKAGE_SHA_MISMATCH")
+            sa_p.write_bytes(orig_sa)
+
+            # Tier-1 P1-3/P1-4: Trimmed session_id ("S_QA1" vs " S_QA1 ") cannot count as 2 reviewers;
+            # and unverified QA2 FAIL without evidence_ref cannot satisfy expected_reviewers=2 even with adjudication!
+            w1_sha = pkg_res["waves"][0]["review_package_sha256"]
+            ev1 = bd / "staging" / "ev_qa1.jsonl"
+            ev1.write_text(json.dumps({"finding_id": "F_01", "chapter_id": 1, "session_id": "S_QA1", "reader_readback_sha": live_sha, "verdict": "PASS"}) + "\n", encoding="utf-8")
+            _write_ledger(base + [
+                self._ledger_rec("f_q1", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
+                self._ledger_rec("f_q1_dup", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id=" S_QA1 ", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
+            ])
+            with self.assertRaises(c.UNTWError) as ctx_dup:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_dup.exception.code, "INSUFFICIENT_DISTINCT_REVIEWERS")
+
+            # With 2 distinct evidence-bound reviewers -> PASS
+            ev2 = bd / "staging" / "ev_qa2.jsonl"
+            ev2.write_text(json.dumps({"finding_id": "F_01", "chapter_id": 1, "session_id": "S_QA2", "reader_readback_sha": live_sha, "verdict": "PASS"}) + "\n", encoding="utf-8")
+            _write_ledger(base + [
+                self._ledger_rec("f_q1", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
+                self._ledger_rec("f_q2", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2.jsonl"),
+            ])
+            rc_2r, res_2r, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(rc_2r, 0)
+            self.assertEqual(res_2r["gate"], "A51_PASS")
+
+            # Tier-2 P1-4: KEEP-closed finding in scope STILL enforces expected_reviewers=2
+            _write_ledger(base + [
+                self._ledger_rec("f_keep_1", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="KEEP", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
+            ])
+            with self.assertRaises(c.UNTWError) as ctx_keep1:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_keep1.exception.code, "INSUFFICIENT_DISTINCT_REVIEWERS")
+
+            # Tier-2 P1-5: Evidence-bound withdrawn REDTEAM_CHALLENGE (verdict=PASS, action_status=UNRESOLVED) counts as reviewer #2 alongside INDEPENDENT PASS
+            _write_ledger(base + [
+                self._ledger_rec("f_q1_rt", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
+                self._ledger_rec("f_q2_rt", 1, "patched", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="UNRESOLVED", review_mode="REDTEAM_CHALLENGE", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2.jsonl"),
+            ])
+            rc_rt_wd, res_rt_wd, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(rc_rt_wd, 0)
+            self.assertEqual(res_rt_wd["gate"], "A51_PASS")
+
+            # Tier-2 P1-2: When review_pkg_manifest.json exists, evidence_ref SHA alone CANNOT substitute for wave review_package_sha256
+            ev1_sha = c.sha256_file(ev1)
+            _write_ledger(base + [
+                self._ledger_rec("f_q1_sub", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=ev1_sha, evidence_ref="staging/ev_qa1.jsonl"),
+                self._ledger_rec("f_q2_sub", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2.jsonl"),
+            ])
+            with self.assertRaises(c.UNTWError) as ctx_sub:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_sub.exception.code, "REVIEW_PACKAGE_SHA_MISMATCH")
+
+            # Tier-2 P1-6: Corrupt wave JSON fails closed even if its SHA matches review_pkg_manifest.json
+            _write_ledger(base + [
+                self._ledger_rec("f_q1", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
+                self._ledger_rec("f_q2", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2.jsonl"),
+            ])
+            w1_p = pkg_dir / pkg_res["waves"][0]["relpath"]
+            man_p = pkg_dir / "review_pkg_manifest.json"
+            orig_w1_bytes = w1_p.read_bytes()
+            orig_man_bytes = man_p.read_bytes()
+            bad_w1_bytes = b"{not valid json"
+            w1_p.write_bytes(bad_w1_bytes)
+            man_doc = json.loads(orig_man_bytes.decode("utf-8"))
+            man_doc["waves"][0]["review_package_sha256"] = c.sha256_bytes(bad_w1_bytes)
+            _write_json(man_p, man_doc)
+            with self.assertRaises(c.UNTWError) as ctx_corrupt_w:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_corrupt_w.exception.code, "INVALID_REVIEW_PKG_MANIFEST")
+            w1_p.write_bytes(orig_w1_bytes)
+            man_p.write_bytes(orig_man_bytes)
+
+            # Tier-2 P1-1: Omitting pinned style_projection from delivery receipt file_shas MUST still fail closed in check-a51
+            rcpt_p = bd / "deliveries" / "DEL_1_receipt.json"
+            orig_rcpt = rcpt_p.read_bytes()
+            rcpt_mod = json.loads(orig_rcpt.decode("utf-8"))
+            rcpt_mod["file_shas"].pop("W3_DIRECT_BRIEF.md", None)
+            _write_json(rcpt_p, rcpt_mod)
+            with self.assertRaises(c.UNTWError) as ctx_st_omit:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_st_omit.exception.code, "DELIVERY_RECEIPT_DRIFT")
+            rcpt_p.write_bytes(orig_rcpt)
+
+    def test_adoption_json_xml_diagnose_and_recurring_newterms(self) -> None:
+        import untw as untw_cli
+        import io
+        from contextlib import redirect_stdout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            # 1. Arbitrary JSON & XML glossary + continuity adoption scan (and XXE rejection)
+            ad_dir = Path(tmp) / "legacy_drop"
+            ad_dir.mkdir(parents=True, exist_ok=True)
+            (ad_dir / "export_data.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?><termbase><entry><source>青云宗</source><target>Azure Cloud Sect</target></entry></termbase>',
+                encoding="utf-8",
+            )
+            (ad_dir / "world_state.json").write_text(
+                json.dumps({"characters": [{"name": "Lin Feng"}], "relationships": [{"speaker": "A", "addressee": "B", "chapter_range": "C1-C100", "pronoun": "ta/ngươi"}]}),
+                encoding="utf-8",
+            )
+            (ad_dir / "evil_xxe.xml").write_text(
+                '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><root>&xxe;</root>',
+                encoding="utf-8",
+            )
+            (ad_dir / "glossary.json").write_text("{broken json", encoding="utf-8")
+            _, scan_res, _ = batch._dispatch(["--workspace", str(ws), "scan-adoption-inputs", "--paths", str(ad_dir)])
+            by_name = {Path(f["path"]).name: f for f in scan_res["files"]}
+            self.assertEqual(by_name["export_data.xml"]["kind_hint"], "glossary_xml")
+            self.assertIn("MASTER_GLOSSARY.json", by_name["export_data.xml"]["mapping_targets"])
+            self.assertEqual(by_name["world_state.json"]["kind_hint"], "continuity_json")
+            self.assertIn("CANON_STYLE.md", by_name["world_state.json"]["mapping_targets"])
+            self.assertIn("DOMAIN_ERRORS_AND_LORE.md", by_name["world_state.json"]["mapping_targets"])
+            self.assertEqual(by_name["evil_xxe.xml"]["kind_hint"], "xml_unsafe_dtd")
+            self.assertIn("XML_DOCTYPE_OR_ENTITY_REJECTED", by_name["evil_xxe.xml"]["warnings"])
+            # Tier-2 P2-9: Malformed glossary.json keeps json_needs_review instead of filename override
+            self.assertEqual(by_name["glossary.json"]["kind_hint"], "json_needs_review")
+
+            # 2. Read-only untw.py diagnose on clean workspace and with pending WAL intent
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc_ok = untw_cli.main(["diagnose", "--workspace", str(ws), "--json"])
+            self.assertEqual(rc_ok, 0)
+            diag_ok = json.loads(buf.getvalue())
+            self.assertEqual(diag_ok["status"], "OK")
+            self.assertTrue(diag_ok["read_only"])
+
+            nd, bd, bid = _seed_batch(ws, "u13_diag", [(1, "One", "林风出发。"), (2, "Two", "林风归来。")])
+            (bd / "history" / "intent_test_1.json").write_text("{}", encoding="utf-8")
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc_warn = untw_cli.main(["diagnose", "--workspace", str(ws), "--novel", "u13_diag", "--json"])
+            self.assertEqual(rc_warn, 0)
+            diag_warn = json.loads(buf2.getvalue())
+            self.assertEqual(diag_warn["status"], "WARN")
+            self.assertTrue(any("PENDING_WAL_INTENTS:u13_diag:1" in x for x in diag_warn["issues"]))
+            (bd / "history" / "intent_test_1.json").unlink()
+
+            # 3. merge-w3-direct emits recurring_or_conflicting_newterms across >= 2 chunks
+            mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
+            prof = json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+            ddir = bd / "deliveries" / "DEL_M"
+            AgentDirectAdapter().serialize_delivery(out_dir=ddir, source_clean_path=bd / "SOURCE_CLEAN.txt", master_glossary=mg, novel_profile=prof, style_text="Neutral.", batch_id=bid)
+            w2d = bd / "staging" / "w2d.json"
+            _write_json(w2d, {"decisions": []})
+            rcpt = bd / "deliveries" / "DEL_M_receipt.json"
+            _write_json(rcpt, {"novel_id": "u13_diag", "edition_id": "ed1", "batch_id": bid, "delivery_id": "DEL_M", "lineage_proven": True, "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json")})
+            integrity._dispatch(["--workspace", str(ws), "verify-w2-delivery", "--novel", "u13_diag", "--batch", bid, "--out-dir", str(ddir), "--delivery-receipt", str(rcpt), "--w2-decisions", str(w2d)])
+            batch._dispatch(["--workspace", str(ws), "w3-plan", "--novel", "u13_diag", "--batch", bid, "--chunk-size", "1"])
+            w3_dir = bd / "staging" / "w3_chunks"
+            for cid, ch_txt in [("chunk_001", "Chapter 1: One\n\nLin Feng departed for Starfall Peak.\n"), ("chunk_002", "Chapter 2: Two\n\nLin Feng returned from Starfall Peak.\n")]:
+                batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "u13_diag", "--batch", bid])
+                (w3_dir / f"{cid}_1.txt").write_text(ch_txt, encoding="utf-8")
+                (w3_dir / f"newterms_{cid}_1.tsv").write_text("source\ttarget\tcategory\n星陨峰\tStarfall Peak\tlocation\n", encoding="utf-8")
+                integrity._dispatch(["--workspace", str(ws), "validate-w3-chunk", "--novel", "u13_diag", "--batch", bid, "--chunk", cid])
+            _, m_res, _ = integrity._dispatch(["--workspace", str(ws), "merge-w3-direct", "--novel", "u13_diag", "--batch", bid])
+            rec_nts = m_res["recurring_or_conflicting_newterms"]
+            self.assertEqual(len(rec_nts), 1)
+            self.assertEqual(rec_nts[0]["source"], "星陨峰")
+            self.assertEqual(rec_nts[0]["chunk_count"], 2)
+            self.assertFalse(rec_nts[0]["conflicting"])
+
+            # 4. Multiline split emits reindexed_negative_keep_warnings when numeric NEGATIVE_KEEP sits below split line
+            integrity._dispatch(["--workspace", str(ws), "intake-raw0", "--novel", "u13_diag", "--batch", bid, "--raw0", str(bd / "staging" / "W3_DIRECT_MERGED_RAW0.txt"), "--delivery-id", "DEL_M"])
+            from core.workflow.helpers import guarded_patch
+            nk_p = nd / "NEGATIVE_KEEP.jsonl"
+            nk_p.write_text(json.dumps({"keep_id": "NK_1", "chapter_id": 2, "scope": "line", "coord_mode": "absolute_line", "anchor_ref": "L6", "source_exact": "Starfall Peak", "verdict_tag": "INTENTIONAL_KEEP", "reason": "test"}) + "\n", encoding="utf-8")
+            pf = bd / "staging" / "split_patch.json"
+            _write_json(pf, {
+                "expected_before_sha": c.sha256_file(bd / "Reader_CURRENT.txt"),
+                "actor": "w4_patch",
+                "hunks": [{"chapter_id": 1, "expected_before": "Lin Feng departed for Starfall Peak.", "after": "Lin Feng departed.\nHe headed for Starfall Peak.", "reason": "split paragraph"}],
+            })
+            _, gp_res, _ = guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "u13_diag", "--batch", bid, "--patch-file", str(pf)])
+            self.assertTrue(gp_res["edits"][0]["line_count_changed"])
+            self.assertEqual(len(gp_res["reindexed_negative_keep_warnings"]), 1)
+            self.assertEqual(gp_res["reindexed_negative_keep_warnings"][0]["keep_id"], "NK_1")
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@
     "owner_job": { "enum": ["JOB1_SOURCE", "JOB2_TERMINOLOGY", "JOB3_REVIEW_ONLY", "JOB4_FILE_OPS"] },
     "consumer": { "type": "string" },
     "action_status": { "enum": ["OPEN", "FIX", "KEEP", "UNRESOLVED", "SUMMARY", "NO_PROMOTION", "TRIED_AND_FAILED"] },
-    "review_mode": { "enum": ["INDEPENDENT", "SELF_REVIEW", "BLIND_READER", "RADAR", "BLIND_CONTEXT_CONTAMINATED"] },
+    "review_mode": { "enum": ["INDEPENDENT", "REDTEAM_CHALLENGE", "SELF_REVIEW", "BLIND_READER", "RADAR", "BLIND_CONTEXT_CONTAMINATED"] },
     "verdict": { "enum": ["PASS", "FAIL", "BLOCKED", "INFO", "HOLD"] },
     "review_package_sha256": { "type": ["string", "null"] },
     "reader_readback_sha": { "type": ["string", "null"] },
@@ -53,6 +53,7 @@
     "fix_loop_count": { "type": "integer", "minimum": 0 },
     "scope_expansion_reason": { "type": ["string", "null"] },
     "evidence_ref": { "type": ["string", "null"] },
+    "adjudication_receipt_ref": { "type": ["string", "null"] },
     "readback_sha": { "type": ["string", "null"] },
     "session_id": { "type": "string", "minLength": 1 },
     "timestamp": { "type": "string", "minLength": 1 }

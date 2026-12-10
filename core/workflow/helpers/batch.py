@@ -1122,6 +1122,94 @@ def cmd_preset_scaffold(args: Any, workspace: Path) -> dict[str, Any]:
     return {"status": "OK", "scope": "user", "kind": kind, "slug": slug, "from": from_base, "created_files": created}
 
 
+_ADOPTION_GLOSSARY_KEYS = frozenset({
+    "glossary", "terms", "term", "entries", "entry", "dictionary", "dict", "tu", "tuv", "termbase",
+    "source", "target", "src", "dst", "source_variants", "translation", "translated",
+})
+_ADOPTION_PRONOUN_STYLE_KEYS = frozenset({
+    "pronoun", "pronouns", "addressing", "address_form", "address_forms", "xung_ho", "xưng hô",
+    "relationship", "relationships", "speaker", "addressee", "listener", "chapter_range", "style", "voice", "register",
+})
+_ADOPTION_LORE_CONT_KEYS = frozenset({
+    "character", "characters", "cast", "faction", "factions", "lore", "world", "worldbuilding",
+    "continuity", "timeline", "arc", "arcs", "location", "locations", "skill", "skills", "realm", "realms", "rules", "errors",
+})
+_XML_DANGEROUS_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _inspect_structured_adoption(ext: str, text: str | None) -> tuple[str | None, list[str], list[str]]:
+    """Stdlib-only, XXE-safe structural sniff for arbitrary .json/.xml adoption inputs -> existing 3 canonical targets."""
+    if ext not in {".json", ".xml"} or not text:
+        return None, [], []
+    if ext == ".xml" and _XML_DANGEROUS_RE.search(text):
+        return "xml_unsafe_dtd", [], ["XML_DOCTYPE_OR_ENTITY_REJECTED"]
+    if len(text) > 2_000_000:
+        return ("xml_needs_review" if ext == ".xml" else "json_needs_review"), [], ["STRUCTURED_FILE_TOO_LARGE_FOR_SNIFF"]
+    warnings: list[str] = []
+    tokens: set[str] = set()
+    has_src_tgt_pair = False
+
+    if ext == ".json":
+        try:
+            doc = json.loads(text)
+        except Exception:
+            return "json_needs_review", [], ["MALFORMED_JSON"]
+        stack: list[Any] = [doc]
+        visited = 0
+        while stack and visited < 1500:
+            cur = stack.pop()
+            visited += 1
+            if isinstance(cur, dict):
+                lkeys = {str(k).strip().casefold() for k in cur}
+                tokens.update(lkeys)
+                if ({"source", "target"} <= lkeys) or ({"src", "dst"} <= lkeys) or ({"original", "translated"} <= lkeys) or ({"term", "translation"} <= lkeys):
+                    has_src_tgt_pair = True
+                for v in list(cur.values())[:64]:
+                    if isinstance(v, (dict, list)):
+                        stack.append(v)
+            elif isinstance(cur, list):
+                for item in cur[:64]:
+                    if isinstance(item, (dict, list)):
+                        stack.append(item)
+    else:
+        try:
+            root = ET.fromstring(text.lstrip("\ufeff"))
+        except Exception:
+            return "xml_needs_review", [], ["MALFORMED_XML"]
+        elem_cnt = 0
+        for elem in root.iter():
+            elem_cnt += 1
+            if elem_cnt > 3000:
+                break
+            tag = elem.tag.split("}", 1)[-1].strip().casefold()
+            tokens.add(tag)
+            attr_keys = {k.split("}", 1)[-1].strip().casefold() for k in elem.attrib}
+            tokens.update(attr_keys)
+            child_tags = {ch.tag.split("}", 1)[-1].strip().casefold() for ch in elem}
+            combined_local = attr_keys | child_tags
+            if ({"source", "target"} <= combined_local) or ({"src", "dst"} <= combined_local) or ({"original", "translated"} <= combined_local) or ({"term", "translation"} <= combined_local) or (tag == "tu" and "tuv" in child_tags):
+                has_src_tgt_pair = True
+
+    targets: list[str] = []
+    is_glossary = has_src_tgt_pair or bool(tokens & {"glossary", "terms", "termbase", "dictionary", "tu", "tuv"})
+    is_pronoun_style = bool(tokens & _ADOPTION_PRONOUN_STYLE_KEYS)
+    is_lore_cont = bool(tokens & _ADOPTION_LORE_CONT_KEYS)
+    if is_glossary or bool(tokens & {"character", "characters", "cast", "faction", "factions", "location", "locations", "skill", "skills"}):
+        targets.append("MASTER_GLOSSARY.json")
+    if is_pronoun_style:
+        targets.append("CANON_STYLE.md")
+    if is_lore_cont:
+        targets.append("DOMAIN_ERRORS_AND_LORE.md")
+
+    if is_glossary and not (is_pronoun_style or is_lore_cont):
+        return ("glossary_xml" if ext == ".xml" else "glossary_json"), targets, warnings
+    if is_pronoun_style or is_lore_cont:
+        return ("continuity_xml" if ext == ".xml" else "continuity_json"), targets, warnings
+    if ext == ".xml":
+        return "xml_data", targets, warnings
+    return None, targets, warnings
+
+
 def _classify_adoption_hint(path: Path, text_preview: str | None) -> str:
     ext = path.suffix.lower()
     name_l = path.name.lower()
@@ -1132,7 +1220,15 @@ def _classify_adoption_hint(path: Path, text_preview: str | None) -> str:
     if ext == ".json":
         if "glossary" in name_l or (text_preview and '"terms"' in text_preview):
             return "glossary_json"
+        if any(k in name_l for k in ("char", "pronoun", "xung_ho", "continuity", "lore", "world", "relationship")):
+            return "continuity_json"
         return "json_data"
+    if ext == ".xml":
+        if any(k in name_l for k in ("glossary", "term", "dict", "tbx")):
+            return "glossary_xml"
+        if any(k in name_l for k in ("char", "pronoun", "xung_ho", "continuity", "lore", "world", "relationship")):
+            return "continuity_xml"
+        return "xml_data"
     if ext in {".csv", ".tsv"}:
         if "glossary" in name_l or "term" in name_l:
             return "glossary_csv_tsv"
@@ -1234,6 +1330,7 @@ def cmd_scan_adoption_inputs(args: Any, workspace: Path) -> dict[str, Any]:
         det_enc: str | None = None
         line_count: int | None = None
         preview: str | None = None
+        full_txt: str | None = None
         if len(raw) == 0:
             warnings.append("EMPTY_FILE")
         if ext not in {".epub", ".docx", ".zip", ".pdf", ".png", ".jpg"}:
@@ -1243,27 +1340,39 @@ def cmd_scan_adoption_inputs(args: Any, workspace: Path) -> dict[str, Any]:
                     warnings.append(f"NON_UTF8_ENCODING:{det_enc}")
                 line_count = len(txt.splitlines())
                 preview = txt[:500]
+                full_txt = txt
                 pua_cnt, pua_ratio = _pua_stats(txt)
                 if pua_cnt > 0:
                     warnings.append(f"PUA_CHARS_DETECTED:{pua_cnt} ({pua_ratio:.2%})")
             except c.UNTWError:
                 warnings.append("BINARY_OR_UNDECODABLE")
         hint = _classify_adoption_hint(fp, preview)
+        mapping_targets: list[str] = []
+        if ext in {".json", ".xml"} and full_txt is not None:
+            s_hint, s_targets, s_warns = _inspect_structured_adoption(ext, full_txt)
+            warnings.extend(s_warns)
+            mapping_targets = s_targets
+            if s_hint is not None:
+                if s_hint in {"xml_unsafe_dtd", "xml_needs_review", "json_needs_review"} or hint in {"json_data", "xml_data", "unknown"}:
+                    hint = s_hint
+                elif s_hint in {"glossary_json", "glossary_xml"} and hint in {"continuity_json", "continuity_xml"}:
+                    hint = s_hint
         try:
             disp = _rel_posix(fp, workspace)
         except ValueError:
             disp = fp.as_posix()
-        inventory.append(
-            {
-                "path": disp,
-                "bytes": len(raw),
-                "sha256": sha,
-                "detected_encoding": det_enc,
-                "line_count": line_count,
-                "kind_hint": hint,
-                "warnings": warnings,
-            }
-        )
+        rec_item: dict[str, Any] = {
+            "path": disp,
+            "bytes": len(raw),
+            "sha256": sha,
+            "detected_encoding": det_enc,
+            "line_count": line_count,
+            "kind_hint": hint,
+            "warnings": warnings,
+        }
+        if mapping_targets:
+            rec_item["mapping_targets"] = mapping_targets
+        inventory.append(rec_item)
         manifest_rows.append([disp, sha, len(raw)])
 
     manifest_rows.sort(key=lambda x: x[0])
@@ -4039,13 +4148,14 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
             if after_chs:
                 next_head = src_spans.get(after_chs[0], "")[:400].strip()
 
-        # F2: prev_scene_v2 tail & relevant-filtered provisional_newterms (100% SHA-pinned; seam continuity preserved)
+        # F2: prev_scene_v2 tail & relevant-filtered provisional_newterms (O(1) canonical SHA-256 digest pin; seam continuity preserved)
         prev_tail = ""
         w3_dir = bd / "staging" / "w3_chunks"
         all_provisional_items: list[dict[str, str]] = []
         seen_prov_sources: set[str] = set()
         prev_validated_sources: set[str] = set()
-        provisional_newterms_pins: list[dict[str, Any]] = []
+        provisional_digest_entries: list[list[Any]] = []
+        provisional_pinned_up_to: str | None = None
         if chunk_obj is not None:
             cur_idx_in_list = next((i for i, x in enumerate(all_chunks) if x["chunk_id"] == chunk_obj["chunk_id"]), -1)
             for prev_chunk in all_chunks[: max(0, cur_idx_in_list)]:
@@ -4087,7 +4197,8 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                             "NEWTERMS_SHA_DRIFT",
                             f"Unvalidated newterms file appeared for validated chunk {prev_chunk['chunk_id']}: {nt_raw.name}",
                         )
-                    provisional_newterms_pins.append({"chunk_id": prev_chunk["chunk_id"], "newterms_sha256": None})
+                    provisional_digest_entries.append([str(prev_chunk["chunk_id"]), active_gen, None])
+                    provisional_pinned_up_to = str(prev_chunk["chunk_id"])
                 else:
                     nt_f = c.assert_no_junction_escape(nt_raw, w3_dir)
                     if not nt_f.is_file():
@@ -4104,7 +4215,8 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                             "NEWTERMS_SHA_DRIFT",
                             f"Post-validation SHA drift on newterms for {prev_chunk['chunk_id']}: {nt_f.name}",
                         )
-                    provisional_newterms_pins.append({"chunk_id": prev_chunk["chunk_id"], "newterms_sha256": expected_nt_sha})
+                    provisional_digest_entries.append([str(prev_chunk["chunk_id"]), active_gen, expected_nt_sha])
+                    provisional_pinned_up_to = str(prev_chunk["chunk_id"])
                     for ln in nt_bytes.decode("utf-8", errors="strict").splitlines():
                         cols = ln.split("\t")
                         if len(cols) == 3 and cols[0].strip().lower() != "source":
@@ -4117,6 +4229,10 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                             if s_col not in seen_prov_sources:
                                 seen_prov_sources.add(s_col)
                                 all_provisional_items.append({"source": s_col, "target": t_col, "category": cat_col})
+        provisional_newterms_digest_sha256 = c.sha256_bytes(
+            json.dumps(provisional_digest_entries, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
+        provisional_newterms_pinned_count = len(provisional_digest_entries)
         prov_match_haystack = curr_text + "\n" + next_head
         filtered_provisional_items = [
             it for it in all_provisional_items
@@ -4258,7 +4374,9 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
             "authority_version": bstate["authority_version"],
             "provisional_newterms_count": len(filtered_provisional_items),
             "provisional_newterms_total": len(all_provisional_items),
-            "provisional_newterms_pins": provisional_newterms_pins,
+            "provisional_newterms_digest_sha256": provisional_newterms_digest_sha256,
+            "provisional_newterms_pinned_up_to": provisional_pinned_up_to,
+            "provisional_newterms_pinned_count": provisional_newterms_pinned_count,
             "files": dict(emitted),
             "input_pack_sha256": input_pack_sha,
         }
@@ -4307,7 +4425,9 @@ def cmd_slice_window(args: Any, workspace: Path) -> dict[str, Any]:
                 "authority_version": bstate["authority_version"],
                 "provisional_newterms_count": len(filtered_provisional_items),
                 "provisional_newterms_total": len(all_provisional_items),
-                "provisional_newterms_pins": provisional_newterms_pins,
+                "provisional_newterms_digest_sha256": provisional_newterms_digest_sha256,
+                "provisional_newterms_pinned_up_to": provisional_pinned_up_to,
+                "provisional_newterms_pinned_count": provisional_newterms_pinned_count,
                 "files": emitted,
             }
             if input_pack_sha:
@@ -5923,42 +6043,238 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
             if ln_v is not None:
                 prev_ln = ln_v
 
+    requested_scope = str(getattr(args, "authority_scope", "scene") or "scene")
+    if requested_scope not in {"scene", "chapter"}:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_AUTHORITY_SCOPE", f"--authority-scope must be scene or chapter, got {requested_scope!r}")
+    effective_scope = requested_scope
+    scope_fallback_reason: str | None = None
+    if requested_scope == "scene":
+        if not cleaned or any(not vs.is_strict_int(it.get("line")) for it in cleaned):
+            effective_scope = "chapter"
+            scope_fallback_reason = "missing_item_line_coordinates"
+
     profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
     mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+    bstate_pkg: dict[str, Any] = {}
+    with contextlib.suppress(c.UNTWError, OSError):
+        bstate_pkg = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
     openers = c.get_dialogue_openers(profile)
     num_re = c.get_target_number_regex(profile)
-    combined_parts: list[str] = []
-    for fn, hre, nre in (
-        ("SOURCE_CLEAN.txt", profile["chapter_heading_regex"], None),
-        ("Reader_CURRENT.txt", c.get_target_heading_regex(profile), num_re),
-    ):
-        fp = bd / fn
-        if fp.is_file():
-            for sp in c.parse_chapters_from_bytes(c.read_bytes_strict(fp), hre, dialogue_openers=openers, target_number_regex=nre):
-                if sp.chapter_num in touched_chs:
-                    combined_parts.append(sp.normalized_text)
+
+    item_text_parts: list[str] = []
+    for it in cleaned:
+        for tk in ("source_term", "source", "raw0", "reader", "before", "after", "anchor", "context", "excerpt", "quote"):
+            tv = it.get(tk)
+            if isinstance(tv, str) and tv.strip():
+                item_text_parts.append(tv)
+
+    src_spans_map: dict[int, c.ChapterSpan] = {}
+    rdr_spans_map: dict[int, c.ChapterSpan] = {}
+    rdr_all_lines: list[str] = []
+    src_p = bd / "SOURCE_CLEAN.txt"
+    rdr_p = bd / "Reader_CURRENT.txt"
+    if src_p.is_file():
+        for sp in c.parse_chapters_from_bytes(
+            c.read_bytes_strict(src_p),
+            profile["chapter_heading_regex"],
+            false_heading_guards=profile.get("false_heading_guards", []),
+            dialogue_openers=openers,
+        ):
+            if sp.chapter_num in touched_chs:
+                src_spans_map[sp.chapter_num] = sp
+    if rdr_p.is_file():
+        rdr_raw = c.read_bytes_strict(rdr_p)
+        rdr_all_lines = rdr_raw.decode("utf-8", errors="strict").splitlines()
+        for sp in c.parse_chapters_from_bytes(
+            rdr_raw,
+            c.get_target_heading_regex(profile),
+            dialogue_openers=openers,
+            target_number_regex=num_re,
+        ):
+            if sp.chapter_num in touched_chs:
+                rdr_spans_map[sp.chapter_num] = sp
+
+    if src_p.is_file() and touched_chs:
+        missing_src_chs = sorted(ch_k for ch_k in touched_chs if ch_k not in src_spans_map)
+        if missing_src_chs:
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "MISSING_SOURCE_CHAPTER_SPAN",
+                f"SOURCE_CLEAN.txt missing required chapter span(s) {missing_src_chs} for review package.",
+            )
+
+    if effective_scope == "scene" and touched_chs:
+        if any(ch_k not in rdr_spans_map for ch_k in touched_chs):
+            effective_scope = "chapter"
+            scope_fallback_reason = "missing_chapter_slices"
+        else:
+            for ch_k in sorted(touched_chs):
+                r_sp_chk = rdr_spans_map[ch_k]
+                r_end_ln = r_sp_chk.start_line + max(1, len(r_sp_chk.normalized_text.splitlines())) - 1
+                for it_chk in by_ch.get(ch_k, []):
+                    ln_chk = int(it_chk["line"])
+                    if not (r_sp_chk.start_line <= ln_chk <= r_end_ln):
+                        effective_scope = "chapter"
+                        scope_fallback_reason = "item_line_out_of_chapter_range"
+                        break
+                if effective_scope != "scene":
+                    break
+
+    combined_parts: list[str] = list(item_text_parts)
+    full_src_parts: list[str] = []
+    if effective_scope == "scene":
+        para_pad = max(scene_radius, 2)
+        for ch_k in sorted(touched_chs):
+            ch_items = by_ch.get(ch_k, [])
+            r_sp = rdr_spans_map.get(ch_k)
+            s_sp = src_spans_map.get(ch_k)
+            r_para_ratios: list[float] = []
+            r_char_ratios: list[float] = []
+            r_ne_count = 0
+            if r_sp is not None:
+                r_lines = r_sp.normalized_text.splitlines()
+                r_end_ln = r_sp.start_line + max(1, len(r_lines)) - 1
+                if r_lines:
+                    combined_parts.append(r_lines[0])
+                r_body = r_lines[1:]
+                r_ne_idx = [i for i, ln in enumerate(r_body) if ln.strip()]
+                r_ne_count = len(r_ne_idx)
+                r_cum_chars: list[int] = []
+                r_tot_chars = 0
+                for idx_ne in r_ne_idx:
+                    r_tot_chars += len(r_body[idx_ne].strip())
+                    r_cum_chars.append(r_tot_chars)
+                picked_r: set[int] = set()
+                body_start_abs = r_sp.start_line + 1
+                for it in ch_items:
+                    ln_abs = int(it["line"])
+                    rel_idx = max(0, min(len(r_body) - 1, ln_abs - body_start_abs)) if r_body else 0
+                    if r_ne_idx:
+                        ne_pos = min(range(len(r_ne_idx)), key=lambda k: abs(r_ne_idx[k] - rel_idx))
+                        r_para_ratios.append(ne_pos / max(1, len(r_ne_idx) - 1) if len(r_ne_idx) > 1 else 0.0)
+                        if r_tot_chars > 0:
+                            r_char_ratios.append(r_cum_chars[ne_pos] / r_tot_chars)
+                        for k in range(max(0, ne_pos - para_pad), min(len(r_ne_idx) - 1, ne_pos + para_pad) + 1):
+                            picked_r.add(r_ne_idx[k])
+                    for off in range(-scene_radius, scene_radius + 1):
+                        cand_abs = ln_abs + off
+                        if 1 <= cand_abs <= len(rdr_all_lines) and r_sp.start_line <= cand_abs <= r_end_ln:
+                            combined_parts.append(rdr_all_lines[cand_abs - 1])
+                for li in sorted(picked_r):
+                    combined_parts.append(r_body[li])
+            if s_sp is not None:
+                full_src_parts.append(s_sp.normalized_text)
+                s_lines = s_sp.normalized_text.splitlines()
+                if s_lines:
+                    combined_parts.append(s_lines[0])
+                s_body = s_lines[1:]
+                s_ne_idx = [i for i, ln in enumerate(s_body) if ln.strip()]
+                para_aligned = (
+                    r_ne_count > 0
+                    and len(s_ne_idx) > 0
+                    and abs(len(s_ne_idx) - r_ne_count) <= max(2, int(0.15 * max(1, len(s_ne_idx))))
+                )
+                if not para_aligned or not r_para_ratios or len(s_ne_idx) <= (2 * (para_pad + 2) + 1):
+                    combined_parts.append("\n".join(s_body))
+                else:
+                    s_cum_chars: list[int] = []
+                    s_tot_chars = 0
+                    for idx_ne in s_ne_idx:
+                        s_tot_chars += len(s_body[idx_ne].strip())
+                        s_cum_chars.append(s_tot_chars)
+                    picked_s: set[int] = set()
+                    s_pad = para_pad + 2
+                    for ratio in r_para_ratios:
+                        s_pos = int(round(ratio * max(0, len(s_ne_idx) - 1)))
+                        for k in range(max(0, s_pos - s_pad), min(len(s_ne_idx) - 1, s_pos + s_pad) + 1):
+                            picked_s.add(s_ne_idx[k])
+                    if s_tot_chars > 0:
+                        for cratio in r_char_ratios:
+                            target_c = cratio * s_tot_chars
+                            c_pos = min(range(len(s_cum_chars)), key=lambda k: abs(s_cum_chars[k] - target_c))
+                            for k in range(max(0, c_pos - s_pad), min(len(s_ne_idx) - 1, c_pos + s_pad) + 1):
+                                picked_s.add(s_ne_idx[k])
+                    for li in sorted(picked_s):
+                        combined_parts.append(s_body[li])
+    else:
+        for ch_k in sorted(touched_chs):
+            if ch_k in src_spans_map:
+                full_src_parts.append(src_spans_map[ch_k].normalized_text)
+                combined_parts.append(src_spans_map[ch_k].normalized_text)
+            if ch_k in rdr_spans_map:
+                combined_parts.append(rdr_spans_map[ch_k].normalized_text)
+
     combined_txt = "\n".join(combined_parts)
-    compact_terms = [
-        {k: t[k] for k in ("canonical_id", "source", "source_variants", "target", "scope", "target_lock", "decision_status", "senses") if k in t}
-        for t in mg.get("terms", [])
-        if isinstance(t, dict) and any(
-            v and (v in ref_sources or (combined_txt and v in combined_txt))
-            for v in [str(t.get("source") or "").strip(), *(str(x).strip() for x in (t.get("source_variants") or []))]
+    combined_txt_cf = combined_txt.casefold()
+    full_src_txt = "\n".join(full_src_parts)
+    ref_sources_cf = {rs.casefold() for rs in ref_sources}
+
+    compact_terms: list[dict[str, Any]] = []
+    for t in mg.get("terms", []):
+        if not isinstance(t, dict):
+            continue
+        vars_t = [str(t.get("source") or "").strip()] + [str(x).strip() for x in (t.get("source_variants") or [])]
+        vars_t = [v for v in vars_t if v]
+        tgt_t = str(t.get("target") or "").strip()
+        is_ceo_lock = str(t.get("target_lock") or "") == "ceo_lock"
+        src_hit = any(
+            v in ref_sources
+            or (combined_txt and v in combined_txt)
+            or (is_ceo_lock and full_src_txt and v in full_src_txt)
+            for v in vars_t
         )
-    ]
+        tgt_hit = bool(tgt_t) and (
+            tgt_t.casefold() in ref_sources_cf
+            or (combined_txt_cf and tgt_t.casefold() in combined_txt_cf)
+        )
+        if src_hit or tgt_hit:
+            compact_terms.append(
+                {k: t[k] for k in ("canonical_id", "source", "source_variants", "target", "scope", "target_lock", "decision_status", "senses", "remark") if k in t}
+            )
+    compact_watchlist: list[dict[str, Any]] = []
+    for wl in (bstate_pkg.get("w4_watchlist") or []):
+        if not isinstance(wl, dict):
+            continue
+        wl_src = str(wl.get("term_source") or wl.get("term_cn") or "").strip()
+        wl_tgt = str(wl.get("expected_target") or "").strip()
+        if (
+            (wl_src and (wl_src in ref_sources or (combined_txt and wl_src in combined_txt)))
+            or (wl_tgt and (wl_tgt.casefold() in ref_sources_cf or (combined_txt_cf and wl_tgt.casefold() in combined_txt_cf)))
+        ):
+            compact_watchlist.append(wl)
+
     nk_compact: list[dict[str, Any]] = []
     nk_p = nd / "NEGATIVE_KEEP.jsonl"
     if nk_p.is_file():
         for ln in c.read_utf8_strict(nk_p).splitlines():
             if ln.strip():
                 nko = vs.strict_json_loads(ln)
-                if nko.get("chapter_id") in touched_chs or nko.get("scope") in {"batch", "global"}:
+                if nko.get("chapter_id") in touched_chs or (
+                    nko.get("scope") in {"batch", "global"}
+                    and (
+                        not combined_txt
+                        or str(nko.get("source_exact") or "") in combined_txt
+                        or str(nko.get("source_exact") or "").casefold() in combined_txt_cf
+                        or str(nko.get("source_exact") or "") in ref_sources
+                    )
+                ):
                     nk_compact.append({k: nko[k] for k in ("keep_id", "chapter_id", "scope", "coord_mode", "anchor_ref", "source_exact", "verdict_tag") if k in nko})
 
     shared_auth_p = out_dir / "shared_authority_compact.json"
     shared_auth_sha = c.atomic_write_json(
         shared_auth_p,
-        {"schema_version": 1, "novel_id": args.novel, "batch_id": args.batch, "touched_chapters": sorted(touched_chs), "terms": compact_terms, "negative_keep": nk_compact},
+        {
+            "schema_version": 1,
+            "novel_id": args.novel,
+            "batch_id": args.batch,
+            "authority_scope_requested": requested_scope,
+            "authority_scope_effective": effective_scope,
+            "authority_scope_fallback_reason": scope_fallback_reason,
+            "touched_chapters": sorted(touched_chs),
+            "terms": compact_terms,
+            "w4_watchlist": compact_watchlist,
+            "negative_keep": nk_compact,
+        },
         allowed_root=nd,
     )
 
@@ -6047,21 +6363,86 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
             cur_items.extend(sg)
     _flush_wave()
 
-    manifest_doc = {
+    req_topo = str(getattr(args, "review_topology", "auto") or "auto")
+    exp_rev_arg = getattr(args, "expected_reviewers", None)
+    band_h_count = sum(1 for it in cleaned if it.get("band") == "H")
+    if req_topo == "redteam":
+        rec_topo = "2_PRIMARY_PLUS_REDTEAM"
+    elif req_topo == "disjoint":
+        rec_topo = "2_DISJOINT_WAVES"
+    elif req_topo == "serial":
+        rec_topo = "1_SERIAL_WAVES"
+    elif req_topo == "single":
+        rec_topo = "1_SINGLE"
+    elif len(waves_out) <= 1:
+        rec_topo = "1_SINGLE"
+    elif max_conc == 2 and band_h_count > 0:
+        rec_topo = "2_DISJOINT_WAVES"
+    else:
+        rec_topo = "1_SERIAL_WAVES"
+
+    expected_reviewers_val = int(exp_rev_arg) if exp_rev_arg is not None else (2 if rec_topo == "2_PRIMARY_PLUS_REDTEAM" else 1)
+    if expected_reviewers_val not in {1, 2}:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_EXPECTED_REVIEWERS", f"--expected-reviewers must be 1 or 2, got {expected_reviewers_val}")
+    if rec_topo == "2_PRIMARY_PLUS_REDTEAM" and expected_reviewers_val < 2:
+        raise c.UNTWError(
+            c.EXIT_USAGE,
+            "INVALID_EXPECTED_REVIEWERS",
+            "--review-topology redteam requires --expected-reviewers 2 (got 1).",
+        )
+    dual_review_scope: dict[str, Any] | None = None
+    if rec_topo == "2_PRIMARY_PLUS_REDTEAM" or expected_reviewers_val == 2:
+        rt_fids = [
+            str(it.get("finding_id") or it.get("item_id") or it.get("id"))
+            for it in cleaned
+            if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A"
+        ]
+        if not rt_fids:
+            rt_fids = [str(it.get("finding_id") or it.get("item_id") or it.get("id")) for it in cleaned]
+        dual_review_scope = {
+            "mode": "2_PRIMARY_PLUS_REDTEAM" if rec_topo == "2_PRIMARY_PLUS_REDTEAM" else "dual_verified",
+            "finding_ids": sorted(set(rt_fids)),
+            "chapters": sorted(touched_chs),
+        }
+
+    manifest_doc: dict[str, Any] = {
         "schema_version": 1,
         "novel_id": args.novel,
         "batch_id": args.batch,
         "source_items_sha256": items_sha,
         "max_concurrent_reviewers": max_conc,
+        "recommended_topology": rec_topo,
+        "expected_reviewers": expected_reviewers_val,
+        "authority_scope_requested": requested_scope,
+        "authority_scope_effective": effective_scope,
+        "authority_scope_fallback_reason": scope_fallback_reason,
         "shared_authority_compact_sha256": shared_auth_sha,
+        "shared_authority_terms_count": len(compact_terms),
         "total_items": len(cleaned),
         "wave_count": len(waves_out),
         "waves": waves_out,
         "generated_at": c.utc_now_iso(),
     }
+    if dual_review_scope is not None:
+        manifest_doc["dual_review_scope"] = dual_review_scope
     mf_path = out_dir / "review_pkg_manifest.json"
     mf_sha = c.atomic_write_json(mf_path, manifest_doc, allowed_root=nd)
-    return {"status": "OK", "out_dir": str(out_dir), "manifest_path": str(mf_path), "manifest_sha256": mf_sha, "wave_count": len(waves_out), "total_items": len(cleaned), "shared_authority_compact_sha256": shared_auth_sha, "waves": waves_out}
+    return {
+        "status": "OK",
+        "out_dir": str(out_dir),
+        "manifest_path": str(mf_path),
+        "manifest_sha256": mf_sha,
+        "wave_count": len(waves_out),
+        "total_items": len(cleaned),
+        "recommended_topology": rec_topo,
+        "expected_reviewers": expected_reviewers_val,
+        "authority_scope_requested": requested_scope,
+        "authority_scope_effective": effective_scope,
+        "authority_scope_fallback_reason": scope_fallback_reason,
+        "shared_authority_compact_sha256": shared_auth_sha,
+        "shared_authority_terms_count": len(compact_terms),
+        "waves": waves_out,
+    }
 
 
 def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
@@ -6504,6 +6885,9 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_brp.add_argument("--wave-max-items", type=int, default=120)
     p_brp.add_argument("--wave-max-bytes", type=int, default=180000)
     p_brp.add_argument("--scene-radius", type=int, default=2)
+    p_brp.add_argument("--authority-scope", choices=["scene", "chapter"], default="scene")
+    p_brp.add_argument("--review-topology", choices=["auto", "single", "serial", "disjoint", "redteam"], default="auto")
+    p_brp.add_argument("--expected-reviewers", type=int, choices=[1, 2], default=None)
 
     p_mp = sub.add_parser("mark-posted")
     p_mp.add_argument("--novel", required=True)

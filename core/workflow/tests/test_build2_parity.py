@@ -444,7 +444,7 @@ class TestBuild2WP5SurgicalPostedErrataUNTW(unittest.TestCase):
 
 
 class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
-    """Coverage of WP6: UNTW v1.2.1 version parity, bilingual Quick Start PDFs, flexible non-manifest tracking, and wheel exclusion."""
+    """Coverage of WP6: UNTW v1.3.0 version parity, bilingual Quick Start PDFs, flexible non-manifest tracking, and wheel exclusion."""
 
     def test_untw_version_and_bilingual_quick_start_pdfs(self) -> None:
         import subprocess
@@ -475,7 +475,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertFalse(any(k.startswith("docs/") for k in manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.2.1")
+        self.assertEqual(pyp["project"]["version"], "1.3.0")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)

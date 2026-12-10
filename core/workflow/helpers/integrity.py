@@ -1456,13 +1456,31 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
                 f"Merged chapters {sorted(seen_chapters)} != active_chapters {sorted(bstate['active_chapters'])}.",
             )
 
+        newterm_chunks: dict[str, set[str]] = {}
+        for rec in newterm_records:
+            newterm_chunks.setdefault(rec["source"], set()).add(str(rec["chunk_id"]))
+        recurring_or_conflicting_newterms: list[dict[str, Any]] = []
+        for src_k in sorted(newterm_map):
+            tgts_s = sorted(newterm_map[src_k])
+            chks_s = sorted(newterm_chunks.get(src_k, set()))
+            if len(tgts_s) > 1 or len(chks_s) >= 2:
+                recurring_or_conflicting_newterms.append(
+                    {
+                        "source": src_k,
+                        "targets": tgts_s,
+                        "chunks": chks_s,
+                        "chunk_count": len(chks_s),
+                        "conflicting": len(tgts_s) > 1,
+                    }
+                )
+
         conflicts = {k: sorted(v) for k, v in newterm_map.items() if len(v) > 1}
         if conflicts:
             raise c.UNTWError(
                 c.EXIT_CONFLICT,
                 "NEWTERMS_CONFLICT",
                 f"Conflicting new-term translations across W3 chunks: {conflicts}",
-                {"conflicts": conflicts},
+                {"conflicts": conflicts, "recurring_or_conflicting_newterms": recurring_or_conflicting_newterms},
             )
 
         merged_bytes = ("\n\n".join(merged_parts) + "\n").encode("utf-8")
@@ -1551,6 +1569,7 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
         "chapters_merged": len(seen_chapters),
         "new_terms_collected": len(newterm_map),
         "newterms_merged_path": newterms_merged_path,
+        "recurring_or_conflicting_newterms": recurring_or_conflicting_newterms,
         "feedback_queue_items_added": feedback_items_added,
         "next_step": "Run integrity.py intake-raw0 -> radar.py scan -> independent W4 review.",
     }
@@ -1763,6 +1782,93 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 "Reader_CURRENT.txt SHA missing or differs from BATCH_STATE.json; run 'guarded_patch.py sync-manual-edit' (/save-edits) first.",
             )
 
+        # Fail-closed RAW0.txt, SOURCE_CLEAN.txt, and pinned W2 delivery_receipt parity (agent_direct + external adapters)
+        pinned_raw0 = bstate.get("raw0_sha")
+        raw0_p = bd / "RAW0.txt"
+        if isinstance(pinned_raw0, str) and pinned_raw0.strip():
+            if c.is_reparse_or_symlink(raw0_p) or not raw0_p.is_file() or c.sha256_file(c.assert_no_junction_escape(raw0_p, bd)) != pinned_raw0:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "RAW0_SHA_MISMATCH",
+                    "RAW0.txt is missing, symlinked, or SHA differs from pinned BATCH_STATE.raw0_sha.",
+                )
+        elif raw0_p.exists() or c.is_reparse_or_symlink(raw0_p):
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "RAW0_SHA_MISMATCH",
+                "RAW0.txt is present on disk while BATCH_STATE.raw0_sha is unpinned.",
+            )
+        pinned_sc = bstate.get("source_clean_sha")
+        sc_p_a51 = bd / "SOURCE_CLEAN.txt"
+        if isinstance(pinned_sc, str) and pinned_sc.strip():
+            if c.is_reparse_or_symlink(sc_p_a51) or not sc_p_a51.is_file() or c.sha256_file(c.assert_no_junction_escape(sc_p_a51, bd)) != pinned_sc:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "SOURCE_CLEAN_SHA_MISMATCH",
+                    "SOURCE_CLEAN.txt is missing, symlinked, or SHA differs from pinned BATCH_STATE.source_clean_sha.",
+                )
+        pinned_rcpt_rel = bstate.get("delivery_receipt_relpath")
+        if isinstance(pinned_rcpt_rel, str) and pinned_rcpt_rel.strip():
+            if not _is_safe_relpath(pinned_rcpt_rel):
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", f"Unsafe delivery_receipt_relpath: {pinned_rcpt_rel!r}.")
+            rcpt_cand = bd / pinned_rcpt_rel
+            if not rcpt_cand.exists():
+                rcpt_cand = nd / pinned_rcpt_rel
+            if c.is_reparse_or_symlink(rcpt_cand) or not rcpt_cand.is_file():
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", f"Pinned W2 delivery receipt missing: {pinned_rcpt_rel!r}.")
+            rcpt_safe = c.assert_no_junction_escape(rcpt_cand, nd)
+            try:
+                rcpt_doc = vs.strict_json_loads(c.read_utf8_strict(rcpt_safe))
+            except Exception as exc:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", f"Corrupt W2 delivery receipt: {exc}") from exc
+            if not isinstance(rcpt_doc, dict) or rcpt_doc.get("verified_pass") is not True:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", "Pinned W2 delivery receipt lacks verified_pass=true.")
+            if bstate.get("delivery_id") and str(rcpt_doc.get("delivery_id") or "") != str(bstate["delivery_id"]):
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", "Pinned W2 delivery receipt delivery_id mismatch.")
+            if bstate.get("master_sha256") and rcpt_doc.get("master_sha256") is not None and rcpt_doc.get("master_sha256") != bstate.get("master_sha256"):
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", "Pinned W2 delivery receipt master_sha256 mismatch.")
+            if pinned_sc and rcpt_doc.get("source_clean_sha") is not None and rcpt_doc.get("source_clean_sha") != pinned_sc:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", "Pinned W2 delivery receipt source_clean_sha mismatch.")
+            deliv_dir_rel = bstate.get("delivery_dir_relpath")
+            fshas = rcpt_doc.get("file_shas")
+            if not isinstance(fshas, dict) or not fshas:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "DELIVERY_RECEIPT_DRIFT",
+                    "Pinned W2 delivery receipt must declare non-empty file_shas.",
+                )
+            if not isinstance(deliv_dir_rel, str) or not deliv_dir_rel.strip() or not _is_safe_relpath(deliv_dir_rel):
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", "Pinned W2 delivery_dir_relpath missing or unsafe.")
+            deliv_dir_p = c.assert_no_junction_escape(bd / deliv_dir_rel, bd / "deliveries")
+            if not deliv_dir_p.is_dir():
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", f"Pinned W2 delivery directory missing: {deliv_dir_rel!r}.")
+            for rel_f, exp_fsha in fshas.items():
+                if not isinstance(rel_f, str) or not _is_safe_relpath(rel_f) or not isinstance(exp_fsha, str) or not vs.HEX64_RE.fullmatch(exp_fsha):
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", f"Invalid file_shas entry in W2 delivery receipt: {rel_f!r}.")
+                df_p = deliv_dir_p / rel_f
+                if c.is_reparse_or_symlink(df_p) or not df_p.is_file() or c.sha256_file(c.assert_no_junction_escape(df_p, deliv_dir_p)) != exp_fsha:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "DELIVERY_RECEIPT_DRIFT",
+                        f"Pinned W2 delivery file {rel_f!r} missing or SHA drifted from verified receipt.",
+                    )
+            # T2-P1-1: Also verify BATCH_STATE pinned style_projection_sha and batch_glossary_sha even if omitted from receipt file_shas
+            pin_st_fn = bstate.get("style_projection_filename")
+            pin_st_sha = bstate.get("style_projection_sha")
+            if isinstance(pin_st_fn, str) and pin_st_fn.strip() and isinstance(pin_st_sha, str) and pin_st_sha.strip():
+                if not _is_safe_relpath(pin_st_fn) or fshas.get(pin_st_fn) != pin_st_sha:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", f"Pinned style projection {pin_st_fn!r} missing or mismatched in W2 receipt file_shas.")
+                st_p = deliv_dir_p / pin_st_fn
+                if c.is_reparse_or_symlink(st_p) or not st_p.is_file() or c.sha256_file(c.assert_no_junction_escape(st_p, deliv_dir_p)) != pin_st_sha:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", f"Pinned style projection {pin_st_fn!r} drifted on disk.")
+            pin_bg_sha = bstate.get("batch_glossary_sha")
+            if isinstance(pin_bg_sha, str) and pin_bg_sha.strip():
+                if fshas.get("BATCH_GLOSSARY.json") != pin_bg_sha:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", "Pinned BATCH_GLOSSARY.json missing or mismatched in W2 receipt file_shas.")
+                bg_p = deliv_dir_p / "BATCH_GLOSSARY.json"
+                if c.is_reparse_or_symlink(bg_p) or not bg_p.is_file() or c.sha256_file(c.assert_no_junction_escape(bg_p, deliv_dir_p)) != pin_bg_sha:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "DELIVERY_RECEIPT_DRIFT", "Pinned BATCH_GLOSSARY.json drifted on disk.")
+
         releasable = list(bstate["releasable_chapters"])
         radar_done_chs = {
             e["chapter_id"]
@@ -1783,9 +1889,10 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 if wref:
                     translator_sessions.add(wref)
 
-        # Collect verified wave package SHAs from any review_pkg_manifest.json present under staging/
+        # Collect verified wave package SHAs and optional expected_reviewers/dual_review_scope from review_pkg_manifest.json
         manifest_pkg_shas: set[str] = set()
         manifest_pkg_chapters: dict[str, set[int] | None] = {}
+        manifest_docs_loaded: list[dict[str, Any]] = []
         has_review_pkg_manifest = False
         st_root_a51 = bd / "staging"
         if st_root_a51.is_dir():
@@ -1802,7 +1909,45 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     mdoc = vs.strict_json_loads(c.read_utf8_strict(mp))
                 except Exception as exc:
                     raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INVALID_REVIEW_PKG_MANIFEST", f"Corrupt {mp.name}: {exc}") from exc
-                waves = mdoc.get("waves") if isinstance(mdoc, dict) else None
+                if not isinstance(mdoc, dict):
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INVALID_REVIEW_PKG_MANIFEST", f"{mp.name} root must be JSON object.")
+                if "expected_reviewers" in mdoc and mdoc["expected_reviewers"] is not None:
+                    exp_r_val = mdoc["expected_reviewers"]
+                    if not vs.is_strict_int(exp_r_val) or exp_r_val < 1:
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "INVALID_REVIEW_PKG_MANIFEST",
+                            f"{mp.name} expected_reviewers must be integer >= 1 (got {exp_r_val!r}).",
+                        )
+                dscope_val = mdoc.get("dual_review_scope")
+                if dscope_val is not None and dscope_val != "all" and not isinstance(dscope_val, dict):
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "INVALID_REVIEW_PKG_MANIFEST",
+                        f"{mp.name} dual_review_scope must be 'all', object, or null.",
+                    )
+                manifest_docs_loaded.append(mdoc)
+                # P1-5: Verify shared_authority_compact.json SHA declared in review_pkg_manifest.json
+                sa_sha = mdoc.get("shared_authority_compact_sha256")
+                if sa_sha is not None:
+                    sa_sha_s = str(sa_sha).strip().lower()
+                    if not isinstance(sa_sha, str) or not vs.HEX64_RE.fullmatch(sa_sha_s):
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "INVALID_REVIEW_PKG_MANIFEST",
+                            f"{mp.name} has invalid shared_authority_compact_sha256.",
+                        )
+                    sa_rel = str(mdoc.get("shared_authority_compact") or "shared_authority_compact.json").strip()
+                    if not _is_safe_relpath(sa_rel):
+                        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "REVIEW_PACKAGE_SHA_MISMATCH", f"Unsafe shared authority path: {sa_rel!r}.")
+                    sa_p = mp.parent / sa_rel.replace("\\", "/")
+                    if c.is_reparse_or_symlink(sa_p) or not sa_p.is_file() or c.sha256_file(c.assert_no_junction_escape(sa_p, bd)) != sa_sha_s:
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "REVIEW_PACKAGE_SHA_MISMATCH",
+                            f"Shared authority file {sa_rel!r} missing or SHA drifted from {sa_sha_s}.",
+                        )
+                waves = mdoc.get("waves")
                 if isinstance(waves, list):
                     for w in waves:
                         if not isinstance(w, dict):
@@ -1825,6 +1970,35 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                                     "REVIEW_PACKAGE_SHA_MISMATCH",
                                     f"review_pkg_manifest.json wave file {w_rel!r} missing or SHA drifted from {w_sha}.",
                                 )
+                            # T2-P1-6: Fail closed on corrupt/non-object wave JSON or shared_authority mismatch before registering wave SHA
+                            try:
+                                w_obj = vs.strict_json_loads(c.read_utf8_strict(wp_res))
+                            except Exception as exc:
+                                raise c.UNTWError(
+                                    c.EXIT_GATE_BLOCKED,
+                                    "INVALID_REVIEW_PKG_MANIFEST",
+                                    f"Corrupt wave package JSON {w_rel!r}: {exc}",
+                                ) from exc
+                            if not isinstance(w_obj, dict):
+                                raise c.UNTWError(
+                                    c.EXIT_GATE_BLOCKED,
+                                    "INVALID_REVIEW_PKG_MANIFEST",
+                                    f"Wave package {w_rel!r} root must be a JSON object.",
+                                )
+                            if w_obj.get("shared_authority_sha256") is not None or sa_sha is not None:
+                                w_sa_sha = str(w_obj.get("shared_authority_sha256") or "").strip().lower()
+                                w_sa_ref = str(w_obj.get("shared_authority_ref") or "shared_authority_compact.json").strip()
+                                if not vs.HEX64_RE.fullmatch(w_sa_sha) or not _is_safe_relpath(w_sa_ref):
+                                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "REVIEW_PACKAGE_SHA_MISMATCH", f"Wave {w_rel!r} declares invalid shared authority binding.")
+                                if sa_sha is not None and w_sa_sha != str(sa_sha).strip().lower():
+                                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "REVIEW_PACKAGE_SHA_MISMATCH", f"Wave {w_rel!r} shared_authority_sha256 disagrees with review_pkg_manifest.json.")
+                                w_sa_p = wp_res.parent / w_sa_ref.replace("\\", "/")
+                                if c.is_reparse_or_symlink(w_sa_p) or not w_sa_p.is_file() or c.sha256_file(c.assert_no_junction_escape(w_sa_p, bd)) != w_sa_sha:
+                                    raise c.UNTWError(
+                                        c.EXIT_GATE_BLOCKED,
+                                        "REVIEW_PACKAGE_SHA_MISMATCH",
+                                        f"Wave {w_rel!r} shared authority {w_sa_ref!r} missing or SHA drifted from {w_sa_sha}.",
+                                    )
                             manifest_pkg_shas.add(w_sha)
                             w_chs_raw = w.get("chapters")
                             if isinstance(w_chs_raw, list) and all(isinstance(x, int) and not isinstance(x, bool) for x in w_chs_raw):
@@ -1836,14 +2010,99 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                             else:
                                 manifest_pkg_chapters[w_sha] = None
 
+        def _expected_reviewers_for_finding(ch_n: int, fid_s: str) -> int:
+            req_n = 1
+            for mdoc in manifest_docs_loaded:
+                exp_r = int(mdoc.get("expected_reviewers") or 1)
+                if exp_r < 2:
+                    continue
+                scope = mdoc.get("dual_review_scope")
+                in_scope = False
+                if scope is None or scope == "all":
+                    in_scope = True
+                elif isinstance(scope, dict):
+                    s_fids = scope.get("finding_ids")
+                    s_chs = scope.get("chapters")
+                    if isinstance(s_fids, list) and fid_s in s_fids:
+                        in_scope = True
+                    elif isinstance(s_chs, list) and ch_n in s_chs and not s_fids:
+                        in_scope = True
+                if in_scope and exp_r > req_n:
+                    req_n = exp_r
+            return req_n
+
+        def _evidence_binds_session(entry: dict[str, Any], *, expected_verdicts: set[str] | None = None) -> bool:
+            sid_chk = str(entry.get("session_id") or "").strip()
+            ev_ref = entry.get("evidence_ref")
+            fid_e = entry.get("finding_id")
+            ch_e = entry.get("chapter_id")
+            if not sid_chk or not fid_e or ch_e is None or not isinstance(ev_ref, str) or not ev_ref.strip() or not _is_safe_relpath(ev_ref):
+                return False
+            ev_norm = ev_ref.strip().replace("\\", "/")
+            ev_p = c.assert_no_junction_escape(bd / ev_norm, bd)
+            if not ev_p.is_file():
+                ev_p = c.assert_no_junction_escape(st_root_a51 / ev_norm, bd)
+            if not ev_p.is_file() or c.is_reparse_or_symlink(ev_p):
+                return False
+            # If review_package_sha256 is declared on the ledger record and doesn't match manifest wave, it must match ev_p
+            raw_pkg_s = entry.get("review_package_sha256")
+            if isinstance(raw_pkg_s, str) and raw_pkg_s.strip():
+                pkg_l = raw_pkg_s.strip().lower()
+                if pkg_l not in manifest_pkg_shas and c.sha256_file(ev_p) != pkg_l:
+                    return False
+            try:
+                raw_txt = c.read_utf8_strict(ev_p).strip()
+            except Exception:
+                return False
+            recs: list[dict[str, Any]] = []
+            try:
+                if raw_txt.startswith("["):
+                    parsed = vs.strict_json_loads(raw_txt)
+                    if isinstance(parsed, list):
+                        recs = [x for x in parsed if isinstance(x, dict)]
+                elif raw_txt.startswith("{") and "\n" not in raw_txt:
+                    parsed = vs.strict_json_loads(raw_txt)
+                    if isinstance(parsed, dict):
+                        recs = [parsed]
+                else:
+                    for ln in raw_txt.splitlines():
+                        if ln.strip():
+                            obj = vs.strict_json_loads(ln)
+                            if isinstance(obj, dict):
+                                recs.append(obj)
+            except Exception:
+                return False
+            for r_item in recs:
+                # T2-P1-3: Require explicit finding_id + session_id + chapter_id + live reader_readback_sha + matching verdict
+                if str(r_item.get("finding_id") or "").strip() != str(fid_e).strip():
+                    continue
+                if str(r_item.get("session_id") or "").strip() != sid_chk:
+                    continue
+                if not vs.is_strict_int(r_item.get("chapter_id")) or int(r_item["chapter_id"]) != int(ch_e):
+                    continue
+                if str(r_item.get("reader_readback_sha") or "") != live_reader_sha:
+                    continue
+                if expected_verdicts is not None and str(r_item.get("verdict") or "") not in expected_verdicts:
+                    continue
+                return True
+            return False
+
         def _verify_independent_record_integrity(entry: dict[str, Any]) -> None:
             sid_chk = str(entry.get("session_id") or "").strip()
             if sid_chk and sid_chk in translator_sessions:
                 raise c.UNTWError(
                     c.EXIT_GATE_BLOCKED,
                     "TRANSLATOR_SELF_REVIEW_FORBIDDEN",
-                    f"Session {sid_chk!r} translated W3 chunks and cannot record review_mode='INDEPENDENT' verdict (chapter {entry.get('chapter_id')}).",
+                    f"Session {sid_chk!r} translated W3 chunks and cannot record review_mode={entry.get('review_mode')!r} verdict (chapter {entry.get('chapter_id')}).",
                 )
+            if entry.get("review_mode") == "REDTEAM_CHALLENGE":
+                if entry.get("state") == "verified" or entry.get("action_status") in {"FIX", "KEEP"}:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "REDTEAM_SELF_CLOSE_FORBIDDEN",
+                        f"REDTEAM_CHALLENGE record on chapter {entry.get('chapter_id')} cannot self-certify verified/FIX/KEEP; INDEPENDENT PASS is required.",
+                    )
+                return
             raw_pkg_sha = entry.get("review_package_sha256")
             if raw_pkg_sha is not None:
                 pkg_sha_s = str(raw_pkg_sha).strip().lower()
@@ -1870,11 +2129,19 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     ent_ch = entry.get("chapter_id")
                     if allowed_chs is None or ent_ch is None or int(ent_ch) in allowed_chs:
                         matched_manifest = True
-                if not matched_ev and not matched_manifest:
+                # T2-P1-2: When review_pkg_manifest.json exists, review_package_sha256 MUST match a wave covering this chapter (evidence_ref SHA alone cannot substitute)
+                if has_review_pkg_manifest:
+                    if not matched_manifest:
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "REVIEW_PACKAGE_SHA_MISMATCH",
+                            f"Declared review_package_sha256 {pkg_sha_s} does not match wave-scoped review_pkg_manifest.json (chapter {entry.get('chapter_id')}).",
+                        )
+                elif not matched_ev:
                     raise c.UNTWError(
                         c.EXIT_GATE_BLOCKED,
                         "REVIEW_PACKAGE_SHA_MISMATCH",
-                        f"Declared review_package_sha256 {pkg_sha_s} does not match on-disk evidence_ref or wave-scoped review_pkg_manifest.json (chapter {entry.get('chapter_id')}).",
+                        f"Declared review_package_sha256 {pkg_sha_s} does not match on-disk evidence_ref (chapter {entry.get('chapter_id')}).",
                     )
             elif (
                 has_review_pkg_manifest
@@ -1887,13 +2154,69 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     f"review_pkg_manifest.json is present; blocking INDEPENDENT PASS on chapter {entry.get('chapter_id')} must declare matching review_package_sha256.",
                 )
 
+        def _verify_q1_adjudication_receipt(
+            ch_n: int,
+            fid_s: str,
+            receipt_refs: list[str],
+            failing_sessions: set[str],
+            passing_indep_live_sessions: set[str],
+        ) -> tuple[bool, str | None, dict[str, Any] | None]:
+            if not passing_indep_live_sessions:
+                return False, f"ADJUDICATION_MISSING_INDEPENDENT_PASS: finding {fid_s!r} ch {ch_n} requires live QA 1 INDEPENDENT PASS on live Reader SHA.", None
+            last_err: str | None = None
+            for rref in reversed(receipt_refs):
+                if not isinstance(rref, str) or not rref.strip() or not _is_safe_relpath(rref):
+                    last_err = f"ADJUDICATION_RECEIPT_INVALID: unsafe receipt path {rref!r} on finding {fid_s!r}."
+                    continue
+                rc_norm = rref.strip().replace("\\", "/")
+                rp = bd / rc_norm
+                if c.is_reparse_or_symlink(rp) or not rp.is_file():
+                    last_err = f"ADJUDICATION_RECEIPT_NOT_FOUND: {rref!r} missing for finding {fid_s!r}."
+                    continue
+                rp_safe = c.assert_no_junction_escape(rp, bd)
+                try:
+                    rdoc = vs.strict_json_loads(c.read_utf8_strict(rp_safe))
+                except Exception:
+                    last_err = f"ADJUDICATION_RECEIPT_INVALID: corrupt JSON in {rref!r}."
+                    continue
+                if not isinstance(rdoc, dict):
+                    last_err = f"ADJUDICATION_RECEIPT_INVALID: {rref!r} root must be object."
+                    continue
+                disp_raw = rdoc.get("disputing_sessions")
+                disp_set = {str(s).strip() for s in disp_raw if isinstance(s, str) and s.strip()} if isinstance(disp_raw, list) else set()
+                ev_sum = rdoc.get("primary_evidence_summary")
+                dec_basis = rdoc.get("decision_basis")
+                if (
+                    rdoc.get("ceo_approved") is True
+                    and str(rdoc.get("novel_id") or "").casefold() == str(bstate["novel_id"]).casefold()
+                    and str(rdoc.get("batch_id") or "").casefold() == str(bstate["batch_id"]).casefold()
+                    and vs.is_strict_int(rdoc.get("chapter_id")) and int(rdoc["chapter_id"]) == ch_n
+                    and str(rdoc.get("finding_id") or "") == fid_s
+                    and str(rdoc.get("live_reader_sha") or "") == live_reader_sha
+                    and isinstance(ev_sum, str) and len(ev_sum.strip()) >= 10
+                    and isinstance(dec_basis, str) and bool(dec_basis.strip())
+                    and len(disp_set) >= 2
+                    and failing_sessions.issubset(disp_set)
+                    and bool(passing_indep_live_sessions & disp_set)
+                ):
+                    return True, None, {
+                        "chapter_id": ch_n,
+                        "finding_id": fid_s,
+                        "receipt_ref": rref,
+                        "failing_sessions": sorted(failing_sessions),
+                        "passing_independent_sessions": sorted(passing_indep_live_sessions),
+                        "live_reader_sha": live_reader_sha,
+                    }
+                last_err = f"ADJUDICATION_RECEIPT_INVALID: {rref!r} field/scope/SHA/session binding mismatch on finding {fid_s!r}."
+            return False, last_err, None
+
         sem_sessions_by_ch: dict[tuple[int, str], dict[str, str]] = {}
         flagged_chs: set[int] = set()
         for e in ledger_entries:
             ch_id = e["chapter_id"]
             on_live_sha = e.get("input_sha256") == live_reader_sha or e.get("reader_readback_sha") == live_reader_sha
             if on_live_sha and ch_id is not None:
-                if e.get("review_mode") == "INDEPENDENT" and int(ch_id) in releasable:
+                if e.get("review_mode") in {"INDEPENDENT", "REDTEAM_CHALLENGE"} and int(ch_id) in releasable:
                     _verify_independent_record_integrity(e)
                 if (
                     e.get("blocking_level") in {"A", "B"}
@@ -1904,7 +2227,7 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             if (
                 e["state"] == "semantic_reviewed"
                 and ch_id is not None
-                and e.get("review_mode") not in {"BLIND_READER", "RADAR", "BLIND_CONTEXT_CONTAMINATED"}
+                and e.get("review_mode") not in {"BLIND_READER", "RADAR", "BLIND_CONTEXT_CONTAMINATED", "REDTEAM_CHALLENGE"}
                 and on_live_sha
             ):
                 k = (int(ch_id), live_reader_sha)
@@ -1921,29 +2244,51 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
         if not has_summary:
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "MISSING_W1_W4_SUMMARY", "QA_LEDGER.jsonl missing W1-W4 summary record.")
 
-        live_finding_sessions: dict[tuple[str, str], dict[str, Any]] = {}
-        live_unresolved_sessions: dict[tuple[str, str], dict[str, Any]] = {}
-        indep_sessions_live: dict[tuple[str, str], dict[str, str]] = {}
+        # Two-pass blocking capture keyed by (chapter_id, finding_id) with trimmed session_id (P1-2/P1-3/P1-4)
+        # and F02-closed per-((ch, finding), session, mode) tracking so rsha=None HOLD/FAIL/REJECT can never be masked.
+        live_finding_sessions: dict[tuple[int, str, str], dict[str, Any]] = {}
+        live_unresolved_sessions: dict[tuple[int, str, str], dict[str, Any]] = {}
+        indep_recs_by_key_sess: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
+        redteam_recs_by_key_sess: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
+        adj_refs_by_key: dict[tuple[int, str], list[str]] = {}
+        blocking_keys: set[tuple[int, str]] = set()
         anon_entries: list[dict[str, Any]] = []
+
         for e in ledger_entries:
             ch = e["chapter_id"]
             if ch is None or ch not in releasable:
                 continue
+            ch_i = int(ch)
             fid = e.get("finding_id")
             if not fid:
                 anon_entries.append(e)
                 continue
-            fid_s = str(fid)
-            sid = str(e.get("session_id", ""))
+            fid_s = str(fid).strip()
+            sid = str(e.get("session_id") or "").strip()
             rsha = e.get("reader_readback_sha")
             isha = e.get("input_sha256")
-            if rsha == live_reader_sha:
-                live_finding_sessions[(fid_s, sid)] = e
-                live_unresolved_sessions[(fid_s, sid)] = e
+            on_live = rsha == live_reader_sha
+            on_live_null_rsha = rsha is None and isha == live_reader_sha
+            if on_live or on_live_null_rsha:
+                if e.get("blocking_level") in {"A", "B"}:
+                    blocking_keys.add((ch_i, fid_s))
+                aref = e.get("adjudication_receipt_ref")
+                if isinstance(aref, str) and aref.strip():
+                    adj_refs_by_key.setdefault((ch_i, fid_s), []).append(aref.strip())
+            if on_live:
+                live_finding_sessions[(ch_i, fid_s, sid)] = e
+                live_unresolved_sessions[(ch_i, fid_s, sid)] = e
                 if e["review_mode"] == "INDEPENDENT":
-                    indep_sessions_live.setdefault((fid_s, live_reader_sha), {})[sid] = str(e.get("verdict", ""))
-            elif rsha is None and isha == live_reader_sha and e["action_status"] != "KEEP":
-                live_unresolved_sessions[(fid_s, sid)] = e
+                    indep_recs_by_key_sess.setdefault((ch_i, fid_s, sid), []).append(e)
+                elif e["review_mode"] == "REDTEAM_CHALLENGE":
+                    redteam_recs_by_key_sess.setdefault((ch_i, fid_s, sid), []).append(e)
+            elif on_live_null_rsha:
+                if e["action_status"] != "KEEP" or e.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
+                    live_unresolved_sessions[(ch_i, fid_s, sid)] = e
+                if e["review_mode"] == "INDEPENDENT" and e.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
+                    indep_recs_by_key_sess.setdefault((ch_i, fid_s, sid), []).append(e)
+                elif e["review_mode"] == "REDTEAM_CHALLENGE" and e.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
+                    redteam_recs_by_key_sess.setdefault((ch_i, fid_s, sid), []).append(e)
 
         for e in anon_entries:
             ch = e["chapter_id"]
@@ -1955,44 +2300,145 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             if e["fix_loop_count"] >= 2 and e["verdict"] != "PASS":
                 raise c.UNTWError(c.EXIT_GATE_BLOCKED, "FIX_LOOP_CAP_REACHED", f"Unresolved fix_loop_count>=2 on chapter {ch}.")
 
-        live_fids = sorted({f for (f, _s) in live_finding_sessions} | {f for (f, _s) in live_unresolved_sessions})
-        for fid_s in live_fids:
-            sess_unres = [(sid, e) for (f, sid), e in live_unresolved_sessions.items() if f == fid_s]
-            sess_live = [(sid, e) for (f, sid), e in live_finding_sessions.items() if f == fid_s]
+        adjudicated_findings: list[dict[str, Any]] = []
+        live_keys = sorted({(ch_i, f) for (ch_i, f, _s) in live_finding_sessions} | {(ch_i, f) for (ch_i, f, _s) in live_unresolved_sessions})
+        for ch_lbl, fid_s in live_keys:
+            sess_unres = [(sid, e) for (ck, f, sid), e in live_unresolved_sessions.items() if ck == ch_lbl and f == fid_s]
+            sess_live = [(sid, e) for (ck, f, sid), e in live_finding_sessions.items() if ck == ch_lbl and f == fid_s]
+            is_blocking_key = (ch_lbl, fid_s) in blocking_keys
+
+            # Separate per-session INDEPENDENT vs REDTEAM_CHALLENGE outcomes
+            fid_sids = sorted(
+                {sid for (ck, f, sid) in indep_recs_by_key_sess if ck == ch_lbl and f == fid_s}
+                | {sid for (ck, f, sid) in redteam_recs_by_key_sess if ck == ch_lbl and f == fid_s}
+            )
+            passing_indep_live_sessions: set[str] = set()
+            passing_indep_bound_sessions: set[str] = set()
+            redteam_cleared_bound_sessions: set[str] = set()
+            failing_sessions: set[str] = set()
+            failing_bound_sessions: set[str] = set()
+            for sid in fid_sids:
+                i_recs = indep_recs_by_key_sess.get((ch_lbl, fid_s, sid)) or []
+                if i_recs:
+                    i_last = i_recs[-1]
+                    if i_last.get("verdict") == "PASS" and i_last.get("reader_readback_sha") == live_reader_sha:
+                        # P1-4: Aggregated blocking key requires review_package_sha256 when manifest exists (even if PASS row had blocking_level='C')
+                        if is_blocking_key and has_review_pkg_manifest and not i_last.get("review_package_sha256"):
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "REVIEW_PACKAGE_SHA_REQUIRED",
+                                f"review_pkg_manifest.json is present; aggregated blocking finding {fid_s!r} on chapter {ch_lbl} requires review_package_sha256 on INDEPENDENT PASS.",
+                            )
+                        passing_indep_live_sessions.add(sid)
+                        if _evidence_binds_session(i_last, expected_verdicts={"PASS"}):
+                            passing_indep_bound_sessions.add(sid)
+                    elif i_last.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
+                        failing_sessions.add(sid)
+                        if _evidence_binds_session(i_last, expected_verdicts={"FAIL", "BLOCKED", "HOLD"}):
+                            failing_bound_sessions.add(sid)
+                rt_recs = redteam_recs_by_key_sess.get((ch_lbl, fid_s, sid)) or []
+                if rt_recs:
+                    rt_last = rt_recs[-1]
+                    if rt_last.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
+                        failing_sessions.add(sid)
+                        if _evidence_binds_session(rt_last, expected_verdicts={"FAIL", "BLOCKED", "HOLD"}):
+                            failing_bound_sessions.add(sid)
+                    elif rt_last.get("verdict") == "PASS" and rt_last.get("reader_readback_sha") == live_reader_sha:
+                        # T2-P1-5: Evidence-bound withdrawn REDTEAM_CHALLENGE counts toward 2-reviewer participation
+                        # (still NEVER clears an INDEPENDENT FAIL or satisfies the INDEPENDENT PASS requirement alone!)
+                        if _evidence_binds_session(rt_last, expected_verdicts={"PASS"}):
+                            redteam_cleared_bound_sessions.add(sid)
+
+            # Also capture any non-PASS rsha=None session in sess_unres (F02: HOLD/REJECT/FAIL on live input_sha256)
+            for sid, e in sess_unres:
+                if e.get("action_status") != "KEEP" and e.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
+                    failing_sessions.add(sid)
+
+            passing_indep_live_sessions -= failing_sessions
+            passing_indep_bound_sessions -= failing_sessions
+            redteam_cleared_bound_sessions -= failing_sessions
+
+            # Attempt strict Q1 adjudication_receipt verification if there is a genuine disagreement with valid QA 1 INDEPENDENT PASS
+            adjudicated_fail_sessions: set[str] = set()
+            adj_err_msg: str | None = None
+            if failing_sessions and adj_refs_by_key.get((ch_lbl, fid_s)):
+                adj_ok, adj_err_msg, adj_info = _verify_q1_adjudication_receipt(
+                    ch_lbl,
+                    fid_s,
+                    adj_refs_by_key[(ch_lbl, fid_s)],
+                    failing_sessions,
+                    passing_indep_live_sessions,
+                )
+                if adj_ok and adj_info is not None:
+                    adjudicated_findings.append(adj_info)
+                    adjudicated_fail_sessions.update(failing_sessions)
+
             for sid, e in sess_unres:
                 ch = e["chapter_id"]
-                if e["action_status"] == "OPEN":
+                if e["action_status"] == "OPEN" and sid not in adjudicated_fail_sessions:
                     raise c.UNTWError(c.EXIT_GATE_BLOCKED, "OPEN_WARNING_REMAINS", f"Open finding {fid_s} on chapter {ch} (session {sid!r}).")
             for sid, e in sess_unres:
                 ch = e["chapter_id"]
-                if int(e["fix_loop_count"]) >= 2 and e["verdict"] != "PASS":
+                if int(e["fix_loop_count"]) >= 2 and e["verdict"] != "PASS" and sid not in adjudicated_fail_sessions:
                     raise c.UNTWError(c.EXIT_GATE_BLOCKED, "FIX_LOOP_CAP_REACHED", f"Unresolved fix_loop_count>=2 on finding {fid_s} chapter {ch}.")
-            has_blocking_keep = any(
-                e["blocking_level"] in {"A", "B"} and e["action_status"] == "KEEP"
-                for _sid, e in sess_live
+
+            has_blocking_keep = is_blocking_key and any(
+                e["action_status"] == "KEEP" for _sid, e in sess_live
             )
-            has_other_fail = any(
-                e["action_status"] != "KEEP" and e.get("verdict") != "PASS"
-                for _sid, e in sess_unres
-            )
-            if has_blocking_keep and has_other_fail:
+            unresolved_fail_sessions = failing_sessions - adjudicated_fail_sessions
+            if has_blocking_keep and unresolved_fail_sessions:
                 raise c.UNTWError(
                     c.EXIT_GATE_BLOCKED,
                     "INDEPENDENT_PASS_REQUIRED",
-                    f"Cross-session conflict on blocking finding {fid_s!r}: KEEP cannot override unresolved session failure.",
+                    f"Cross-session conflict on blocking finding {fid_s!r}: KEEP cannot override unresolved session failure ({sorted(unresolved_fail_sessions)}).",
                 )
-            has_blocking_non_keep = any(
-                e["blocking_level"] in {"A", "B"} and e["action_status"] != "KEEP"
-                for _sid, e in sess_unres
+            has_blocking_non_keep = is_blocking_key and any(
+                e["action_status"] != "KEEP" for _sid, e in sess_unres
             )
             if has_blocking_non_keep:
-                sess_verdicts = indep_sessions_live.get((fid_s, live_reader_sha), {})
-                if not sess_verdicts or any(v != "PASS" for v in sess_verdicts.values()):
-                    ch_lbl = (sess_live or sess_unres)[-1][1]["chapter_id"]
+                if not passing_indep_live_sessions:
                     raise c.UNTWError(
                         c.EXIT_GATE_BLOCKED,
                         "INDEPENDENT_PASS_REQUIRED",
-                        f"Blocking finding {fid_s!r} on chapter {ch_lbl} lacks unanimous current INDEPENDENT PASS on live Reader SHA.",
+                        adj_err_msg or f"Blocking finding {fid_s!r} on chapter {ch_lbl} lacks current INDEPENDENT PASS on live Reader SHA.",
+                    )
+                if unresolved_fail_sessions:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "INDEPENDENT_PASS_REQUIRED",
+                        adj_err_msg
+                        or f"Blocking finding {fid_s!r} on chapter {ch_lbl} has unresolved reviewer failure ({sorted(unresolved_fail_sessions)}).",
+                    )
+            elif unresolved_fail_sessions and passing_indep_live_sessions:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "INDEPENDENT_PASS_REQUIRED",
+                    adj_err_msg
+                    or f"Finding {fid_s!r} on chapter {ch_lbl} has unresolved cross-session failure ({sorted(unresolved_fail_sessions)}).",
+                )
+
+            # T2-P1-4 & T2-P1-5: Enforce expected_reviewers for ANY blocking/in-scope finding regardless of KEEP vs FIX
+            req_rev = _expected_reviewers_for_finding(ch_lbl, fid_s)
+            if req_rev >= 2:
+                keep_bound_sessions = {
+                    sid
+                    for sid, e in sess_live
+                    if e.get("action_status") == "KEEP"
+                    and e.get("review_mode") == "INDEPENDENT"
+                    and sid not in failing_sessions
+                    and _evidence_binds_session(e, expected_verdicts={"PASS", "INFO"})
+                }
+                distinct_covered = (
+                    passing_indep_bound_sessions
+                    | redteam_cleared_bound_sessions
+                    | keep_bound_sessions
+                    | (adjudicated_fail_sessions & failing_bound_sessions)
+                )
+                if len(distinct_covered) < req_rev:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "INSUFFICIENT_DISTINCT_REVIEWERS",
+                        f"Finding {fid_s!r} on chapter {ch_lbl} requires {req_rev} distinct evidence-bound reviewers, got {len(distinct_covered)}.",
                     )
 
         spot_mode = bstate["qa_mode"] == "light_mode" and bstate["review_scope"] == "flagged_only"
@@ -2107,13 +2553,16 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             [(bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))],
             op_name="check_a51",
         )
-    return {
+    out_a51: dict[str, Any] = {
         "status": "OK",
         "gate": "A51_PASS",
         "verification_level": verification_level,
         "semantic_verified": bstate["lifecycle_flags"]["semantic_verified"],
         "audited_chapters": bstate["audited_chapters"],
     }
+    if adjudicated_findings:
+        out_a51["adjudicated_findings"] = adjudicated_findings
+    return out_a51
 
 
 # ---------------------------------------------------------------------------
@@ -3279,6 +3728,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_vc.add_argument("--attempt-id", type=int, default=None)
     p_vc.add_argument("--lane-generation", type=int, default=None)
     p_vc.add_argument("--check-only", action="store_true")
+    p_vc.add_argument("--verbose", action="store_true")
 
     p_mw = sub.add_parser("merge-w3-direct")
     p_mw.add_argument("--novel", required=True)
