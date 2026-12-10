@@ -1,8 +1,7 @@
 """Selection-to-Execution Tool Obligation & Alias-Normalized Durable Refusal Validator.
 
 Pure Python 3.11-3.15 stdlib (zero external dependencies, zero new database/manager).
-Reuses existing WORK.json (ArborGraft) and WORK_ORDER / TASK_RESULT / USER_PREFERENCES
-(NWU / UNTW) contracts to enforce:
+Reuses existing WORK_ORDER / TASK_RESULT / USER_PREFERENCES contracts to enforce:
   Stage A (Anti-Avoidance): relevant enabled tools must be selected OR explicitly omitted
                             with a strict reason_code + note.
   Stage B (Anti-Fabrication): every selected tool must close with a machine-checkable

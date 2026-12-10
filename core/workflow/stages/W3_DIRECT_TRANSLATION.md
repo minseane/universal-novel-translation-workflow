@@ -1,7 +1,7 @@
 # Stage `W3_DIRECT` — Lane B Integrated Agent Translation (`w3-chunk-translator`)
 
 Activated ONLY when the active batch runs `w3_lane == "agent_direct"`. Users can switch freely between Lane A (`external_adapter`) and Lane B (`agent_direct`) on subsequent batches or before `RAW0` intake via `batch.py switch-w3-lane`.
-- **Continuous Execution Status (`G08`):** Bounded continuous `W3_DIRECT` Work Orders (`w3-next --mode continuous_work_order --max-chunks N --work-order-id <id>`, `slice-window --mode w3-direct --shared-global`, `w3-record`, `validate-w3-chunk --check-only`) are supported in `v1.2.1` while preserving explicit operator gates at every stage transition and `1 W / 1-Session` context hygiene.
+- **Continuous Execution, Sample-First Cadence & `context-budget` (`G08`):** Bounded continuous `W3_DIRECT` Work Orders (`w3-next --mode continuous_work_order --max-chunks N --work-order-id <id>`, `slice-window --mode w3-direct --shared-global`, `w3-record`, `validate-w3-chunk --check-only`) are supported while preserving explicit operator gates at every stage transition and `1 W / 1-Session` context hygiene. On new novels/arcs or voice shifts, offer a **sample-first 2-option cadence** (inspect Chunk 1 sample first vs proceed directly to batch waves; bidirectional switch anytime), monitor `python -B untw.py context-budget --json` in one call before scaling waves, and reuse warm worker sessions (`w3-next --attach-session` / `--session-ref`) across contiguous chunks when safe and headroom permits.
 
 ## Strict Single-Role, Single-Integrator Contract
 1. **Plan:** `python -B untw.py batch w3-plan --novel <id> --batch <id> [--chunk-size 3 --target-chars N --max-chapter-chars N --mode <sequential|wave>]` (uses density-aware budget & mega-chapter splitting).
