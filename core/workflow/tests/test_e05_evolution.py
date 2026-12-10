@@ -964,7 +964,7 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
             # and unverified QA2 FAIL without evidence_ref cannot satisfy expected_reviewers=2 even with adjudication!
             w1_sha = pkg_res["waves"][0]["review_package_sha256"]
             ev1 = bd / "staging" / "ev_qa1.jsonl"
-            ev1.write_text(json.dumps({"finding_id": "F_01", "chapter_id": 1, "session_id": "S_QA1", "reader_readback_sha": live_sha, "verdict": "PASS"}) + "\n", encoding="utf-8")
+            ev1.write_text(json.dumps({"finding_id": "F_01", "chapter_id": 1, "session_id": "S_QA1", "review_mode": "INDEPENDENT", "reader_readback_sha": live_sha, "verdict": "PASS"}) + "\n", encoding="utf-8")
             _write_ledger(base + [
                 self._ledger_rec("f_q1", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
                 self._ledger_rec("f_q1_dup", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id=" S_QA1 ", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
@@ -973,9 +973,22 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
                 integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
             self.assertEqual(ctx_dup.exception.code, "INSUFFICIENT_DISTINCT_REVIEWERS")
 
-            # With 2 distinct evidence-bound reviewers -> PASS
+            # Tier-2 P1: On new redteam manifests (require_phase2a_independent=True), receipt missing explicit review_mode="INDEPENDENT" is rejected!
+            ev2_no_mode = bd / "staging" / "ev_qa2_nomode.jsonl"
+            ev2_no_mode.write_text(json.dumps({"finding_id": "F_01", "chapter_id": 1, "session_id": "S_QA2", "reader_readback_sha": live_sha, "verdict": "PASS"}) + "\n", encoding="utf-8")
+            _write_ledger(base + [
+                self._ledger_rec("f_q1", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
+                self._ledger_rec("f_q2_nm", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2_nomode.jsonl"),
+            ])
+            with self.assertRaises(c.UNTWError) as ctx_nm:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_nm.exception.code, "INSUFFICIENT_DISTINCT_REVIEWERS")
+
+            # With 2 distinct evidence-bound reviewers (explicit Phase 2a INDEPENDENT receipts) -> PASS
             ev2 = bd / "staging" / "ev_qa2.jsonl"
-            ev2.write_text(json.dumps({"finding_id": "F_01", "chapter_id": 1, "session_id": "S_QA2", "reader_readback_sha": live_sha, "verdict": "PASS"}) + "\n", encoding="utf-8")
+            ev2.write_text(json.dumps({"finding_id": "F_01", "chapter_id": 1, "session_id": "S_QA2", "review_mode": "INDEPENDENT", "reader_readback_sha": live_sha, "verdict": "PASS"}) + "\n", encoding="utf-8")
+            ev2_rt = bd / "staging" / "ev_qa2_rt.jsonl"
+            ev2_rt.write_text(json.dumps({"finding_id": "F_01", "chapter_id": 1, "session_id": "S_QA2", "review_mode": "REDTEAM_CHALLENGE", "reader_readback_sha": live_sha, "verdict": "PASS"}) + "\n", encoding="utf-8")
             _write_ledger(base + [
                 self._ledger_rec("f_q1", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
                 self._ledger_rec("f_q2", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2.jsonl"),
@@ -984,9 +997,10 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
             self.assertEqual(rc_2r, 0)
             self.assertEqual(res_2r["gate"], "A51_PASS")
 
-            # Tier-2 P1-4: KEEP-closed finding in scope STILL enforces expected_reviewers=2
+            # Tier-2 P1-4: KEEP-closed finding in scope STILL enforces expected_reviewers=2 (and rejects non-INDEPENDENT receipt)
             _write_ledger(base + [
                 self._ledger_rec("f_keep_1", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="KEEP", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
+                self._ledger_rec("f_keep_2_bad", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="KEEP", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2_rt.jsonl"),
             ])
             with self.assertRaises(c.UNTWError) as ctx_keep1:
                 integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
@@ -996,7 +1010,7 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
             # CANNOT self-certify as reviewer #2 without a Phase 2a INDEPENDENT receipt!
             _write_ledger(base + [
                 self._ledger_rec("f_q1_rt", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
-                self._ledger_rec("f_q2_rt", 1, "patched", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="UNRESOLVED", review_mode="REDTEAM_CHALLENGE", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2.jsonl"),
+                self._ledger_rec("f_q2_rt", 1, "patched", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="UNRESOLVED", review_mode="REDTEAM_CHALLENGE", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2_rt.jsonl"),
             ])
             with self.assertRaises(c.UNTWError) as ctx_q2:
                 integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])

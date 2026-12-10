@@ -5,6 +5,21 @@ UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.
 
+## [1.4.0] - 2026-12-11 — P0–P5 Pre-W4 Upgrade: `context-budget`, Tool Obligations, Adaptive `QA2` v2, Lossless `radar compact-view`, Strict Blind Reader & Surgical `/wiki`+`/compare` Removal
+
+### Added & Upgraded
+- **One-Call `context-budget` CLI (`core/workflow/helpers/context_budget.py`, `untw.py`):** Pure-stdlib read-only occupancy & workload estimator (`python -B untw.py context-budget`) supporting Main + subagents in one call via bounded tail reads (clamped strictly at `max_tail_bytes`), explicit `disjoint`/`subset` cache semantics, honest `effective_cap: null` (`OBSERVED_PROXY`), and zero mtime guessing or network calls.
+- **Selection-to-Execution Tool Obligations & Preference Fixes (`core/workflow/helpers/tool_obligations.py`, `batch.py`, `validate_schemas.py`, `TASK_RESULT.schema.json`, `USER_PREFERENCES.schema.json`):** Added fail-closed `selected_tools` / `tool_omission_rationale` / `tool_receipts` validation (rejecting `--version`/list/self-authored `"USED"`, enforcing verified local/connector artifacts and trusted `EGRESS_REQUIRED_TOOLS` `primary_verified`), preserved tool-obligation fields through `batch.py reduce-staging`, and fixed `F12-02` (explicit empty `--external-ai-tools` clears list) and `F12-03` (`prefs-get` creates zero dirs) plus `--external-ai-preference` and alias-normalized `--tool-decision` durable refusals.
+- **Adaptive Risk-Ranked `QA2` (`2_PRIMARY_PLUS_REDTEAM` v2), `radar compact-view`, `term-locus-delta` & `w3-next --attach-session` (`batch.py`, `integrity.py`, `radar.py`):** Added risk-ranked `qa2_waves` + optional neutral negative-space sampling + v2 `dual_review_scope` requiring explicit Phase 2a `INDEPENDENT` receipts on both `PASS` and `KEEP` (`100%` legacy compat preserved); added lossless `_radar_compact_v: 1` `radar.py compact-view` (`--chapters`, `--expand`, in-place overwrite guard), $O(N+M)$ line-indexed `batch.py term-locus-delta`, and non-destructive `w3-next --attach-session` requiring explicit `--chunk` or `--work-order-id`.
+- **Complete Bilingual User Guide PDFs (`docs/QUICK_START_EN.pdf`, `docs/QUICK_START_VI.pdf`):** Delivered refreshed, complete English and Vietnamese user guides inheriting all prior guidance and aligned with `v1.4.0`.
+
+### Fixed & Hardened
+- **Strict Target-Only `w4-blind-reader` & 5-ADE Bridge Alignment (`w4-blind-reader.md`, `W4_READER_QA.md`, 5 ADE bridges):** Aligned `w4-blind-reader` contract and all 5 generated ADE bridges strictly to `reader_blind_slice.txt` (matching `batch.py slice-window --mode w4-blind-reader`, zero `CANON_STYLE.md` / `NEGATIVE_KEEP.jsonl`).
+- **Non-Destructive `check-egress-consent --write-binding` & `diagnose` Import Parity (`integrity.py`, `untw.py`):** Preserved `remote_sources`, `query_receipts`, `archived_bindings`, and extension keys across same-scope re-bindings while failing closed (`EGRESS_BINDING_SCOPE_CONFLICT`, exit `5`) on cross-scope overwrites; added `context_budget` and `tool_obligations` checks to `untw.py diagnose`.
+
+### Removed
+- **Surgical Removal of `/wiki` (`export.py glossary-export`) and `/compare` (`batch.py diff-view`):** Removed retired utilities and updated `assets/untw-workflow-hero.svg` and active docs/CLI/tests while preserving 100% of `first_use`, `MASTER_GLOSSARY.json`, `/save-edits`, and surgical `POSTED` errata.
+
 ## [1.3.0] - 2026-12-10 — Dual-QA Red-Team Parity, Scene-Scoped Authority, `O(1)` Continuity Digest, JSON/XML Adoption & 5-Class Recovery
 
 ### Added

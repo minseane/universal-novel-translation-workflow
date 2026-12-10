@@ -143,6 +143,62 @@ class UNTWWave1FoundationTests(unittest.TestCase):
         errs = vs.validate_document("TASK_RESULT", doc)
         self.assertTrue(any("FABRICATED_OR_EMPTY_LOCATOR" in e for e in errs))
 
+        # Tier-2 Astra P1/P2 regressions:
+        # 1. Policy-required egress tool (nlm) with requires_egress=False MUST still require primary_verified=True
+        from core.workflow.helpers import tool_obligations as to
+        res_ev = to.validate_tool_obligations(
+            selected_tools=[{"tool_id": "nlm", "capability": "research", "scope": "nb1", "expected_evidence": "source_id", "consent_ref": "c1", "requires_egress": False}],
+            tool_receipts=[{"tool_id": "nlm", "status": "EXECUTED", "locator": "nb1:src1", "exit_code": 0, "output_sha256": "b" * 64, "primary_verified": False}],
+            egress_approved_tools={"notebooklm"},
+            verified_connector_receipts={"nb1:src1": "b" * 64},
+        )
+        self.assertFalse(res_ev["ok"])
+        self.assertTrue(any("EXTERNAL_CLAIM_NOT_PRIMARY_VERIFIED" in e for e in res_ev["errors"]))
+
+        # 2. --write-binding rejects overwriting an existing binding from a different service (EGRESS_BINDING_SCOPE_CONFLICT)
+        with tempfile.TemporaryDirectory() as td:
+            ws = self._make_ws(td)
+            nd = ws / "novels" / "U2"
+            (nd / "SOURCE" / "ORIGINAL").mkdir(parents=True)
+            (nd / "staging").mkdir(parents=True)
+            src = nd / "SOURCE" / "ORIGINAL" / "ch1.txt"
+            src_bytes = b"chapter 1 untw\n"
+            src.write_bytes(src_bytes)
+            src_sha = _sha(src_bytes)
+            (nd / "staging" / "EGRESS_CONSENT.json").write_text(json.dumps({
+                "schema_version": 1, "novel_id": "U2", "service": "web_ai", "approved": True,
+                "approved_at": "2026-12-10T00:00:00Z", "purpose": "test",
+                "allowed_files": [{"relpath": "SOURCE/ORIGINAL/ch1.txt", "sha256": src_sha}],
+            }), encoding="utf-8")
+            bind_p = nd / "staging" / "shared_binding.json"
+            bind_p.write_text(json.dumps({
+                "schema_version": 1, "novel_id": "U2", "service": "nlm",
+                "remote_sources": {src_sha: {"source_id": "keep-me"}}, "query_receipts": [{"q": 1}],
+            }), encoding="utf-8")
+            rc_conflict = integrity.main([
+                "--workspace", str(ws), "check-egress-consent",
+                "--novel", "U2", "--service", "web_ai", "--files", str(src), "--write-binding", str(bind_p),
+            ])
+            self.assertEqual(rc_conflict, 5)
+            self.assertEqual(json.loads(bind_p.read_text(encoding="utf-8"))["service"], "nlm")
+
+        # 3. context_budget clamps tail_bytes to max_tail_bytes
+        from core.workflow.helpers import context_budget as cb
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "t2.jsonl"
+            log.write_text((" " * 4096) + "\n" + json.dumps({
+                "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                "created_at": "2026-12-10T11:55:00Z", "model": "gemini-4-neon-high",
+                "input_tokens": 1000, "cache_read_tokens": 1000, "output_tokens": 100,
+            }) + "\n", encoding="utf-8")
+            rep = cb.analyze_session(
+                log_file=log,
+                tail_bytes=65536,
+                max_tail_bytes=2048,
+                now_utc=cb._parse_iso_utc("2026-12-10T12:00:00Z"),
+            )
+            self.assertEqual(rep["latest_request_tokens"], 2000)
+
 
 if __name__ == "__main__":
     unittest.main()

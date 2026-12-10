@@ -513,8 +513,8 @@ def analyze_session(
         }
 
     # Bounded tail read with bounded expansion if giant non-counter records fill initial 32 KiB.
-    cur_window = max(1024, int(tail_bytes))
-    max_window = max(cur_window, int(max_tail_bytes))
+    max_window = max(1024, int(max_tail_bytes))
+    cur_window = min(max_window, max(1024, int(tail_bytes)))
     events: list[dict[str, Any]] = []
     malformed_lines = 0
     partial_tail = False

@@ -102,7 +102,7 @@ def _print_help() -> None:
     try:
         from core import __version__ as _ver
     except Exception:
-        _ver = "1.3.0"
+        _ver = "1.4.0"
     sys.stdout.write(
         f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
@@ -203,6 +203,8 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
         "patch": "core.workflow.helpers.guarded_patch",
         "export": "core.workflow.helpers.export",
         "radar": "core.workflow.helpers.radar",
+        "context_budget": "core.workflow.helpers.context_budget",
+        "tool_obligations": "core.workflow.helpers.tool_obligations",
     }
     helper_imports: dict[str, str] = {}
     for h_key, mod_name in helper_map.items():
@@ -402,6 +404,8 @@ def main(argv: list[str] | None = None) -> int:
         "patch": "core.workflow.helpers.guarded_patch",
         "export": "core.workflow.helpers.export",
         "radar": "core.workflow.helpers.radar",
+        "context_budget": "core.workflow.helpers.context_budget",
+        "tool_obligations": "core.workflow.helpers.tool_obligations",
     }
     if group not in {"lint", "bridges"} and group not in helper_map:
         sys.stderr.write(f"ERROR: Unknown UNTW command group {group!r}. Run 'python untw.py --help'.\n")

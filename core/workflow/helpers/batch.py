@@ -3475,6 +3475,12 @@ def cmd_w3_next(args: Any, workspace: Path) -> dict[str, Any]:
                 raise c.UNTWError(c.EXIT_USAGE, "MISSING_SESSION_REF", "--attach-session requires --session-ref.")
             if args.reclaim:
                 raise c.UNTWError(c.EXIT_USAGE, "CONFLICTING_FLAGS", "--attach-session cannot be combined with --reclaim.")
+            if not args.chunk and not attach_wo_id:
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "MISSING_ATTACH_SELECTOR",
+                    "--attach-session requires --chunk or --work-order-id to avoid binding unrelated claimed chunks.",
+                )
         if (args.chunk or attach_only) and session_ref and not args.reclaim:
             if args.chunk:
                 target_chunks = [ch for ch in chunks if ch["chunk_id"] == args.chunk]
@@ -4857,18 +4863,20 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
             if _is_terminal_task_result_row(row):
                 saw_terminal = True
                 _collect_chapters(row.get("covered_scope"))
-                task_results.append(
-                    {
-                        "file": win_label,
-                        "window_id": logical_win,
-                        "source_line": ln_no,
-                        "work_order_id": row.get("work_order_id"),
-                        "role": row.get("role"),
-                        "status": row.get("status"),
-                        "session_handle": row.get("session_handle"),
-                        "covered_scope": row.get("covered_scope"),
-                    }
-                )
+                tr_entry: dict[str, Any] = {
+                    "file": win_label,
+                    "window_id": logical_win,
+                    "source_line": ln_no,
+                    "work_order_id": row.get("work_order_id"),
+                    "role": row.get("role"),
+                    "status": row.get("status"),
+                    "session_handle": row.get("session_handle"),
+                    "covered_scope": row.get("covered_scope"),
+                }
+                for _tk in ("selected_tools", "tool_omission_rationale", "tool_receipts"):
+                    if _tk in row:
+                        tr_entry[_tk] = row.get(_tk)
+                task_results.append(tr_entry)
             elif rec_type == "chapter_done":
                 _collect_chapters(row.get("chapter_id"))
                 chapter_done_records.append(
@@ -6647,12 +6655,19 @@ def compute_term_locus_delta(
     exact_added = [h for h in cand_hits if (h[0], h[1], h[2], h[3]) not in old_exact_keys]
     exact_removed = [h for h in old_hits if (h[0], h[1], h[2], h[3]) not in cand_exact_keys]
 
-    def _covered(span: tuple[int, int, int, int, str, str], by_spans: list[tuple[int, int, int, int, str, str]]) -> bool:
-        ch, ln, s, e, _, _ = span
-        return any(och == ch and oln == ln and not (oe <= s or e <= os_) for och, oln, os_, oe, _, _ in by_spans)
+    old_by_line: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for och, oln, os_, oe, _, _ in old_hits:
+        old_by_line.setdefault((och, oln), []).append((os_, oe))
+    cand_by_line: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for cch, cln, cs, ce, _, _ in cand_hits:
+        cand_by_line.setdefault((cch, cln), []).append((cs, ce))
 
-    added = [h for h in cand_hits if not _covered(h, old_hits)]
-    removed = [h for h in old_hits if not _covered(h, cand_hits)]
+    def _covered(span: tuple[int, int, int, int, str, str], by_line: dict[tuple[int, int], list[tuple[int, int]]]) -> bool:
+        ch, ln, s, e, _, _ = span
+        return any(not (oe <= s or e <= os_) for os_, oe in by_line.get((ch, ln), ()))
+
+    added = [h for h in cand_hits if not _covered(h, old_by_line)]
+    removed = [h for h in old_hits if not _covered(h, cand_by_line)]
     retained = len(old_hits) - len(removed)
     cap = max(1, int(max_evidence))
     truncated = len(added) > cap or len(removed) > cap

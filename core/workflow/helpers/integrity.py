@@ -259,6 +259,14 @@ def cmd_check_egress_consent(args: Any, workspace: Path) -> dict[str, Any]:
                     "INVALID_EXISTING_EGRESS_BINDING",
                     f"Existing egress binding has non-list query_receipts: {bind_path}",
                 )
+            prev_nid = parsed_prev.get("novel_id")
+            prev_svc = parsed_prev.get("service")
+            if (prev_nid is not None and prev_nid != args.novel) or (prev_svc is not None and prev_svc != args.service):
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "EGRESS_BINDING_SCOPE_CONFLICT",
+                    f"Existing egress binding {bind_path} belongs to ({prev_nid!r}, {prev_svc!r}), refusing to overwrite with ({args.novel!r}, {args.service!r}). Use a separate binding file path.",
+                )
             existing_doc = parsed_prev
 
         if chunks_dir is not None:
@@ -351,17 +359,20 @@ def cmd_check_egress_consent(args: Any, workspace: Path) -> dict[str, Any]:
                         "remote_sources": dict(prev_remote) if isinstance(prev_remote, dict) else {},
                         "query_receipts": list(prev_queries) if isinstance(prev_queries, list) else [],
                     })
-            binding_doc: dict[str, Any] = {
-                "schema_version": 1,
-                "novel_id": args.novel,
-                "service": args.service,
-                "notebook_id": effective_nb_id,
-                "consent_sha256": consent_sha,
-                "verified_files": res["verified_files"],
-                "remote_sources": remote_sources,
-                "query_receipts": query_receipts,
-                "bound_at": c.utc_now_iso(),
-            }
+            binding_doc: dict[str, Any] = dict(existing_doc) if prev_same_scope else {}
+            binding_doc.update(
+                {
+                    "schema_version": 1,
+                    "novel_id": args.novel,
+                    "service": args.service,
+                    "notebook_id": effective_nb_id,
+                    "consent_sha256": consent_sha,
+                    "verified_files": res["verified_files"],
+                    "remote_sources": remote_sources,
+                    "query_receipts": query_receipts,
+                    "bound_at": c.utc_now_iso(),
+                }
+            )
             if archived_bindings:
                 binding_doc["archived_bindings"] = archived_bindings
             c.atomic_write_json(bind_path, binding_doc, allowed_root=nd)
@@ -2512,6 +2523,7 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             failing_sessions: set[str] = set()
             failing_bound_sessions: set[str] = set()
             indep_failing_bound_sessions: set[str] = set()
+            req_rev, require_p2a = _expected_reviewers_for_finding(ch_lbl, fid_s)
             for sid in fid_sids:
                 i_recs = indep_recs_by_key_sess.get((ch_lbl, fid_s, sid)) or []
                 if i_recs:
@@ -2525,7 +2537,12 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                                 f"review_pkg_manifest.json is present; aggregated blocking finding {fid_s!r} on chapter {ch_lbl} requires review_package_sha256 on INDEPENDENT PASS.",
                             )
                         passing_indep_live_sessions.add(sid)
-                        if _evidence_binds_session(i_last, expected_verdicts={"PASS"}, expected_review_modes={"INDEPENDENT"}):
+                        if _evidence_binds_session(
+                            i_last,
+                            expected_verdicts={"PASS"},
+                            expected_review_modes={"INDEPENDENT"},
+                            require_explicit_review_mode=require_p2a,
+                        ):
                             passing_indep_bound_sessions.add(sid)
                     elif i_last.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
                         failing_sessions.add(sid)
@@ -2621,7 +2638,6 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             # T2-P1-4 & Q2 (F08): Enforce expected_reviewers for ANY blocking/in-scope finding regardless of KEEP vs FIX.
             # On new redteam manifests (require_phase2a_independent=True), QA2 MUST provide a Phase 2a INDEPENDENT blind receipt
             # (withdrawn REDTEAM_CHALLENGE alone does NOT count); legacy manifests retain 100% backward compatibility.
-            req_rev, require_p2a = _expected_reviewers_for_finding(ch_lbl, fid_s)
             if req_rev >= 2:
                 keep_bound_sessions = {
                     sid
@@ -2629,7 +2645,12 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     if e.get("action_status") == "KEEP"
                     and e.get("review_mode") == "INDEPENDENT"
                     and sid not in failing_sessions
-                    and _evidence_binds_session(e, expected_verdicts={"PASS", "INFO"})
+                    and _evidence_binds_session(
+                        e,
+                        expected_verdicts={"PASS", "INFO"},
+                        expected_review_modes={"INDEPENDENT"},
+                        require_explicit_review_mode=require_p2a,
+                    )
                 }
                 rt_credit = set() if require_p2a else redteam_cleared_bound_sessions
                 adj_credit = (

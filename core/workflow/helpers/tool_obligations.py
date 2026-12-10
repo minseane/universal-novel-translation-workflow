@@ -266,6 +266,7 @@ def validate_tool_obligations(
                 approved_refs_norm.setdefault(nt, set()).update(str(r).strip() for r in (refs or ()) if str(r).strip())
 
     selected_map: dict[str, dict[str, Any]] = {}
+    effective_egress_tools: set[str] = set()
     for idx, item in enumerate(selected_tools or ()):
         if not isinstance(item, dict):
             errors.append(f"INVALID_SELECTED_TOOL:{idx}:expected object")
@@ -291,6 +292,8 @@ def validate_tool_obligations(
             or "web_ai" in cap_l
         )
         requires_egress = bool(item.get("requires_egress", False)) or policy_requires_egress
+        if requires_egress:
+            effective_egress_tools.add(tid)
         consent_ref = str(item.get("consent_ref") or "").strip()
         if requires_egress:
             if not consent_ref:
@@ -384,7 +387,12 @@ def validate_tool_obligations(
                 else:
                     errors.append(f"UNVERIFIED_RECEIPT_ARTIFACT:{tid}:no verified artifact resolver supplied")
             sel_meta = selected_map.get(tid, {})
-            if sel_meta.get("requires_egress") and primary_verified is not True:
+            rec_requires_egress = (
+                tid in effective_egress_tools
+                or bool(sel_meta.get("requires_egress"))
+                or tid in required_egress_norm
+            )
+            if rec_requires_egress and primary_verified is not True:
                 errors.append(f"EXTERNAL_CLAIM_NOT_PRIMARY_VERIFIED:{tid}")
             if expected_authority_sha:
                 exp = expected_authority_sha.strip().lower()
