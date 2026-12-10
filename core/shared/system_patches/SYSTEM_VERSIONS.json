@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "rules_version": 6,
-  "updated_at": "2026-12-10T18:28:14Z",
+  "updated_at": "2026-12-10T18:35:56Z",
   "tracked_files": {
     "AGENTS.md": {
       "sha256": "ff02e38a10dadeacae887a24f9c40ad7db58b677d13b51c0df48d3e6aa421f8e",
@@ -496,12 +496,12 @@
       "bytes": 121969
     },
     "core/workflow/tests/test_wave1_foundation.py": {
-      "sha256": "e76d8b33cdc0d6ff34da88d12cbedbec9bbc5ba3f0970aef92030f8673eaeedb",
-      "bytes": 10112
+      "sha256": "38606de1092b2a428d316a84b511c42c07dbabad9c64b2461cfeabb1bbd4ee74",
+      "bytes": 10140
     },
     "core/workflow/tests/test_wave2_qa_topology_and_dispatch.py": {
-      "sha256": "92f8f9335fd372ac688279a3b61a163d6dd9d1b6ba2e3b03e4223457f43e68e3",
-      "bytes": 11530
+      "sha256": "e0d67bbf04db39219f3318300cdf394598287cef4fe2a7e8566e2e4d94379872",
+      "bytes": 11558
     },
     "core/workflow/tests/validate_schemas.py": {
       "sha256": "1364728e76c5d644579261d1bc9a91899d0bd33ada1e10df8785267bd493f7e8",
