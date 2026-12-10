@@ -1985,89 +1985,103 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                             "REVIEW_PACKAGE_SHA_MISMATCH",
                             f"Shared authority file {sa_rel!r} missing or SHA drifted from {sa_sha_s}.",
                         )
-                waves = mdoc.get("waves")
-                if isinstance(waves, list):
-                    for w in waves:
-                        if not isinstance(w, dict):
-                            continue
-                        w_sha = str(w.get("review_package_sha256") or w.get("sha256") or "").strip().lower()
-                        w_rel = str(w.get("relpath") or w.get("file") or w.get("path") or "").strip()
-                        if vs.HEX64_RE.fullmatch(w_sha):
-                            if not _is_safe_relpath(w_rel):
-                                raise c.UNTWError(
-                                    c.EXIT_GATE_BLOCKED,
-                                    "REVIEW_PACKAGE_SHA_MISMATCH",
-                                    f"review_pkg_manifest.json wave entry for {w_sha} must declare a safe relative relpath (got {w_rel!r}).",
-                                )
-                            rel_posix = w_rel.replace("\\", "/")
-                            wp1 = c.assert_no_junction_escape(mp.parent / rel_posix, bd)
-                            wp_res = wp1 if wp1.is_file() else c.assert_no_junction_escape(bd / rel_posix, bd)
-                            if not wp_res.is_file() or c.sha256_file(wp_res) != w_sha:
-                                raise c.UNTWError(
-                                    c.EXIT_GATE_BLOCKED,
-                                    "REVIEW_PACKAGE_SHA_MISMATCH",
-                                    f"review_pkg_manifest.json wave file {w_rel!r} missing or SHA drifted from {w_sha}.",
-                                )
-                            # T2-P1-6: Fail closed on corrupt/non-object wave JSON or shared_authority mismatch before registering wave SHA
-                            try:
-                                w_obj = vs.strict_json_loads(c.read_utf8_strict(wp_res))
-                            except Exception as exc:
-                                raise c.UNTWError(
-                                    c.EXIT_GATE_BLOCKED,
-                                    "INVALID_REVIEW_PKG_MANIFEST",
-                                    f"Corrupt wave package JSON {w_rel!r}: {exc}",
-                                ) from exc
-                            if not isinstance(w_obj, dict):
-                                raise c.UNTWError(
-                                    c.EXIT_GATE_BLOCKED,
-                                    "INVALID_REVIEW_PKG_MANIFEST",
-                                    f"Wave package {w_rel!r} root must be a JSON object.",
-                                )
-                            if w_obj.get("shared_authority_sha256") is not None or sa_sha is not None:
-                                w_sa_sha = str(w_obj.get("shared_authority_sha256") or "").strip().lower()
-                                w_sa_ref = str(w_obj.get("shared_authority_ref") or "shared_authority_compact.json").strip()
-                                if not vs.HEX64_RE.fullmatch(w_sa_sha) or not _is_safe_relpath(w_sa_ref):
-                                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "REVIEW_PACKAGE_SHA_MISMATCH", f"Wave {w_rel!r} declares invalid shared authority binding.")
-                                if sa_sha is not None and w_sa_sha != str(sa_sha).strip().lower():
-                                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "REVIEW_PACKAGE_SHA_MISMATCH", f"Wave {w_rel!r} shared_authority_sha256 disagrees with review_pkg_manifest.json.")
-                                w_sa_p = wp_res.parent / w_sa_ref.replace("\\", "/")
-                                if c.is_reparse_or_symlink(w_sa_p) or not w_sa_p.is_file() or c.sha256_file(c.assert_no_junction_escape(w_sa_p, bd)) != w_sa_sha:
+                all_wave_lists = [mdoc.get("waves"), mdoc.get("qa2_waves")]
+                for waves in all_wave_lists:
+                    if isinstance(waves, list):
+                        for w in waves:
+                            if not isinstance(w, dict):
+                                continue
+                            w_sha = str(w.get("review_package_sha256") or w.get("sha256") or "").strip().lower()
+                            w_rel = str(w.get("relpath") or w.get("file") or w.get("path") or "").strip()
+                            if vs.HEX64_RE.fullmatch(w_sha):
+                                if not _is_safe_relpath(w_rel):
                                     raise c.UNTWError(
                                         c.EXIT_GATE_BLOCKED,
                                         "REVIEW_PACKAGE_SHA_MISMATCH",
-                                        f"Wave {w_rel!r} shared authority {w_sa_ref!r} missing or SHA drifted from {w_sa_sha}.",
+                                        f"review_pkg_manifest.json wave entry for {w_sha} must declare a safe relative relpath (got {w_rel!r}).",
                                     )
-                            manifest_pkg_shas.add(w_sha)
-                            w_chs_raw = w.get("chapters")
-                            if isinstance(w_chs_raw, list) and all(isinstance(x, int) and not isinstance(x, bool) for x in w_chs_raw):
-                                prev_set = manifest_pkg_chapters.get(w_sha)
-                                if prev_set is None and w_sha in manifest_pkg_chapters:
-                                    pass
+                                rel_posix = w_rel.replace("\\", "/")
+                                wp1 = c.assert_no_junction_escape(mp.parent / rel_posix, bd)
+                                wp_res = wp1 if wp1.is_file() else c.assert_no_junction_escape(bd / rel_posix, bd)
+                                if not wp_res.is_file() or c.sha256_file(wp_res) != w_sha:
+                                    raise c.UNTWError(
+                                        c.EXIT_GATE_BLOCKED,
+                                        "REVIEW_PACKAGE_SHA_MISMATCH",
+                                        f"review_pkg_manifest.json wave file {w_rel!r} missing or SHA drifted from {w_sha}.",
+                                    )
+                                # T2-P1-6: Fail closed on corrupt/non-object wave JSON or shared_authority mismatch before registering wave SHA
+                                try:
+                                    w_obj = vs.strict_json_loads(c.read_utf8_strict(wp_res))
+                                except Exception as exc:
+                                    raise c.UNTWError(
+                                        c.EXIT_GATE_BLOCKED,
+                                        "INVALID_REVIEW_PKG_MANIFEST",
+                                        f"Corrupt wave package JSON {w_rel!r}: {exc}",
+                                    ) from exc
+                                if not isinstance(w_obj, dict):
+                                    raise c.UNTWError(
+                                        c.EXIT_GATE_BLOCKED,
+                                        "INVALID_REVIEW_PKG_MANIFEST",
+                                        f"Wave package {w_rel!r} root must be a JSON object.",
+                                    )
+                                if w_obj.get("shared_authority_sha256") is not None or sa_sha is not None:
+                                    w_sa_sha = str(w_obj.get("shared_authority_sha256") or "").strip().lower()
+                                    w_sa_ref = str(w_obj.get("shared_authority_ref") or "shared_authority_compact.json").strip()
+                                    if not vs.HEX64_RE.fullmatch(w_sa_sha) or not _is_safe_relpath(w_sa_ref):
+                                        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "REVIEW_PACKAGE_SHA_MISMATCH", f"Wave {w_rel!r} declares invalid shared authority binding.")
+                                    if sa_sha is not None and w_sa_sha != str(sa_sha).strip().lower():
+                                        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "REVIEW_PACKAGE_SHA_MISMATCH", f"Wave {w_rel!r} shared_authority_sha256 disagrees with review_pkg_manifest.json.")
+                                    w_sa_p = wp_res.parent / w_sa_ref.replace("\\", "/")
+                                    if c.is_reparse_or_symlink(w_sa_p) or not w_sa_p.is_file() or c.sha256_file(c.assert_no_junction_escape(w_sa_p, bd)) != w_sa_sha:
+                                        raise c.UNTWError(
+                                            c.EXIT_GATE_BLOCKED,
+                                            "REVIEW_PACKAGE_SHA_MISMATCH",
+                                            f"Wave {w_rel!r} shared authority {w_sa_ref!r} missing or SHA drifted from {w_sa_sha}.",
+                                        )
+                                manifest_pkg_shas.add(w_sha)
+                                w_chs_raw = w.get("chapters")
+                                if isinstance(w_chs_raw, list) and all(isinstance(x, int) and not isinstance(x, bool) for x in w_chs_raw):
+                                    prev_set = manifest_pkg_chapters.get(w_sha)
+                                    if prev_set is None and w_sha in manifest_pkg_chapters:
+                                        pass
+                                    else:
+                                        manifest_pkg_chapters[w_sha] = (prev_set or set()) | set(w_chs_raw)
                                 else:
-                                    manifest_pkg_chapters[w_sha] = (prev_set or set()) | set(w_chs_raw)
-                            else:
-                                manifest_pkg_chapters[w_sha] = None
+                                    manifest_pkg_chapters[w_sha] = None
 
-        def _expected_reviewers_for_finding(ch_n: int, fid_s: str) -> int:
+        def _expected_reviewers_for_finding(ch_n: int, fid_s: str) -> tuple[int, bool]:
             req_n = 1
+            require_phase2a = False
             for mdoc in manifest_docs_loaded:
                 exp_r = int(mdoc.get("expected_reviewers") or 1)
                 if exp_r < 2:
                     continue
                 scope = mdoc.get("dual_review_scope")
                 in_scope = False
+                scope_req_p2a = bool(mdoc.get("require_phase2a_independent", False))
                 if scope is None or scope == "all":
                     in_scope = True
                 elif isinstance(scope, dict):
+                    scope_req_p2a = scope_req_p2a or bool(scope.get("require_phase2a_independent", False))
                     s_fids = scope.get("finding_ids")
                     s_chs = scope.get("chapters")
-                    if isinstance(s_fids, list) and fid_s in s_fids:
+                    scope_v = scope.get("scope_version", 1)
+                    explicit_empty_ok = bool(scope.get("explicit_empty_ok", False)) or (
+                        vs.is_strict_int(scope_v) and scope_v >= 2
+                    )
+                    if isinstance(s_fids, list):
+                        if fid_s in s_fids:
+                            in_scope = True
+                        elif not explicit_empty_ok and isinstance(s_chs, list) and ch_n in s_chs and not s_fids:
+                            in_scope = True
+                    elif isinstance(s_chs, list) and ch_n in s_chs:
                         in_scope = True
-                    elif isinstance(s_chs, list) and ch_n in s_chs and not s_fids:
-                        in_scope = True
-                if in_scope and exp_r > req_n:
-                    req_n = exp_r
-            return req_n
+                if in_scope:
+                    if exp_r > req_n:
+                        req_n = exp_r
+                    if scope_req_p2a:
+                        require_phase2a = True
+            return req_n, require_phase2a
 
         def _evidence_binds_session(entry: dict[str, Any], *, expected_verdicts: set[str] | None = None) -> bool:
             sid_chk = str(entry.get("session_id") or "").strip()
@@ -2455,8 +2469,10 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     or f"Finding {fid_s!r} on chapter {ch_lbl} has unresolved cross-session failure ({sorted(unresolved_fail_sessions)}).",
                 )
 
-            # T2-P1-4 & T2-P1-5: Enforce expected_reviewers for ANY blocking/in-scope finding regardless of KEEP vs FIX
-            req_rev = _expected_reviewers_for_finding(ch_lbl, fid_s)
+            # T2-P1-4 & Q2 (F08): Enforce expected_reviewers for ANY blocking/in-scope finding regardless of KEEP vs FIX.
+            # On new redteam manifests (require_phase2a_independent=True), QA2 MUST provide a Phase 2a INDEPENDENT blind receipt
+            # (withdrawn REDTEAM_CHALLENGE alone does NOT count); legacy manifests retain 100% backward compatibility.
+            req_rev, require_p2a = _expected_reviewers_for_finding(ch_lbl, fid_s)
             if req_rev >= 2:
                 keep_bound_sessions = {
                     sid
@@ -2466,9 +2482,10 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     and sid not in failing_sessions
                     and _evidence_binds_session(e, expected_verdicts={"PASS", "INFO"})
                 }
+                rt_credit = set() if require_p2a else redteam_cleared_bound_sessions
                 distinct_covered = (
                     passing_indep_bound_sessions
-                    | redteam_cleared_bound_sessions
+                    | rt_credit
                     | keep_bound_sessions
                     | (adjudicated_fail_sessions & failing_bound_sessions)
                 )

@@ -977,6 +977,68 @@ def cmd_sweep_posted(args: Any, workspace: Path) -> dict[str, Any]:
     }
 
 
+def compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Lossless worker-facing W4 radar view: omit exact duplicate detail.reader_context_sentences."""
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        cr = dict(rec)
+        det = cr.get("detail")
+        if (
+            isinstance(det, dict)
+            and "context_sentences" in cr
+            and "reader_context_sentences" in det
+            and det.get("reader_context_sentences") == cr.get("context_sentences")
+        ):
+            d2 = dict(det)
+            d2.pop("reader_context_sentences", None)
+            d2["_ctx_same"] = True
+            cr["detail"] = d2
+        out.append(cr)
+    return out
+
+
+def expand_compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Exact 100% lossless roundtrip restoration for compact worker-facing W4 radar view."""
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        rr = dict(rec)
+        det = rr.get("detail")
+        if isinstance(det, dict) and det.get("_ctx_same") is True and "context_sentences" in rr:
+            d2 = dict(det)
+            d2.pop("_ctx_same", None)
+            d2["reader_context_sentences"] = rr["context_sentences"]
+            rr["detail"] = d2
+        out.append(rr)
+    return out
+
+
+def cmd_compact_view(args: Any, workspace: Path) -> dict[str, Any]:
+    nd = c.get_novel_dir(workspace, args.novel)
+    bd = c.get_batch_dir(nd, args.batch)
+    in_p = c.check_input_path(args.input, workspace, novel_id=args.novel, allowed_root=nd)
+    out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd / "staging")
+    raw_bytes = c.read_bytes_strict(in_p)
+    records = [vs.strict_json_loads(ln) for ln in raw_bytes.decode("utf-8").splitlines() if ln.strip()]
+    if getattr(args, "chapters", None):
+        s_ch, e_ch = c.parse_range_expr(args.chapters)
+        ch_set = set(range(s_ch, e_ch + 1))
+        records = [r for r in records if r.get("chapter_id") in ch_set]
+    compact = compact_radar_records(records)
+    comp_bytes = "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in compact).encode("utf-8")
+    out_sha = c.atomic_write_bytes(out_p, comp_bytes, allowed_root=nd)
+    return {
+        "status": "OK",
+        "operation": "radar.compact-view",
+        "novel_id": args.novel,
+        "batch_id": args.batch,
+        "record_count": len(compact),
+        "input_bytes": len(raw_bytes),
+        "output_bytes": len(comp_bytes),
+        "out": str(out_p),
+        "out_sha256": out_sha,
+    }
+
+
 def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     parser = c.UNTWArgumentParser(prog="radar.py", description="UNTW Deterministic Multilang Radar & Family Sweeper")
     parser.add_argument("--workspace", default=None)
@@ -1005,6 +1067,13 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_sp.add_argument("--chapters", default=None)
     p_sp.add_argument("--out", default=None)
 
+    p_cv = sub.add_parser("compact-view")
+    p_cv.add_argument("--novel", required=True)
+    p_cv.add_argument("--batch", required=True)
+    p_cv.add_argument("--in", dest="input", required=True)
+    p_cv.add_argument("--out", required=True)
+    p_cv.add_argument("--chapters", default=None)
+
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)
     with c.helper_lease(workspace, op=f"radar:{args.subcmd}"):
@@ -1029,6 +1098,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             if not args.batch or not args.out:
                 raise c.UNTWError(c.EXIT_USAGE, "CLI_USAGE_ERROR", "sweep-family requires --batch and --out unless --posted-history is set.")
             res = cmd_sweep_family(args, workspace)
+        elif args.subcmd == "compact-view":
+            res = cmd_compact_view(args, workspace)
         else:
             raise c.UNTWError(c.EXIT_USAGE, "UNKNOWN_SUBCOMMAND", f"Unknown subcommand {args.subcmd}")
     return c.EXIT_OK, res, bool(args.json)

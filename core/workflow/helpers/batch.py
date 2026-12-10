@@ -3593,22 +3593,30 @@ def cmd_w3_next(args: Any, workspace: Path) -> dict[str, Any]:
         w3_dir.mkdir(parents=True, exist_ok=True)
         manifest_path = w3_dir / "W3_MANIFEST.json"
 
-        if args.chunk and session_ref and not args.reclaim:
-            existing = next((ch for ch in chunks if ch["chunk_id"] == args.chunk), None)
-            if existing is not None and existing["status"] == "claimed":
-                if req_attempt is None and (int(existing["attempt_id"]) > 1 or existing.get("worker_session_ref")):
-                    raise c.UNTWError(
-                        c.EXIT_CONFLICT,
-                        "ATTEMPT_ID_REQUIRED_TO_REPLACE_SESSION",
-                        f"Chunk {args.chunk!r} is on attempt {existing['attempt_id']} (existing handle={existing.get('worker_session_ref')!r}); pass --attempt-id explicitly.",
-                    )
-                if req_attempt is not None and int(req_attempt) != int(existing["attempt_id"]):
-                    raise c.UNTWError(
-                        c.EXIT_CONFLICT,
-                        "STALE_ATTEMPT_REJECTED",
-                        f"Chunk {args.chunk!r} active attempt is {existing['attempt_id']}; refusing to attach handle for stale attempt {req_attempt}.",
-                    )
-                existing["worker_session_ref"] = session_ref
+        attach_only = bool(getattr(args, "attach_session", False))
+        if (args.chunk or attach_only) and session_ref and not args.reclaim:
+            target_chunks = (
+                [ch for ch in chunks if ch["chunk_id"] == args.chunk]
+                if args.chunk
+                else [ch for ch in chunks if ch["status"] == "claimed"]
+            )
+            if not target_chunks and attach_only:
+                raise c.UNTWError(c.EXIT_CONFLICT, "NO_CLAIMED_CHUNKS_TO_ATTACH", "No claimed chunks available for --attach-session.")
+            if target_chunks and all(ch["status"] == "claimed" for ch in target_chunks):
+                for existing in target_chunks:
+                    if req_attempt is None and len(target_chunks) == 1 and (int(existing["attempt_id"]) > 1 or existing.get("worker_session_ref")):
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "ATTEMPT_ID_REQUIRED_TO_REPLACE_SESSION",
+                            f"Chunk {existing['chunk_id']!r} is on attempt {existing['attempt_id']} (existing handle={existing.get('worker_session_ref')!r}); pass --attempt-id explicitly.",
+                        )
+                    if req_attempt is not None and int(req_attempt) != int(existing["attempt_id"]):
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "STALE_ATTEMPT_REJECTED",
+                            f"Chunk {existing['chunk_id']!r} active attempt is {existing['attempt_id']}; refusing to attach handle for stale attempt {req_attempt}.",
+                        )
+                    existing["worker_session_ref"] = session_ref
                 sessions = list(bstate.get("w3_translator_sessions") or [])
                 if session_ref not in sessions:
                     sessions.append(session_ref)
@@ -3626,12 +3634,14 @@ def cmd_w3_next(args: Any, workspace: Path) -> dict[str, Any]:
                     ],
                     op_name="w3_attach_session",
                 )
-                cid = existing["chunk_id"]
-                aid = int(existing["attempt_id"])
+                first_ex = target_chunks[0]
+                cid = first_ex["chunk_id"]
+                aid = int(first_ex["attempt_id"])
                 return {
                     "status": "OK",
                     "action": "attached_session_ref",
-                    "chunk": existing,
+                    "chunk": first_ex,
+                    "attached_chunk_ids": [ch["chunk_id"] for ch in target_chunks],
                     "expected_output_relpath": f"batches/{args.batch}/staging/w3_chunks/{cid}_{aid}.txt",
                     "expected_newterms_relpath": f"batches/{args.batch}/staging/w3_chunks/newterms_{cid}_{aid}.tsv",
                 }
@@ -5961,6 +5971,7 @@ _BLIND_ITEM_ALLOWLIST = frozenset({
     "category", "issue_type", "blocking_level", "source_term", "source", "raw0", "reader",
     "candidate_target", "scene_context", "context", "snippet", "ceo_lock", "negative_keep",
     "band", "raw0_same_as_reader", "scene_cluster_id", "input_sha256", "reader_readback_sha",
+    "risk_flags", "family_id", "sensitive_keep", "w3_seam", "negative_space_sample",
 })
 
 
@@ -6407,20 +6418,182 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
             "INVALID_EXPECTED_REVIEWERS",
             "--review-topology redteam requires --expected-reviewers 2 (got 1).",
         )
+    qa2_scope_mode = str(getattr(args, "qa2_scope_mode", "adaptive") or "adaptive")
+    qa2_max_sentinel = max(1, int(getattr(args, "qa2_max_sentinel_items", 20) or 20))
     dual_review_scope: dict[str, Any] | None = None
+    qa2_waves_out: list[dict[str, Any]] = []
+    qa2_selected: list[dict[str, Any]] = []
+    qa2_total_bytes = 0
+
+    def _u_fid(it: dict[str, Any]) -> str:
+        return str(it.get("finding_id") or it.get("item_id") or it.get("id"))
+
+    def _u_risk_sentinel(it: dict[str, Any]) -> bool:
+        if it.get("sensitive_keep") is True or it.get("w3_seam") is True:
+            return True
+        rf = it.get("risk_flags")
+        return isinstance(rf, list) and any(str(x).strip() for x in rf)
+
     if rec_topo == "2_PRIMARY_PLUS_REDTEAM" or expected_reviewers_val == 2:
-        rt_fids = [
-            str(it.get("finding_id") or it.get("item_id") or it.get("id"))
-            for it in cleaned
-            if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A"
-        ]
-        if not rt_fids:
-            rt_fids = [str(it.get("finding_id") or it.get("item_id") or it.get("id")) for it in cleaned]
+        if qa2_scope_mode == "all":
+            qa2_selected = list(cleaned)
+            h_cnt = sum(1 for it in qa2_selected if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A")
+            s_cnt = 0
+            m_fb_cnt = len(qa2_selected) - h_cnt
+            sel_mode_lbl = "all"
+        else:
+            h_its = [it for it in cleaned if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A"]
+            h_ids = {_u_fid(it) for it in h_its}
+            s_its = [it for it in cleaned if _u_fid(it) not in h_ids and _u_risk_sentinel(it)]
+            m_fb: list[dict[str, Any]] = []
+            if not h_its and not s_its and cleaned:
+                target_cap = min(len(cleaned), min(qa2_max_sentinel, max(3, (len(cleaned) + 4) // 5)))
+                seen_fam: set[str] = set()
+                seen_ch: set[int] = set()
+                for it in cleaned:
+                    if len(m_fb) >= target_cap:
+                        break
+                    fam = str(it.get("family_id") or "").strip()
+                    ch_i = int(it["chapter_id"]) if vs.is_strict_int(it.get("chapter_id")) else 0
+                    if fam and fam not in seen_fam:
+                        seen_fam.add(fam)
+                        seen_ch.add(ch_i)
+                        m_fb.append(it)
+                    elif not fam and ch_i not in seen_ch:
+                        seen_ch.add(ch_i)
+                        m_fb.append(it)
+                if len(m_fb) < target_cap:
+                    picked = {_u_fid(x) for x in m_fb}
+                    for it in cleaned:
+                        if len(m_fb) >= target_cap:
+                            break
+                        if _u_fid(it) not in picked:
+                            picked.add(_u_fid(it))
+                            m_fb.append(it)
+            qa2_selected = h_its + s_its + m_fb
+            h_cnt = len(h_its)
+            s_cnt = len(s_its)
+            m_fb_cnt = len(m_fb)
+            sel_mode_lbl = "adaptive_risk_ranked"
+
+        qa2_fids = sorted({_u_fid(it) for it in qa2_selected})
+        qa2_chs = sorted({int(it["chapter_id"]) for it in qa2_selected if vs.is_strict_int(it.get("chapter_id"))})
         dual_review_scope = {
+            "scope_version": 2,
             "mode": "2_PRIMARY_PLUS_REDTEAM" if rec_topo == "2_PRIMARY_PLUS_REDTEAM" else "dual_verified",
-            "finding_ids": sorted(set(rt_fids)),
-            "chapters": sorted(touched_chs),
+            "selection_mode": sel_mode_lbl,
+            "explicit_empty_ok": True,
+            "require_phase2a_independent": rec_topo == "2_PRIMARY_PLUS_REDTEAM",
+            "finding_ids": qa2_fids,
+            "chapters": qa2_chs,
+            "h_mandatory_count": h_cnt,
+            "risk_sentinel_count": s_cnt,
+            "m_fallback_sentinel_count": m_fb_cnt,
         }
+
+        if qa2_selected:
+            q_by_ch: dict[int, list[dict[str, Any]]] = {}
+            for it in qa2_selected:
+                ck = int(it["chapter_id"]) if vs.is_strict_int(it.get("chapter_id")) else 0
+                q_by_ch.setdefault(ck, []).append(it)
+            q_cur_chs: list[int] = []
+            q_cur_items: list[dict[str, Any]] = []
+
+            def _flush_qa2_wave() -> None:
+                nonlocal qa2_total_bytes
+                if not q_cur_items:
+                    return
+                q_idx = len(qa2_waves_out) + 1
+                q_fname = f"qa2_wave_{q_idx:02d}.json"
+                q_wchs = sorted(ch for ch in q_cur_chs if ch > 0)
+                q_payload = {
+                    "schema_version": 1,
+                    "wave_index": q_idx,
+                    "role": "qa2_redteam",
+                    "novel_id": args.novel,
+                    "batch_id": args.batch,
+                    "shared_authority_ref": "shared_authority_compact.json",
+                    "shared_authority_sha256": shared_auth_sha,
+                    "chapters": q_wchs,
+                    "item_count": len(q_cur_items),
+                    "items": list(q_cur_items),
+                }
+                qb = (json.dumps(q_payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+                qsha = c.atomic_write_bytes(out_dir / q_fname, qb, allowed_root=nd)
+                qa2_total_bytes += len(qb)
+                qa2_waves_out.append({
+                    "wave_index": q_idx,
+                    "relpath": q_fname,
+                    "sha256": qsha,
+                    "review_package_sha256": qsha,
+                    "chapters": q_wchs,
+                    "item_count": len(q_cur_items),
+                    "bytes": len(qb),
+                })
+
+            for ck in sorted(q_by_ch):
+                grp = q_by_ch[ck]
+                cand_chs = q_cur_chs + ([ck] if ck not in q_cur_chs else [])
+                cand_its = q_cur_items + grp
+                if q_cur_items and (len(cand_its) > wave_max_items or _wave_payload_bytes(cand_chs, cand_its, len(qa2_waves_out) + 1) > wave_max_bytes):
+                    _flush_qa2_wave()
+                    q_cur_chs, q_cur_items = [], []
+                if ck not in q_cur_chs:
+                    q_cur_chs.append(ck)
+                q_cur_items.extend(grp)
+            _flush_qa2_wave()
+
+    negative_space_manifest: dict[str, Any] | None = None
+    neg_ch_raw = getattr(args, "negative_space_chapters", None)
+    if neg_ch_raw:
+        neg_chs = sorted({int(x.strip()) for x in str(neg_ch_raw).split(",") if x.strip().isdigit()})
+        if neg_chs:
+            ns_ch_re = re.compile(r"^\s*(?:第\s*(\d+)\s*[章回节]|Chapter\s+(\d+)|Chương\s+(\d+))", re.IGNORECASE)
+
+            def _split_ch_lines(fp: Path) -> dict[int, list[str]]:
+                if not fp.is_file():
+                    return {}
+                out_m: dict[int, list[str]] = {}
+                cur_c = 0
+                for ln in c.read_utf8_strict(fp).splitlines():
+                    m_c = ns_ch_re.match(ln)
+                    if m_c:
+                        for g in m_c.groups():
+                            if g:
+                                cur_c = int(g)
+                                break
+                    if cur_c > 0:
+                        out_m.setdefault(cur_c, []).append(ln)
+                return out_m
+
+            src_ns = _split_ch_lines(bd / "SOURCE_CLEAN.txt")
+            rdr_ns = _split_ch_lines(bd / "Reader_CURRENT.txt")
+            ns_samples = []
+            for nch in neg_chs:
+                ns_samples.append({
+                    "chapter_id": nch,
+                    "source_excerpt": "\n".join(src_ns.get(nch, [])[:25]),
+                    "reader_excerpt": "\n".join(rdr_ns.get(nch, [])[:25]),
+                    "neutral_negative_space": True,
+                })
+            ns_sha = c.atomic_write_json(
+                out_dir / "qa2_negative_space.json",
+                {
+                    "schema_version": 1,
+                    "novel_id": args.novel,
+                    "batch_id": args.batch,
+                    "purpose": "NEUTRAL_NEGATIVE_SPACE_PROBE",
+                    "chapters": neg_chs,
+                    "samples": ns_samples,
+                },
+                allowed_root=nd,
+            )
+            negative_space_manifest = {
+                "relpath": "qa2_negative_space.json",
+                "sha256": ns_sha,
+                "chapters": neg_chs,
+                "sample_count": len(ns_samples),
+            }
 
     manifest_doc: dict[str, Any] = {
         "schema_version": 1,
@@ -6430,6 +6603,7 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
         "max_concurrent_reviewers": max_conc,
         "recommended_topology": rec_topo,
         "expected_reviewers": expected_reviewers_val,
+        "require_phase2a_independent": bool(dual_review_scope and dual_review_scope.get("require_phase2a_independent")),
         "authority_scope_requested": requested_scope,
         "authority_scope_effective": effective_scope,
         "authority_scope_fallback_reason": scope_fallback_reason,
@@ -6442,6 +6616,11 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
     }
     if dual_review_scope is not None:
         manifest_doc["dual_review_scope"] = dual_review_scope
+        manifest_doc["qa2_total_items"] = len(qa2_selected)
+        manifest_doc["qa2_total_bytes"] = qa2_total_bytes
+        manifest_doc["qa2_waves"] = qa2_waves_out
+    if negative_space_manifest is not None:
+        manifest_doc["negative_space_manifest"] = negative_space_manifest
     mf_path = out_dir / "review_pkg_manifest.json"
     mf_sha = c.atomic_write_json(mf_path, manifest_doc, allowed_root=nd)
     return {
@@ -6458,8 +6637,97 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
         "authority_scope_fallback_reason": scope_fallback_reason,
         "shared_authority_compact_sha256": shared_auth_sha,
         "shared_authority_terms_count": len(compact_terms),
+        "qa2_total_items": len(qa2_selected),
+        "qa2_total_bytes": qa2_total_bytes,
+        "qa2_waves": qa2_waves_out,
+        "dual_review_scope": dual_review_scope,
+        "negative_space_manifest": negative_space_manifest,
         "waves": waves_out,
     }
+
+
+def compute_term_locus_delta(
+    source_text: str,
+    old_patterns: list[str],
+    candidate_patterns: list[str],
+    *,
+    max_evidence: int = 50,
+) -> dict[str, Any]:
+    """LinguaGacha Candidate A: exact position-set delta for root/alias/compound consolidation (multilang)."""
+    old_clean = [p for p in dict.fromkeys(str(x).strip() for x in old_patterns if str(x).strip())]
+    cand_clean = [p for p in dict.fromkeys(str(x).strip() for x in candidate_patterns if str(x).strip())]
+    if not old_clean or not cand_clean:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_PATTERNS", "Both old_patterns and candidate_patterns must be non-empty.")
+
+    ch_re = re.compile(r"^\s*(?:第\s*(\d+)\s*[章回节]|Chapter\s+(\d+)|Chương\s+(\d+))", re.IGNORECASE)
+
+    def _find_spans(patterns: list[str]) -> list[tuple[int, int, int, int, str, str]]:
+        hits: list[tuple[int, int, int, int, str, str]] = []
+        cur_ch = 0
+        for line_no, line in enumerate(source_text.splitlines(), 1):
+            m_ch = ch_re.match(line)
+            if m_ch:
+                for g in m_ch.groups():
+                    if g:
+                        cur_ch = int(g)
+                        break
+            for pat in patterns:
+                start = 0
+                while True:
+                    idx = line.find(pat, start)
+                    if idx < 0:
+                        break
+                    hits.append((cur_ch, line_no, idx, idx + len(pat), pat, line.strip()[:120]))
+                    start = idx + 1
+        return hits
+
+    old_hits = _find_spans(old_clean)
+    cand_hits = _find_spans(cand_clean)
+
+    def _covered(span: tuple[int, int, int, int, str, str], by_spans: list[tuple[int, int, int, int, str, str]]) -> bool:
+        ch, ln, s, e, _, _ = span
+        return any(och == ch and oln == ln and not (oe <= s or e <= os_) for och, oln, os_, oe, _, _ in by_spans)
+
+    added = [h for h in cand_hits if not _covered(h, old_hits)]
+    removed = [h for h in old_hits if not _covered(h, cand_hits)]
+    retained = len(old_hits) - len(removed)
+    cap = max(1, int(max_evidence))
+    truncated = len(added) > cap or len(removed) > cap
+    return {
+        "old_patterns": old_clean,
+        "candidate_patterns": cand_clean,
+        "old_total_hits": len(old_hits),
+        "candidate_total_hits": len(cand_hits),
+        "retained_count": retained,
+        "added_count": len(added),
+        "removed_count": len(removed),
+        "matches_complete": not truncated,
+        "safe_exact_equivalence": len(added) == 0 and len(removed) == 0,
+        "added_loci": [
+            {"chapter_id": h[0], "line": h[1], "start_col": h[2], "end_col": h[3], "pattern": h[4], "excerpt": h[5]}
+            for h in added[:cap]
+        ],
+        "removed_loci": [
+            {"chapter_id": h[0], "line": h[1], "start_col": h[2], "end_col": h[3], "pattern": h[4], "excerpt": h[5]}
+            for h in removed[:cap]
+        ],
+    }
+
+
+def cmd_term_locus_delta(args: Any, workspace: Path) -> dict[str, Any]:
+    nd = c.get_novel_dir(workspace, args.novel)
+    bd = c.get_batch_dir(nd, args.batch)
+    src_path = bd / "SOURCE_CLEAN.txt"
+    if not src_path.is_file():
+        raise c.UNTWError(c.EXIT_IO, "SOURCE_CLEAN_MISSING", f"Missing {src_path}")
+    src_text = c.read_utf8_strict(src_path)
+    delta = compute_term_locus_delta(
+        src_text,
+        args.old_pattern,
+        args.candidate_pattern,
+        max_evidence=int(getattr(args, "max_evidence", 50) or 50),
+    )
+    return {"status": "OK", "operation": "batch.term-locus-delta", "novel_id": args.novel, "batch_id": args.batch, **delta}
 
 
 def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
@@ -6823,6 +7091,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_wn.add_argument("--batch", required=True)
     p_wn.add_argument("--chunk", default=None)
     p_wn.add_argument("--mode", default=None, choices=["sequential", "wave", "continuous_work_order"])
+    p_wn.add_argument("--attach-session", action="store_true", help="Attach --session-ref to all claimed chunks atomically")
     p_wn.add_argument("--max-chunks", type=int, default=None)
     p_wn.add_argument("--work-order-id", default=None)
     p_wn.add_argument("--attempt-id", type=int, default=None)
@@ -6906,6 +7175,16 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_brp.add_argument("--authority-scope", choices=["scene", "chapter"], default="scene")
     p_brp.add_argument("--review-topology", choices=["auto", "single", "serial", "disjoint", "redteam"], default="auto")
     p_brp.add_argument("--expected-reviewers", type=int, choices=[1, 2], default=None)
+    p_brp.add_argument("--qa2-scope-mode", choices=["adaptive", "all"], default="adaptive")
+    p_brp.add_argument("--qa2-max-sentinel-items", type=int, default=20)
+    p_brp.add_argument("--negative-space-chapters", default=None)
+
+    p_tld = sub.add_parser("term-locus-delta")
+    p_tld.add_argument("--novel", required=True)
+    p_tld.add_argument("--batch", required=True)
+    p_tld.add_argument("--old-pattern", action="append", required=True)
+    p_tld.add_argument("--candidate-pattern", action="append", required=True)
+    p_tld.add_argument("--max-evidence", type=int, default=50)
 
     p_mp = sub.add_parser("mark-posted")
     p_mp.add_argument("--novel", required=True)
@@ -6984,6 +7263,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_render_gate_report(args, workspace)
         elif args.subcmd == "build-review-pkg":
             res = cmd_build_review_pkg(args, workspace)
+        elif args.subcmd == "term-locus-delta":
+            res = cmd_term_locus_delta(args, workspace)
         elif args.subcmd == "mark-posted":
             res = cmd_mark_posted(args, workspace)
         else:

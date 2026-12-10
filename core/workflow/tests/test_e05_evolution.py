@@ -992,14 +992,28 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
                 integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
             self.assertEqual(ctx_keep1.exception.code, "INSUFFICIENT_DISTINCT_REVIEWERS")
 
-            # Tier-2 P1-5: Evidence-bound withdrawn REDTEAM_CHALLENGE (verdict=PASS, action_status=UNRESOLVED) counts as reviewer #2 alongside INDEPENDENT PASS
+            # Q2 (F08): On new redteam manifests (require_phase2a_independent=True), withdrawn REDTEAM_CHALLENGE alone
+            # CANNOT self-certify as reviewer #2 without a Phase 2a INDEPENDENT receipt!
             _write_ledger(base + [
                 self._ledger_rec("f_q1_rt", 1, "verified", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="FIX", review_mode="INDEPENDENT", verdict="PASS", blocking_level="A", session_id="S_QA1", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa1.jsonl"),
                 self._ledger_rec("f_q2_rt", 1, "patched", input_sha=live_sha, reader_sha=live_sha, finding_id="F_01", action_status="UNRESOLVED", review_mode="REDTEAM_CHALLENGE", verdict="PASS", blocking_level="A", session_id="S_QA2", review_pkg_sha=w1_sha, evidence_ref="staging/ev_qa2.jsonl"),
             ])
+            with self.assertRaises(c.UNTWError) as ctx_q2:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
+            self.assertEqual(ctx_q2.exception.code, "INSUFFICIENT_DISTINCT_REVIEWERS")
+
+            # Q2 Legacy Compat: Legacy manifests without require_phase2a_independent STILL accept evidence-bound withdrawn REDTEAM_CHALLENGE
+            man_p_q2 = pkg_dir / "review_pkg_manifest.json"
+            orig_man_q2 = man_p_q2.read_bytes()
+            legacy_man = json.loads(orig_man_q2.decode("utf-8"))
+            legacy_man.pop("require_phase2a_independent", None)
+            if isinstance(legacy_man.get("dual_review_scope"), dict):
+                legacy_man["dual_review_scope"].pop("require_phase2a_independent", None)
+            _write_json(man_p_q2, legacy_man)
             rc_rt_wd, res_rt_wd, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
             self.assertEqual(rc_rt_wd, 0)
             self.assertEqual(res_rt_wd["gate"], "A51_PASS")
+            man_p_q2.write_bytes(orig_man_q2)
 
             # Tier-2 P1-2: When review_pkg_manifest.json exists, evidence_ref SHA alone CANNOT substitute for wave review_package_sha256
             ev1_sha = c.sha256_file(ev1)
