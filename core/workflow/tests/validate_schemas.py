@@ -269,7 +269,17 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def validate_document(kind: str, payload: Any, *, apply_defaults: bool = False) -> list[str]:
+def validate_document(
+    kind: str,
+    payload: Any,
+    *,
+    apply_defaults: bool = False,
+    workspace_root: Path | None = None,
+    artifact_verifier: Any = None,
+    verified_connector_receipts: dict[str, str] | None = None,
+    egress_approved_tools: set[str] | frozenset[str] = frozenset(),
+    egress_approved_refs: dict[str, set[str] | frozenset[str]] | None = None,
+) -> list[str]:
     """Validate structured JSON document against schema AND cross-field invariants."""
     if not isinstance(payload, dict):
         return [f"{kind}: root payload must be a JSON object"]
@@ -348,6 +358,11 @@ def validate_document(kind: str, payload: Any, *, apply_defaults: bool = False) 
                 tool_omission_rationale=data.get("tool_omission_rationale") or (),
                 tool_receipts=data.get("tool_receipts") or (),
                 require_receipts=True,
+                workspace_root=workspace_root,
+                artifact_verifier=artifact_verifier,
+                verified_connector_receipts=verified_connector_receipts,
+                egress_approved_tools=egress_approved_tools,
+                egress_approved_refs=egress_approved_refs,
             )
             for err in t_res["errors"]:
                 errors.append(f"TASK_RESULT_TOOL_OBLIGATION:{err}")

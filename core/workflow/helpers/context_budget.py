@@ -71,14 +71,43 @@ def _validate_session_id(session_id: str) -> str:
     return sid
 
 
+def _resolve_antigravity_base(app_data_dir: str | Path | None = None) -> Path:
+    if app_data_dir is not None and str(app_data_dir).strip():
+        return Path(app_data_dir)
+    env_dir = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").strip()
+    return Path(env_dir) if env_dir else (Path.home() / ".gemini" / "antigravity")
+
+
 def _resolve_antigravity_log(session_id: str, app_data_dir: str | Path | None = None) -> Path:
     sid = _validate_session_id(session_id)
-    if app_data_dir is not None and str(app_data_dir).strip():
-        base = Path(app_data_dir)
-    else:
-        env_dir = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").strip()
-        base = Path(env_dir) if env_dir else (Path.home() / ".gemini" / "antigravity")
+    base = _resolve_antigravity_base(app_data_dir)
     return base / "brain" / sid / ".system_generated" / "logs" / "transcript.jsonl"
+
+
+def _path_has_reparse_or_escape(target_path: Path, boundary_root: Path | None = None) -> bool:
+    """Reject symlinks/junctions on target or any path component under boundary_root and verify containment."""
+    if _is_reparse_or_symlink(target_path):
+        return True
+    if boundary_root is not None:
+        if _is_reparse_or_symlink(boundary_root):
+            return True
+        try:
+            rel_parts = target_path.relative_to(boundary_root).parts
+        except ValueError:
+            return True
+        cur = boundary_root
+        for part in rel_parts:
+            cur = cur / part
+            if _is_reparse_or_symlink(cur):
+                return True
+        try:
+            root_real = os.path.realpath(boundary_root)
+            target_real = os.path.realpath(target_path)
+            if os.path.commonpath([root_real, target_real]) != root_real:
+                return True
+        except (OSError, ValueError):
+            return True
+    return False
 
 
 def _read_bounded_tail(
@@ -399,9 +428,12 @@ def analyze_session(
     # NEVER guess by newest mtime and NEVER scan unrelated sessions.
     resolved_sid = session_id
     target_path: Path | None = None
+    boundary_root: Path | None = None
     id_source = "explicit_log_file"
     if log_file is not None and str(log_file).strip():
         target_path = Path(log_file)
+        if app_data_dir is not None and str(app_data_dir).strip():
+            boundary_root = _resolve_antigravity_base(app_data_dir)
         if resolved_sid:
             resolved_sid = _validate_session_id(resolved_sid)
         else:
@@ -440,9 +472,10 @@ def analyze_session(
                 "reason": "No session_id or ANTIGRAVITY_CONVERSATION_ID provided; refusing mtime fallback.",
             }
         resolved_sid = _validate_session_id(resolved_sid)
+        boundary_root = _resolve_antigravity_base(app_data_dir)
         target_path = _resolve_antigravity_log(resolved_sid, app_data_dir=app_data_dir)
 
-    if not target_path.exists() or _is_reparse_or_symlink(target_path) or not target_path.is_file():
+    if _path_has_reparse_or_escape(target_path, boundary_root) or not target_path.exists() or not target_path.is_file():
         flags.add("TRANSCRIPT_NOT_FOUND")
         return {
             "status": "UNKNOWN",
@@ -812,7 +845,7 @@ def add_context_budget_arguments(parser: argparse.ArgumentParser, *, json_defaul
     parser.add_argument("--reserve-tokens", type=int, default=DEFAULT_RESERVE_TOKENS)
     parser.add_argument("--effective-cap", type=int, default=None, help="Verified effective context cap (never fabricated when omitted)")
     parser.add_argument("--target-utilization", type=float, default=DEFAULT_TARGET_UTILIZATION)
-    parser.add_argument("--role", default="main", choices=sorted(_VALID_ROLES))
+    parser.add_argument("--role", default=None, choices=sorted(_VALID_ROLES))
     parser.add_argument("--reuses-so-far", type=int, default=0)
     parser.add_argument("--stale-after-sec", type=int, default=DEFAULT_STALE_AFTER_SEC)
     parser.add_argument("--now", default=None, help="Optional ISO-8601 UTC timestamp for deterministic testing")
@@ -848,6 +881,7 @@ def run_from_args(args: argparse.Namespace) -> dict[str, Any]:
         if not sids:
             raise ValueError("--sessions must contain at least one session ID")
         return analyze_sessions(sids, **common)
+    common["role"] = common["role"] or "main"
     return analyze_session(session_id=args.session_id, log_file=args.log_file, **common)
 
 

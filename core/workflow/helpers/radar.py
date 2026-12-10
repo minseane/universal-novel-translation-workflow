@@ -978,9 +978,12 @@ def cmd_sweep_posted(args: Any, workspace: Path) -> dict[str, Any]:
 
 
 def compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Lossless worker-facing W4 radar view: omit exact duplicate detail.reader_context_sentences."""
+    """Lossless worker-facing W4 radar view: versioned envelope avoids any key collision with original records."""
     out: list[dict[str, Any]] = []
     for rec in records:
+        if "_radar_compact_v" in rec:
+            out.append({"_radar_compact_v": 1, "_wrapped": True, "record": dict(rec)})
+            continue
         cr = dict(rec)
         det = cr.get("detail")
         if (
@@ -991,8 +994,8 @@ def compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]
         ):
             d2 = dict(det)
             d2.pop("reader_context_sentences", None)
-            d2["_ctx_same"] = True
             cr["detail"] = d2
+            cr["_radar_compact_v"] = 1
         out.append(cr)
     return out
 
@@ -1001,13 +1004,16 @@ def expand_compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str
     """Exact 100% lossless roundtrip restoration for compact worker-facing W4 radar view."""
     out: list[dict[str, Any]] = []
     for rec in records:
+        if rec.get("_radar_compact_v") == 1 and rec.get("_wrapped") is True and isinstance(rec.get("record"), dict):
+            out.append(dict(rec["record"]))
+            continue
         rr = dict(rec)
-        det = rr.get("detail")
-        if isinstance(det, dict) and det.get("_ctx_same") is True and "context_sentences" in rr:
-            d2 = dict(det)
-            d2.pop("_ctx_same", None)
-            d2["reader_context_sentences"] = rr["context_sentences"]
-            rr["detail"] = d2
+        if rr.pop("_radar_compact_v", None) == 1:
+            det = rr.get("detail")
+            if isinstance(det, dict) and "context_sentences" in rr:
+                d2 = dict(det)
+                d2["reader_context_sentences"] = rr["context_sentences"]
+                rr["detail"] = d2
         out.append(rr)
     return out
 
@@ -1017,6 +1023,7 @@ def cmd_compact_view(args: Any, workspace: Path) -> dict[str, Any]:
     bd = c.get_batch_dir(nd, args.batch)
     in_p = c.check_input_path(args.input, workspace, novel_id=args.novel, allowed_root=nd)
     out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd / "staging")
+    out_p = c.assert_safe_report_output(out_p, nd, forbidden_paths=(in_p,))
     raw_bytes = c.read_bytes_strict(in_p)
     records = [vs.strict_json_loads(ln) for ln in raw_bytes.decode("utf-8").splitlines() if ln.strip()]
     if getattr(args, "chapters", None):

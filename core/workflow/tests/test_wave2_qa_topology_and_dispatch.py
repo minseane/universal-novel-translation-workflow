@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.workflow.helpers import batch, radar  # noqa: E402
+from core.workflow.helpers import _common as c, batch, radar  # noqa: E402
 
 
 class UNTWWave2TopologyAndDispatchTests(unittest.TestCase):
@@ -131,6 +131,81 @@ class UNTWWave2TopologyAndDispatchTests(unittest.TestCase):
             self.assertEqual(res_cv["record_count"], 1)
             written = [json.loads(ln) for ln in rad_out.read_text(encoding="utf-8").splitlines() if ln.strip()]
             self.assertEqual(radar.expand_compact_radar_records(written), [recs[0]])
+
+            # F10: compact-view refuses overwriting --in in place
+            with self.assertRaises(c.UNTWError):
+                radar._dispatch([
+                    "--workspace", str(ws), "compact-view",
+                    "--novel", novel, "--batch", bid,
+                    "--in", str(rad_in), "--out", str(rad_in),
+                    "--chapters", "1",
+                ])
+
+            # F15: pre-existing _ctx_same: False survives lossless roundtrip
+            c_recs = [{"candidate_id": "C1", "context_sentences": "A", "detail": {"reader_context_sentences": "A", "_ctx_same": False}}]
+            self.assertEqual(radar.expand_compact_radar_records(radar.compact_radar_records(c_recs)), c_recs)
+
+            # F14: many-to-one overlap is NOT safe_exact_equivalence
+            d14 = batch.compute_term_locus_delta("第1章 试\n\n甲乙丙\n", ["甲", "丙"], ["甲乙丙"])
+            self.assertFalse(d14["safe_exact_equivalence"])
+
+            # F11 + F18: QA2 wave splitting & negative-space fail-closed on missing chapter
+            two_h = [
+                {"finding_id": "UH1", "chapter_id": 1, "line": 1, "blocking_level": "A", "category": "accuracy", "reader": "a"},
+                {"finding_id": "UH2", "chapter_id": 1, "line": 2, "blocking_level": "A", "category": "accuracy", "reader": "b"},
+            ]
+            th_p = bd / "staging" / "two_h.json"
+            th_p.write_text(json.dumps(two_h), encoding="utf-8")
+            _, res_f11, _ = batch._dispatch([
+                "--workspace", str(ws), "build-review-pkg",
+                "--novel", novel, "--batch", bid,
+                "--items", str(th_p), "--out-dir", str(bd / "staging" / "pkg_f11"),
+                "--review-topology", "redteam", "--wave-max-items", "1",
+            ])
+            self.assertEqual(len(res_f11["qa2_waves"]), 2)
+            with self.assertRaises(c.UNTWError) as ctx_ns:
+                batch._dispatch([
+                    "--workspace", str(ws), "build-review-pkg",
+                    "--novel", novel, "--batch", bid,
+                    "--items", str(th_p), "--out-dir", str(bd / "staging" / "pkg_f18_miss"),
+                    "--review-topology", "redteam", "--negative-space-chapters", "99",
+                ])
+            self.assertEqual(ctx_ns.exception.code, "NEGATIVE_SPACE_CHAPTER_MISSING")
+
+            # F4: --attach-session on pending chunk MUST NOT fall through to claim!
+            bs_seed = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            bs_seed.setdefault("lifecycle_flags", {})["batch_effective"] = True
+            bs_seed["delivery_id"] = "d1"
+            bs_seed["w3_chunks"] = [
+                {
+                    "chunk_id": "chunk_001", "chapters": [1], "status": "pending",
+                    "attempt_id": 0, "lane_generation": 1,
+                    "output_sha256": None, "newterms_sha256": None, "claimed_at": None,
+                }
+            ]
+            (bd / "BATCH_STATE.json").write_text(json.dumps(bs_seed, indent=2), encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_att:
+                batch._dispatch([
+                    "--workspace", str(ws), "w3-next", "--novel", novel, "--batch", bid,
+                    "--chunk", "chunk_001", "--attach-session", "--session-ref", "sess_x",
+                ])
+            self.assertEqual(ctx_att.exception.code, "CHUNK_NOT_CLAIMED")
+            bs_chk = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            self.assertEqual(bs_chk["w3_chunks"][0]["status"], "pending")
+
+            # F3: corrupt qa2_waves in v2 manifest fails closed in check-a51
+            from core.workflow.helpers import integrity  # noqa: PLC0415
+            mf_f11 = bd / "staging" / "pkg_f11" / "review_pkg_manifest.json"
+            mdoc = json.loads(mf_f11.read_text(encoding="utf-8"))
+            mdoc["qa2_waves"] = [{"review_package_sha256": "bad"}]
+            mf_f11.write_text(json.dumps(mdoc), encoding="utf-8")
+            bs_chk["source_clean_sha"] = c.sha256_file(bd / "SOURCE_CLEAN.txt")
+            bs_chk["raw0_sha"] = c.sha256_file(bd / "RAW0.txt")
+            bs_chk["reader_current_sha"] = c.sha256_file(bd / "Reader_CURRENT.txt")
+            (bd / "BATCH_STATE.json").write_text(json.dumps(bs_chk, indent=2), encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_f3:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", novel, "--batch", bid])
+            self.assertEqual(ctx_f3.exception.code, "INVALID_REVIEW_PKG_MANIFEST")
 
 
 if __name__ == "__main__":

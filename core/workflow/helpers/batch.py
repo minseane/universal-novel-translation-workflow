@@ -1442,6 +1442,8 @@ def cmd_prefs(args: Any, workspace: Path) -> dict[str, Any]:
                     canonical, entry = _to.parse_tool_decision_spec(spec, updated_at=now_iso)
                 except ValueError as exc:
                     raise c.UNTWError(c.EXIT_USAGE, "INVALID_TOOL_DECISION", str(exc)) from exc
+                for stale_k in [k for k in list(td_map.keys()) if _to._try_normalize_tool_id(k) == canonical]:
+                    td_map.pop(stale_k, None)
                 td_map[canonical] = entry
             prefs["tool_decisions"] = td_map
         if getattr(args, "default_w3_lane", None) is not None:
@@ -3594,21 +3596,39 @@ def cmd_w3_next(args: Any, workspace: Path) -> dict[str, Any]:
         manifest_path = w3_dir / "W3_MANIFEST.json"
 
         attach_only = bool(getattr(args, "attach_session", False))
+        attach_wo_id = str(getattr(args, "work_order_id", None) or "").strip() or None
+        if attach_only:
+            if not session_ref:
+                raise c.UNTWError(c.EXIT_USAGE, "MISSING_SESSION_REF", "--attach-session requires --session-ref.")
+            if args.reclaim:
+                raise c.UNTWError(c.EXIT_USAGE, "CONFLICTING_FLAGS", "--attach-session cannot be combined with --reclaim.")
         if (args.chunk or attach_only) and session_ref and not args.reclaim:
-            target_chunks = (
-                [ch for ch in chunks if ch["chunk_id"] == args.chunk]
-                if args.chunk
-                else [ch for ch in chunks if ch["status"] == "claimed"]
-            )
-            if not target_chunks and attach_only:
-                raise c.UNTWError(c.EXIT_CONFLICT, "NO_CLAIMED_CHUNKS_TO_ATTACH", "No claimed chunks available for --attach-session.")
+            if args.chunk:
+                target_chunks = [ch for ch in chunks if ch["chunk_id"] == args.chunk]
+                if not target_chunks:
+                    raise c.UNTWError(c.EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {args.chunk!r} not found in W3 plan.")
+                if attach_only and target_chunks[0].get("status") != "claimed":
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "CHUNK_NOT_CLAIMED",
+                        f"Chunk {args.chunk!r} status is {target_chunks[0].get('status')!r}; cannot attach session_ref.",
+                    )
+            else:
+                target_chunks = [
+                    ch for ch in chunks
+                    if ch["status"] == "claimed" and (not attach_wo_id or ch.get("work_order_id") == attach_wo_id)
+                ]
+                if not target_chunks:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "NO_CLAIMED_CHUNKS_TO_ATTACH", "No claimed chunks available for --attach-session.")
             if target_chunks and all(ch["status"] == "claimed" for ch in target_chunks):
+                # Pre-validate ALL target chunks before mutating any worker_session_ref
                 for existing in target_chunks:
-                    if req_attempt is None and len(target_chunks) == 1 and (int(existing["attempt_id"]) > 1 or existing.get("worker_session_ref")):
+                    existing_ref = existing.get("worker_session_ref")
+                    if req_attempt is None and (int(existing["attempt_id"]) > 1 or (existing_ref and existing_ref != session_ref)):
                         raise c.UNTWError(
                             c.EXIT_CONFLICT,
                             "ATTEMPT_ID_REQUIRED_TO_REPLACE_SESSION",
-                            f"Chunk {existing['chunk_id']!r} is on attempt {existing['attempt_id']} (existing handle={existing.get('worker_session_ref')!r}); pass --attempt-id explicitly.",
+                            f"Chunk {existing['chunk_id']!r} is on attempt {existing['attempt_id']} (existing handle={existing_ref!r}); pass --attempt-id explicitly.",
                         )
                     if req_attempt is not None and int(req_attempt) != int(existing["attempt_id"]):
                         raise c.UNTWError(
@@ -3616,6 +3636,7 @@ def cmd_w3_next(args: Any, workspace: Path) -> dict[str, Any]:
                             "STALE_ATTEMPT_REJECTED",
                             f"Chunk {existing['chunk_id']!r} active attempt is {existing['attempt_id']}; refusing to attach handle for stale attempt {req_attempt}.",
                         )
+                for existing in target_chunks:
                     existing["worker_session_ref"] = session_ref
                 sessions = list(bstate.get("w3_translator_sessions") or [])
                 if session_ref not in sessions:
@@ -6531,16 +6552,52 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
                     "bytes": len(qb),
                 })
 
+            def _qa2_payload_bytes(chs_in: list[int], its_in: list[dict[str, Any]], w_idx: int) -> int:
+                q_wchs = sorted(ch for ch in set(chs_in) if ch > 0)
+                q_payload = {
+                    "schema_version": 1,
+                    "wave_index": w_idx,
+                    "role": "qa2_redteam",
+                    "novel_id": args.novel,
+                    "batch_id": args.batch,
+                    "shared_authority_ref": "shared_authority_compact.json",
+                    "shared_authority_sha256": shared_auth_sha,
+                    "chapters": q_wchs,
+                    "item_count": len(its_in),
+                    "items": list(its_in),
+                }
+                return len((json.dumps(q_payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
             for ck in sorted(q_by_ch):
                 grp = q_by_ch[ck]
-                cand_chs = q_cur_chs + ([ck] if ck not in q_cur_chs else [])
-                cand_its = q_cur_items + grp
-                if q_cur_items and (len(cand_its) > wave_max_items or _wave_payload_bytes(cand_chs, cand_its, len(qa2_waves_out) + 1) > wave_max_bytes):
-                    _flush_qa2_wave()
-                    q_cur_chs, q_cur_items = [], []
-                if ck not in q_cur_chs:
-                    q_cur_chs.append(ck)
-                q_cur_items.extend(grp)
+                for it in grp:
+                    single_b = _qa2_payload_bytes([ck] if ck > 0 else [], [it], len(qa2_waves_out) + 1)
+                    if single_b > wave_max_bytes:
+                        raise c.UNTWError(
+                            c.EXIT_USAGE,
+                            "REVIEW_ITEM_EXCEEDS_WAVE_BUDGET",
+                            f"QA2 review item {_u_fid(it)!r} ({single_b} B) exceeds --wave-max-bytes ({wave_max_bytes} B).",
+                        )
+                grp_fits_alone = len(grp) <= wave_max_items and _qa2_payload_bytes([ck] if ck > 0 else [], grp, len(qa2_waves_out) + 1) <= wave_max_bytes
+                if grp_fits_alone:
+                    cand_chs = q_cur_chs + ([ck] if ck not in q_cur_chs else [])
+                    cand_its = q_cur_items + grp
+                    if q_cur_items and (len(cand_its) > wave_max_items or _qa2_payload_bytes(cand_chs, cand_its, len(qa2_waves_out) + 1) > wave_max_bytes):
+                        _flush_qa2_wave()
+                        q_cur_chs, q_cur_items = [], []
+                    if ck not in q_cur_chs:
+                        q_cur_chs.append(ck)
+                    q_cur_items.extend(grp)
+                else:
+                    for it in grp:
+                        cand_chs = q_cur_chs + ([ck] if ck not in q_cur_chs else [])
+                        cand_its = q_cur_items + [it]
+                        if q_cur_items and (len(cand_its) > wave_max_items or _qa2_payload_bytes(cand_chs, cand_its, len(qa2_waves_out) + 1) > wave_max_bytes):
+                            _flush_qa2_wave()
+                            q_cur_chs, q_cur_items = [], []
+                        if ck not in q_cur_chs:
+                            q_cur_chs.append(ck)
+                        q_cur_items.append(it)
             _flush_qa2_wave()
 
     negative_space_manifest: dict[str, Any] | None = None
@@ -6548,32 +6605,45 @@ def cmd_build_review_pkg(args: Any, workspace: Path) -> dict[str, Any]:
     if neg_ch_raw:
         neg_chs = sorted({int(x.strip()) for x in str(neg_ch_raw).split(",") if x.strip().isdigit()})
         if neg_chs:
-            ns_ch_re = re.compile(r"^\s*(?:第\s*(\d+)\s*[章回节]|Chapter\s+(\d+)|Chương\s+(\d+))", re.IGNORECASE)
-
-            def _split_ch_lines(fp: Path) -> dict[int, list[str]]:
-                if not fp.is_file():
-                    return {}
-                out_m: dict[int, list[str]] = {}
-                cur_c = 0
-                for ln in c.read_utf8_strict(fp).splitlines():
-                    m_c = ns_ch_re.match(ln)
-                    if m_c:
-                        for g in m_c.groups():
-                            if g:
-                                cur_c = int(g)
-                                break
-                    if cur_c > 0:
-                        out_m.setdefault(cur_c, []).append(ln)
-                return out_m
-
-            src_ns = _split_ch_lines(bd / "SOURCE_CLEAN.txt")
-            rdr_ns = _split_ch_lines(bd / "Reader_CURRENT.txt")
+            ns_profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+            src_fp = c.assert_no_junction_escape(bd / "SOURCE_CLEAN.txt", bd)
+            rdr_fp = c.assert_no_junction_escape(bd / "Reader_CURRENT.txt", bd)
+            if not src_fp.is_file() or not rdr_fp.is_file():
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "NEGATIVE_SPACE_SOURCE_OR_READER_MISSING",
+                    "Negative-space probe requires both SOURCE_CLEAN.txt and Reader_CURRENT.txt in batch directory.",
+                )
+            src_ns = {
+                s.chapter_num: s.normalized_text.splitlines()
+                for s in c.parse_chapters_from_bytes(
+                    c.read_bytes_strict(src_fp),
+                    ns_profile["chapter_heading_regex"],
+                    false_heading_guards=ns_profile.get("false_heading_guards"),
+                )
+            }
+            rdr_ns = {
+                s.chapter_num: s.normalized_text.splitlines()
+                for s in c.parse_chapters_from_bytes(
+                    c.read_bytes_strict(rdr_fp),
+                    c.get_target_heading_regex(ns_profile),
+                    false_heading_guards=ns_profile.get("false_heading_guards"),
+                )
+            }
             ns_samples = []
             for nch in neg_chs:
+                s_lines = src_ns.get(nch, [])[:25]
+                r_lines = rdr_ns.get(nch, [])[:25]
+                if not s_lines or not r_lines:
+                    raise c.UNTWError(
+                        c.EXIT_IO,
+                        "NEGATIVE_SPACE_CHAPTER_MISSING",
+                        f"Requested negative-space chapter {nch} missing excerpt in SOURCE_CLEAN.txt or Reader_CURRENT.txt.",
+                    )
                 ns_samples.append({
                     "chapter_id": nch,
-                    "source_excerpt": "\n".join(src_ns.get(nch, [])[:25]),
-                    "reader_excerpt": "\n".join(rdr_ns.get(nch, [])[:25]),
+                    "source_excerpt": "\n".join(s_lines),
+                    "reader_excerpt": "\n".join(r_lines),
                     "neutral_negative_space": True,
                 })
             ns_sha = c.atomic_write_json(
@@ -6684,6 +6754,11 @@ def compute_term_locus_delta(
     old_hits = _find_spans(old_clean)
     cand_hits = _find_spans(cand_clean)
 
+    old_exact_keys = {(h[0], h[1], h[2], h[3]) for h in old_hits}
+    cand_exact_keys = {(h[0], h[1], h[2], h[3]) for h in cand_hits}
+    exact_added = [h for h in cand_hits if (h[0], h[1], h[2], h[3]) not in old_exact_keys]
+    exact_removed = [h for h in old_hits if (h[0], h[1], h[2], h[3]) not in cand_exact_keys]
+
     def _covered(span: tuple[int, int, int, int, str, str], by_spans: list[tuple[int, int, int, int, str, str]]) -> bool:
         ch, ln, s, e, _, _ = span
         return any(och == ch and oln == ln and not (oe <= s or e <= os_) for och, oln, os_, oe, _, _ in by_spans)
@@ -6701,8 +6776,10 @@ def compute_term_locus_delta(
         "retained_count": retained,
         "added_count": len(added),
         "removed_count": len(removed),
+        "exact_added_count": len(exact_added),
+        "exact_removed_count": len(exact_removed),
         "matches_complete": not truncated,
-        "safe_exact_equivalence": len(added) == 0 and len(removed) == 0,
+        "safe_exact_equivalence": old_exact_keys == cand_exact_keys and len(old_hits) == len(cand_hits),
         "added_loci": [
             {"chapter_id": h[0], "line": h[1], "start_col": h[2], "end_col": h[3], "pattern": h[4], "excerpt": h[5]}
             for h in added[:cap]
@@ -6717,7 +6794,7 @@ def compute_term_locus_delta(
 def cmd_term_locus_delta(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
-    src_path = bd / "SOURCE_CLEAN.txt"
+    src_path = c.assert_no_junction_escape(bd / "SOURCE_CLEAN.txt", bd)
     if not src_path.is_file():
         raise c.UNTWError(c.EXIT_IO, "SOURCE_CLEAN_MISSING", f"Missing {src_path}")
     src_text = c.read_utf8_strict(src_path)

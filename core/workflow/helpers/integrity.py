@@ -225,6 +225,42 @@ def cmd_check_egress_consent(args: Any, workspace: Path) -> dict[str, Any]:
                     "--write-binding cannot overlap or be an ancestor of --stage-chunks-dir.",
                 )
 
+        existing_doc: dict[str, Any] = {}
+        if bind_path is not None and bind_path.is_file():
+            try:
+                parsed_prev = vs.strict_json_loads(c.read_bytes_strict(bind_path).decode("utf-8"))
+            except (OSError, ValueError, UnicodeDecodeError) as exc:
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding is unreadable or invalid JSON ({bind_path}): {exc}",
+                ) from exc
+            if not isinstance(parsed_prev, dict):
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding must be a JSON object: {bind_path}",
+                )
+            if parsed_prev.get("archived_bindings") is not None and not isinstance(parsed_prev.get("archived_bindings"), list):
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding has non-list archived_bindings: {bind_path}",
+                )
+            if parsed_prev.get("remote_sources") is not None and not isinstance(parsed_prev.get("remote_sources"), dict):
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding has non-object remote_sources: {bind_path}",
+                )
+            if parsed_prev.get("query_receipts") is not None and not isinstance(parsed_prev.get("query_receipts"), list):
+                raise c.UNTWError(
+                    c.EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding has non-list query_receipts: {bind_path}",
+                )
+            existing_doc = parsed_prev
+
         if chunks_dir is not None:
             if chunks_dir.is_dir():
                 existing_entries = sorted(chunks_dir.iterdir(), key=lambda p: p.name)
@@ -290,14 +326,6 @@ def cmd_check_egress_consent(args: Any, workspace: Path) -> dict[str, Any]:
             res["staged_files"] = staged_targets
             res["staged_manifest"] = staged_manifest
         if bind_path is not None:
-            existing_doc: dict[str, Any] = {}
-            if bind_path.is_file():
-                try:
-                    parsed_prev = json.loads(c.read_bytes_strict(bind_path).decode("utf-8"))
-                    if isinstance(parsed_prev, dict):
-                        existing_doc = parsed_prev
-                except (OSError, ValueError, UnicodeDecodeError):
-                    existing_doc = {}
             req_nb_id = str(args.notebook_id or "").strip()
             prev_same_scope = (
                 existing_doc.get("novel_id") == args.novel
@@ -1985,6 +2013,85 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                             "REVIEW_PACKAGE_SHA_MISMATCH",
                             f"Shared authority file {sa_rel!r} missing or SHA drifted from {sa_sha_s}.",
                         )
+                # F3: Fail-closed validation of qa2_waves on v2 manifests (type, non-empty, dict entries, SHA, relpath, items)
+                is_v2_manifest = (
+                    isinstance(dscope_val, dict)
+                    and vs.is_strict_int(dscope_val.get("scope_version"))
+                    and int(dscope_val["scope_version"]) >= 2
+                ) or ("qa2_waves" in mdoc)
+                if is_v2_manifest:
+                    qa2_w_raw = mdoc.get("qa2_waves")
+                    if not isinstance(qa2_w_raw, list):
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "INVALID_REVIEW_PKG_MANIFEST",
+                            f"{mp.name} v2 manifest requires qa2_waves to be a list.",
+                        )
+                    scope_fids_v2: set[str] = set()
+                    if isinstance(dscope_val, dict) and isinstance(dscope_val.get("finding_ids"), list):
+                        scope_fids_v2 = {str(x).strip() for x in dscope_val["finding_ids"] if isinstance(x, str) and x.strip()}
+                    if scope_fids_v2 and not qa2_w_raw:
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "INVALID_REVIEW_PKG_MANIFEST",
+                            f"{mp.name} qa2_waves cannot be empty when dual_review_scope.finding_ids is non-empty.",
+                        )
+                    qa2_covered_fids: set[str] = set()
+                    for qw_idx, qw in enumerate(qa2_w_raw):
+                        if not isinstance(qw, dict):
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "INVALID_REVIEW_PKG_MANIFEST",
+                                f"{mp.name} qa2_waves[{qw_idx}] must be an object.",
+                            )
+                        qw_sha = str(qw.get("review_package_sha256") or qw.get("sha256") or "").strip().lower()
+                        qw_rel = str(qw.get("relpath") or qw.get("file") or qw.get("path") or "").strip()
+                        if not vs.HEX64_RE.fullmatch(qw_sha):
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "INVALID_REVIEW_PKG_MANIFEST",
+                                f"{mp.name} qa2_waves[{qw_idx}] has invalid review_package_sha256: {qw_sha!r}.",
+                            )
+                        if not _is_safe_relpath(qw_rel):
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "REVIEW_PACKAGE_SHA_MISMATCH",
+                                f"{mp.name} qa2_waves[{qw_idx}] has unsafe relpath: {qw_rel!r}.",
+                            )
+                        qwp1 = c.assert_no_junction_escape(mp.parent / qw_rel.replace("\\", "/"), bd)
+                        qwp_res = qwp1 if qwp1.is_file() else c.assert_no_junction_escape(bd / qw_rel.replace("\\", "/"), bd)
+                        if not qwp_res.is_file() or c.sha256_file(qwp_res) != qw_sha:
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "REVIEW_PACKAGE_SHA_MISMATCH",
+                                f"{mp.name} qa2_waves[{qw_idx}] file {qw_rel!r} missing or SHA drifted from {qw_sha}.",
+                            )
+                        try:
+                            qw_obj = vs.strict_json_loads(c.read_utf8_strict(qwp_res))
+                        except Exception as exc:
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "INVALID_REVIEW_PKG_MANIFEST",
+                                f"Corrupt QA2 wave package JSON {qw_rel!r}: {exc}",
+                            ) from exc
+                        if not isinstance(qw_obj, dict) or not isinstance(qw_obj.get("items"), list):
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "INVALID_REVIEW_PKG_MANIFEST",
+                                f"QA2 wave package {qw_rel!r} must be a JSON object with an items list.",
+                            )
+                        for qit in qw_obj["items"]:
+                            if isinstance(qit, dict):
+                                qfid = str(qit.get("finding_id") or qit.get("item_id") or qit.get("id") or "").strip()
+                                if qfid:
+                                    qa2_covered_fids.add(qfid)
+                    if scope_fids_v2 and not scope_fids_v2.issubset(qa2_covered_fids):
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "INVALID_REVIEW_PKG_MANIFEST",
+                            f"{mp.name} qa2_waves items do not cover all dual_review_scope.finding_ids.",
+                        )
+
                 all_wave_lists = [mdoc.get("waves"), mdoc.get("qa2_waves")]
                 for waves in all_wave_lists:
                     if isinstance(waves, list):
@@ -2369,6 +2476,7 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             redteam_cleared_bound_sessions: set[str] = set()
             failing_sessions: set[str] = set()
             failing_bound_sessions: set[str] = set()
+            indep_failing_bound_sessions: set[str] = set()
             for sid in fid_sids:
                 i_recs = indep_recs_by_key_sess.get((ch_lbl, fid_s, sid)) or []
                 if i_recs:
@@ -2388,6 +2496,7 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                         failing_sessions.add(sid)
                         if _evidence_binds_session(i_last, expected_verdicts={"FAIL", "BLOCKED", "HOLD"}):
                             failing_bound_sessions.add(sid)
+                            indep_failing_bound_sessions.add(sid)
                 rt_recs = redteam_recs_by_key_sess.get((ch_lbl, fid_s, sid)) or []
                 if rt_recs:
                     rt_last = rt_recs[-1]
@@ -2483,11 +2592,16 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     and _evidence_binds_session(e, expected_verdicts={"PASS", "INFO"})
                 }
                 rt_credit = set() if require_p2a else redteam_cleared_bound_sessions
+                adj_credit = (
+                    (adjudicated_fail_sessions & indep_failing_bound_sessions)
+                    if require_p2a
+                    else (adjudicated_fail_sessions & failing_bound_sessions)
+                )
                 distinct_covered = (
                     passing_indep_bound_sessions
                     | rt_credit
                     | keep_bound_sessions
-                    | (adjudicated_fail_sessions & failing_bound_sessions)
+                    | adj_credit
                 )
                 if len(distinct_covered) < req_rev:
                     raise c.UNTWError(
