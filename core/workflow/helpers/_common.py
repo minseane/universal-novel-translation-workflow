@@ -1962,7 +1962,9 @@ def resolve_profanity_policy(profile: dict[str, Any] | None, workspace: Path | N
         "style_options": ["uppercase_explicit", "euphemism_or_pun", "masked_asterisk", "equivalent_intensity"],
         "platform_filter_disclaimer": _PLATFORM_FILTER_DISCLAIMER,
     }
+    warnings: list[str] = []
     if not isinstance(profile, dict):
+        base["policy_warnings"] = warnings
         return base
     eff = profile.get("effective_config") if isinstance(profile.get("effective_config"), dict) else {}
     preset_pol = eff.get("profanity_policy") if isinstance(eff.get("profanity_policy"), dict) else None
@@ -1976,28 +1978,60 @@ def resolve_profanity_policy(profile: dict[str, Any] | None, workspace: Path | N
                     if isinstance(pdoc, dict) and isinstance(pdoc.get("profanity_policy"), dict):
                         preset_pol = pdoc["profanity_policy"]
                 except Exception:
+                    warnings.append("preset_profanity_policy_parse_error")
                     preset_pol = None
+
+    def _merge_policy_dict(src_pol: dict[str, Any], prefix: str) -> None:
+        if "enabled" in src_pol and src_pol["enabled"] is not None:
+            if isinstance(src_pol["enabled"], bool):
+                base["enabled"] = src_pol["enabled"]
+            else:
+                warnings.append(f"{prefix}:invalid_enabled_type")
+        if "uppercase_explicit" in src_pol and src_pol["uppercase_explicit"] is not None:
+            if isinstance(src_pol["uppercase_explicit"], bool):
+                base["uppercase_explicit"] = src_pol["uppercase_explicit"]
+            else:
+                warnings.append(f"{prefix}:invalid_uppercase_explicit_type")
+        if "matcher_mode" in src_pol and src_pol["matcher_mode"] is not None:
+            mm = str(src_pol["matcher_mode"]).strip()
+            if mm in {"word_boundary", "substring_with_exclusions"}:
+                base["matcher_mode"] = mm
+            else:
+                warnings.append(f"{prefix}:invalid_matcher_mode:{mm}")
+        for k in ("strategy", "platform_filter_disclaimer"):
+            if k in src_pol and src_pol[k] is not None:
+                if isinstance(src_pol[k], str):
+                    base[k] = src_pol[k]
+                else:
+                    warnings.append(f"{prefix}:invalid_{k}_type")
+        for list_k in ("explicit_terms", "extra_explicit_terms", "safe_compounds", "extra_safe_compounds", "polysemy_terms", "allowlist_terms", "style_options"):
+            if list_k in src_pol and src_pol[list_k] is not None and not isinstance(src_pol[list_k], list):
+                warnings.append(f"{prefix}:invalid_{list_k}_type")
+        if isinstance(src_pol.get("explicit_terms"), list):
+            base["explicit_terms"] = [x.strip() for x in src_pol["explicit_terms"] if isinstance(x, str) and x.strip()]
+        if isinstance(src_pol.get("extra_explicit_terms"), list):
+            base["explicit_terms"] = list(dict.fromkeys(base["explicit_terms"] + [x.strip() for x in src_pol["extra_explicit_terms"] if isinstance(x, str) and x.strip()]))
+        if isinstance(src_pol.get("safe_compounds"), list):
+            base["safe_compounds"] = [x.strip() for x in src_pol["safe_compounds"] if isinstance(x, str) and x.strip()]
+        if isinstance(src_pol.get("extra_safe_compounds"), list):
+            base["safe_compounds"] = list(dict.fromkeys(base["safe_compounds"] + [x.strip() for x in src_pol["extra_safe_compounds"] if isinstance(x, str) and x.strip()]))
+        if isinstance(src_pol.get("polysemy_terms"), list):
+            base["polysemy_terms"] = [x.strip() for x in src_pol["polysemy_terms"] if isinstance(x, str) and x.strip()]
+        if isinstance(src_pol.get("style_options"), list):
+            base["style_options"] = [x.strip() for x in src_pol["style_options"] if isinstance(x, str) and x.strip()]
+        if isinstance(src_pol.get("allowlist_terms"), list):
+            allow_set = {x.strip().casefold() for x in src_pol["allowlist_terms"] if isinstance(x, str) and x.strip()}
+            if allow_set:
+                base["explicit_terms"] = [t for t in base["explicit_terms"] if t.casefold() not in allow_set]
+
     if isinstance(preset_pol, dict):
-        for k, v in preset_pol.items():
-            base[k] = list(v) if isinstance(v, list) else v
+        _merge_policy_dict(preset_pol, "preset")
     override = profile.get("profanity_policy")
-    if isinstance(override, dict):
-        for k in ("enabled", "matcher_mode", "strategy", "uppercase_explicit", "platform_filter_disclaimer"):
-            if k in override and override[k] is not None:
-                base[k] = override[k]
-        if isinstance(override.get("explicit_terms"), list):
-            base["explicit_terms"] = [str(x).strip() for x in override["explicit_terms"] if str(x).strip()]
-        if isinstance(override.get("extra_explicit_terms"), list):
-            base["explicit_terms"] = list(dict.fromkeys(base["explicit_terms"] + [str(x).strip() for x in override["extra_explicit_terms"] if str(x).strip()]))
-        if isinstance(override.get("safe_compounds"), list):
-            base["safe_compounds"] = [str(x).strip() for x in override["safe_compounds"] if str(x).strip()]
-        if isinstance(override.get("extra_safe_compounds"), list):
-            base["safe_compounds"] = list(dict.fromkeys(base["safe_compounds"] + [str(x).strip() for x in override["extra_safe_compounds"] if str(x).strip()]))
-        if isinstance(override.get("polysemy_terms"), list):
-            base["polysemy_terms"] = [str(x).strip() for x in override["polysemy_terms"] if str(x).strip()]
-        allow_set = {str(x).strip().casefold() for x in (override.get("allowlist_terms") or []) if str(x).strip()}
-        if allow_set:
-            base["explicit_terms"] = [t for t in base["explicit_terms"] if t.casefold() not in allow_set]
+    if override is not None and not isinstance(override, dict):
+        warnings.append("override:not_object")
+    elif isinstance(override, dict):
+        _merge_policy_dict(override, "override")
+    base["policy_warnings"] = warnings
     return base
 
 
@@ -2008,13 +2042,16 @@ def _is_unicode_word_char(ch: str) -> bool:
 
 
 def scan_explicit_profanity(text: str, policy: dict[str, Any]) -> list[dict[str, Any]]:
-    """Script-aware multilingual profanity scanner (pure stdlib, Unicode NFC, safe-compound masking)."""
+    """Script-aware multilingual profanity scanner (pure stdlib, Unicode NFC, safe-compound masking, polysemy tagging)."""
     import unicodedata as _ud  # noqa: PLC0415
 
     if not isinstance(policy, dict) or not policy.get("enabled", False):
         return []
+    raw_terms = policy.get("explicit_terms")
+    if not isinstance(raw_terms, list):
+        return []
     terms = sorted(
-        {_ud.normalize("NFC", str(t).strip()) for t in (policy.get("explicit_terms") or []) if str(t).strip()},
+        {_ud.normalize("NFC", t.strip()) for t in raw_terms if isinstance(t, str) and t.strip()},
         key=len,
         reverse=True,
     )
@@ -2022,11 +2059,18 @@ def scan_explicit_profanity(text: str, policy: dict[str, Any]) -> list[dict[str,
         return []
     matcher_mode = str(policy.get("matcher_mode") or "word_boundary").strip()
     uppercase_explicit = bool(policy.get("uppercase_explicit", False))
+    raw_sc = policy.get("safe_compounds")
     safe_compounds = sorted(
-        {_ud.normalize("NFC", str(s).strip()) for s in (policy.get("safe_compounds") or []) if str(s).strip()},
+        {_ud.normalize("NFC", s.strip()) for s in (raw_sc if isinstance(raw_sc, list) else []) if isinstance(s, str) and s.strip()},
         key=len,
         reverse=True,
     )
+    raw_poly = policy.get("polysemy_terms")
+    polysemy_cf = {
+        _ud.normalize("NFC", p.strip()).casefold()
+        for p in (raw_poly if isinstance(raw_poly, list) else [])
+        if isinstance(p, str) and p.strip()
+    }
     norm_text = _ud.normalize("NFC", text)
     masked_chars = list(norm_text)
     if safe_compounds:
@@ -2061,15 +2105,17 @@ def scan_explicit_profanity(text: str, policy: dict[str, Any]) -> list[dict[str,
                 continue
             for k in range(s_i, e_i):
                 occupied[k] = True
-            hits.append(
-                {
-                    "term": term,
-                    "matched_text": matched,
-                    "start": s_i,
-                    "end": e_i,
-                    "matcher_mode": matcher_mode,
-                }
-            )
+            hit_rec: dict[str, Any] = {
+                "term": term,
+                "matched_text": matched,
+                "start": s_i,
+                "end": e_i,
+                "matcher_mode": matcher_mode,
+            }
+            if term.casefold() in polysemy_cf:
+                hit_rec["is_polysemy"] = True
+                hit_rec["advisory_note"] = "polysemous_term_verify_context"
+            hits.append(hit_rec)
     hits.sort(key=lambda h: h["start"])
     return hits
 

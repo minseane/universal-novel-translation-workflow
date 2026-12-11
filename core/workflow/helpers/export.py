@@ -793,22 +793,29 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             zip_bytes, zip_sha = c.build_zip_bytes([(fn, payload) for fn, payload in sorted(planned_writes, key=lambda x: x[0])])
 
         # WP-4: Non-blocking pre-export multilingual explicit profanity advisory scan (active consumer in W5_CORRECTION_EXPORT.md)
+        # Scans exact cleaned publish title + body; malformed policy degrades gracefully with advisory_error.
         prof_pol_exp = c.resolve_profanity_policy(profile, workspace=workspace)
         exp_prof_samples: list[dict[str, Any]] = []
         exp_prof_chs: set[int] = set()
         exp_prof_total = 0
-        if prof_pol_exp.get("enabled", False):
-            for ch_e, _hdg_e, cleaned_e in pub_tuples:
-                for ph in c.scan_explicit_profanity(cleaned_e, prof_pol_exp):
-                    exp_prof_total += 1
-                    exp_prof_chs.add(ch_e)
-                    if len(exp_prof_samples) < 20:
-                        exp_prof_samples.append({
-                            "chapter": ch_e,
-                            "term": ph["term"],
-                            "matched_text": ph["matched_text"],
-                            "matcher_mode": ph["matcher_mode"],
-                        })
+        prof_advisory_err: str | None = None
+        try:
+            if prof_pol_exp.get("enabled", False):
+                for ch_e, hdg_e, cleaned_e in pub_tuples:
+                    scan_pub_txt = f"{hdg_e}\n{cleaned_e}" if hdg_e else cleaned_e
+                    for ph in c.scan_explicit_profanity(scan_pub_txt, prof_pol_exp):
+                        exp_prof_total += 1
+                        exp_prof_chs.add(ch_e)
+                        if len(exp_prof_samples) < 20:
+                            exp_prof_samples.append({
+                                "chapter": ch_e,
+                                "term": ph["term"],
+                                "matched_text": ph["matched_text"],
+                                "matcher_mode": ph["matcher_mode"],
+                                **({"is_polysemy": True} if ph.get("is_polysemy") else {}),
+                            })
+        except Exception as exc_prof:
+            prof_advisory_err = f"{type(exc_prof).__name__}: {exc_prof}"
         explicit_profanity_hits_doc: dict[str, Any] = {
             "total_hits": exp_prof_total,
             "chapters_with_hits": sorted(exp_prof_chs),
@@ -817,6 +824,8 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             "strategy": prof_pol_exp.get("strategy"),
             "uppercase_explicit": bool(prof_pol_exp.get("uppercase_explicit", False)),
             "platform_filter_disclaimer": prof_pol_exp.get("platform_filter_disclaimer"),
+            "policy_warnings": list(prof_pol_exp.get("policy_warnings") or []),
+            "advisory_error": prof_advisory_err,
             "non_blocking": True,
             "main_consumer_action": (
                 "Handle or explicitly disclose explicit_profanity_hits to user per W5_CORRECTION_EXPORT.md before delivering publish files."

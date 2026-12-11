@@ -203,13 +203,13 @@ def validate_against_schema(data: Any, schema: dict[str, Any], path: str = "$") 
 
 
 def format_schema_example_hint(schema: dict[str, Any]) -> str:
-    """Return a concise 1-line canonical JSON example derived from a schema's required properties."""
+    """Return a concise 1-line schema key hint derived from required properties (respecting min/enum/const)."""
     if not isinstance(schema, dict) or schema.get("type") != "object":
         return ""
     props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
     req = schema.get("required") if isinstance(schema.get("required"), list) else []
     sample: dict[str, Any] = {}
-    for k in req[:8]:
+    for k in req:
         ps = props.get(k) if isinstance(props.get(k), dict) else {}
         if "const" in ps:
             sample[k] = ps["const"]
@@ -218,10 +218,30 @@ def format_schema_example_hint(schema: dict[str, Any]) -> str:
         else:
             t = ps.get("type")
             t0 = t[0] if isinstance(t, list) and t else t
-            sample[k] = 1 if t0 == "integer" else (True if t0 == "boolean" else ([] if t0 == "array" else ({} if t0 == "object" else f"<{k}>")))
+            if t0 == "integer":
+                sample[k] = int(ps.get("minimum", 1))
+            elif t0 == "number":
+                sample[k] = float(ps.get("minimum", 0.0))
+            elif t0 == "boolean":
+                sample[k] = True
+            elif t0 == "array":
+                sample[k] = ["<item>"] if int(ps.get("minItems", 0) or 0) > 0 else []
+            elif t0 == "object":
+                sample[k] = {}
+            elif t0 == "null":
+                sample[k] = None
+            else:
+                pat = str(ps.get("pattern") or "")
+                if pat == "^[0-9]{4}-[0-9]{2}-[0-9]{2}$":
+                    sample[k] = "2026-01-01"
+                elif pat == "^[0-9a-f]{64}$":
+                    sample[k] = "0" * 64
+                else:
+                    sample[k] = f"<{k}>"
     if not sample:
         return ""
-    return json.dumps(sample, ensure_ascii=False, separators=(",", ":"))
+    rendered = json.dumps(sample, ensure_ascii=False, separators=(",", ":"))
+    return rendered if len(rendered) <= 420 else rendered[:417] + "..."
 
 
 def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:

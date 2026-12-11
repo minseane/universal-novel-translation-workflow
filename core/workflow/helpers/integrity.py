@@ -2380,6 +2380,15 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 )
 
         _Q2_ALLOWED_SUBJECTIVE_CATEGORIES = {"CANON_OR_STYLE_JUDGMENT", "SOURCE_AUTHOR_TYPO"}
+        _Q2_OBJECTIVE_DEFECT_MARKERS = {
+            "untranslated", "leftover_han", "leftover_source_script", "corrupted_text",
+            "missing_chapter", "wrong_number", "dropped_paragraph", "broken_formatting", "objective_defect",
+        }
+        has_legacy_qa2_manifest = any(
+            (vs.is_strict_int(md.get("expected_reviewers")) and int(md["expected_reviewers"]) >= 2)
+            or bool(md.get("dual_review_scope"))
+            for md in manifest_docs_loaded
+        )
 
         def _verify_q1_adjudication_receipt(
             ch_n: int,
@@ -2387,6 +2396,7 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             receipt_refs: list[str],
             failing_sessions: set[str],
             passing_indep_live_sessions: set[str],
+            orig_finding_recs: list[dict[str, Any]] | None = None,
         ) -> tuple[bool, str | None, dict[str, Any] | None]:
             last_err: str | None = None
             for rref in reversed(receipt_refs):
@@ -2411,18 +2421,40 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 disp_set = {str(s).strip() for s in disp_raw if isinstance(s, str) and s.strip()} if isinstance(disp_raw, list) else set()
                 ev_sum = rdoc.get("primary_evidence_summary")
                 dec_basis = rdoc.get("decision_basis")
-                is_single_qa_receipt = (
-                    rdoc.get("receipt_kind") == "single_qa_adjudication_receipt"
-                    or "dispute_category" in rdoc
-                    or not passing_indep_live_sessions
+                # P1-2: Legacy Q1 branch requires 2+ disputing sessions with a live INDEPENDENT PASS session in ledger
+                # (or verified legacy QA2 manifest); single-QA receipts must always satisfy the strict Q2 firewall.
+                is_legacy_dual_dispute = (
+                    (has_legacy_qa2_manifest or (len(disp_set) >= 2 and bool(passing_indep_live_sessions & disp_set)))
+                    and bool(passing_indep_live_sessions)
+                    and rdoc.get("receipt_kind") != "single_qa_adjudication_receipt"
+                    and "dispute_category" not in rdoc
                 )
+                is_single_qa_receipt = not is_legacy_dual_dispute
                 if is_single_qa_receipt:
                     raw_cat = str(rdoc.get("dispute_category") or "").strip()
+                    if not raw_cat and rdoc.get("receipt_kind") != "single_qa_adjudication_receipt" and not passing_indep_live_sessions:
+                        last_err = f"ADJUDICATION_MISSING_INDEPENDENT_PASS: finding {fid_s!r} ch {ch_n} requires live QA 1 INDEPENDENT PASS on live Reader SHA."
+                        continue
+                    if rdoc.get("receipt_kind") != "single_qa_adjudication_receipt":
+                        last_err = f"ADJUDICATION_RECEIPT_INVALID: {rref!r} requires receipt_kind='single_qa_adjudication_receipt'."
+                        continue
                     if raw_cat == "OBJECTIVE_DEFECT" or raw_cat not in _Q2_ALLOWED_SUBJECTIVE_CATEGORIES:
-                        if not passing_indep_live_sessions and not raw_cat and rdoc.get("receipt_kind") != "single_qa_adjudication_receipt":
-                            last_err = f"ADJUDICATION_MISSING_INDEPENDENT_PASS: finding {fid_s!r} ch {ch_n} requires live QA 1 INDEPENDENT PASS on live Reader SHA."
-                        else:
-                            last_err = f"ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN: finding {fid_s!r} ch {ch_n} category {raw_cat or 'missing'!r} cannot be overridden by CEO signoff."
+                        last_err = f"ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN: finding {fid_s!r} ch {ch_n} category {raw_cat or 'missing'!r} cannot be overridden by CEO signoff."
+                        continue
+                    # Cross-check original FAIL ledger entries so objective defects cannot be relabeled subjective
+                    obj_defect_hit = False
+                    for frec in (orig_finding_recs or []):
+                        if str(frec.get("verdict") or "") in {"FAIL", "BLOCKED", "HOLD"}:
+                            ftags = {
+                                str(frec.get(k) or "").strip().lower()
+                                for k in ("category", "issue_type", "root_issue_id", "defect_class", "dispute_category")
+                                if frec.get(k)
+                            }
+                            if ftags & _Q2_OBJECTIVE_DEFECT_MARKERS:
+                                obj_defect_hit = True
+                                break
+                    if obj_defect_hit:
+                        last_err = f"ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN: finding {fid_s!r} ch {ch_n} has objective defect tag in ledger."
                         continue
                     rounds = rdoc.get("counter_evidence_rounds")
                     if not vs.is_strict_int(rounds) or not (1 <= int(rounds) <= 2):
@@ -2559,6 +2591,16 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     indep_recs_by_key_sess.setdefault((ch_i, fid_s, sid), []).append(e)
                 elif e["review_mode"] == "REDTEAM_CHALLENGE" and e.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
                     redteam_recs_by_key_sess.setdefault((ch_i, fid_s, sid), []).append(e)
+            elif e["review_mode"] in {"INDEPENDENT", "REDTEAM_CHALLENGE"} and e.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
+                # P1-7: Keep prior-revision open Independent QA FAIL sticky across Reader SHA edits
+                # until explicitly closed by a newer live-SHA INDEPENDENT PASS or valid Q2 receipt.
+                if e.get("blocking_level") in {"A", "B"}:
+                    blocking_keys.add((ch_i, fid_s))
+                live_unresolved_sessions[(ch_i, fid_s, sid)] = e
+                if e["review_mode"] == "INDEPENDENT":
+                    indep_recs_by_key_sess.setdefault((ch_i, fid_s, sid), []).append(e)
+                else:
+                    redteam_recs_by_key_sess.setdefault((ch_i, fid_s, sid), []).append(e)
 
         for e in anon_entries:
             ch = e["chapter_id"]
@@ -2656,12 +2698,18 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             is_single_qa_subjective_exc = False
             adj_err_msg: str | None = None
             if failing_sessions and adj_refs_by_key.get((ch_lbl, fid_s)):
+                orig_f_recs = [
+                    r for sid_k in fid_sids
+                    for r in (indep_recs_by_key_sess.get((ch_lbl, fid_s, sid_k)) or [])
+                    + (redteam_recs_by_key_sess.get((ch_lbl, fid_s, sid_k)) or [])
+                ]
                 adj_ok, adj_err_msg, adj_info = _verify_q1_adjudication_receipt(
                     ch_lbl,
                     fid_s,
                     adj_refs_by_key[(ch_lbl, fid_s)],
                     failing_sessions,
                     passing_indep_live_sessions,
+                    orig_finding_recs=orig_f_recs,
                 )
                 if adj_ok and adj_info is not None:
                     adjudicated_findings.append(adj_info)
@@ -2858,11 +2906,37 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
         else:
             bstate["spot_checked"] = False
             bstate["lifecycle_flags"]["semantic_verified"] = True
-            verification_level = "INDEPENDENT_VERIFIED" if independent_qa_enabled else "FULL_SEMANTIC_MAIN_ONLY"
+            # P1-4: Only emit INDEPENDENT_VERIFIED when verified live-SHA non-translator INDEPENDENT PASS exists
+            # (and covers any configured negative_space_manifest chapters).
+            live_indep_pass_chs_u: set[int] = set()
+            for _eu in ledger_entries:
+                if _eu.get("review_mode") == "INDEPENDENT" and _eu.get("verdict") == "PASS":
+                    _chu = _eu.get("chapter_id")
+                    _sidu = str(_eu.get("session_id") or "").strip()
+                    _on_live_u = _eu.get("reader_readback_sha") == live_reader_sha or _eu.get("input_sha256") == live_reader_sha
+                    if (
+                        _chu is not None
+                        and int(_chu) in releasable
+                        and _on_live_u
+                        and (not translator_sessions or (_sidu and _sidu not in translator_sessions))
+                    ):
+                        live_indep_pass_chs_u.add(int(_chu))
+            neg_req_chs_u: set[int] = set()
+            for _mdu in manifest_docs_loaded:
+                _nsmu = _mdu.get("negative_space_manifest")
+                if isinstance(_nsmu, dict) and isinstance(_nsmu.get("chapters"), list):
+                    for _ncu in _nsmu["chapters"]:
+                        if vs.is_strict_int(_ncu) and int(_ncu) in releasable:
+                            neg_req_chs_u.add(int(_ncu))
+            neg_cov_u = (not neg_req_chs_u) or neg_req_chs_u.issubset(live_indep_pass_chs_u)
+            has_live_indep_evidence_u = bool(live_indep_pass_chs_u) or bool(adjudicated_findings)
+            if independent_qa_enabled and has_live_indep_evidence_u and neg_cov_u:
+                verification_level = "INDEPENDENT_VERIFIED"
+            else:
+                verification_level = "FULL_SEMANTIC_MAIN_ONLY"
 
-        # If W3_DIRECT batch runs in OFF mode, require fresh non-translator semantic_reviewed PASS
-        # (for all releasable chapters in full_mode, or for verified audited chapters in light_mode+flagged_only)
-        if bstate.get("raw0_origin") == "w3_direct" and translator_sessions and not independent_qa_enabled:
+        # P1-5: W3_DIRECT non-translator W4 guard across OFF and ON modes
+        if bstate.get("raw0_origin") == "w3_direct" and translator_sessions:
             check_chs_w3 = (
                 list(bstate.get("audited_chapters") or [])
                 if bstate.get("spot_checked")
@@ -2878,8 +2952,11 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     raise c.UNTWError(
                         c.EXIT_GATE_BLOCKED,
                         "W3_CONTAMINATED_REQUIRES_FRESH_W4",
-                        f"W3 CONTAMINATED chapter {rch} requires fresh non-translator W4 semantic_reviewed PASS when Independent QA is OFF.",
+                        f"W3_DIRECT chapter {rch} requires fresh non-translator W4 semantic_reviewed PASS on live Reader SHA.",
                     )
+        has_adjudicated_subjective_exception = has_adjudicated_subjective_exception or any(
+            a.get("adjudicated_subjective_exception") is True for a in adjudicated_findings
+        )
         bstate["independent_qa_enabled"] = independent_qa_enabled
         bstate["verification_level"] = verification_level
         bstate["adjudicated_subjective_exception"] = has_adjudicated_subjective_exception

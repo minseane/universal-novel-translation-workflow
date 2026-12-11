@@ -18,6 +18,10 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+# P1-8: Prevent .pyc writes during --check-only read-only dry-runs even without `python -B`
+if "--check-only" in sys.argv:
+    sys.dont_write_bytecode = True
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -975,6 +979,15 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
         return {"status": "NOOP", "check_only": check_only, "mutated_files": []}
     proposals = [vs.strict_json_loads(ln) for ln in raw_lines]
 
+    if check_only:
+        # P1-8: Even in read-only --check-only mode, fail closed if an unrecovered Tier-3 swap journal is pending
+        journal_ro = workspace / "core" / "shared" / "system_patches" / "pending" / c.TIER3_SWAP_JOURNAL_NAME
+        if journal_ro.exists():
+            raise c.UNTWError(
+                c.EXIT_LOCK_BUSY,
+                "TIER3_RECOVERY_PENDING",
+                "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' before committing deltas.",
+            )
     lock_ctx = contextlib.nullcontext() if check_only else c.novel_commit_lock(nd, op="commit_deltas")
     with lock_ctx:
         ab = c.load_active_batches(nd)

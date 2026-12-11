@@ -140,9 +140,10 @@ def _compute_source_volume_stats(
     else:
         ch_stats = {"min": 0, "median": 0, "p90": 0, "max": 0, "mean": 0.0, "mega_chapter_threshold_chars": 8000, "mega_chapters": []}
     slang = (source_lang or "zh").strip().lower()
-    if slang.startswith("zh"):
+    lang_base = slang.split("-", 1)[0].split("_", 1)[0]
+    if lang_base == "zh":
         primary_unit, primary_count = "han_cjk_chars", han_cjk_chars
-    elif slang in {"ja", "ko", "th"}:
+    elif lang_base in {"ja", "ko", "th"}:
         primary_unit, primary_count = "nonspace_chars", nonspace_chars
     else:
         primary_unit, primary_count = "words", word_count_spaced
@@ -163,6 +164,7 @@ def _compute_source_volume_stats(
 def _collect_w6_signals_summary(nd: Path, bd: Path) -> dict[str, Any]:
     """Read-only, non-blocking F06 summary of W6 feedback signals & W3 newterms for batch.py close."""
     latest_by_id: dict[str, dict[str, Any]] = {}
+    malformed_lines = 0
     for scope_lbl, qpath in (
         ("batch", bd / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl"),
         ("novel", nd / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl"),
@@ -170,22 +172,29 @@ def _collect_w6_signals_summary(nd: Path, bd: Path) -> dict[str, Any]:
         if not qpath.is_file() or c.is_reparse_or_symlink(qpath):
             continue
         try:
-            for ln in c.read_utf8_strict(qpath).splitlines():
-                if not ln.strip():
-                    continue
-                obj = vs.strict_json_loads(ln)
-                if not isinstance(obj, dict):
-                    continue
-                tgt = str(obj.get("target_stage") or "").strip().upper()
-                fid = str(obj.get("feedback_id") or obj.get("item_id") or "").strip()
-                if tgt == "W6" and fid:
-                    latest_by_id[f"{scope_lbl}:{fid}"] = {
-                        "id": fid,
-                        "scope": scope_lbl,
-                        "status": str(obj.get("status") or "PENDING").strip().upper(),
-                    }
+            raw_lines = c.read_utf8_strict(qpath).splitlines()
         except Exception:
+            malformed_lines += 1
             continue
+        for ln in raw_lines:
+            if not ln.strip():
+                continue
+            try:
+                obj = vs.strict_json_loads(ln)
+            except Exception:
+                malformed_lines += 1
+                continue
+            if not isinstance(obj, dict):
+                malformed_lines += 1
+                continue
+            tgt = str(obj.get("target_stage") or "").strip().upper()
+            fid = str(obj.get("feedback_id") or obj.get("item_id") or "").strip()
+            if tgt == "W6" and fid:
+                latest_by_id[f"{scope_lbl}:{fid}"] = {
+                    "id": fid,
+                    "scope": scope_lbl,
+                    "status": str(obj.get("status") or "PENDING").strip().upper(),
+                }
     pending_ids = sorted(v["id"] for v in latest_by_id.values() if v["status"] == "PENDING")
     deferred_ids = sorted(v["id"] for v in latest_by_id.values() if v["status"] == "DEFERRED")
     nt_count = 0
@@ -197,6 +206,7 @@ def _collect_w6_signals_summary(nd: Path, bd: Path) -> dict[str, Any]:
                 nt_count = int(nt_doc.get("term_count") or len(nt_doc.get("terms") or []))
         except Exception:
             nt_count = 0
+            malformed_lines += 1
     return {
         "w6_pending_count": len(pending_ids),
         "w6_deferred_count": len(deferred_ids),
@@ -204,30 +214,47 @@ def _collect_w6_signals_summary(nd: Path, bd: Path) -> dict[str, Any]:
         "w6_deferred_ids": deferred_ids[:25],
         "w3_newterms_merged_count": nt_count,
         "has_actionable_w6_signals": bool(pending_ids or deferred_ids or nt_count > 0),
+        "malformed_lines": malformed_lines,
+        "stats_complete": malformed_lines == 0,
         "non_blocking": True,
         "explicit_opt_out_preserves_pending": True,
     }
 
 
 def _dump_compact_json_bytes(obj: Any) -> bytes:
-    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
 
 
-def _dump_one_record_per_line_json_bytes(doc: dict[str, Any]) -> bytes:
-    """Emit valid JSON with compact 1-record-per-line list elements (maxLine < 1 KB for clean read_file pagination)."""
+def _dump_one_record_per_line_json_bytes(doc: dict[str, Any], *, max_line_bytes: int = 1024) -> bytes:
+    """Emit valid strict JSON with compact 1-record-per-line list elements (lines <= max_line_bytes UTF-8)."""
     lines: list[str] = ["{"]
     items = list(doc.items())
     for idx, (k, v) in enumerate(items):
         comma = "," if idx < len(items) - 1 else ""
-        k_json = json.dumps(k, ensure_ascii=False)
+        k_json = json.dumps(k, ensure_ascii=False, allow_nan=False)
         if isinstance(v, list) and v and all(isinstance(el, dict) for el in v):
             lines.append(f"  {k_json}: [")
             for j, el in enumerate(v):
                 el_comma = "," if j < len(v) - 1 else ""
-                lines.append("    " + json.dumps(el, ensure_ascii=False, separators=(",", ":")) + el_comma)
+                one_ln = "    " + json.dumps(el, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + el_comma
+                if len(one_ln.encode("utf-8")) <= max_line_bytes:
+                    lines.append(one_ln)
+                else:
+                    pretty_el = json.dumps(el, ensure_ascii=False, indent=2, allow_nan=False).splitlines()
+                    for pi, pln in enumerate(pretty_el):
+                        suf = el_comma if pi == len(pretty_el) - 1 else ""
+                        lines.append("    " + pln + suf)
             lines.append(f"  ]{comma}")
         else:
-            lines.append(f"  {k_json}: " + json.dumps(v, ensure_ascii=False, separators=(",", ":")) + comma)
+            one_kv = f"  {k_json}: " + json.dumps(v, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + comma
+            if len(one_kv.encode("utf-8")) <= max_line_bytes:
+                lines.append(one_kv)
+            else:
+                pretty_v = json.dumps(v, ensure_ascii=False, indent=2, allow_nan=False).splitlines()
+                lines.append(f"  {k_json}: " + pretty_v[0])
+                for pi, pln in enumerate(pretty_v[1:], 1):
+                    suf = comma if pi == len(pretty_v) - 1 else ""
+                    lines.append("  " + pln + suf)
     lines.append("}")
     return ("\n".join(lines) + "\n").encode("utf-8")
 
@@ -1582,6 +1609,32 @@ def cmd_prefs(args: Any, workspace: Path) -> dict[str, Any]:
         pref_scope = str(getattr(args, "scope", "workspace") or "workspace")
         pref_novel = getattr(args, "novel", None)
         if pref_scope == "novel":
+            ws_only_set = [
+                flag for flag, attr in (
+                    ("--language", "language"),
+                    ("--guidance-level", "guidance_level"),
+                    ("--adaptive-level", "adaptive_level"),
+                    ("--session-habit", "session_habit"),
+                    ("--lang-prof", "lang_prof"),
+                    ("--host-environment", "host_environment"),
+                    ("--external-ai-assist", "external_ai_assist"),
+                    ("--external-ai-tools", "external_ai_tools"),
+                    ("--external-ai-preference", "external_ai_preference"),
+                    ("--onboarding-env-captured", "onboarding_env_captured"),
+                    ("--tool-decision", "tool_decision"),
+                    ("--clear-tool-decision", "clear_tool_decision"),
+                    ("--update-reminder", "update_reminder"),
+                    ("--update-reminder-days", "update_reminder_days"),
+                    ("--mark-update-checked", "mark_update_checked"),
+                )
+                if getattr(args, attr, None) not in (None, False, [])
+            ]
+            if ws_only_set:
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "SCOPE_FLAG_CONFLICT",
+                    f"--scope novel cannot mutate workspace-level flags: {', '.join(ws_only_set)}",
+                )
             if not pref_novel or not str(pref_novel).strip():
                 raise c.UNTWError(c.EXIT_USAGE, "MISSING_NOVEL_FOR_SCOPE", "--scope novel requires --novel <novel_id>")
             pref_novel = str(pref_novel).strip()
@@ -5602,19 +5655,19 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                 radar_keep_records.append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
             else:
                 if stage == "w4-qa":
-                    rsess_q = str(row.get("session_id") or "").strip()
-                    if not rsess_q:
+                    raw_sid_q = row.get("session_id")
+                    if not isinstance(raw_sid_q, str) or not raw_sid_q.strip():
                         raise c.UNTWError(
                             c.EXIT_USAGE,
                             "MISSING_SESSION_ID",
-                            f"w4-qa staging record at {win_label}:{ln_no} requires non-empty 'session_id'.",
+                            f"w4-qa staging record at {win_label}:{ln_no} requires non-empty string 'session_id'.",
                         )
                     la_raw = row.get("line_anchor")
-                    if la_raw is not None and (not vs.is_strict_int(la_raw) or int(la_raw) < 1):
+                    if not vs.is_strict_int(la_raw) or int(la_raw) < 1:
                         raise c.UNTWError(
                             c.EXIT_USAGE,
                             "INVALID_LINE_ANCHOR",
-                            f"w4-qa staging record at {win_label}:{ln_no} line_anchor must be a positive integer, got {la_raw!r}.",
+                            f"w4-qa staging record at {win_label}:{ln_no} requires positive integer 'line_anchor', got {la_raw!r}.",
                         )
                 _collect_chapters(row.get("chapters"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapters")
                 _collect_chapters(row.get("chapter_id"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapter_id")
