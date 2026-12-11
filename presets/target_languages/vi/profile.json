@@ -2,7 +2,9 @@
   "schema_version": 1,
   "lang_code": "vi",
   "display_name": "Vietnamese",
-  "script_variants": ["vi-VN"],
+  "script_variants": [
+    "vi-VN"
+  ],
   "rtl": false,
   "word_spaced": true,
   "case_sensitive": true,
@@ -16,7 +18,33 @@
   "detection_markers": {
     "script": "latin",
     "diacritic_chars": "ăâđêôơưĂÂĐÊÔƠƯàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ",
-    "stopwords": ["và", "của", "là", "có", "trong", "cho", "các", "những", "với", "được", "không", "nhưng", "người", "này", "đó", "một", "đã", "khi", "về", "từ", "như", "rồi", "đến", "cũng", "lại"]
+    "stopwords": [
+      "và",
+      "của",
+      "là",
+      "có",
+      "trong",
+      "cho",
+      "các",
+      "những",
+      "với",
+      "được",
+      "không",
+      "nhưng",
+      "người",
+      "này",
+      "đó",
+      "một",
+      "đã",
+      "khi",
+      "về",
+      "từ",
+      "như",
+      "rồi",
+      "đến",
+      "cũng",
+      "lại"
+    ]
   },
   "pronoun_system_complexity": "very_high",
   "requires_pairwise_pronoun_matrix": true,
@@ -29,7 +57,11 @@
     "soft_em_dash_warning": true,
     "allow_nbsp": false,
     "allow_space_before_exclamation_question": false,
-    "dialogue_quote_styles": ["double_quotes", "guillemets", "em_dash"],
+    "dialogue_quote_styles": [
+      "double_quotes",
+      "guillemets",
+      "em_dash"
+    ],
     "dialogue_quote_style": "double_quotes",
     "cldr_delimiters": {
       "quotation_start": "“",
@@ -45,15 +77,82 @@
     "mid_sentence_prefix_regex": null
   },
   "magnitude_false_friends": {
-    "yi_false_friends": ["tỷ", "tỉ", "ty"],
-    "yi_valid_multipliers": ["trăm triệu", "100 triệu", "triệu"],
-    "wan_false_friends": ["nghìn", "ngàn", "triệu"],
-    "wan_valid_multipliers": ["vạn", "mười nghìn", "10.000", "10 nghìn"]
+    "yi_false_friends": [
+      "tỷ",
+      "tỉ",
+      "ty"
+    ],
+    "yi_valid_multipliers": [
+      "trăm triệu",
+      "100 triệu",
+      "triệu"
+    ],
+    "wan_false_friends": [
+      "nghìn",
+      "ngàn",
+      "triệu"
+    ],
+    "wan_valid_multipliers": [
+      "vạn",
+      "mười nghìn",
+      "10.000",
+      "10 nghìn"
+    ]
   },
   "proper_noun_strategy_by_source": {
-    "zh": ["sino_vietnamese", "hybrid_keep_latin_ip"],
-    "ja": ["keep_hepburn_romaji", "localized_titles"],
-    "ko": ["keep_revised_romanization", "sino_vietnamese_for_murim"],
-    "en": ["keep_original_latin", "localized_titles"]
+    "zh": [
+      "sino_vietnamese",
+      "hybrid_keep_latin_ip"
+    ],
+    "ja": [
+      "keep_hepburn_romaji",
+      "localized_titles"
+    ],
+    "ko": [
+      "keep_revised_romanization",
+      "sino_vietnamese_for_murim"
+    ],
+    "en": [
+      "keep_original_latin",
+      "localized_titles"
+    ]
+  },
+  "profanity_policy": {
+    "enabled": true,
+    "matcher_mode": "word_boundary",
+    "strategy": "equivalent_intensity",
+    "uppercase_explicit": false,
+    "explicit_terms": [
+      "cặc",
+      "lồn",
+      "địt",
+      "đụ",
+      "buồi",
+      "dái",
+      "phịch"
+    ],
+    "safe_compounds": [
+      "ngồi phịch",
+      "bệt phịch",
+      "rơi phịch",
+      "ngã phịch",
+      "đánh phịch",
+      "béo phịch",
+      "phịch xuống",
+      "phịch một tiếng",
+      "dái tai"
+    ],
+    "polysemy_terms": [
+      "phịch",
+      "dái",
+      "đít"
+    ],
+    "style_options": [
+      "uppercase_explicit",
+      "euphemism_or_pun",
+      "masked_asterisk",
+      "equivalent_intensity"
+    ],
+    "platform_filter_disclaimer": "Stylistic ALL-CAPS (uppercase_explicit) is a formatting convention and is NOT guaranteed to bypass publishing platform censorship filters. Choose from uppercase_explicit, euphemism_or_pun, masked_asterisk, or equivalent_intensity per target platform."
   }
 }

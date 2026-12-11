@@ -146,6 +146,7 @@ def scan_chapter_pair(
     profile: dict[str, Any],
     master_terms: list[dict[str, Any]],
     watchlist: list[dict[str, Any]],
+    workspace: Path | None = None,
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     eff = profile["effective_config"]
@@ -539,6 +540,18 @@ def scan_chapter_pair(
         if m_ocr:
             _add("zh_ocr_artifact", "info", f"Possible Chinese OCR artifact {m_ocr.group(0).strip()!r} (advisory)", m_ocr.group(0))
 
+    # 11g. Multilingual script-aware explicit_profanity advisory (preset + NOVEL_PROFILE policy-driven, 0 hardcoded language terms)
+    prof_pol = c.resolve_profanity_policy(profile, workspace=workspace)
+    if prof_pol.get("enabled", False):
+        for para in dst_paras:
+            for ph in c.scan_explicit_profanity(para, prof_pol):
+                _add(
+                    "explicit_profanity",
+                    "info",
+                    f"Explicit profanity token {ph['matched_text']!r} (matcher={ph['matcher_mode']}, strategy={prof_pol.get('strategy')}; advisory)",
+                    ph["matched_text"],
+                )
+
     return findings
 
 
@@ -600,6 +613,7 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
                 profile=profile,
                 master_terms=mg.get("terms", []),
                 watchlist=bstate.get("w4_watchlist", []),
+                workspace=workspace,
             )
         )
 

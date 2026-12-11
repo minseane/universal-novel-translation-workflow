@@ -2,7 +2,9 @@
   "schema_version": 1,
   "lang_code": "ja",
   "display_name": "Japanese",
-  "script_variants": ["ja-JP"],
+  "script_variants": [
+    "ja-JP"
+  ],
   "rtl": false,
   "word_spaced": false,
   "case_sensitive": false,
@@ -17,7 +19,33 @@
     "script": "japanese",
     "kana_required": true,
     "diacritic_chars": "",
-    "stopwords": ["の", "に", "は", "を", "た", "が", "で", "て", "と", "し", "れ", "さ", "ある", "いる", "する", "から", "まで", "こと", "もの", "よう", "ない", "この", "その", "それ", "また"]
+    "stopwords": [
+      "の",
+      "に",
+      "は",
+      "を",
+      "た",
+      "が",
+      "で",
+      "て",
+      "と",
+      "し",
+      "れ",
+      "さ",
+      "ある",
+      "いる",
+      "する",
+      "から",
+      "まで",
+      "こと",
+      "もの",
+      "よう",
+      "ない",
+      "この",
+      "その",
+      "それ",
+      "また"
+    ]
   },
   "pronoun_system_complexity": "very_high",
   "requires_pairwise_pronoun_matrix": true,
@@ -31,7 +59,9 @@
     "allow_nbsp": false,
     "allow_space_before_exclamation_question": false,
     "omit_period_before_closing_bracket": true,
-    "dialogue_quote_styles": ["corner_brackets"],
+    "dialogue_quote_styles": [
+      "corner_brackets"
+    ],
     "dialogue_quote_style": "corner_brackets",
     "cldr_delimiters": {
       "quotation_start": "「",
@@ -48,14 +78,59 @@
   },
   "magnitude_false_friends": {
     "yi_false_friends": [],
-    "yi_valid_multipliers": ["億"],
+    "yi_valid_multipliers": [
+      "億"
+    ],
     "wan_false_friends": [],
-    "wan_valid_multipliers": ["万"]
+    "wan_valid_multipliers": [
+      "万"
+    ]
   },
   "proper_noun_strategy_by_source": {
-    "zh": ["kanji_with_ruby_or_katakana_reading", "sino_japanese_onyomi_for_historical"],
-    "ko": ["katakana_phonetic", "kanji_for_murim"],
-    "en": ["katakana_standard"],
-    "ja": ["preserve"]
+    "zh": [
+      "kanji_with_ruby_or_katakana_reading",
+      "sino_japanese_onyomi_for_historical"
+    ],
+    "ko": [
+      "katakana_phonetic",
+      "kanji_for_murim"
+    ],
+    "en": [
+      "katakana_standard"
+    ],
+    "ja": [
+      "preserve"
+    ]
+  },
+  "profanity_policy": {
+    "enabled": true,
+    "matcher_mode": "substring_with_exclusions",
+    "strategy": "equivalent_intensity",
+    "uppercase_explicit": false,
+    "explicit_terms": [
+      "ファック",
+      "くそったれ",
+      "クソッタレ",
+      "ちんこ",
+      "まんこ",
+      "クソ野郎"
+    ],
+    "safe_compounds": [
+      "くそ真面目",
+      "めくそ",
+      "はなくそ",
+      "みみくそ",
+      "おちんこ"
+    ],
+    "polysemy_terms": [
+      "くそ",
+      "クソ"
+    ],
+    "style_options": [
+      "euphemism_or_pun",
+      "masked_asterisk",
+      "equivalent_intensity"
+    ],
+    "platform_filter_disclaimer": "Stylistic ALL-CAPS (uppercase_explicit) is a formatting convention and is NOT guaranteed to bypass publishing platform censorship filters. Choose from uppercase_explicit, euphemism_or_pun, masked_asterisk, or equivalent_intensity per target platform."
   }
 }

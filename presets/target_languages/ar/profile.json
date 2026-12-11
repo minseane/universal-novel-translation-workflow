@@ -2,7 +2,11 @@
   "schema_version": 1,
   "lang_code": "ar",
   "display_name": "Arabic",
-  "script_variants": ["ar-SA", "ar-EG", "ar-001"],
+  "script_variants": [
+    "ar-SA",
+    "ar-EG",
+    "ar-001"
+  ],
   "rtl": true,
   "word_spaced": true,
   "case_sensitive": false,
@@ -16,7 +20,33 @@
   "detection_markers": {
     "script": "arabic",
     "diacritic_chars": "ًٌٍَُِّْٰ",
-    "stopwords": ["في", "من", "على", "إلى", "أن", "هذا", "هذه", "التي", "الذي", "كان", "كانت", "مع", "عن", "لا", "ما", "لم", "لن", "قد", "هو", "هي", "هم", "إلا", "لكن", "بين", "عند"]
+    "stopwords": [
+      "في",
+      "من",
+      "على",
+      "إلى",
+      "أن",
+      "هذا",
+      "هذه",
+      "التي",
+      "الذي",
+      "كان",
+      "كانت",
+      "مع",
+      "عن",
+      "لا",
+      "ما",
+      "لم",
+      "لن",
+      "قد",
+      "هو",
+      "هي",
+      "هم",
+      "إلا",
+      "لكن",
+      "بين",
+      "عند"
+    ]
   },
   "pronoun_system_complexity": "very_high",
   "requires_pairwise_pronoun_matrix": true,
@@ -29,7 +59,11 @@
     "soft_em_dash_warning": true,
     "allow_nbsp": false,
     "allow_space_before_exclamation_question": false,
-    "dialogue_quote_styles": ["guillemets", "double_quotes", "em_dash_dialogue"],
+    "dialogue_quote_styles": [
+      "guillemets",
+      "double_quotes",
+      "em_dash_dialogue"
+    ],
     "dialogue_quote_style": "guillemets",
     "cldr_delimiters": {
       "quotation_start": "«",
@@ -45,15 +79,71 @@
     "mid_sentence_prefix_regex": null
   },
   "magnitude_false_friends": {
-    "yi_false_friends": ["مليار", "مليارات", "بليون", "بلايين"],
-    "yi_valid_multipliers": ["مئة مليون", "مائة مليون", "مئتا مليون", "ملايين", "مليون"],
-    "wan_false_friends": ["ألف", "آلاف", "مليون"],
-    "wan_valid_multipliers": ["عشرة آلاف", "عشرات الآلاف", "10,000"]
+    "yi_false_friends": [
+      "مليار",
+      "مليارات",
+      "بليون",
+      "بلايين"
+    ],
+    "yi_valid_multipliers": [
+      "مئة مليون",
+      "مائة مليون",
+      "مئتا مليون",
+      "ملايين",
+      "مليون"
+    ],
+    "wan_false_friends": [
+      "ألف",
+      "آلاف",
+      "مليون"
+    ],
+    "wan_valid_multipliers": [
+      "عشرة آلاف",
+      "عشرات الآلاف",
+      "10,000"
+    ]
   },
   "proper_noun_strategy_by_source": {
-    "zh": ["arabic_phonetic_pinyin"],
-    "ja": ["arabic_phonetic_hepburn"],
-    "ko": ["arabic_phonetic_rr"],
-    "en": ["arabic_standard_transcription"]
+    "zh": [
+      "arabic_phonetic_pinyin"
+    ],
+    "ja": [
+      "arabic_phonetic_hepburn"
+    ],
+    "ko": [
+      "arabic_phonetic_rr"
+    ],
+    "en": [
+      "arabic_standard_transcription"
+    ]
+  },
+  "profanity_policy": {
+    "enabled": true,
+    "matcher_mode": "word_boundary",
+    "strategy": "equivalent_intensity",
+    "uppercase_explicit": false,
+    "explicit_terms": [
+      "شرموطة",
+      "كس",
+      "زب",
+      "عرص",
+      "منيوك"
+    ],
+    "safe_compounds": [
+      "كسر",
+      "كسور",
+      "كسل",
+      "زبدة",
+      "زبون"
+    ],
+    "polysemy_terms": [
+      "كس"
+    ],
+    "style_options": [
+      "euphemism_or_pun",
+      "masked_asterisk",
+      "equivalent_intensity"
+    ],
+    "platform_filter_disclaimer": "Stylistic ALL-CAPS (uppercase_explicit) is a formatting convention and is NOT guaranteed to bypass publishing platform censorship filters. Choose from uppercase_explicit, euphemism_or_pun, masked_asterisk, or equivalent_intensity per target platform."
   }
 }

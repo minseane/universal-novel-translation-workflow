@@ -53,7 +53,7 @@ class UNTWWave2TopologyAndDispatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             ws, novel, bid, bd = self._make_batch_ws(td)
 
-            # Pure M-only 30 items -> bounded sentinel slice (6 items), NOT 30/30!
+            # F08: QA2 / redteam / disjoint / expected_reviewers=2 / max_concurrent=2 are RETIRED in build-review-pkg
             m_items = [
                 {
                     "finding_id": f"UM_{i:03d}",
@@ -65,40 +65,40 @@ class UNTWWave2TopologyAndDispatchTests(unittest.TestCase):
                     "reader": f"line {i}",
                     "rationale": "MUST_NOT_LEAK",
                 }
-                for i in range(1, 31)
+                for i in range(1, 11)
             ]
             mp = bd / "staging" / "m_only.json"
             mp.write_text(json.dumps(m_items), encoding="utf-8")
+            for bad_flags in (
+                ["--review-topology", "redteam"],
+                ["--review-topology", "disjoint"],
+                ["--expected-reviewers", "2"],
+                ["--max-concurrent", "2"],
+            ):
+                with self.assertRaises(c.UNTWError) as ctx_ret:
+                    batch._dispatch([
+                        "--workspace", str(ws), "build-review-pkg",
+                        "--novel", novel, "--batch", bid,
+                        "--items", str(mp), "--out-dir", str(bd / "staging" / "pkg_retired"),
+                        *bad_flags,
+                    ])
+                self.assertEqual(ctx_ret.exception.code, "QA2_RETIRED")
+
+            # Single Independent QA package succeeds, strips rationale, and emits Compact 1-Record-Per-Line JSON
             _, res_m, _ = batch._dispatch([
                 "--workspace", str(ws), "build-review-pkg",
                 "--novel", novel, "--batch", bid,
                 "--items", str(mp), "--out-dir", str(bd / "staging" / "pkg_m"),
-                "--review-topology", "redteam", "--negative-space-chapters", "1,3",
+                "--review-topology", "single",
             ])
-            self.assertEqual(res_m["total_items"], 30)
-            self.assertEqual(res_m["qa2_total_items"], 6)
-            self.assertTrue(res_m["dual_review_scope"]["require_phase2a_independent"])
-            self.assertEqual(res_m["dual_review_scope"]["scope_version"], 2)
-            self.assertEqual(len(res_m["qa2_waves"]), 1)
-            qa2_txt = (bd / "staging" / "pkg_m" / res_m["qa2_waves"][0]["relpath"]).read_text(encoding="utf-8")
-            self.assertNotIn("MUST_NOT_LEAK", qa2_txt)
-            self.assertEqual(res_m["negative_space_manifest"]["chapters"], [1, 3])
-
-            # Mixed H + risk sentinel + plain M
-            mixed = [
-                {"finding_id": "UH_1", "chapter_id": 1, "line": 1, "blocking_level": "A", "category": "pronoun", "reader": "a"},
-                {"finding_id": "UM_S", "chapter_id": 2, "line": 2, "blocking_level": "B", "risk_flags": ["high_impact_family"], "reader": "b"},
-                {"finding_id": "UM_P", "chapter_id": 3, "line": 3, "blocking_level": "B", "reader": "c"},
-            ]
-            mxp = bd / "staging" / "mx.json"
-            mxp.write_text(json.dumps(mixed), encoding="utf-8")
-            _, res_mx, _ = batch._dispatch([
-                "--workspace", str(ws), "build-review-pkg",
-                "--novel", novel, "--batch", bid,
-                "--items", str(mxp), "--out-dir", str(bd / "staging" / "pkg_mx"),
-                "--review-topology", "redteam",
-            ])
-            self.assertEqual(res_mx["dual_review_scope"]["finding_ids"], ["UH_1", "UM_S"])
+            self.assertEqual(res_m["total_items"], 10)
+            self.assertEqual(res_m["expected_reviewers"], 1)
+            self.assertEqual(res_m["max_concurrent_reviewers"], 1)
+            self.assertGreaterEqual(len(res_m["waves"]), 1)
+            w_txt = (bd / "staging" / "pkg_m" / res_m["waves"][0]["relpath"]).read_text(encoding="utf-8")
+            self.assertNotIn("MUST_NOT_LEAK", w_txt)
+            sa_lines = (bd / "staging" / "pkg_m" / "shared_authority_compact.json").read_text(encoding="utf-8").splitlines()
+            self.assertTrue(all(len(ln) < 1024 for ln in sa_lines))
 
     def test_term_locus_delta_and_lossless_radar_compact_view(self):
         with tempfile.TemporaryDirectory() as td:
@@ -150,7 +150,7 @@ class UNTWWave2TopologyAndDispatchTests(unittest.TestCase):
             d14 = batch.compute_term_locus_delta("第1章 试\n\n甲乙丙\n", ["甲", "丙"], ["甲乙丙"])
             self.assertFalse(d14["safe_exact_equivalence"])
 
-            # F11 + F18: QA2 wave splitting & negative-space fail-closed on missing chapter
+            # F08 + F11 + F3: Single-reviewer wave splitting works, and corrupt legacy qa2_waves in an archived manifest still fails closed in check-a51
             two_h = [
                 {"finding_id": "UH1", "chapter_id": 1, "line": 1, "blocking_level": "A", "category": "accuracy", "reader": "a"},
                 {"finding_id": "UH2", "chapter_id": 1, "line": 2, "blocking_level": "A", "category": "accuracy", "reader": "b"},
@@ -161,15 +161,15 @@ class UNTWWave2TopologyAndDispatchTests(unittest.TestCase):
                 "--workspace", str(ws), "build-review-pkg",
                 "--novel", novel, "--batch", bid,
                 "--items", str(th_p), "--out-dir", str(bd / "staging" / "pkg_f11"),
-                "--review-topology", "redteam", "--wave-max-items", "1",
+                "--review-topology", "serial", "--wave-max-items", "1",
             ])
-            self.assertEqual(len(res_f11["qa2_waves"]), 2)
+            self.assertEqual(len(res_f11["waves"]), 2)
             with self.assertRaises(c.UNTWError) as ctx_ns:
                 batch._dispatch([
                     "--workspace", str(ws), "build-review-pkg",
                     "--novel", novel, "--batch", bid,
                     "--items", str(th_p), "--out-dir", str(bd / "staging" / "pkg_f18_miss"),
-                    "--review-topology", "redteam", "--negative-space-chapters", "99",
+                    "--review-topology", "single", "--negative-space-chapters", "99",
                 ])
             self.assertEqual(ctx_ns.exception.code, "NEGATIVE_SPACE_CHAPTER_MISSING")
 

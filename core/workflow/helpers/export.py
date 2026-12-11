@@ -565,13 +565,19 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             cleaned = _strip_author_notes(sp.normalized_text, profile["author_note_policy"])
             pub_tuples.append((ch, sp.heading_line, cleaned))
 
-        # Truthful verification level (never over-claim on mixed batches!)
+        # Truthful verification level (never over-claim on mixed or main-only batches!)
         all_sem_verified = (
             bstate["lifecycle_flags"]["semantic_verified"]
             and not bstate["spot_checked"]
             and all(bstate["chapters"][str(ch)]["state"] == "verified" for ch in pub_chapters)
         )
-        verification_level = "SEMANTIC_VERIFIED" if all_sem_verified else "SPOT_CHECKED"
+        independent_qa_exp = False if bstate.get("qa_mode") == "light_mode" else bool(bstate.get("independent_qa_enabled", True))
+        if not all_sem_verified:
+            verification_level = "SPOT_CHECKED"
+        elif independent_qa_exp:
+            verification_level = "INDEPENDENT_VERIFIED"
+        else:
+            verification_level = "FULL_SEMANTIC_MAIN_ONLY"
 
         hold_set = {int(hch) for hch in bstate.get("chapters_hold", [])}
         full_reader_chs = [ch for ch in sorted(spans) if ch not in hold_set]
@@ -786,6 +792,39 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                 raise c.UNTWError(c.EXIT_CONFLICT, "ZIP_ALIAS_COLLISION", "--out-zip collides with export directory, payload file, or receipt.")
             zip_bytes, zip_sha = c.build_zip_bytes([(fn, payload) for fn, payload in sorted(planned_writes, key=lambda x: x[0])])
 
+        # WP-4: Non-blocking pre-export multilingual explicit profanity advisory scan (active consumer in W5_CORRECTION_EXPORT.md)
+        prof_pol_exp = c.resolve_profanity_policy(profile, workspace=workspace)
+        exp_prof_samples: list[dict[str, Any]] = []
+        exp_prof_chs: set[int] = set()
+        exp_prof_total = 0
+        if prof_pol_exp.get("enabled", False):
+            for ch_e, _hdg_e, cleaned_e in pub_tuples:
+                for ph in c.scan_explicit_profanity(cleaned_e, prof_pol_exp):
+                    exp_prof_total += 1
+                    exp_prof_chs.add(ch_e)
+                    if len(exp_prof_samples) < 20:
+                        exp_prof_samples.append({
+                            "chapter": ch_e,
+                            "term": ph["term"],
+                            "matched_text": ph["matched_text"],
+                            "matcher_mode": ph["matcher_mode"],
+                        })
+        explicit_profanity_hits_doc: dict[str, Any] = {
+            "total_hits": exp_prof_total,
+            "chapters_with_hits": sorted(exp_prof_chs),
+            "sample_hits": exp_prof_samples,
+            "matcher_mode": prof_pol_exp.get("matcher_mode"),
+            "strategy": prof_pol_exp.get("strategy"),
+            "uppercase_explicit": bool(prof_pol_exp.get("uppercase_explicit", False)),
+            "platform_filter_disclaimer": prof_pol_exp.get("platform_filter_disclaimer"),
+            "non_blocking": True,
+            "main_consumer_action": (
+                "Handle or explicitly disclose explicit_profanity_hits to user per W5_CORRECTION_EXPORT.md before delivering publish files."
+                if exp_prof_total > 0
+                else "none"
+            ),
+        }
+
         written_files = {fname: c.sha256_bytes(payload) for fname, payload in planned_writes}
         receipt = {
             "schema_version": 1,
@@ -797,6 +836,10 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             "full_reader_omitted": publish_only,
             "source_reader_relpath": f"batches/{args.batch}/Reader_CURRENT.txt",
             "verification_level": verification_level,
+            "independent_qa_enabled": independent_qa_exp,
+            "independent_verified": (all_sem_verified and independent_qa_exp),
+            "adjudicated_subjective_exception": bool(bstate.get("adjudicated_subjective_exception", False)),
+            "explicit_profanity_hits": explicit_profanity_hits_doc,
             "semantic_verified": all_sem_verified,
             "audited_chapters": list(bstate.get("audited_chapters", [])),
             "reader_current_sha": live_rdr_sha,

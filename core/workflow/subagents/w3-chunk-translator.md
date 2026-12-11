@@ -14,7 +14,7 @@
 ## 8 Shift-Left Quality Rules
 1. Follow the priority order: **Accuracy > Terminology > Naturalness > Voice > Pragmatic equivalence > Cultural fit**.
 2. Enforce `CANON_STYLE.md` (`S01` Pair-Wise Pronoun Matrix), `# CAST - CHARACTER GENDERS`, and target-script punctuation (`8`-script target verifier & Latin sibling separation validate automatically after write).
-3. Preserve `Protected Choices`, character sociolects, intentional `NEGATIVE_KEEP` exceptions, and authorial cadence without flattening rough or idiosyncratic dialogue.
+3. Preserve `Protected Choices`, character sociolects, intentional `NEGATIVE_KEEP` exceptions, and authorial cadence without flattening rough or idiosyncratic dialogue. Apply **Multilingual Slang & Profanity Shift-Left Fidelity (WP-4)**: translate internet slang, euphemisms, homophone profanity, and sharp banter (e.g., `J8`/`jer`/`草`/`你M`-class slang, culturally equivalent vulgarities) faithfully in register per `CANON_STYLE.md` / `profanity_policy` — never leave raw untranslated slang tokens behind, never over-sanitize gritty dialogue beyond the novel's chosen style, and distinguish stylistic ALL-CAPS convention from any guarantee of bypassing external platform filters.
 4. Keep certainty/hedging/negation markers exact (`perhaps`, `almost`, `not necessarily`); never fabricate omitted OCR text.
 5. Apply the 4-step idiom ladder: natural target idiom -> clear paraphrase -> preserve image with minimal gloss if plot-critical -> never invent fake idioms.
 6. Preserve 1:1 chapter headings, paragraph boundaries, `[...]` system UI tags, inline markers, and scene breaks (`***`).

@@ -914,7 +914,8 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
             self.assertEqual(ctx_r0.exception.code, "RAW0_SHA_MISMATCH")
             raw0_p.write_bytes(orig_raw0)
 
-            # 6. build-review-pkg --review-topology redteam rejects --expected-reviewers 1; accepts 2 + enforces evidence-bound session_id
+            # 6. F08: build-review-pkg retires redteam/disjoint/expected_reviewers=2; single-reviewer scene scope works;
+            # archived legacy QA2 manifests remain 100% read-only compatible in check-a51!
             items_p = bd / "staging" / "rt_items.json"
             _write_json(items_p, [{"finding_id": "F_01", "chapter_id": 1, "line": 3, "blocking_level": "A", "reader": "Lin Feng arrived at Azure Cloud City."}])
             with self.assertRaises(c.UNTWError) as ctx_er:
@@ -923,17 +924,30 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
                     "--items", str(items_p), "--out-dir", str(bd / "staging" / "pkg_bad"),
                     "--review-topology", "redteam", "--expected-reviewers", "1",
                 ])
-            self.assertEqual(ctx_er.exception.code, "INVALID_EXPECTED_REVIEWERS")
+            self.assertEqual(ctx_er.exception.code, "QA2_RETIRED")
 
             pkg_dir = bd / "staging" / "pkg_rt"
             _, pkg_res, _ = batch._dispatch([
                 "--workspace", str(ws), "build-review-pkg", "--novel", "u13_a51", "--batch", bid,
                 "--items", str(items_p), "--out-dir", str(pkg_dir),
-                "--authority-scope", "scene", "--scene-radius", "1", "--review-topology", "redteam",
+                "--authority-scope", "scene", "--scene-radius", "1", "--review-topology", "single",
             ])
-            self.assertEqual(pkg_res["recommended_topology"], "2_PRIMARY_PLUS_REDTEAM")
-            self.assertEqual(pkg_res["expected_reviewers"], 2)
+            self.assertEqual(pkg_res["recommended_topology"], "1_SINGLE")
+            self.assertEqual(pkg_res["expected_reviewers"], 1)
             self.assertEqual(pkg_res["authority_scope_effective"], "scene")
+            # Simulate archived legacy v1.4.x 2_PRIMARY_PLUS_REDTEAM manifest on disk to verify read-only compat in check-a51
+            man_rt_p = pkg_dir / "review_pkg_manifest.json"
+            man_rt_doc = json.loads(man_rt_p.read_text(encoding="utf-8"))
+            man_rt_doc["recommended_topology"] = "2_PRIMARY_PLUS_REDTEAM"
+            man_rt_doc["expected_reviewers"] = 2
+            man_rt_doc["require_phase2a_independent"] = True
+            man_rt_doc["dual_review_scope"] = {
+                "scope_version": 2,
+                "finding_ids": ["F_01"],
+                "require_phase2a_independent": True,
+            }
+            man_rt_doc["qa2_waves"] = list(pkg_res["waves"])
+            _write_json(man_rt_p, man_rt_doc)
             sauth = json.loads((pkg_dir / "shared_authority_compact.json").read_text(encoding="utf-8"))
             term_srcs = {t["source"] for t in sauth["terms"]}
             self.assertIn("青云城", term_srcs)
@@ -1051,7 +1065,10 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
             bad_w1_bytes = b"{not valid json"
             w1_p.write_bytes(bad_w1_bytes)
             man_doc = json.loads(orig_man_bytes.decode("utf-8"))
-            man_doc["waves"][0]["review_package_sha256"] = c.sha256_bytes(bad_w1_bytes)
+            bad_w1_sha = c.sha256_bytes(bad_w1_bytes)
+            man_doc["waves"][0]["review_package_sha256"] = bad_w1_sha
+            if man_doc.get("qa2_waves"):
+                man_doc["qa2_waves"][0]["review_package_sha256"] = bad_w1_sha
             _write_json(man_p, man_doc)
             with self.assertRaises(c.UNTWError) as ctx_corrupt_w:
                 integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u13_a51", "--batch", bid])
@@ -1269,16 +1286,74 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
             self.assertEqual(idx_doc["semantic_evidence_notice"], "INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE")
             self.assertEqual(idx_doc["total_hits"], 6)
             by_cid = {h["candidate_id"]: h for h in idx_doc["hits"]}
-            self.assertEqual(by_cid["RAD_0001"]["reader_slice_line"], 2)
+            # F01: without provenance sidecar or detail.line_text, legacy context_sentences-only rows
+            # MUST NOT certify exact reader_slice_line (anchor_unverified=True), while detail.line_text DOES certify!
+            self.assertIsNone(by_cid["RAD_0001"]["reader_slice_line"])
+            self.assertTrue(by_cid["RAD_0001"]["anchor_unverified"])
             self.assertEqual(by_cid["RAD_0002"]["reader_slice_line"], 3)
+            self.assertFalse(by_cid["RAD_0002"].get("anchor_unverified", False))
             self.assertIsNone(by_cid["RAD_0003"]["reader_slice_line"])
             self.assertIsNone(by_cid["RAD_0005"]["reader_slice_line"])
-            slice_lines = (out_nc / "reader_slice.txt").read_text(encoding="utf-8").splitlines()
-            r6_line = by_cid["RAD_0006"]["reader_slice_line"]
-            self.assertIsNotNone(r6_line)
-            self.assertIn("Final line of chapter three", slice_lines[r6_line - 1])
+            self.assertIsNone(by_cid["RAD_0006"]["reader_slice_line"])
+            self.assertTrue(by_cid["RAD_0006"]["anchor_unverified"])
             self.assertLessEqual(len(by_cid["RAD_0006"]["reader_snippet"]), 100)
             self.assertIsNone(by_cid["RAD_0007"]["reader_slice_line"])
+            self.assertEqual(idx_doc["unverified_anchor_count"], 2)
+
+            # With valid provenance sidecar (fresh radar.py scan), ALL absolute_line anchors certify exact slice_line!
+            prov_p = radar_p.with_name(radar_p.name + ".provenance.json")
+            _write_json(prov_p, {
+                "schema_version": 1,
+                "novel_id": "u_w5_b23",
+                "batch_id": bid,
+                "radar_sha256": radar_sha_before,
+                "reader_sha256": rdr_sha,
+                "source_sha256": c.sha256_file(bd / "SOURCE_CLEAN.txt"),
+            })
+            out_nc_prov = bd / "staging" / "w4_nc_1_3_prov"
+            batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "u_w5_b23", "--batch", bid,
+                "--chapters", "1,3", "--mode", "w4-semantic", "--out-dir", str(out_nc_prov),
+                "--radar", str(radar_p),
+            ])
+            idx_prov = json.loads((out_nc_prov / "radar_window_index.json").read_text(encoding="utf-8"))
+            self.assertEqual(idx_prov["unverified_anchor_count"], 0)
+            by_cid_p = {h["candidate_id"]: h for h in idx_prov["hits"]}
+            self.assertEqual(by_cid_p["RAD_0001"]["reader_slice_line"], 2)
+            self.assertEqual(by_cid_p["RAD_0002"]["reader_slice_line"], 3)
+            slice_lines = (out_nc_prov / "reader_slice.txt").read_text(encoding="utf-8").splitlines()
+            r6_line = by_cid_p["RAD_0006"]["reader_slice_line"]
+            self.assertIsNotNone(r6_line)
+            self.assertIn("Final line of chapter three", slice_lines[r6_line - 1])
+            prov_p.unlink()
+
+            # F01 exact regression test: inserting a non-empty line at L2 shifts real L3 -> L4,
+            # leaving neighboring sentence ("Lin Feng departed.") at L3; legacy context_sentences MUST NOT certify L3!
+            f01_rad = bd / "staging" / "radar_f01_l2_insert.jsonl"
+            f01_rad.write_text(
+                json.dumps({
+                    "candidate_id": "RAD_F01", "kind": "watchlist_hit", "chapter_id": 1,
+                    "coord_mode": "absolute_line", "anchor": "L3",
+                    "context_sentences": ["Lin Feng departed.", "Line with stray token here."],
+                    "detail": {"term_source": "风", "branch": "C", "expected_target": "Feng"},
+                }, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            f01_shifted = reader_txt.replace("Chapter 1: One\n", "Chapter 1: One\nInserted non-empty line at L2.\n", 1)
+            (bd / "Reader_CURRENT.txt").write_text(f01_shifted, encoding="utf-8", newline="\n")
+            f01_out = bd / "staging" / "w4_f01_out"
+            batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "u_w5_b23", "--batch", bid,
+                "--chapters", "1", "--mode", "w4-semantic", "--out-dir", str(f01_out),
+                "--radar", str(f01_rad),
+            ])
+            f01_idx = json.loads((f01_out / "radar_window_index.json").read_text(encoding="utf-8"))
+            self.assertEqual(f01_idx["unverified_anchor_count"], 1)
+            self.assertIsNone(f01_idx["hits"][0]["reader_slice_line"])
+            self.assertTrue(f01_idx["hits"][0]["anchor_unverified"])
+            self.assertEqual(f01_idx["hits"][0]["anchor"], "L3")
+            self.assertEqual(f01_idx["hits"][0]["candidate_id"], "RAD_F01")
+            (bd / "Reader_CURRENT.txt").write_text(reader_txt, encoding="utf-8", newline="\n")
             self.assertEqual(by_cid["RAD_0007"]["detail"]["ordinary_senses_note"], "Custom exception note ch3.")
 
             # 3. Track B3: reduce-staging --check-only (0 disk writes!)
@@ -1409,6 +1484,389 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
                     "--stage", "w4", "--inputs", str(w4_bad_to), "--check-only",
                 ])
             self.assertEqual(ctx_badto.exception.code, "INVALID_TOOL_OBLIGATIONS")
+
+
+class TestW5PipelineOptF08ProfanityUNTW(unittest.TestCase):
+    """Comprehensive AC-9..AC-14 coverage for UNTW: F08+Q2, WP-2 optimizations, F06/F07, WP-4 multilingual profanity."""
+
+    def _seed_batch(
+        self,
+        ws: Path,
+        novel: str,
+        *,
+        target_lang: str = "vi",
+        qa_mode: str = "full_mode",
+        review_scope: str = "all",
+        independent_qa: str = "auto",
+    ) -> tuple[Path, Path, str, str]:
+        batch._dispatch([
+            "--workspace", str(ws), "init-novel", "--novel", novel,
+            "--source-lang", "zh", "--target-lang", target_lang,
+            "--w3-lane", "agent_direct", "--qa-mode", qa_mode, "--review-scope", review_scope,
+        ])
+        nd = ws / "novels" / novel
+        src = nd / "SOURCE" / "ORIGINAL" / "ch1_2.txt"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text(
+            "第1章 起步\n林风走进青云城。\n他回头看了一眼。\n\n"
+            "第2章 前行\n青云城外风雪交加。\n众人沉默前行。\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        _, res_s, _ = batch._dispatch([
+            "--workspace", str(ws), "start", "--novel", novel, "--range", "1-2",
+            "--session", "s_main", "--independent-qa", independent_qa,
+        ])
+        bid = res_s["batch_id"]
+        bd = nd / "batches" / bid
+        _, res_cs, _ = batch._dispatch([
+            "--workspace", str(ws), "check-source", "--novel", novel, "--batch", bid,
+            "--source", str(src), "--build-map",
+        ])
+        self.assertIn("volume_stats", res_cs)
+        self.assertEqual(res_cs["volume_stats"]["chapter_count"], 2)
+        self.assertIn("chapter_char_stats", res_cs["volume_stats"])
+        (bd / "Reader_CURRENT.txt").write_text(
+            "Chương 1: Khởi bước\nLâm Phong bước vào Thanh Vân Thành.\nHắn quay đầu nhìn một cái.\n\n"
+            "Chương 2: Tiến bước\nNgoài Thanh Vân Thành gió tuyết mịt mù.\nMọi người lặng lẽ bước đi.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (bd / "RAW0.txt").write_bytes((bd / "Reader_CURRENT.txt").read_bytes())
+        live_sha = c.sha256_file(bd / "Reader_CURRENT.txt")
+        bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+        bs["source_clean_sha"] = c.sha256_file(bd / "SOURCE_CLEAN.txt")
+        bs["raw0_sha"] = live_sha
+        bs["reader_current_sha"] = live_sha
+        bs["lifecycle_flags"]["file_ready"] = True
+        bs["lifecycle_flags"]["batch_effective"] = True
+        for ch_k in ("1", "2"):
+            bs.setdefault("chapters", {}).setdefault(ch_k, {})
+            bs["chapters"][ch_k]["state"] = "verified"
+            bs["chapters"][ch_k]["input_sha256"] = live_sha
+            bs["chapters"][ch_k]["reviewed_authority_version"] = bs.get("authority_version", 1)
+        bs["last_diffed_authority_version"] = bs.get("authority_version", 1)
+        _write_json(bd / "BATCH_STATE.json", bs)
+        return nd, bd, bid, live_sha
+
+    def _base_ledger(self, live_sha: str, *, session_id: str = "s_w4") -> list[dict[str, Any]]:
+        def _mk(op_id: str, ch: int | None, state: str, *, pass_id: str = "P1", action_status: str = "SUMMARY", rmode: str = "RADAR") -> dict[str, Any]:
+            return {
+                "operation_id": op_id, "pass_id": pass_id, "chapter_id": ch,
+                "state": state, "input_sha256": live_sha, "coord_mode": "anchor_quote",
+                "action": "verify", "family_id": None, "finding_id": None,
+                "root_issue_id": None, "candidate_key": None,
+                "owner_job": "JOB3_REVIEW_ONLY", "consumer": "check_a51",
+                "action_status": action_status, "review_mode": rmode, "verdict": "PASS",
+                "review_package_sha256": None, "reader_readback_sha": live_sha,
+                "blocking_level": "NONE", "fix_loop_count": 0,
+                "scope_expansion_reason": None, "evidence_ref": None,
+                "readback_sha": live_sha, "session_id": session_id,
+                "timestamp": "2026-12-11T00:00:00Z",
+            }
+        rows: list[dict[str, Any]] = []
+        for ch in (1, 2):
+            rows.append(_mk(f"OP_R_{ch}", ch, "radar_done", pass_id="L1", rmode="RADAR"))
+            rows.append(_mk(f"OP_S_{ch}", ch, "semantic_reviewed", pass_id="L2", rmode="SELF_REVIEW"))
+        rows.append(_mk("OP_W1W4_SUM", None, "summary", pass_id="W1-W4", rmode="SELF_REVIEW"))
+        return rows
+
+    def test_f08_q2_matrix_off_anti_waiver_contamination_and_subjective_firewall(self) -> None:
+        from core.workflow.helpers import export as _export  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+
+            # 1. light_mode rejects --independent-qa on fail-closed
+            batch._dispatch([
+                "--workspace", str(ws), "init-novel", "--novel", "u_light_clash",
+                "--source-lang", "zh", "--target-lang", "vi",
+                "--qa-mode", "light_mode", "--review-scope", "flagged_only",
+            ])
+            with self.assertRaises(c.UNTWError) as ctx_lm:
+                batch._dispatch([
+                    "--workspace", str(ws), "start", "--novel", "u_light_clash", "--range", "1-2",
+                    "--session", "s_lm", "--qa-mode", "light_mode", "--independent-qa", "on",
+                ])
+            self.assertEqual(ctx_lm.exception.code, "LIGHT_MODE_INDEPENDENT_QA_CONFLICT")
+
+            # 2. full_mode + --independent-qa off -> FULL_SEMANTIC_MAIN_ONLY, build-review-pkg blocked
+            nd, bd, bid, live_sha = self._seed_batch(ws, "u_off_ok", independent_qa="off")
+            items_p = bd / "staging" / "it.json"
+            _write_json(items_p, [{"finding_id": "F1", "chapter_id": 1, "line": 2, "blocking_level": "A", "reader": "x"}])
+            with self.assertRaises(c.UNTWError) as ctx_dis:
+                batch._dispatch([
+                    "--workspace", str(ws), "build-review-pkg", "--novel", "u_off_ok", "--batch", bid,
+                    "--items", str(items_p), "--out-dir", str(bd / "staging" / "pkg_dis"),
+                ])
+            self.assertEqual(ctx_dis.exception.code, "INDEPENDENT_QA_DISABLED")
+
+            def _wl(p: Path, rows: list[dict[str, Any]]) -> None:
+                p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8", newline="\n")
+
+            _wl(bd / "QA_LEDGER.jsonl", self._base_ledger(live_sha))
+            rc_a51, res_a51, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_off_ok", "--batch", bid])
+            self.assertEqual(rc_a51, 0)
+            self.assertEqual(res_a51["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
+
+            # 3. Anti-waiver: unresolved INDEPENDENT FAIL still blocks even when independent_qa_enabled == False
+            fail_row = {
+                "operation_id": "OP_FAIL_1", "pass_id": "L4", "chapter_id": 1,
+                "state": "patched", "input_sha256": live_sha, "coord_mode": "anchor_quote",
+                "action": "PATCH", "family_id": None, "finding_id": "F_UNRES",
+                "root_issue_id": None, "candidate_key": None,
+                "owner_job": "JOB3_REVIEW_ONLY", "consumer": "W4",
+                "action_status": "UNRESOLVED", "review_mode": "INDEPENDENT", "verdict": "FAIL",
+                "review_package_sha256": None, "reader_readback_sha": live_sha,
+                "blocking_level": "A", "fix_loop_count": 0,
+                "scope_expansion_reason": None, "evidence_ref": None,
+                "readback_sha": live_sha, "session_id": "s_qa1",
+                "timestamp": "2026-12-11T00:00:01Z",
+            }
+            _wl(bd / "QA_LEDGER.jsonl", self._base_ledger(live_sha) + [fail_row])
+            with self.assertRaises(c.UNTWError) as ctx_aw:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_off_ok", "--batch", bid])
+            self.assertEqual(ctx_aw.exception.code, "UNRESOLVED_INDEPENDENT_QA_FAIL")
+
+            # 4. W3 translator self-grading in OFF mode requires fresh non-translator W4 semantic_reviewed
+            # (and sticky contamination_flag=CONTAMINATED remains permanently blocked with BLIND_CONTEXT_CONTAMINATED)
+            bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            bs["raw0_origin"] = "w3_direct"
+            bs["w3_translator_sessions"] = ["s_w3_trans"]
+            _write_json(bd / "BATCH_STATE.json", bs)
+            _wl(bd / "QA_LEDGER.jsonl", self._base_ledger(live_sha, session_id="s_w3_trans"))
+            with self.assertRaises(c.UNTWError) as ctx_cont:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_off_ok", "--batch", bid])
+            self.assertEqual(ctx_cont.exception.code, "W3_CONTAMINATED_REQUIRES_FRESH_W4")
+            _wl(bd / "QA_LEDGER.jsonl", self._base_ledger(live_sha, session_id="s_w4_fresh"))
+            rc_cf, res_cf, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_off_ok", "--batch", bid])
+            self.assertEqual(rc_cf, 0)
+            self.assertEqual(res_cf["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
+            bs["contamination_flag"] = "CONTAMINATED"
+            _write_json(bd / "BATCH_STATE.json", bs)
+            with self.assertRaises(c.UNTWError) as ctx_stick:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_off_ok", "--batch", bid])
+            self.assertEqual(ctx_stick.exception.code, "BLIND_CONTEXT_CONTAMINATED")
+
+            # 5. Q2 Firewall in ON mode: hard-bans OBJECTIVE_DEFECT, allows CANON_OR_STYLE_JUDGMENT (1..2 rounds)
+            nd2, bd2, bid2, sha2 = self._seed_batch(ws, "u_q2_fw", independent_qa="on")
+            adj_obj = bd2 / "staging" / "adj_obj.json"
+            _write_json(adj_obj, {
+                "receipt_kind": "single_qa_adjudication_receipt",
+                "ceo_approved": True, "novel_id": "u_q2_fw", "batch_id": bid2,
+                "chapter_id": 1, "finding_id": "F_Q2", "live_reader_sha": sha2,
+                "disputing_sessions": ["s_qa1"], "counter_evidence_rounds": 1,
+                "dispute_category": "OBJECTIVE_DEFECT",
+                "primary_evidence_summary": "mistranslated", "decision_basis": "override",
+            })
+            fail_q2 = {
+                "operation_id": "OP_Q2_F", "pass_id": "L4", "chapter_id": 1,
+                "state": "patched", "input_sha256": sha2, "coord_mode": "anchor_quote",
+                "action": "PATCH", "family_id": None, "finding_id": "F_Q2",
+                "root_issue_id": None, "candidate_key": None,
+                "owner_job": "JOB3_REVIEW_ONLY", "consumer": "W4",
+                "action_status": "UNRESOLVED", "review_mode": "INDEPENDENT", "verdict": "FAIL",
+                "review_package_sha256": None, "reader_readback_sha": sha2,
+                "blocking_level": "A", "fix_loop_count": 0,
+                "scope_expansion_reason": None, "evidence_ref": None,
+                "readback_sha": sha2, "adjudication_receipt_ref": "staging/adj_obj.json",
+                "session_id": "s_qa1", "timestamp": "2026-12-11T00:00:01Z",
+            }
+            _wl(bd2 / "QA_LEDGER.jsonl", self._base_ledger(sha2) + [fail_q2])
+            with self.assertRaises(c.UNTWError) as ctx_obj:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_q2_fw", "--batch", bid2])
+            self.assertEqual(ctx_obj.exception.code, "ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN")
+
+            adj_subj = bd2 / "staging" / "adj_subj.json"
+            _write_json(adj_subj, {
+                "receipt_kind": "single_qa_adjudication_receipt",
+                "ceo_approved": True, "novel_id": "u_q2_fw", "batch_id": bid2,
+                "chapter_id": 1, "finding_id": "F_Q2", "live_reader_sha": sha2,
+                "disputing_sessions": ["s_qa1"], "counter_evidence_rounds": 2,
+                "dispute_category": "CANON_OR_STYLE_JUDGMENT",
+                "primary_evidence_summary": "Canon nickname choice confirmed by CEO",
+                "decision_basis": "CEO style call after 2 counter-evidence rounds",
+            })
+            fail_q2_ok = dict(fail_q2, adjudication_receipt_ref="staging/adj_subj.json")
+            _wl(bd2 / "QA_LEDGER.jsonl", self._base_ledger(sha2) + [fail_q2_ok])
+            rc_q2, res_q2, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_q2_fw", "--batch", bid2])
+            self.assertEqual(rc_q2, 0)
+            self.assertEqual(res_q2["verification_level"], "INDEPENDENT_VERIFIED")
+            self.assertTrue(res_q2["adjudicated_subjective_exception"])
+
+            # 6. Export propagates verification_level & close emits non-blocking w6_signals_summary
+            out_exp = bd2 / "exports" / "exp_q2"
+            rc_ex, res_ex, _ = _export._dispatch([
+                "--workspace", str(ws), "w5-export", "--novel", "u_q2_fw", "--batch", bid2,
+                "--publish-range", "1-2", "--out-dir", str(out_exp),
+            ])
+            self.assertEqual(rc_ex, 0)
+            self.assertEqual(res_ex["verification_level"], "INDEPENDENT_VERIFIED")
+            _, res_cl, _ = batch._dispatch([
+                "--workspace", str(ws), "close", "--novel", "u_q2_fw", "--batch", bid2, "--session", "s_main",
+            ])
+            self.assertIn("w6_signals_summary", res_cl)
+
+    def test_wp2_optimizations_prefs_and_wp4_multilingual_profanity(self) -> None:
+        from core.workflow.helpers import export as _export, guarded_patch as _gp, radar as _radar  # noqa: PLC0415
+        from core.workflow.tests import validate_schemas as _vs  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _make_ws(Path(tmp))
+            nd, bd, bid, live_sha = self._seed_batch(ws, "u_opt_prof", target_lang="vi", independent_qa="on")
+
+            # 1. Scoped prefs-set does not bump authority_version; novel override beats workspace default
+            bs_before = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            auth_before = bs_before.get("authority_version", 1)
+            batch._dispatch(["--workspace", str(ws), "prefs-set", "--scope", "workspace", "--default-independent-qa", "on", "--no-ask-lane", "on"])
+            batch._dispatch(["--workspace", str(ws), "prefs-set", "--scope", "novel", "--novel", "u_opt_prof", "--default-independent-qa", "off", "--no-ask-qa", "on"])
+            _, pg, _ = batch._dispatch(["--workspace", str(ws), "prefs-get"])
+            self.assertEqual(pg["preferences"]["novel_prefs"]["u_opt_prof"]["independent_qa"], False)
+            self.assertEqual(json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8")).get("authority_version", 1), auth_before)
+
+            # 2. Compact 1-Record-Per-Line JSON on W2_SHARED_GLOBAL_TERMS + W2 pipe/slash sentinel
+            mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
+            mg["terms"].append(_make_term("T_COMP", "青云城", "Thanh Vân Thành"))
+            _write_json(nd / "MASTER_GLOSSARY.json", mg)
+            _, sw_res, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "u_opt_prof", "--batch", bid,
+                "--chapters", "1", "--mode", "w2-source", "--shared-global",
+                "--out-dir", str(bd / "staging" / "w2_comp"),
+            ])
+            sg_files = list((bd / "staging").glob("W2_SHARED_GLOBAL_TERMS_*.json"))
+            self.assertTrue(sg_files)
+            self.assertTrue(all(len(ln) < 1024 for ln in sg_files[0].read_text(encoding="utf-8").splitlines()))
+
+            w2_in = bd / "staging" / "w2_pipe.jsonl"
+            w2_in.write_text(json.dumps({
+                "record_type": "new_term", "term_cn": "张三|李四", "proposed_target": "Trương Tam / Lý Tứ",
+                "category": "character", "chapters": [1],
+            }) + "\n", encoding="utf-8")
+            _, red_w2, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging", "--novel", "u_opt_prof", "--batch", bid,
+                "--stage", "w2", "--inputs", str(w2_in), "--out", str(bd / "staging" / "w2_red.json"),
+            ])
+            w2_red_doc = json.loads((bd / "staging" / "w2_red.json").read_text(encoding="utf-8"))
+            self.assertGreaterEqual(len(w2_red_doc.get("w2_pipe_slash_alias_warnings", [])), 1)
+
+            # 3. reduce-staging --stage w4-qa rejects MISSING_SESSION_ID and accepts line_anchor
+            qa_bad = bd / "staging" / "qa_nosess.jsonl"
+            qa_bad.write_text(json.dumps({"finding_id": "F1", "chapter_id": 1, "verdict": "PASS"}) + "\n", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_ms:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging", "--novel", "u_opt_prof", "--batch", bid,
+                    "--stage", "w4-qa", "--inputs", str(qa_bad), "--check-only",
+                ])
+            self.assertEqual(ctx_ms.exception.code, "MISSING_SESSION_ID")
+
+            qa_ok = bd / "staging" / "qa_ok.jsonl"
+            qa_ok.write_text(
+                json.dumps({"finding_id": "F1", "chapter_id": 1, "verdict": "PASS", "session_id": "s_qa1", "line_anchor": 2}) + "\n"
+                + json.dumps({
+                    "record_type": "task_result", "work_order_id": "WO_QA1", "role": "independent-qa-reviewer",
+                    "status": "DONE", "covered_scope": [1], "authority_version": auth_before, "reader_sha256": live_sha,
+                }) + "\n",
+                encoding="utf-8",
+            )
+            _, red_qa, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging", "--novel", "u_opt_prof", "--batch", bid,
+                "--stage", "w4-qa", "--inputs", str(qa_ok), "--check-only",
+            ])
+            self.assertEqual(red_qa["status"], "OK")
+
+            # 4. commit-deltas --check-only produces ZERO disk writes
+            delta_p = bd / "staging" / "chk_delta.jsonl"
+            delta_p.write_text(json.dumps({
+                "target_file": "MASTER_GLOSSARY.json", "op": "upsert",
+                "term": _make_term("T_DRY", "玄铁", "Huyền Thiết"),
+            }) + "\n", encoding="utf-8")
+            def _snap_tree(root: Path) -> dict[str, str]:
+                return {str(p.relative_to(root)): c.sha256_file(p) for p in sorted(root.rglob("*")) if p.is_file()}
+            before_snap = _snap_tree(ws)
+            rc_co, res_co, _ = _gp._dispatch([
+                "--workspace", str(ws), "commit-deltas", "--novel", "u_opt_prof", "--batch", bid,
+                "--deltas", str(delta_p), "--stage-context", "w2", "--check-only",
+            ])
+            self.assertEqual(rc_co, 0)
+            self.assertTrue(res_co["check_only"])
+            self.assertEqual(before_snap, _snap_tree(ws))
+
+            # 5. validate_schemas 1-line example hint on top-level error (len unchanged)
+            errs = _vs.validate_against_schema({"bad_only": True}, _vs.load_schema("BATCH_STATE"))
+            self.assertTrue(any("| example:" in e for e in errs), errs)
+
+            # 6. WP-4 True Multilingual Profanity across word_boundary (vi/en/ru/ar) & substring_with_exclusions (ja/zh/ko/th)
+            # 6a. All 15 Vietnamese safe trap cases -> 0% FP!
+            vi_prof = json.loads((REPO_ROOT / "presets" / "target_languages" / "vi" / "profile.json").read_text(encoding="utf-8"))["profanity_policy"]
+            vi_safe_traps = [
+                "Hắn ngồi phịch xuống ghế đá.",
+                "Nàng bệt phịch ngay giữa sân.",
+                "Cái túi rơi phịch xuống đất.",
+                "Lão ta ngã phịch một cú đau điếng.",
+                "Chiếc hộp đánh phịch tiếng nặng nề.",
+                "Đôi dái tai của vị lão tăng rất dày.",
+                "Hắn đá vào đít con ngựa cho nó chạy.",
+                "Đệt, sao hôm nay trời mưa to thế!",
+                "Đm thật chứ, ai lại đi làm vậy.",
+                "Ta đéo quan tâm bọn chúng nghĩ gì.",
+                "Hắn đếch thèm ngoái đầu lại.",
+                "Đù, chiêu kiếm này mạnh ngoài sức tưởng tượng.",
+                "Chiêu thức này ảo vãi luôn.",
+                "Đệch, suýt nữa thì hụt chân.",
+                "Mẹ kiếp, lại gặp phục kích nữa rồi!",
+            ]
+            for sent in vi_safe_traps:
+                self.assertEqual(c.scan_explicit_profanity(sent, vi_prof), [], f"False positive on trap: {sent}")
+            # Explicit VI terms ARE detected, and uppercase_explicit=True skips ALL-CAPS only
+            self.assertTrue(len(c.scan_explicit_profanity("Hắn chửi thề: địt cụ nhà ngươi!", vi_prof)) >= 1)
+            vi_prof_up = dict(vi_prof, uppercase_explicit=True)
+            self.assertEqual(c.scan_explicit_profanity("Hắn gầm lên: ĐỊT CỤ!", vi_prof_up), [])
+            self.assertTrue(len(c.scan_explicit_profanity("Hắn nói nhỏ: địt cụ!", vi_prof_up)) >= 1)
+            self.assertIn("NOT guaranteed", vi_prof["platform_filter_disclaimer"])
+
+            # 6b. Multilingual presets: word_boundary (en/ru/ar) + substring_with_exclusions (ja/zh/ko/th)
+            for lang_code, expected_mode in (("en", "word_boundary"), ("ru", "word_boundary"), ("ar", "word_boundary"), ("ja", "substring_with_exclusions"), ("zh", "substring_with_exclusions"), ("ko", "substring_with_exclusions"), ("th", "substring_with_exclusions")):
+                pol = json.loads((REPO_ROOT / "presets" / "target_languages" / lang_code / "profile.json").read_text(encoding="utf-8"))["profanity_policy"]
+                self.assertEqual(pol["matcher_mode"], expected_mode, lang_code)
+                self.assertTrue(pol["explicit_terms"], lang_code)
+                sample_explicit = f"abc {pol['explicit_terms'][0]} xyz" if expected_mode == "word_boundary" else f"テスト{pol['explicit_terms'][0]}テスト"
+                self.assertTrue(len(c.scan_explicit_profanity(sample_explicit, pol)) >= 1, f"{lang_code} missed explicit term")
+                if pol.get("safe_compounds"):
+                    safe_txt = f"ctx {pol['safe_compounds'][0]} ctx"
+                    self.assertEqual(c.scan_explicit_profanity(safe_txt, pol), [], f"{lang_code} FP on safe compound")
+
+            # 6c. End-to-end radar.py scan + export.py w5-export non-blocking explicit_profanity_hits
+            (bd / "Reader_CURRENT.txt").write_text(
+                "Chương 1: Khởi bước\nHắn ngồi phịch xuống ghế, chửi thề: địt cụ nhà ngươi!\nHắn quay đầu nhìn một cái.\n\n"
+                "Chương 2: Tiến bước\nNgoài Thanh Vân Thành gió tuyết mịt mù.\nMọi người lặng lẽ bước đi.\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (bd / "RAW0.txt").write_bytes((bd / "Reader_CURRENT.txt").read_bytes())
+            new_sha = c.sha256_file(bd / "Reader_CURRENT.txt")
+            bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            bs["raw0_sha"] = new_sha
+            bs["reader_current_sha"] = new_sha
+            bs["independent_qa_enabled"] = False
+            for ch_k in ("1", "2"):
+                bs["chapters"][ch_k]["input_sha256"] = new_sha
+            _write_json(bd / "BATCH_STATE.json", bs)
+            (bd / "QA_LEDGER.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in self._base_ledger(new_sha)) + "\n", encoding="utf-8", newline="\n")
+
+            rad_out = bd / "staging" / "rad_prof.jsonl"
+            rc_r, _, _ = _radar._dispatch(["--workspace", str(ws), "scan", "--novel", "u_opt_prof", "--batch", bid, "--out", str(rad_out)])
+            self.assertEqual(rc_r, 0)
+            rad_rows = [json.loads(ln) for ln in rad_out.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertTrue(any(r.get("check") == "explicit_profanity" for r in rad_rows), rad_rows)
+
+            rc_a51_e, _, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_opt_prof", "--batch", bid])
+            self.assertEqual(rc_a51_e, 0)
+            rc_e, res_e, _ = _export._dispatch(["--workspace", str(ws), "w5-export", "--novel", "u_opt_prof", "--batch", bid, "--publish-range", "1-2", "--out-dir", str(bd / "exports" / "exp_prof")])
+            self.assertEqual(rc_e, 0)
+            eph = res_e.get("explicit_profanity_hits") or {}
+            self.assertGreaterEqual(int(eph.get("total_hits", 0)), 1)
+            self.assertIn("platform_filter_disclaimer", eph)
+            self.assertIn("main_consumer_action", eph)
 
 
 if __name__ == "__main__":

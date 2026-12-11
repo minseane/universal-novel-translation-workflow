@@ -322,6 +322,15 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
             after = str(h["after"])
             if not before:
                 raise c.UNTWError(c.EXIT_USAGE, "EMPTY_EXPECTED_BEFORE", f"Hunk {idx} requires non-empty expected_before.")
+            allow_split_raw = h.get("allow_paragraph_split")
+            if allow_split_raw is not None and not isinstance(allow_split_raw, bool):
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_HUNK_FIELD", f"Hunk {idx} allow_paragraph_split must be boolean.")
+            if allow_split_raw is False and ("\n" in after or "\r" in after) and ("\n" not in before and "\r" not in before):
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "MULTILINE_REPLACEMENT_UNSUPPORTED",
+                    f"Hunk {idx} introduces paragraph split while allow_paragraph_split=false.",
+                )
             if ch in posted_chapters:
                 if not args.ceo_override_posted:
                     raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_CHAPTER_PROTECTED", f"Chapter {ch} is POSTED; --ceo-override-posted --reason \"...\" required.")
@@ -951,9 +960,10 @@ def cmd_sync_manual_edit(args: Any, workspace: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
+    check_only = bool(getattr(args, "check_only", False))
     nd = c.get_novel_dir(workspace, args.novel)
     if args.no_promotion:
-        return {"status": "NOOP", "no_promotion": True, "mutated_files": []}
+        return {"status": "NOOP", "no_promotion": True, "check_only": check_only, "mutated_files": []}
     if not args.deltas:
         raise c.UNTWError(c.EXIT_USAGE, "DELTAS_REQUIRED", "--deltas is required unless --no-promotion is set.")
 
@@ -962,10 +972,11 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
     deltas_sha = c.sha256_bytes(raw_deltas_bytes)
     raw_lines = [ln for ln in raw_deltas_bytes.decode("utf-8", errors="strict").splitlines() if ln.strip()]
     if not raw_lines:
-        return {"status": "NOOP", "mutated_files": []}
+        return {"status": "NOOP", "check_only": check_only, "mutated_files": []}
     proposals = [vs.strict_json_loads(ln) for ln in raw_lines]
 
-    with c.novel_commit_lock(nd, op="commit_deltas"):
+    lock_ctx = contextlib.nullcontext() if check_only else c.novel_commit_lock(nd, op="commit_deltas")
+    with lock_ctx:
         ab = c.load_active_batches(nd)
         active = [b["batch_id"] for b in ab["active_batches"] if b["status"] == "in_progress"]
         stage_allowed_files = {
@@ -1596,6 +1607,28 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
             writes.append((nd / "history" / "adoption_consumed.json", (json.dumps(consumed_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
         writes.append((nd / "history" / "authority_version.json", (json.dumps({"authority_version": new_ver, "updated_at": now}, indent=2) + "\n").encode("utf-8")))
         writes.append((nd / "history" / f"delta_{delta_id}.json", (json.dumps(delta_rec, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
+
+        if check_only:
+            res_chk: dict[str, Any] = {
+                "status": "OK",
+                "check_only": True,
+                "delta_id": delta_id,
+                "deltas_sha256": deltas_sha,
+                "live_authority_version": live_ver,
+                "would_bump_authority_version_to": new_ver,
+                "would_modify_files": sorted(touched_files),
+                "change_count": len(change_log),
+            }
+            if "MASTER_GLOSSARY.json" in touched_files:
+                changed_srcs = {
+                    str(ch.get("source", "")).strip()
+                    for ch in change_log
+                    if ch.get("target_file") == "MASTER_GLOSSARY.json" and ch.get("action") not in {"RETIRE", "delete"}
+                }
+                rel_cands = _find_related_compound_review_candidates(mg.get("terms", []), {s for s in changed_srcs if s})
+                if rel_cands:
+                    res_chk["related_compound_review_candidates"] = rel_cands
+            return res_chk
 
         c.run_wal_transaction(nd, nd / "history", writes, op_name="commit_deltas")
     res_out: dict[str, Any] = {"status": "OK", "delta_id": delta_id, "authority_version": new_ver, "mutated_files": sorted(touched_files)}
@@ -2405,6 +2438,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_cd.add_argument("--no-promotion", action="store_true")
     p_cd.add_argument("--ceo-override-posted", action="store_true")
     p_cd.add_argument("--ceo-lock-receipt", default=None)
+    p_cd.add_argument("--check-only", action="store_true", help="Read-only full validation dry-run (0 disk writes, no commit lock/lease)")
 
     p_rb = sub.add_parser("rollback")
     p_rb.add_argument("--novel", required=True)
@@ -2421,7 +2455,12 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
 
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)
-    with c.helper_lease(workspace, op=f"patch:{args.subcmd}"):
+    is_readonly_gp = (
+        (args.subcmd == "compact-history" and not bool(getattr(args, "apply", False)))
+        or (args.subcmd == "commit-deltas" and bool(getattr(args, "check_only", False)))
+    )
+    lease_ctx = contextlib.nullcontext() if is_readonly_gp else c.helper_lease(workspace, op=f"patch:{args.subcmd}")
+    with lease_ctx:
         if args.subcmd == "apply-reader":
             res = cmd_apply_reader(args, workspace)
         elif args.subcmd == "sync-manual-edit":

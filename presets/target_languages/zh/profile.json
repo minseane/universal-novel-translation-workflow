@@ -2,7 +2,13 @@
   "schema_version": 1,
   "lang_code": "zh",
   "display_name": "Chinese",
-  "script_variants": ["zh-Hans", "zh-Hant", "zh-Hans-CN", "zh-Hant-TW", "zh-Hant-HK"],
+  "script_variants": [
+    "zh-Hans",
+    "zh-Hant",
+    "zh-Hans-CN",
+    "zh-Hant-TW",
+    "zh-Hant-HK"
+  ],
   "rtl": false,
   "word_spaced": false,
   "case_sensitive": false,
@@ -16,7 +22,33 @@
   "detection_markers": {
     "script": "cjk_han",
     "diacritic_chars": "",
-    "stopwords": ["的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "他", "她", "这", "那", "也", "说", "着", "上", "个", "到", "为", "会", "对"]
+    "stopwords": [
+      "的",
+      "了",
+      "在",
+      "是",
+      "我",
+      "有",
+      "和",
+      "就",
+      "不",
+      "人",
+      "都",
+      "一",
+      "他",
+      "她",
+      "这",
+      "那",
+      "也",
+      "说",
+      "着",
+      "上",
+      "个",
+      "到",
+      "为",
+      "会",
+      "对"
+    ]
   },
   "pronoun_system_complexity": "medium",
   "requires_pairwise_pronoun_matrix": false,
@@ -29,7 +61,10 @@
     "soft_em_dash_warning": false,
     "allow_nbsp": false,
     "allow_space_before_exclamation_question": false,
-    "dialogue_quote_styles": ["cjk_double_quotes", "corner_brackets"],
+    "dialogue_quote_styles": [
+      "cjk_double_quotes",
+      "corner_brackets"
+    ],
     "dialogue_quote_style": "cjk_double_quotes",
     "cldr_delimiters": {
       "quotation_start": "“",
@@ -46,14 +81,63 @@
   },
   "magnitude_false_friends": {
     "yi_false_friends": [],
-    "yi_valid_multipliers": ["亿", "億"],
+    "yi_valid_multipliers": [
+      "亿",
+      "億"
+    ],
     "wan_false_friends": [],
-    "wan_valid_multipliers": ["万", "萬"]
+    "wan_valid_multipliers": [
+      "万",
+      "萬"
+    ]
   },
   "proper_noun_strategy_by_source": {
-    "en": ["transliterate_standard", "keep_latin_for_code_or_ui"],
-    "ja": ["keep_kanji_transliterate_kana"],
-    "ko": ["restore_verified_hanja_or_transliterate"],
-    "zh": ["preserve"]
+    "en": [
+      "transliterate_standard",
+      "keep_latin_for_code_or_ui"
+    ],
+    "ja": [
+      "keep_kanji_transliterate_kana"
+    ],
+    "ko": [
+      "restore_verified_hanja_or_transliterate"
+    ],
+    "zh": [
+      "preserve"
+    ]
+  },
+  "profanity_policy": {
+    "enabled": true,
+    "matcher_mode": "substring_with_exclusions",
+    "strategy": "equivalent_intensity",
+    "uppercase_explicit": false,
+    "explicit_terms": [
+      "操你妈",
+      "草泥马",
+      "傻逼",
+      "他妈的",
+      "妈逼",
+      "鸡巴",
+      "滚蛋"
+    ],
+    "safe_compounds": [
+      "体操",
+      "操作",
+      "操场",
+      "节操",
+      "草坪",
+      "草原",
+      "草地"
+    ],
+    "polysemy_terms": [
+      "操",
+      "草"
+    ],
+    "style_options": [
+      "euphemism_or_pun",
+      "masked_asterisk",
+      "equivalent_intensity"
+    ],
+    "platform_filter_disclaimer": "Stylistic ALL-CAPS (uppercase_explicit) is a formatting convention and is NOT guaranteed to bypass publishing platform censorship filters. Choose from uppercase_explicit, euphemism_or_pun, masked_asterisk, or equivalent_intensity per target platform."
   }
 }

@@ -1942,6 +1942,138 @@ def emit_result(payload: dict[str, Any], *, as_json: bool) -> None:
         sys.stdout.write(f"[{status}] {msg}\n" if msg else f"[{status}]\n")
 
 
+_PLATFORM_FILTER_DISCLAIMER = (
+    "Stylistic ALL-CAPS (uppercase_explicit) is a formatting convention and is NOT guaranteed "
+    "to bypass publishing platform censorship filters. Choose from uppercase_explicit, "
+    "euphemism_or_pun, masked_asterisk, or equivalent_intensity per target platform."
+)
+
+
+def resolve_profanity_policy(profile: dict[str, Any] | None, workspace: Path | None = None) -> dict[str, Any]:
+    """Resolve data-driven multilingual profanity policy from target preset + NOVEL_PROFILE (0 hardcoded language terms)."""
+    base: dict[str, Any] = {
+        "enabled": False,
+        "matcher_mode": "word_boundary",
+        "strategy": "equivalent_intensity",
+        "uppercase_explicit": False,
+        "explicit_terms": [],
+        "safe_compounds": [],
+        "polysemy_terms": [],
+        "style_options": ["uppercase_explicit", "euphemism_or_pun", "masked_asterisk", "equivalent_intensity"],
+        "platform_filter_disclaimer": _PLATFORM_FILTER_DISCLAIMER,
+    }
+    if not isinstance(profile, dict):
+        return base
+    eff = profile.get("effective_config") if isinstance(profile.get("effective_config"), dict) else {}
+    preset_pol = eff.get("profanity_policy") if isinstance(eff.get("profanity_policy"), dict) else None
+    if preset_pol is None and workspace is not None:
+        tlang = str(profile.get("target_language") or "").strip().lower().split("-")[0]
+        if tlang:
+            pp = workspace / "presets" / "target_languages" / tlang / "profile.json"
+            if pp.is_file():
+                try:
+                    pdoc = json.loads(pp.read_text(encoding="utf-8"))
+                    if isinstance(pdoc, dict) and isinstance(pdoc.get("profanity_policy"), dict):
+                        preset_pol = pdoc["profanity_policy"]
+                except Exception:
+                    preset_pol = None
+    if isinstance(preset_pol, dict):
+        for k, v in preset_pol.items():
+            base[k] = list(v) if isinstance(v, list) else v
+    override = profile.get("profanity_policy")
+    if isinstance(override, dict):
+        for k in ("enabled", "matcher_mode", "strategy", "uppercase_explicit", "platform_filter_disclaimer"):
+            if k in override and override[k] is not None:
+                base[k] = override[k]
+        if isinstance(override.get("explicit_terms"), list):
+            base["explicit_terms"] = [str(x).strip() for x in override["explicit_terms"] if str(x).strip()]
+        if isinstance(override.get("extra_explicit_terms"), list):
+            base["explicit_terms"] = list(dict.fromkeys(base["explicit_terms"] + [str(x).strip() for x in override["extra_explicit_terms"] if str(x).strip()]))
+        if isinstance(override.get("safe_compounds"), list):
+            base["safe_compounds"] = [str(x).strip() for x in override["safe_compounds"] if str(x).strip()]
+        if isinstance(override.get("extra_safe_compounds"), list):
+            base["safe_compounds"] = list(dict.fromkeys(base["safe_compounds"] + [str(x).strip() for x in override["extra_safe_compounds"] if str(x).strip()]))
+        if isinstance(override.get("polysemy_terms"), list):
+            base["polysemy_terms"] = [str(x).strip() for x in override["polysemy_terms"] if str(x).strip()]
+        allow_set = {str(x).strip().casefold() for x in (override.get("allowlist_terms") or []) if str(x).strip()}
+        if allow_set:
+            base["explicit_terms"] = [t for t in base["explicit_terms"] if t.casefold() not in allow_set]
+    return base
+
+
+def _is_unicode_word_char(ch: str) -> bool:
+    import unicodedata as _ud  # noqa: PLC0415
+
+    return ch.isalnum() or _ud.category(ch) in {"Mn", "Mc"}
+
+
+def scan_explicit_profanity(text: str, policy: dict[str, Any]) -> list[dict[str, Any]]:
+    """Script-aware multilingual profanity scanner (pure stdlib, Unicode NFC, safe-compound masking)."""
+    import unicodedata as _ud  # noqa: PLC0415
+
+    if not isinstance(policy, dict) or not policy.get("enabled", False):
+        return []
+    terms = sorted(
+        {_ud.normalize("NFC", str(t).strip()) for t in (policy.get("explicit_terms") or []) if str(t).strip()},
+        key=len,
+        reverse=True,
+    )
+    if not terms:
+        return []
+    matcher_mode = str(policy.get("matcher_mode") or "word_boundary").strip()
+    uppercase_explicit = bool(policy.get("uppercase_explicit", False))
+    safe_compounds = sorted(
+        {_ud.normalize("NFC", str(s).strip()) for s in (policy.get("safe_compounds") or []) if str(s).strip()},
+        key=len,
+        reverse=True,
+    )
+    norm_text = _ud.normalize("NFC", text)
+    masked_chars = list(norm_text)
+    if safe_compounds:
+        sc_flags = re.IGNORECASE if matcher_mode == "word_boundary" else 0
+        for sc in safe_compounds:
+            for m in re.finditer(re.escape(sc), norm_text, flags=sc_flags):
+                s_i, e_i = m.start(), m.end()
+                if matcher_mode == "word_boundary":
+                    if s_i > 0 and _is_unicode_word_char(norm_text[s_i - 1]):
+                        continue
+                    if e_i < len(norm_text) and _is_unicode_word_char(norm_text[e_i]):
+                        continue
+                for k in range(s_i, e_i):
+                    masked_chars[k] = "\x00"
+    masked_text = "".join(masked_chars)
+
+    occupied = [False] * len(norm_text)
+    hits: list[dict[str, Any]] = []
+    t_flags = re.IGNORECASE if matcher_mode == "word_boundary" else 0
+    for term in terms:
+        for m in re.finditer(re.escape(term), masked_text, flags=t_flags):
+            s_i, e_i = m.start(), m.end()
+            if any(occupied[s_i:e_i]):
+                continue
+            if matcher_mode == "word_boundary":
+                if s_i > 0 and _is_unicode_word_char(norm_text[s_i - 1]):
+                    continue
+                if e_i < len(norm_text) and _is_unicode_word_char(norm_text[e_i]):
+                    continue
+            matched = norm_text[s_i:e_i]
+            if uppercase_explicit and matched == matched.upper() and matched != matched.lower():
+                continue
+            for k in range(s_i, e_i):
+                occupied[k] = True
+            hits.append(
+                {
+                    "term": term,
+                    "matched_text": matched,
+                    "start": s_i,
+                    "end": e_i,
+                    "matcher_mode": matcher_mode,
+                }
+            )
+    hits.sort(key=lambda h: h["start"])
+    return hits
+
+
 def run_cli_main(dispatch_fn: Callable[[list[str] | None], tuple[int, dict[str, Any], bool]], argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     as_json = "--json" in (argv if argv is not None else sys.argv[1:])

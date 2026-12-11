@@ -2,7 +2,10 @@
   "schema_version": 1,
   "lang_code": "pt",
   "display_name": "Portuguese",
-  "script_variants": ["pt-BR", "pt-PT"],
+  "script_variants": [
+    "pt-BR",
+    "pt-PT"
+  ],
   "rtl": false,
   "word_spaced": true,
   "case_sensitive": true,
@@ -16,7 +19,33 @@
   "detection_markers": {
     "script": "latin",
     "diacritic_chars": "áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ",
-    "stopwords": ["de", "que", "do", "da", "em", "um", "para", "com", "não", "uma", "os", "no", "se", "na", "por", "mais", "as", "dos", "como", "mas", "foi", "ao", "ele", "das", "seu"]
+    "stopwords": [
+      "de",
+      "que",
+      "do",
+      "da",
+      "em",
+      "um",
+      "para",
+      "com",
+      "não",
+      "uma",
+      "os",
+      "no",
+      "se",
+      "na",
+      "por",
+      "mais",
+      "as",
+      "dos",
+      "como",
+      "mas",
+      "foi",
+      "ao",
+      "ele",
+      "das",
+      "seu"
+    ]
   },
   "pronoun_system_complexity": "high",
   "requires_pairwise_pronoun_matrix": true,
@@ -29,7 +58,11 @@
     "soft_em_dash_warning": false,
     "allow_nbsp": false,
     "allow_space_before_exclamation_question": false,
-    "dialogue_quote_styles": ["em_dash_dialogue", "double_quotes", "guillemets"],
+    "dialogue_quote_styles": [
+      "em_dash_dialogue",
+      "double_quotes",
+      "guillemets"
+    ],
     "dialogue_quote_style": "em_dash_dialogue",
     "cldr_delimiters": {
       "quotation_start": "“",
@@ -45,15 +78,71 @@
     "mid_sentence_prefix_regex": "(?<=[a-z\\u00e0-\\u00ff,;]\\s)(?:Cidade\\s+de|Reino\\s+de|Prov[ií]ncia\\s+de|Distrito\\s+de|Academia\\s+de)\\s+[A-Z\\u00c0-\\u00dd]"
   },
   "magnitude_false_friends": {
-    "yi_false_friends": ["bilhão", "bilhões", "bilião", "biliões", "mil milhões"],
-    "yi_valid_multipliers": ["cem milhões", "centenas de milhões", "milhões"],
-    "wan_false_friends": ["mil", "milhão", "milhões"],
-    "wan_valid_multipliers": ["dez mil", "dezenas de milhares", "miríade"]
+    "yi_false_friends": [
+      "bilhão",
+      "bilhões",
+      "bilião",
+      "biliões",
+      "mil milhões"
+    ],
+    "yi_valid_multipliers": [
+      "cem milhões",
+      "centenas de milhões",
+      "milhões"
+    ],
+    "wan_false_friends": [
+      "mil",
+      "milhão",
+      "milhões"
+    ],
+    "wan_valid_multipliers": [
+      "dez mil",
+      "dezenas de milhares",
+      "miríade"
+    ]
   },
   "proper_noun_strategy_by_source": {
-    "zh": ["pinyin_with_localized_titles", "pinyin_full"],
-    "ja": ["hepburn_romanization"],
-    "ko": ["revised_romanization"],
-    "en": ["preserve_names_localize_titles"]
+    "zh": [
+      "pinyin_with_localized_titles",
+      "pinyin_full"
+    ],
+    "ja": [
+      "hepburn_romanization"
+    ],
+    "ko": [
+      "revised_romanization"
+    ],
+    "en": [
+      "preserve_names_localize_titles"
+    ]
+  },
+  "profanity_policy": {
+    "enabled": true,
+    "matcher_mode": "word_boundary",
+    "strategy": "equivalent_intensity",
+    "uppercase_explicit": false,
+    "explicit_terms": [
+      "porra",
+      "caralho",
+      "merda",
+      "foda",
+      "puta",
+      "desgraçado"
+    ],
+    "safe_compounds": [
+      "computador",
+      "disputa",
+      "reputação"
+    ],
+    "polysemy_terms": [
+      "porra"
+    ],
+    "style_options": [
+      "uppercase_explicit",
+      "euphemism_or_pun",
+      "masked_asterisk",
+      "equivalent_intensity"
+    ],
+    "platform_filter_disclaimer": "Stylistic ALL-CAPS (uppercase_explicit) is a formatting convention and is NOT guaranteed to bypass publishing platform censorship filters. Choose from uppercase_explicit, euphemism_or_pun, masked_asterisk, or equivalent_intensity per target platform."
   }
 }

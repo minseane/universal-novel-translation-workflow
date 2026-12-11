@@ -2,7 +2,10 @@
   "schema_version": 1,
   "lang_code": "it",
   "display_name": "Italian",
-  "script_variants": ["it-IT", "it-CH"],
+  "script_variants": [
+    "it-IT",
+    "it-CH"
+  ],
   "rtl": false,
   "word_spaced": true,
   "case_sensitive": true,
@@ -16,7 +19,33 @@
   "detection_markers": {
     "script": "latin",
     "diacritic_chars": "àèéìíîòóùúÀÈÉÌÍÎÒÓÙÚ«»",
-    "stopwords": ["di", "che", "la", "il", "un", "per", "in", "una", "non", "con", "le", "si", "da", "del", "al", "lo", "ma", "come", "più", "gli", "nel", "della", "anche", "suo", "era"]
+    "stopwords": [
+      "di",
+      "che",
+      "la",
+      "il",
+      "un",
+      "per",
+      "in",
+      "una",
+      "non",
+      "con",
+      "le",
+      "si",
+      "da",
+      "del",
+      "al",
+      "lo",
+      "ma",
+      "come",
+      "più",
+      "gli",
+      "nel",
+      "della",
+      "anche",
+      "suo",
+      "era"
+    ]
   },
   "pronoun_system_complexity": "high",
   "requires_pairwise_pronoun_matrix": true,
@@ -29,7 +58,11 @@
     "soft_em_dash_warning": false,
     "allow_nbsp": false,
     "allow_space_before_exclamation_question": false,
-    "dialogue_quote_styles": ["guillemets", "em_dash_dialogue", "double_quotes"],
+    "dialogue_quote_styles": [
+      "guillemets",
+      "em_dash_dialogue",
+      "double_quotes"
+    ],
     "dialogue_quote_style": "guillemets",
     "cldr_delimiters": {
       "quotation_start": "«",
@@ -45,15 +78,69 @@
     "mid_sentence_prefix_regex": "(?<=[a-z\\u00e0-\\u00ff,;]\\s)(?:Citt[aà]\\s+di|Regno\\s+di|Provincia\\s+di|Distretto\\s+di|Accademia\\s+di)\\s+[A-Z\\u00c0-\\u00dd]"
   },
   "magnitude_false_friends": {
-    "yi_false_friends": ["miliardo", "miliardi", "bilione", "bilioni"],
-    "yi_valid_multipliers": ["cento milioni", "centinaia di milioni", "milioni"],
-    "wan_false_friends": ["mila", "mille", "milione", "milioni"],
-    "wan_valid_multipliers": ["diecimila", "decine di migliaia", "10.000", "miriade"]
+    "yi_false_friends": [
+      "miliardo",
+      "miliardi",
+      "bilione",
+      "bilioni"
+    ],
+    "yi_valid_multipliers": [
+      "cento milioni",
+      "centinaia di milioni",
+      "milioni"
+    ],
+    "wan_false_friends": [
+      "mila",
+      "mille",
+      "milione",
+      "milioni"
+    ],
+    "wan_valid_multipliers": [
+      "diecimila",
+      "decine di migliaia",
+      "10.000",
+      "miriade"
+    ]
   },
   "proper_noun_strategy_by_source": {
-    "zh": ["pinyin_with_localized_titles", "pinyin_full"],
-    "ja": ["hepburn_romanization"],
-    "ko": ["revised_romanization"],
-    "en": ["preserve_names_localize_titles"]
+    "zh": [
+      "pinyin_with_localized_titles",
+      "pinyin_full"
+    ],
+    "ja": [
+      "hepburn_romanization"
+    ],
+    "ko": [
+      "revised_romanization"
+    ],
+    "en": [
+      "preserve_names_localize_titles"
+    ]
+  },
+  "profanity_policy": {
+    "enabled": true,
+    "matcher_mode": "word_boundary",
+    "strategy": "equivalent_intensity",
+    "uppercase_explicit": false,
+    "explicit_terms": [
+      "cazzo",
+      "merda",
+      "stronzo",
+      "vaffanculo",
+      "puttana"
+    ],
+    "safe_compounds": [
+      "cazzuola"
+    ],
+    "polysemy_terms": [
+      "cazzo"
+    ],
+    "style_options": [
+      "uppercase_explicit",
+      "euphemism_or_pun",
+      "masked_asterisk",
+      "equivalent_intensity"
+    ],
+    "platform_filter_disclaimer": "Stylistic ALL-CAPS (uppercase_explicit) is a formatting convention and is NOT guaranteed to bypass publishing platform censorship filters. Choose from uppercase_explicit, euphemism_or_pun, masked_asterisk, or equivalent_intensity per target platform."
   }
 }

@@ -195,7 +195,33 @@ def validate_against_schema(data: Any, schema: dict[str, Any], path: str = "$") 
             elif isinstance(addl, dict):
                 errors.extend(validate_against_schema(v, addl, f"{path}.{k}"))
 
+    if errors and path == "$":
+        hint = format_schema_example_hint(schema)
+        if hint:
+            errors[0] = f"{errors[0]} | example: {hint}"
     return errors
+
+
+def format_schema_example_hint(schema: dict[str, Any]) -> str:
+    """Return a concise 1-line canonical JSON example derived from a schema's required properties."""
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        return ""
+    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    req = schema.get("required") if isinstance(schema.get("required"), list) else []
+    sample: dict[str, Any] = {}
+    for k in req[:8]:
+        ps = props.get(k) if isinstance(props.get(k), dict) else {}
+        if "const" in ps:
+            sample[k] = ps["const"]
+        elif isinstance(ps.get("enum"), list) and ps["enum"]:
+            sample[k] = ps["enum"][0]
+        else:
+            t = ps.get("type")
+            t0 = t[0] if isinstance(t, list) and t else t
+            sample[k] = 1 if t0 == "integer" else (True if t0 == "boolean" else ([] if t0 == "array" else ({} if t0 == "object" else f"<{k}>")))
+    if not sample:
+        return ""
+    return json.dumps(sample, ensure_ascii=False, separators=(",", ":"))
 
 
 def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:

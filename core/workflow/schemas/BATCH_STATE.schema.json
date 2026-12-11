@@ -64,6 +64,12 @@
     "w3_translator_sessions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
     "qa_mode": { "enum": ["full_mode", "light_mode"] },
     "review_scope": { "enum": ["all", "flagged_only"] },
+    "independent_qa_enabled": { "type": "boolean" },
+    "verification_level": {
+      "type": ["string", "null"],
+      "enum": ["INDEPENDENT_VERIFIED", "FULL_SEMANTIC_MAIN_ONLY", "SPOT_CHECKED", "FULL_SEMANTIC", "SEMANTIC_VERIFIED", null]
+    },
+    "adjudicated_subjective_exception": { "type": "boolean" },
     "contamination_flag": { "enum": ["CLEAN", "CONTAMINATED"] },
     "spot_checked": { "type": "boolean" },
     "audited_chapters": { "type": "array", "items": { "type": "integer", "minimum": 1 } },

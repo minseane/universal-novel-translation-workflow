@@ -1336,6 +1336,23 @@ def _run_validate_w3_chunk_impl(
                         )
                     warnings.append(f"CHUNK_REPETITION_WARNING: {dst_run}x consecutive block repeat not matched in source.")
 
+        # High-precision W3 advisory sentinels (<1% FP: odd straight quote, trailing bracket truncation, large para delta)
+        if src_slice:
+            _dq_cnt_u = out_text.count('"')
+            if _dq_cnt_u % 2 == 1:
+                warnings.append(f"W3_ODD_DOUBLE_QUOTE_ADVISORY:{args.chunk}:count={_dq_cnt_u}")
+            _sb_ne_u = [ln.strip() for ln in src_slice.splitlines() if ln.strip()]
+            _ob_ne_u = [ln.strip() for ln in out_text.splitlines() if ln.strip()]
+            if _sb_ne_u and _ob_ne_u:
+                _src_tail_u = _sb_ne_u[-1]
+                _out_tail_u = _ob_ne_u[-1]
+                if _src_tail_u and _src_tail_u[-1] in {"】", "」", "』", "》"}:
+                    if not any(_out_tail_u.endswith(ch_end) for ch_end in ("]", '"', "'", "”", "’", ")", ".", "!", "?", "…", "】", "」", "』", "》")):
+                        warnings.append(f"W3_TRAILING_BRACKET_TRUNCATION_ADVISORY:{args.chunk}")
+                _sn_u, _on_u = len(_sb_ne_u), len(_ob_ne_u)
+                if abs(_on_u - _sn_u) > max(3, int(_sn_u * 0.15)):
+                    warnings.append(f"W3_LARGE_PARAGRAPH_DELTA_ADVISORY:{args.chunk}:src={_sn_u}:out={_on_u}")
+
         # Optional newterms TSV check (strict 3-column schema + SHA lock)
         nt_file = c.assert_no_junction_escape(w3_dir / f"newterms_{args.chunk}_{active_attempt}.tsv", bd / "staging")
         nt_sha: str | None = None
@@ -1579,10 +1596,13 @@ def cmd_merge_w3_direct(args: Any, workspace: Path) -> dict[str, Any]:
                 merged_nt_file,
                 {
                     "schema_version": 1,
+                    "novel_id": args.novel,
                     "batch_id": args.batch,
                     "lane_generation": active_gen,
+                    "term_count": len(dedup_terms),
                     "collected_at": c.utc_now_iso(),
                     "terms": dedup_terms,
+                    "recurring_or_conflicting_newterms": recurring_or_conflicting_newterms,
                 },
                 allowed_root=nd,
             )
@@ -2359,6 +2379,8 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     f"review_pkg_manifest.json is present; blocking INDEPENDENT PASS on chapter {entry.get('chapter_id')} must declare matching review_package_sha256.",
                 )
 
+        _Q2_ALLOWED_SUBJECTIVE_CATEGORIES = {"CANON_OR_STYLE_JUDGMENT", "SOURCE_AUTHOR_TYPO"}
+
         def _verify_q1_adjudication_receipt(
             ch_n: int,
             fid_s: str,
@@ -2366,8 +2388,6 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             failing_sessions: set[str],
             passing_indep_live_sessions: set[str],
         ) -> tuple[bool, str | None, dict[str, Any] | None]:
-            if not passing_indep_live_sessions:
-                return False, f"ADJUDICATION_MISSING_INDEPENDENT_PASS: finding {fid_s!r} ch {ch_n} requires live QA 1 INDEPENDENT PASS on live Reader SHA.", None
             last_err: str | None = None
             for rref in reversed(receipt_refs):
                 if not isinstance(rref, str) or not rref.strip() or not _is_safe_relpath(rref):
@@ -2391,6 +2411,51 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 disp_set = {str(s).strip() for s in disp_raw if isinstance(s, str) and s.strip()} if isinstance(disp_raw, list) else set()
                 ev_sum = rdoc.get("primary_evidence_summary")
                 dec_basis = rdoc.get("decision_basis")
+                is_single_qa_receipt = (
+                    rdoc.get("receipt_kind") == "single_qa_adjudication_receipt"
+                    or "dispute_category" in rdoc
+                    or not passing_indep_live_sessions
+                )
+                if is_single_qa_receipt:
+                    raw_cat = str(rdoc.get("dispute_category") or "").strip()
+                    if raw_cat == "OBJECTIVE_DEFECT" or raw_cat not in _Q2_ALLOWED_SUBJECTIVE_CATEGORIES:
+                        if not passing_indep_live_sessions and not raw_cat and rdoc.get("receipt_kind") != "single_qa_adjudication_receipt":
+                            last_err = f"ADJUDICATION_MISSING_INDEPENDENT_PASS: finding {fid_s!r} ch {ch_n} requires live QA 1 INDEPENDENT PASS on live Reader SHA."
+                        else:
+                            last_err = f"ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN: finding {fid_s!r} ch {ch_n} category {raw_cat or 'missing'!r} cannot be overridden by CEO signoff."
+                        continue
+                    rounds = rdoc.get("counter_evidence_rounds")
+                    if not vs.is_strict_int(rounds) or not (1 <= int(rounds) <= 2):
+                        last_err = f"ADJUDICATION_RECEIPT_INVALID: {rref!r} counter_evidence_rounds must be 1..2."
+                        continue
+                    if (
+                        rdoc.get("ceo_approved") is True
+                        and str(rdoc.get("novel_id") or "").casefold() == str(bstate["novel_id"]).casefold()
+                        and str(rdoc.get("batch_id") or "").casefold() == str(bstate["batch_id"]).casefold()
+                        and vs.is_strict_int(rdoc.get("chapter_id")) and int(rdoc["chapter_id"]) == ch_n
+                        and str(rdoc.get("finding_id") or "") == fid_s
+                        and str(rdoc.get("live_reader_sha") or "") == live_reader_sha
+                        and isinstance(ev_sum, str) and len(ev_sum.strip()) >= 10
+                        and isinstance(dec_basis, str) and bool(dec_basis.strip())
+                        and len(disp_set) >= 1
+                        and failing_sessions.issubset(disp_set)
+                    ):
+                        return True, None, {
+                            "chapter_id": ch_n,
+                            "finding_id": fid_s,
+                            "receipt_ref": rref,
+                            "receipt_kind": "single_qa_adjudication_receipt",
+                            "dispute_category": raw_cat,
+                            "counter_evidence_rounds": int(rounds),
+                            "adjudicated_subjective_exception": True,
+                            "failing_sessions": sorted(failing_sessions),
+                            "passing_independent_sessions": sorted(passing_indep_live_sessions),
+                            "live_reader_sha": live_reader_sha,
+                        }
+                    last_err = f"ADJUDICATION_RECEIPT_INVALID: {rref!r} field/scope/SHA/session binding mismatch on finding {fid_s!r}."
+                    continue
+                if not passing_indep_live_sessions:
+                    return False, f"ADJUDICATION_MISSING_INDEPENDENT_PASS: finding {fid_s!r} ch {ch_n} requires live QA 1 INDEPENDENT PASS on live Reader SHA.", None
                 if (
                     rdoc.get("ceo_approved") is True
                     and str(rdoc.get("novel_id") or "").casefold() == str(bstate["novel_id"]).casefold()
@@ -2505,6 +2570,16 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             if e["fix_loop_count"] >= 2 and e["verdict"] != "PASS":
                 raise c.UNTWError(c.EXIT_GATE_BLOCKED, "FIX_LOOP_CAP_REACHED", f"Unresolved fix_loop_count>=2 on chapter {ch}.")
 
+        # F08: Enforce light_mode -> Independent QA OFF and compute effective independent_qa_enabled
+        if bstate["qa_mode"] == "light_mode" and bstate.get("independent_qa_enabled") is True:
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "LIGHT_MODE_INDEPENDENT_QA_CONFLICT",
+                "light_mode (all or flagged_only) requires Independent QA OFF for both W4 and W6.",
+            )
+        independent_qa_enabled = False if bstate["qa_mode"] == "light_mode" else bool(bstate.get("independent_qa_enabled", True))
+        has_adjudicated_subjective_exception = False
+
         adjudicated_findings: list[dict[str, Any]] = []
         live_keys = sorted({(ch_i, f) for (ch_i, f, _s) in live_finding_sessions} | {(ch_i, f) for (ch_i, f, _s) in live_unresolved_sessions})
         for ch_lbl, fid_s in live_keys:
@@ -2576,8 +2651,9 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             passing_indep_bound_sessions -= failing_sessions
             redteam_cleared_bound_sessions -= failing_sessions
 
-            # Attempt strict Q1 adjudication_receipt verification if there is a genuine disagreement with valid QA 1 INDEPENDENT PASS
+            # Attempt strict Q1/Q2 adjudication_receipt verification
             adjudicated_fail_sessions: set[str] = set()
+            is_single_qa_subjective_exc = False
             adj_err_msg: str | None = None
             if failing_sessions and adj_refs_by_key.get((ch_lbl, fid_s)):
                 adj_ok, adj_err_msg, adj_info = _verify_q1_adjudication_receipt(
@@ -2590,6 +2666,9 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 if adj_ok and adj_info is not None:
                     adjudicated_findings.append(adj_info)
                     adjudicated_fail_sessions.update(failing_sessions)
+                    if adj_info.get("adjudicated_subjective_exception") is True:
+                        is_single_qa_subjective_exc = True
+                        has_adjudicated_subjective_exception = True
 
             for sid, e in sess_unres:
                 ch = e["chapter_id"]
@@ -2608,31 +2687,49 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 raise c.UNTWError(
                     c.EXIT_GATE_BLOCKED,
                     "INDEPENDENT_PASS_REQUIRED",
-                    f"Cross-session conflict on blocking finding {fid_s!r}: KEEP cannot override unresolved session failure ({sorted(unresolved_fail_sessions)}).",
+                    adj_err_msg or f"Cross-session conflict on blocking finding {fid_s!r}: KEEP cannot override unresolved session failure ({sorted(unresolved_fail_sessions)}).",
                 )
             has_blocking_non_keep = is_blocking_key and any(
                 e["action_status"] != "KEEP" for _sid, e in sess_unres
             )
             if has_blocking_non_keep:
-                if not passing_indep_live_sessions:
-                    raise c.UNTWError(
-                        c.EXIT_GATE_BLOCKED,
-                        "INDEPENDENT_PASS_REQUIRED",
-                        adj_err_msg or f"Blocking finding {fid_s!r} on chapter {ch_lbl} lacks current INDEPENDENT PASS on live Reader SHA.",
-                    )
                 if unresolved_fail_sessions:
+                    err_code_u = "ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN" if (adj_err_msg and "ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN" in adj_err_msg) else (
+                        "UNRESOLVED_INDEPENDENT_QA_FAIL" if not independent_qa_enabled else "INDEPENDENT_PASS_REQUIRED"
+                    )
                     raise c.UNTWError(
                         c.EXIT_GATE_BLOCKED,
-                        "INDEPENDENT_PASS_REQUIRED",
+                        err_code_u,
                         adj_err_msg
                         or f"Blocking finding {fid_s!r} on chapter {ch_lbl} has unresolved reviewer failure ({sorted(unresolved_fail_sessions)}).",
                     )
-            elif unresolved_fail_sessions and passing_indep_live_sessions:
+                if not passing_indep_live_sessions and not is_single_qa_subjective_exc:
+                    if not independent_qa_enabled:
+                        has_main_res = any(
+                            e.get("review_mode") == "SELF_REVIEW"
+                            and e.get("verdict") == "PASS"
+                            and e.get("reader_readback_sha") == live_reader_sha
+                            and str(e.get("session_id") or "").strip() not in translator_sessions
+                            for _sid, e in sess_live
+                        )
+                        if not has_main_res:
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "MAIN_RESOLUTION_REQUIRED",
+                                f"Blocking finding {fid_s!r} on chapter {ch_lbl} requires Main SELF_REVIEW PASS on live Reader SHA when Independent QA is OFF.",
+                            )
+                    else:
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "INDEPENDENT_PASS_REQUIRED",
+                            adj_err_msg or f"Blocking finding {fid_s!r} on chapter {ch_lbl} lacks current INDEPENDENT PASS on live Reader SHA.",
+                        )
+            elif unresolved_fail_sessions and (passing_indep_live_sessions or not independent_qa_enabled):
                 raise c.UNTWError(
                     c.EXIT_GATE_BLOCKED,
-                    "INDEPENDENT_PASS_REQUIRED",
+                    "UNRESOLVED_INDEPENDENT_QA_FAIL" if not independent_qa_enabled else "INDEPENDENT_PASS_REQUIRED",
                     adj_err_msg
-                    or f"Finding {fid_s!r} on chapter {ch_lbl} has unresolved cross-session failure ({sorted(unresolved_fail_sessions)}).",
+                    or f"Finding {fid_s!r} on chapter {ch_lbl} has unresolved reviewer failure ({sorted(unresolved_fail_sessions)}).",
                 )
 
             # T2-P1-4 & Q2 (F08): Enforce expected_reviewers for ANY blocking/in-scope finding regardless of KEEP vs FIX.
@@ -2761,7 +2858,31 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
         else:
             bstate["spot_checked"] = False
             bstate["lifecycle_flags"]["semantic_verified"] = True
-            verification_level = "SEMANTIC_VERIFIED"
+            verification_level = "INDEPENDENT_VERIFIED" if independent_qa_enabled else "FULL_SEMANTIC_MAIN_ONLY"
+
+        # If W3_DIRECT batch runs in OFF mode, require fresh non-translator semantic_reviewed PASS
+        # (for all releasable chapters in full_mode, or for verified audited chapters in light_mode+flagged_only)
+        if bstate.get("raw0_origin") == "w3_direct" and translator_sessions and not independent_qa_enabled:
+            check_chs_w3 = (
+                list(bstate.get("audited_chapters") or [])
+                if bstate.get("spot_checked")
+                else releasable
+            )
+            for rch in check_chs_w3:
+                sem_sids = sem_sessions_by_ch.get((rch, live_reader_sha), {})
+                has_fresh_sem = any(
+                    s_id.strip() and s_id.strip() not in translator_sessions and v == "PASS"
+                    for s_id, v in sem_sids.items()
+                )
+                if not has_fresh_sem:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "W3_CONTAMINATED_REQUIRES_FRESH_W4",
+                        f"W3 CONTAMINATED chapter {rch} requires fresh non-translator W4 semantic_reviewed PASS when Independent QA is OFF.",
+                    )
+        bstate["independent_qa_enabled"] = independent_qa_enabled
+        bstate["verification_level"] = verification_level
+        bstate["adjudicated_subjective_exception"] = has_adjudicated_subjective_exception
 
         pending_w4 = _check_feedback_queue_zero_pending(bd / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl", "W4")
         pending_w4 += _check_feedback_queue_zero_pending(nd / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl", "W4")
@@ -2787,6 +2908,9 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
         "status": "OK",
         "gate": "A51_PASS",
         "verification_level": verification_level,
+        "independent_qa_enabled": independent_qa_enabled,
+        "independent_verified": (verification_level == "INDEPENDENT_VERIFIED"),
+        "adjudicated_subjective_exception": has_adjudicated_subjective_exception,
         "semantic_verified": bstate["lifecycle_flags"]["semantic_verified"],
         "audited_chapters": bstate["audited_chapters"],
     }

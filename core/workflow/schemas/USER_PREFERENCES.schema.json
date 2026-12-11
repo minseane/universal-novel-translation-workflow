@@ -46,6 +46,26 @@
       "type": ["string", "null"],
       "enum": ["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct", null]
     },
+    "default_independent_qa": { "type": ["boolean", "null"] },
+    "no_ask_lane": { "type": "boolean" },
+    "no_ask_qa": { "type": "boolean" },
+    "novel_prefs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "default_w3_lane": { "type": ["string", "null"], "enum": ["external_adapter", "agent_direct", null] },
+          "default_w3_adapter": {
+            "type": ["string", "null"],
+            "enum": ["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct", null]
+          },
+          "independent_qa": { "type": ["boolean", "null"] },
+          "no_ask_lane": { "type": "boolean" },
+          "no_ask_qa": { "type": "boolean" }
+        }
+      }
+    },
     "update_reminder_enabled": { "type": "boolean" },
     "update_reminder_interval_days": { "type": "integer", "minimum": 1, "maximum": 365 },
     "last_update_reminder_at": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }

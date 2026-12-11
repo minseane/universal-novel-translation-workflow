@@ -2,7 +2,12 @@
   "schema_version": 1,
   "lang_code": "es",
   "display_name": "Spanish",
-  "script_variants": ["es-419", "es-ES", "es-MX", "es-AR"],
+  "script_variants": [
+    "es-419",
+    "es-ES",
+    "es-MX",
+    "es-AR"
+  ],
   "rtl": false,
   "word_spaced": true,
   "case_sensitive": true,
@@ -16,7 +21,33 @@
   "detection_markers": {
     "script": "latin",
     "diacritic_chars": "áéíóúüñÁÉÍÓÚÜÑ¿¡",
-    "stopwords": ["de", "la", "que", "el", "en", "los", "del", "se", "las", "por", "un", "para", "con", "no", "una", "su", "al", "lo", "como", "más", "pero", "sus", "este", "había", "entre"]
+    "stopwords": [
+      "de",
+      "la",
+      "que",
+      "el",
+      "en",
+      "los",
+      "del",
+      "se",
+      "las",
+      "por",
+      "un",
+      "para",
+      "con",
+      "no",
+      "una",
+      "su",
+      "al",
+      "lo",
+      "como",
+      "más",
+      "pero",
+      "sus",
+      "este",
+      "había",
+      "entre"
+    ]
   },
   "pronoun_system_complexity": "high",
   "requires_pairwise_pronoun_matrix": true,
@@ -29,7 +60,11 @@
     "soft_em_dash_warning": false,
     "allow_nbsp": false,
     "allow_space_before_exclamation_question": false,
-    "dialogue_quote_styles": ["raya_em_dash", "guillemets", "double_quotes"],
+    "dialogue_quote_styles": [
+      "raya_em_dash",
+      "guillemets",
+      "double_quotes"
+    ],
     "dialogue_quote_style": "raya_em_dash",
     "cldr_delimiters": {
       "quotation_start": "«",
@@ -45,15 +80,69 @@
     "mid_sentence_prefix_regex": "(?<=[a-z\\u00e0-\\u00ff,;]\\s)(?:Ciudad\\s+de|Reino\\s+de|Provincia\\s+de|Distrito\\s+de|Academia\\s+de)\\s+[A-Z\\u00c1\\u00c9\\u00cd\\u00d3\\u00da\\u00d1]"
   },
   "magnitude_false_friends": {
-    "yi_false_friends": ["billón", "billones", "mil millones"],
-    "yi_valid_multipliers": ["cien millones", "cientos de millones", "millones"],
-    "wan_false_friends": ["mil", "millón", "millones"],
-    "wan_valid_multipliers": ["diez mil", "decenas de miles", "miríada"]
+    "yi_false_friends": [
+      "billón",
+      "billones",
+      "mil millones"
+    ],
+    "yi_valid_multipliers": [
+      "cien millones",
+      "cientos de millones",
+      "millones"
+    ],
+    "wan_false_friends": [
+      "mil",
+      "millón",
+      "millones"
+    ],
+    "wan_valid_multipliers": [
+      "diez mil",
+      "decenas de miles",
+      "miríada"
+    ]
   },
   "proper_noun_strategy_by_source": {
-    "zh": ["pinyin_with_localized_titles", "pinyin_full"],
-    "ja": ["hepburn_romanization"],
-    "ko": ["revised_romanization"],
-    "en": ["preserve_names_localize_titles"]
+    "zh": [
+      "pinyin_with_localized_titles",
+      "pinyin_full"
+    ],
+    "ja": [
+      "hepburn_romanization"
+    ],
+    "ko": [
+      "revised_romanization"
+    ],
+    "en": [
+      "preserve_names_localize_titles"
+    ]
+  },
+  "profanity_policy": {
+    "enabled": true,
+    "matcher_mode": "word_boundary",
+    "strategy": "equivalent_intensity",
+    "uppercase_explicit": false,
+    "explicit_terms": [
+      "mierda",
+      "joder",
+      "cabrón",
+      "puta",
+      "coño",
+      "gilipollas"
+    ],
+    "safe_compounds": [
+      "computadora",
+      "disputar",
+      "reputación"
+    ],
+    "polysemy_terms": [
+      "coger"
+    ],
+    "style_options": [
+      "uppercase_explicit",
+      "euphemism_or_pun",
+      "masked_asterisk",
+      "equivalent_intensity"
+    ],
+    "platform_filter_disclaimer": "Stylistic ALL-CAPS (uppercase_explicit) is a formatting convention and is NOT guaranteed to bypass publishing platform censorship filters. Choose from uppercase_explicit, euphemism_or_pun, masked_asterisk, or equivalent_intensity per target platform."
   }
 }

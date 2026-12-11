@@ -149,9 +149,27 @@
         "target_word_spaced": { "type": "boolean" },
         "target_magnitude_false_friends": { "type": "object" },
         "target_cldr_delimiters": { "type": "object" },
+        "profanity_policy": { "type": "object" },
         "preset_origin": { "type": "object" },
         "preset_snapshot_sha256": { "type": ["string", "null"] },
         "preset_release_version": { "type": ["string", "null"] }
+      }
+    },
+    "profanity_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "matcher_mode": { "type": "string", "enum": ["word_boundary", "substring_with_exclusions"] },
+        "strategy": { "type": "string", "enum": ["uppercase_explicit", "euphemism_or_pun", "masked_asterisk", "equivalent_intensity"] },
+        "uppercase_explicit": { "type": "boolean" },
+        "explicit_terms": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "extra_explicit_terms": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "safe_compounds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "extra_safe_compounds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "polysemy_terms": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "allowlist_terms": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "platform_filter_disclaimer": { "type": "string" }
       }
     },
     "q1_editorial_allowed": { "type": "boolean" },

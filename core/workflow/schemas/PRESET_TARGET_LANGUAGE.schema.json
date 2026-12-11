@@ -143,6 +143,26 @@
         "minItems": 1,
         "items": { "type": "string", "minLength": 1 }
       }
+    },
+    "profanity_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "matcher_mode", "explicit_terms", "safe_compounds", "style_options", "platform_filter_disclaimer"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "matcher_mode": { "type": "string", "enum": ["word_boundary", "substring_with_exclusions"] },
+        "strategy": { "type": "string", "enum": ["uppercase_explicit", "euphemism_or_pun", "masked_asterisk", "equivalent_intensity"] },
+        "uppercase_explicit": { "type": "boolean" },
+        "explicit_terms": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "safe_compounds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "polysemy_terms": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "style_options": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "enum": ["uppercase_explicit", "euphemism_or_pun", "masked_asterisk", "equivalent_intensity"] }
+        },
+        "platform_filter_disclaimer": { "type": "string", "minLength": 1 }
+      }
     }
   }
 }

@@ -54,6 +54,7 @@
     "scope_expansion_reason": { "type": ["string", "null"] },
     "evidence_ref": { "type": ["string", "null"] },
     "adjudication_receipt_ref": { "type": ["string", "null"] },
+    "line_anchor": { "type": ["integer", "null"], "minimum": 1 },
     "readback_sha": { "type": ["string", "null"] },
     "session_id": { "type": "string", "minLength": 1 },
     "timestamp": { "type": "string", "minLength": 1 }
