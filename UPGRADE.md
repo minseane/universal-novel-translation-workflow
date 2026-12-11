@@ -14,6 +14,14 @@ Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
 
 ---
 
+## Upgrading from `v1.4.0` to `v1.4.1`
+- **Zero forced migration:** All existing `v1.4.0` / `v1.3.x` / `v1.2.x` novels, glossaries, paused batches, and `QUICK_START_*.pdf` guides continue working with zero schema breaks.
+- **What's new in `v1.4.1` (Two-Way Context/Cache Orchestration, Historical Compaction Observability, Opt-In `radar_window_index.json` & Read-Only `reduce-staging --check-only`):**
+  - **Streaming Compaction Observability (`context_budget.py`):** Preserves 100% legacy field semantics while adding bounded streaming compaction scan (`--max-scan-bytes`, default `32 MiB`), 4-way state separation (`compactions_observed` / `historical_compaction_detected`, `latest_compaction_*` / `pre_compaction_peak_tokens`, live `idle_seconds` / `projected_total_tokens` / `payload_to_context_ratio`, `compaction_scan_scope: FULL_FILE | BOUNDED_TAIL` + `PARTIAL_SCAN_EARLIER_COMPACTION_UNKNOWN`), and strict `(runtime, model)` grouping in `observed_compaction_ceilings_by_model`.
+  - **Opt-In Window Radar Index (`batch.py slice-window --mode w4-semantic --radar <file>`):** Supports contiguous and non-contiguous `--chapters`, emits schema-resilient `radar_window_index.json` (`INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE`, `radar_source_sha256`, deduped `watchlist_notes`, safe `reader_slice_line` `int | null` across all `coord_mode`s), preserves canonical `radar.jsonl` & `radar.py compact-view`, and hard-blocks `--radar` on `w4-blind-reader` (`BLIND_CONTEXT_CONTAMINATED`).
+  - **Read-Only Staging Validator (`batch.py reduce-staging --stage w2|w4 --check-only`):** Reuses existing parser/pin/scope/`TASK_RESULT` validation plus fail-closed `tool_obligations` verification with `0` disk writes (`--out` optional and never written), emitting `verification_level: "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS"`.
+  - **Two-Way Context/Cache Orchestration & 5-ADE Bridges (`AGENTS.md`, stages, subagents, skills, bridges):** Adds 4-action dispatch (`Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold`), pipelined scheduling, 3-Branch Post-Compaction Rule, distinct-metrics discipline, continuous warm reuse for `W4 L3` (`w4-failure-family-hunter`), and W2 `|` same-entity-only pipe hygiene synced across all 5 ADE bridges.
+
 ## Upgrading from `v1.3.0` to `v1.4.0`
 - **Zero forced migration:** All existing `v1.3.x` / `v1.2.x` novels, glossaries (`first_use` preserved 100%), paused batches, and legacy `review_pkg_manifest.json` files continue working cleanly.
 - **What's new in `v1.4.0` (P0–P5 Pre-W4 Upgrade, Adaptive `QA2` v2, `context-budget`, Tool Obligations & Surgical Utility Cleanup):**

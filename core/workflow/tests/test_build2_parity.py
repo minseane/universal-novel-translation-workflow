@@ -541,6 +541,27 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
             self.assertEqual(ctx_ex.exception.code, "OUTPUT_ALREADY_EXISTS")
             self.assertEqual(ex_out.read_text(encoding="utf-8"), "KEEP\n")
 
+    def test_w5_track_a_behavioral_contracts_and_parity(self) -> None:
+        """Verify Track A orchestration invariants across UNTW AGENTS.md, stages, subagents, and bridges."""
+        agents_txt = (_REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        for token in ("Warm Reuse", "Shrink Window", "Handoff + Rotate", "Parallel Cold", "3-Branch Post-Compaction", "cache_hit %"):
+            self.assertIn(token, agents_txt)
+
+        w2_txt = (_REPO_ROOT / "core" / "workflow" / "stages" / "W2_TERMINOLOGY.md").read_text(encoding="utf-8")
+        self.assertIn("Same Entity Only", w2_txt)
+        self.assertIn("--check-only", w2_txt)
+
+        w4_txt = (_REPO_ROOT / "core" / "workflow" / "stages" / "W4_READER_QA.md").read_text(encoding="utf-8")
+        for token in ("radar_window_index.json", "INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE", "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS", "continuous warm reuse"):
+            self.assertIn(token, w4_txt)
+
+        hunter_txt = (_REPO_ROOT / "core" / "workflow" / "subagents" / "w4-failure-family-hunter.md").read_text(encoding="utf-8")
+        self.assertIn("continuous warm reuse", hunter_txt.lower())
+
+        blind_txt = (_REPO_ROOT / "core" / "workflow" / "subagents" / "w4-blind-reader.md").read_text(encoding="utf-8")
+        self.assertIn("BLIND_CONTEXT_CONTAMINATED", blind_txt)
+        self.assertIn("radar_window_index.json", blind_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

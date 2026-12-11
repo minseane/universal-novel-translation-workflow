@@ -19,6 +19,7 @@ from typing import Any
 
 DEFAULT_TAIL_BYTES = 32768
 DEFAULT_MAX_TAIL_BYTES = 524288
+DEFAULT_MAX_SCAN_BYTES = 32 * 1024 * 1024
 DEFAULT_BYTES_PER_TOKEN = 3.5
 DEFAULT_OVERHEAD_TOKENS = 4000
 DEFAULT_RESERVE_TOKENS = 32000
@@ -28,6 +29,19 @@ DEFAULT_STALE_AFTER_SEC = 7200
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _VALID_RUNTIMES = frozenset({"auto", "antigravity", "codex", "claude", "opencode"})
 _VALID_ROLES = frozenset({"main", "worker"})
+_CHECKPOINT_TYPES = frozenset({"CHECKPOINT", "COMPACTION", "CONTEXT_COMPACTION", "COMPACT_BOUNDARY"})
+
+_FAST_SCAN_MARKERS: tuple[bytes, ...] = (
+    b"checkpoint",
+    b"compaction",
+    b"compact_boundary",
+    b"planner_response",
+    b"input_tokens",
+    b"last_token_usage",
+    b"cache_read_input_tokens",
+    b"cache_creation_input_tokens",
+    b'"tokens"',
+)
 
 
 def _is_strict_nonneg_int(val: Any) -> bool:
@@ -126,10 +140,10 @@ def _read_bounded_tail(
     path: Path,
     *,
     tail_bytes: int,
-) -> tuple[list[str], bool, bool, int]:
+) -> tuple[list[str], bool, bool, int, tuple[int, int], tuple[int, int]]:
     """Read up to tail_bytes from end of path safely without exporting full logs.
 
-    Returns (complete_lines, partial_tail_line, concurrent_drift, file_size).
+    Returns (complete_lines, partial_tail_line, concurrent_drift, file_size, stat_before, stat_after).
     """
     st_before = path.lstat()
     if stat.S_ISLNK(st_before.st_mode) or (getattr(st_before, "st_file_attributes", 0) & 0x400):
@@ -139,8 +153,9 @@ def _read_bounded_tail(
 
     size_before = st_before.st_size
     mtime_before = st_before.st_mtime_ns
+    stat_before = (size_before, mtime_before)
     if size_before == 0:
-        return [], False, False, 0
+        return [], False, False, 0, stat_before, stat_before
 
     read_size = min(size_before, max(1, int(tail_bytes)))
     offset = size_before - read_size
@@ -154,7 +169,8 @@ def _read_bounded_tail(
         chunk = fh.read(read_size)
 
     st_after = path.lstat()
-    drift = (st_after.st_size != size_before) or (st_after.st_mtime_ns != mtime_before)
+    stat_after = (st_after.st_size, st_after.st_mtime_ns)
+    drift = stat_after != stat_before
 
     text = chunk.decode("utf-8", errors="replace")
     raw_lines = text.splitlines()
@@ -168,12 +184,13 @@ def _read_bounded_tail(
         except Exception:
             partial_tail = True
             raw_lines = raw_lines[:-1]
-    return raw_lines, partial_tail, drift, size_before
+    return raw_lines, partial_tail, drift, size_before, stat_before, stat_after
 
 
 def _extract_record(obj: dict[str, Any], requested_runtime: str) -> dict[str, Any] | None:
     """Parse one JSONL line into a normalized event dict (never includes prose)."""
     rec_type = str(obj.get("type") or obj.get("event") or obj.get("kind") or "").strip()
+    subtype = str(obj.get("subtype") or "").strip()
     source = str(obj.get("source") or obj.get("role") or "").strip()
     status = str(obj.get("status") or "").strip()
     created_at = obj.get("created_at") or obj.get("timestamp") or obj.get("ts")
@@ -181,8 +198,8 @@ def _extract_record(obj: dict[str, Any], requested_runtime: str) -> dict[str, An
     if step_index is not None and not _is_strict_nonneg_int(step_index):
         step_index = None
 
-    # 1. Antigravity CHECKPOINT / COMPACTION invalidation event
-    if rec_type.upper() in {"CHECKPOINT", "COMPACTION", "CONTEXT_COMPACTION"}:
+    # 1. Antigravity / Claude / generic CHECKPOINT / COMPACTION / compact_boundary invalidation event
+    if rec_type.upper() in _CHECKPOINT_TYPES or subtype.upper() in _CHECKPOINT_TYPES:
         return {
             "kind": "checkpoint",
             "runtime": "antigravity" if requested_runtime == "auto" else requested_runtime,
@@ -343,6 +360,169 @@ def _extract_record(obj: dict[str, Any], requested_runtime: str) -> dict[str, An
     return None
 
 
+def _line_has_scan_marker(raw_line: bytes) -> bool:
+    low = raw_line.lower()
+    for marker in _FAST_SCAN_MARKERS:
+        if marker in low:
+            return True
+    return False
+
+
+def _scan_compaction_history(
+    path: Path,
+    *,
+    requested_runtime: str,
+    max_scan_bytes: int,
+) -> dict[str, Any]:
+    """Stream up to max_scan_bytes from EOF to detect historical compactions and pre-compaction peaks.
+
+    Zero prose export; bounded memory; safe under concurrent writes and partial trailing lines.
+    """
+    st_before = path.lstat()
+    if stat.S_ISLNK(st_before.st_mode) or (getattr(st_before, "st_file_attributes", 0) & 0x400):
+        raise ValueError(f"symlink or reparse point rejected: {path}")
+    if not stat.S_ISREG(st_before.st_mode):
+        raise ValueError(f"not a regular file: {path}")
+
+    size_before = st_before.st_size
+    mtime_before = st_before.st_mtime_ns
+    stat_before = (size_before, mtime_before)
+    scan_limit = int(max_scan_bytes)
+    if scan_limit <= 0:
+        raise ValueError("max_scan_bytes must be > 0")
+    if size_before == 0:
+        return {
+            "compactions_observed": 0,
+            "latest_compaction_step_index": None,
+            "latest_compaction_at": None,
+            "latest_compaction_peak": None,
+            "latest_compaction_runtime": None,
+            "latest_compaction_model": None,
+            "compaction_scan_scope": "FULL_FILE",
+            "compaction_scanned_bytes": 0,
+            "file_size_bytes": 0,
+            "earlier_compaction_unscanned": False,
+            "all_seen_models": set(),
+            "all_seen_runtimes": set(),
+            "drift": False,
+            "stat_before": stat_before,
+            "stat_after": stat_before,
+        }
+
+    earlier_unscanned = size_before > scan_limit
+    scanned_bytes = scan_limit if earlier_unscanned else size_before
+    offset = size_before - scanned_bytes
+    scan_scope = "BOUNDED_TAIL" if earlier_unscanned else "FULL_FILE"
+
+    compactions_observed = 0
+    latest_compaction_step_index: int | None = None
+    latest_compaction_at: str | None = None
+    latest_compaction_peak: int | None = None
+    latest_compaction_runtime: str | None = None
+    latest_compaction_model: str | None = None
+
+    cur_seg_runtime: str | None = None
+    cur_seg_model: str | None = None
+    cur_seg_peak: int | None = None
+    all_seen_models: set[str] = set()
+    all_seen_runtimes: set[str] = set()
+
+    with path.open("rb") as fh:
+        drop_first = False
+        if offset > 0:
+            fh.seek(offset - 1)
+            drop_first = fh.read(1) != b"\n"
+        else:
+            fh.seek(0)
+
+        remaining = scanned_bytes
+        buf = b""
+        chunk_size = 262144  # 256 KiB streaming buffer
+        first_line_pending = drop_first
+
+        def _process_raw_line(line_bytes: bytes) -> None:
+            nonlocal compactions_observed, latest_compaction_step_index, latest_compaction_at
+            nonlocal latest_compaction_peak, latest_compaction_runtime, latest_compaction_model
+            nonlocal cur_seg_runtime, cur_seg_model, cur_seg_peak
+            if not line_bytes or not _line_has_scan_marker(line_bytes):
+                return
+            try:
+                obj = json.loads(line_bytes.decode("utf-8", errors="replace"))
+            except Exception:
+                return
+            if not isinstance(obj, dict):
+                return
+            ev = _extract_record(obj, requested_runtime)
+            if ev is None:
+                return
+            kind = ev["kind"]
+            if kind == "measured":
+                ev_rt = ev.get("runtime")
+                ev_model = ev.get("model")
+                ev_tok = ev["request_tokens"]
+                if ev_rt:
+                    all_seen_runtimes.add(ev_rt)
+                if ev_model:
+                    all_seen_models.add(ev_model)
+                if cur_seg_peak is not None and (ev_rt != cur_seg_runtime or ev_model != cur_seg_model):
+                    cur_seg_runtime = ev_rt
+                    cur_seg_model = ev_model
+                    cur_seg_peak = ev_tok
+                else:
+                    cur_seg_runtime = ev_rt
+                    cur_seg_model = ev_model
+                    cur_seg_peak = ev_tok if cur_seg_peak is None else max(cur_seg_peak, ev_tok)
+            elif kind == "checkpoint":
+                compactions_observed += 1
+                latest_compaction_step_index = ev.get("step_index")
+                latest_compaction_at = ev.get("created_at")
+                latest_compaction_peak = cur_seg_peak
+                latest_compaction_runtime = cur_seg_runtime
+                latest_compaction_model = cur_seg_model
+                cur_seg_runtime = None
+                cur_seg_model = None
+                cur_seg_peak = None
+
+        while remaining > 0:
+            data = fh.read(min(chunk_size, remaining))
+            if not data:
+                break
+            remaining -= len(data)
+            buf += data
+            parts = buf.split(b"\n")
+            buf = parts.pop()
+            for part in parts:
+                if first_line_pending:
+                    first_line_pending = False
+                    continue
+                _process_raw_line(part)
+
+        if buf and not first_line_pending:
+            _process_raw_line(buf)
+
+    st_after = path.lstat()
+    stat_after = (st_after.st_size, st_after.st_mtime_ns)
+    drift = stat_after != stat_before
+
+    return {
+        "compactions_observed": compactions_observed,
+        "latest_compaction_step_index": latest_compaction_step_index,
+        "latest_compaction_at": latest_compaction_at,
+        "latest_compaction_peak": latest_compaction_peak,
+        "latest_compaction_runtime": latest_compaction_runtime,
+        "latest_compaction_model": latest_compaction_model,
+        "compaction_scan_scope": scan_scope,
+        "compaction_scanned_bytes": scanned_bytes,
+        "file_size_bytes": size_before,
+        "earlier_compaction_unscanned": earlier_unscanned,
+        "all_seen_models": all_seen_models,
+        "all_seen_runtimes": all_seen_runtimes,
+        "drift": drift,
+        "stat_before": stat_before,
+        "stat_after": stat_after,
+    }
+
+
 def _compute_next_workload(
     *,
     next_files: tuple[str | Path, ...] | list[str | Path],
@@ -391,6 +571,23 @@ def _compute_next_workload(
     )
 
 
+def _empty_observability_fields() -> dict[str, Any]:
+    return {
+        "compactions_observed": 0,
+        "historical_compaction_detected": False,
+        "latest_compaction_step_index": None,
+        "latest_compaction_at": None,
+        "pre_compaction_peak_tokens": None,
+        "idle_seconds": None,
+        "projected_total_tokens": None,
+        "payload_to_context_ratio": None,
+        "compaction_scan_scope": None,
+        "compaction_scanned_bytes": 0,
+        "file_size_bytes": 0,
+        "earlier_compaction_unscanned": False,
+    }
+
+
 def analyze_session(
     *,
     session_id: str | None = None,
@@ -399,6 +596,7 @@ def analyze_session(
     app_data_dir: str | Path | None = None,
     tail_bytes: int = DEFAULT_TAIL_BYTES,
     max_tail_bytes: int = DEFAULT_MAX_TAIL_BYTES,
+    max_scan_bytes: int = DEFAULT_MAX_SCAN_BYTES,
     next_files: tuple[str | Path, ...] | list[str | Path] = (),
     next_units: int = 0,
     unit_bytes: int = 0,
@@ -425,6 +623,8 @@ def analyze_session(
         raise ValueError("effective_cap must be a positive integer when provided")
     if not (0.1 <= float(target_utilization) <= 0.98):
         raise ValueError("target_utilization must be in [0.1, 0.98]")
+    if not _is_strict_pos_int(max_scan_bytes):
+        raise ValueError("max_scan_bytes must be a positive integer")
 
     workload, wl_flags = _compute_next_workload(
         next_files=next_files,
@@ -472,6 +672,7 @@ def analyze_session(
                 "recent_step_growth_tokens": recent_growth_tokens,
                 "measured_turns_in_tail": 0,
                 "checkpoint_detected": False,
+                **_empty_observability_fields(),
                 "effective_cap": effective_cap,
                 "headroom_tokens": None,
                 "headroom_pct": None,
@@ -500,6 +701,7 @@ def analyze_session(
             "recent_step_growth_tokens": recent_growth_tokens,
             "measured_turns_in_tail": 0,
             "checkpoint_detected": False,
+            **_empty_observability_fields(),
             "effective_cap": effective_cap,
             "headroom_tokens": None,
             "headroom_pct": None,
@@ -512,6 +714,48 @@ def analyze_session(
             "reason": "Scoped transcript file is missing or not a regular file.",
         }
 
+    # Streaming bounded scan for historical compactions & pre-compaction peaks (up to max_scan_bytes)
+    hist = _scan_compaction_history(target_path, requested_runtime=rt, max_scan_bytes=max_scan_bytes)
+    if hist["drift"]:
+        flags.add("CONCURRENT_WRITE_DRIFT")
+    if hist["earlier_compaction_unscanned"]:
+        flags.add("PARTIAL_SCAN_EARLIER_COMPACTION_UNKNOWN")
+    compactions_observed = int(hist["compactions_observed"])
+    historical_compaction_detected = compactions_observed > 0
+
+    def _build_obs_fields(
+        *,
+        detected_runtime_val: str | None,
+        latest_model_val: str | None,
+        idle_sec: float | None,
+        proj_total: int | None,
+        payload_ratio: float | None,
+    ) -> dict[str, Any]:
+        pre_peak: int | None = None
+        if compactions_observed > 0:
+            hist_rt = hist["latest_compaction_runtime"]
+            hist_mod = hist["latest_compaction_model"]
+            if latest_model_val is not None:
+                if hist_mod == latest_model_val and hist_rt == detected_runtime_val:
+                    pre_peak = hist["latest_compaction_peak"]
+            else:
+                if detected_runtime_val in (None, "auto") or hist_rt == detected_runtime_val:
+                    pre_peak = hist["latest_compaction_peak"]
+        return {
+            "compactions_observed": compactions_observed,
+            "historical_compaction_detected": historical_compaction_detected,
+            "latest_compaction_step_index": hist["latest_compaction_step_index"],
+            "latest_compaction_at": hist["latest_compaction_at"],
+            "pre_compaction_peak_tokens": pre_peak,
+            "idle_seconds": idle_sec,
+            "projected_total_tokens": proj_total,
+            "payload_to_context_ratio": payload_ratio,
+            "compaction_scan_scope": hist["compaction_scan_scope"],
+            "compaction_scanned_bytes": hist["compaction_scanned_bytes"],
+            "file_size_bytes": hist["file_size_bytes"],
+            "earlier_compaction_unscanned": hist["earlier_compaction_unscanned"],
+        }
+
     # Bounded tail read with bounded expansion if giant non-counter records fill initial 32 KiB.
     max_window = max(1024, int(max_tail_bytes))
     cur_window = min(max_window, max(1024, int(tail_bytes)))
@@ -521,9 +765,13 @@ def analyze_session(
     drift = False
     file_size = 0
     window_used = cur_window
+    tail_stat_before = hist["stat_before"]
+    tail_stat_after = hist["stat_after"]
 
     while True:
-        raw_lines, partial_tail, drift, file_size = _read_bounded_tail(target_path, tail_bytes=cur_window)
+        raw_lines, partial_tail, drift, file_size, tail_stat_before, tail_stat_after = _read_bounded_tail(
+            target_path, tail_bytes=cur_window
+        )
         window_used = min(cur_window, file_size) if file_size else 0
         events = []
         malformed_lines = 0
@@ -549,7 +797,7 @@ def analyze_session(
 
     if partial_tail:
         flags.add("PARTIAL_TAIL_LINE")
-    if drift:
+    if drift or tail_stat_before != hist["stat_before"] or tail_stat_after != hist["stat_after"]:
         flags.add("CONCURRENT_WRITE_DRIFT")
     if malformed_lines:
         flags.add("MALFORMED_JSON_LINES")
@@ -557,7 +805,7 @@ def analyze_session(
     # Step-index monotonicity check & post-checkpoint segment isolation
     prev_step: int | None = None
     step_rollback = False
-    checkpoint_detected = False
+    tail_checkpoint_detected = False
     segment_events: list[dict[str, Any]] = []
     pending_after_measured = False
     invalid_counter_seen = False
@@ -571,7 +819,7 @@ def analyze_session(
             prev_step = si
         kind = ev["kind"]
         if kind == "checkpoint":
-            checkpoint_detected = True
+            tail_checkpoint_detected = True
             segment_events = []
             pending_after_measured = False
         elif kind == "measured":
@@ -587,6 +835,8 @@ def analyze_session(
             cache_mismatch_seen = True
             segment_events.append(ev)
 
+    checkpoint_detected = bool(tail_checkpoint_detected or historical_compaction_detected)
+
     if step_rollback:
         flags.add("STEP_ROLLBACK")
     if pending_after_measured:
@@ -598,10 +848,11 @@ def analyze_session(
 
     # Fail-closed to UNKNOWN on step rollback, post-checkpoint without fresh measurement, or corrupted latest counter
     if step_rollback or cache_mismatch_seen or (segment_events and segment_events[-1]["kind"] == "invalid_counter"):
+        err_rt = events[-1]["runtime"] if events else rt
         return {
             "status": "UNKNOWN",
             "session_id": resolved_sid,
-            "runtime": events[-1]["runtime"] if events else rt,
+            "runtime": err_rt,
             "model": None,
             "cache_semantics": "unknown",
             "latest_request_tokens": None,
@@ -609,6 +860,13 @@ def analyze_session(
             "recent_step_growth_tokens": recent_growth_tokens,
             "measured_turns_in_tail": 0,
             "checkpoint_detected": checkpoint_detected,
+            **_build_obs_fields(
+                detected_runtime_val=err_rt,
+                latest_model_val=None,
+                idle_sec=None,
+                proj_total=None,
+                payload_ratio=None,
+            ),
             "effective_cap": effective_cap,
             "headroom_tokens": None,
             "headroom_pct": None,
@@ -623,16 +881,17 @@ def analyze_session(
 
     measured = [e for e in segment_events if e["kind"] == "measured"]
     if not measured:
-        if checkpoint_detected:
+        if tail_checkpoint_detected:
             flags.add("POST_CHECKPOINT_UNMEASURED")
             reason = "CHECKPOINT/compaction detected with no newer measured turn yet; occupancy unknown."
         else:
             flags.add("NO_MEASURED_RECORDS_IN_TAIL")
             reason = f"No valid measured token records found within {window_used} B tail window."
+        unm_rt = events[-1]["runtime"] if events else rt
         return {
             "status": "UNKNOWN",
             "session_id": resolved_sid,
-            "runtime": events[-1]["runtime"] if events else rt,
+            "runtime": unm_rt,
             "model": None,
             "cache_semantics": "unknown",
             "latest_request_tokens": None,
@@ -640,6 +899,13 @@ def analyze_session(
             "recent_step_growth_tokens": recent_growth_tokens,
             "measured_turns_in_tail": 0,
             "checkpoint_detected": checkpoint_detected,
+            **_build_obs_fields(
+                detected_runtime_val=unm_rt,
+                latest_model_val=None,
+                idle_sec=None,
+                proj_total=None,
+                payload_ratio=None,
+            ),
             "effective_cap": effective_cap,
             "headroom_tokens": None,
             "headroom_pct": None,
@@ -657,13 +923,18 @@ def analyze_session(
     latest_model = latest.get("model")
     cache_sem = latest["cache_semantics"]
 
-    # Detect model switch & isolate latest contiguous same-model segment
-    distinct_models = {e.get("model") for e in measured if e.get("model")}
+    # Detect model/runtime switch across tail AND scanned history, and isolate latest contiguous same-(runtime, model) segment
+    distinct_models = {e.get("model") for e in measured if e.get("model")} | set(hist["all_seen_models"])
     if len(distinct_models) > 1:
         flags.add("MODEL_SWITCHED")
+    distinct_runtimes = {e.get("runtime") for e in measured if e.get("runtime")} | set(hist["all_seen_runtimes"])
+    if len(distinct_runtimes) > 1:
+        flags.add("RUNTIME_SWITCHED")
     same_model_seg: list[dict[str, Any]] = []
     for ev in reversed(measured):
-        if latest_model is not None and ev.get("model") not in (None, latest_model):
+        if ev.get("runtime") != detected_runtime:
+            break
+        if latest_model is not None and ev.get("model") != latest_model:
             break
         same_model_seg.append(ev)
     same_model_seg.reverse()
@@ -684,13 +955,30 @@ def analyze_session(
     else:
         step_growth = None
 
-    # Staleness check
+    # Staleness & idle_seconds check
     latest_ts = _parse_iso_utc(latest.get("created_at"))
     now_ref = now_utc.astimezone(timezone.utc) if now_utc is not None else datetime.now(timezone.utc)
-    if latest_ts is not None and stale_after_sec > 0:
+    idle_seconds: float | None = None
+    if latest_ts is not None:
         age_sec = (now_ref - latest_ts).total_seconds()
-        if age_sec > stale_after_sec:
+        idle_seconds = max(0.0, round(age_sec, 1))
+        if stale_after_sec > 0 and age_sec > stale_after_sec:
             flags.add("STALE_OBSERVATION")
+
+    # Projected total & payload ratio
+    next_total = workload["total_next_tokens"]
+    projected_total_tokens = (latest_tokens + next_total) if next_total > 0 else None
+    payload_to_context_ratio = (
+        round(next_total / latest_tokens, 4) if (next_total > 0 and latest_tokens > 0) else None
+    )
+
+    obs_fields = _build_obs_fields(
+        detected_runtime_val=detected_runtime,
+        latest_model_val=latest_model,
+        idle_sec=idle_seconds,
+        proj_total=projected_total_tokens,
+        payload_ratio=payload_to_context_ratio,
+    )
 
     # Resolve effective cap strictly (explicit arg OR verified runtime-reported window like Codex model_context_window; NEVER fabricated!)
     cap_source = None
@@ -718,6 +1006,7 @@ def analyze_session(
             "recent_step_growth_tokens": step_growth,
             "measured_turns_in_tail": len(same_model_seg),
             "checkpoint_detected": checkpoint_detected,
+            **obs_fields,
             "effective_cap": None,
             "headroom_tokens": None,
             "headroom_pct": None,
@@ -738,7 +1027,6 @@ def analyze_session(
     headroom_pct = round((headroom_tokens / cap_val) * 100.0, 2)
     working_ceiling = int(cap_val * float(target_utilization))
     safe_budget = max(0, working_ceiling - max(0, int(reserve_tokens)) - latest_tokens)
-    next_total = workload["total_next_tokens"]
     per_unit = workload["unit_tokens"]
     req_units = workload["requested_units"]
     overhead = workload["overhead_tokens"]
@@ -796,6 +1084,7 @@ def analyze_session(
         "recent_step_growth_tokens": step_growth,
         "measured_turns_in_tail": len(same_model_seg),
         "checkpoint_detected": checkpoint_detected,
+        **obs_fields,
         "effective_cap": cap_val,
         "headroom_tokens": headroom_tokens,
         "headroom_pct": headroom_pct,
@@ -826,6 +1115,47 @@ def analyze_sessions(
     reusable = [r["session_id"] for r in results if r["reuse_recommendation"] in {"REUSE_SAFE", "REUSE_WITH_SHRINK"}]
     rotate = [r["session_id"] for r in results if r["reuse_recommendation"] in {"ROTATE_FRESH", "HANDOFF_NEW_SESSION"}]
     review = [r["session_id"] for r in results if r["reuse_recommendation"] == "REVIEW_SCOPE"]
+
+    # Group empirical compaction ceilings strictly by (runtime, model), omitting unknown-model, MODEL_SWITCHED, or RUNTIME_SWITCHED sessions
+    grouped_peaks: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    for r in results:
+        if r.get("compactions_observed", 0) <= 0:
+            continue
+        pre_peak = r.get("pre_compaction_peak_tokens")
+        rt_val = r.get("runtime")
+        mod_val = r.get("model")
+        uflags = r.get("uncertainty_flags") or []
+        if (
+            not _is_strict_pos_int(pre_peak)
+            or not rt_val
+            or not mod_val
+            or "MODEL_SWITCHED" in uflags
+            or "RUNTIME_SWITCHED" in uflags
+            or "CONCURRENT_WRITE_DRIFT" in uflags
+        ):
+            continue
+        grouped_peaks.setdefault((str(rt_val), str(mod_val)), []).append((int(pre_peak), str(r.get("session_id") or "")))
+
+    ceilings_by_model: dict[str, dict[str, Any]] = {}
+    for (rt_val, mod_val), entries in sorted(grouped_peaks.items()):
+        peaks = sorted(p for p, _ in entries)
+        sids = sorted(sid for _, sid in entries if sid)
+        mid = len(peaks) // 2
+        if len(peaks) % 2 == 1:
+            med_val: int | float = peaks[mid]
+        else:
+            total_mid = peaks[mid - 1] + peaks[mid]
+            med_val = (total_mid // 2) if (total_mid % 2 == 0) else (total_mid / 2)
+        ceilings_by_model[f"{rt_val}:{mod_val}"] = {
+            "runtime": rt_val,
+            "model": mod_val,
+            "compacted_session_count": len(peaks),
+            "min_pre_compaction_peak_tokens": peaks[0],
+            "max_pre_compaction_peak_tokens": peaks[-1],
+            "median_pre_compaction_peak_tokens": med_val,
+            "session_ids": sids,
+        }
+
     return {
         "status": "OK",
         "mode": "multi_session",
@@ -834,6 +1164,7 @@ def analyze_sessions(
             "reusable_sessions": reusable,
             "rotate_or_handoff_sessions": rotate,
             "review_scope_sessions": review,
+            "observed_compaction_ceilings_by_model": ceilings_by_model,
         },
         "sessions": results,
     }
@@ -847,6 +1178,7 @@ def add_context_budget_arguments(parser: argparse.ArgumentParser, *, json_defaul
     parser.add_argument("--app-data-dir", default=None, help="Override Antigravity app data dir (defaults to ANTIGRAVITY_APP_DATA_DIR)")
     parser.add_argument("--tail-bytes", type=int, default=DEFAULT_TAIL_BYTES)
     parser.add_argument("--max-tail-bytes", type=int, default=DEFAULT_MAX_TAIL_BYTES)
+    parser.add_argument("--max-scan-bytes", type=int, default=DEFAULT_MAX_SCAN_BYTES, help="Bounded scan limit from EOF for historical compaction detection (default 32 MiB)")
     parser.add_argument("--next-files", nargs="*", default=[], help="Upcoming files to measure exact bytes for next-workload token estimate")
     parser.add_argument("--next-units", type=int, default=0, help="Requested upcoming units (chapters/chunks/tasks)")
     parser.add_argument("--unit-bytes", type=int, default=0, help="Average bytes per unit")
@@ -872,6 +1204,7 @@ def run_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "app_data_dir": args.app_data_dir,
         "tail_bytes": args.tail_bytes,
         "max_tail_bytes": args.max_tail_bytes,
+        "max_scan_bytes": getattr(args, "max_scan_bytes", DEFAULT_MAX_SCAN_BYTES),
         "next_files": args.next_files or (),
         "next_units": args.next_units,
         "unit_bytes": args.unit_bytes,

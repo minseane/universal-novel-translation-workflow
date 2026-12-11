@@ -200,6 +200,54 @@ class UNTWWave1FoundationTests(unittest.TestCase):
             )
             self.assertEqual(rep["latest_request_tokens"], 2000)
 
+    def test_w5_b1_context_budget_observability_guardrails(self):
+        from datetime import datetime, timezone
+        from core.workflow.helpers import context_budget as cb
+
+        now = datetime(2026, 12, 11, 12, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = Path(td) / "app"
+            p_hist = Path(td) / "hist.jsonl"
+            recs = [
+                {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                 "created_at": "2026-12-11T11:30:00Z", "model": "m-a", "input_tokens": 5000, "cache_read_tokens": 475000, "output_tokens": 100},
+                {"step_index": 2, "source": "SYSTEM", "type": "CHECKPOINT", "status": "DONE",
+                 "created_at": "2026-12-11T11:35:00Z"},
+            ] + [{"step_index": i, "type": "GENERIC", "content": "a" * 4000} for i in range(3, 18)] + [
+                {"step_index": 18, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                 "created_at": "2026-12-11T11:55:00Z", "model": "m-a", "input_tokens": 4000, "cache_read_tokens": 116000, "output_tokens": 100},
+            ]
+            p_hist.write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
+
+            r = cb.analyze_session(log_file=p_hist, next_units=1, unit_tokens=16000, overhead_tokens=4000, now_utc=now)
+            self.assertEqual(r["status"], "OBSERVED_PROXY")
+            self.assertEqual(r["compactions_observed"], 1)
+            self.assertTrue(r["historical_compaction_detected"])
+            self.assertEqual(r["pre_compaction_peak_tokens"], 480000)
+            self.assertEqual(r["idle_seconds"], 300.0)
+            self.assertEqual(r["projected_total_tokens"], 140000)
+            self.assertEqual(r["compaction_scan_scope"], "FULL_FILE")
+            self.assertFalse(r["earlier_compaction_unscanned"])
+
+            r_b = cb.analyze_session(log_file=p_hist, max_scan_bytes=2048, now_utc=now)
+            self.assertEqual(r_b["compaction_scan_scope"], "BOUNDED_TAIL")
+            self.assertTrue(r_b["earlier_compaction_unscanned"])
+            self.assertIn("PARTIAL_SCAN_EARLIER_COMPACTION_UNKNOWN", r_b["uncertainty_flags"])
+
+            for sid, mod_s, pk in (("sa", "m-a", 480000), ("sb", "m-b", 310000)):
+                lp = app_dir / "brain" / sid / ".system_generated" / "logs" / "transcript.jsonl"
+                lp.parent.mkdir(parents=True, exist_ok=True)
+                lp.write_text("\n".join(json.dumps(x) for x in [
+                    {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-11T11:40:00Z", "model": mod_s, "input_tokens": 5000, "cache_read_tokens": pk - 5000, "output_tokens": 100},
+                    {"step_index": 2, "source": "SYSTEM", "type": "CHECKPOINT", "status": "DONE", "created_at": "2026-12-11T11:42:00Z"},
+                    {"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-11T11:58:00Z", "model": mod_s, "input_tokens": 2000, "cache_read_tokens": 28000, "output_tokens": 100},
+                ]) + "\n", encoding="utf-8")
+            multi = cb.analyze_sessions(["sa", "sb"], app_data_dir=app_dir, now_utc=now)
+            ceilings = multi["summary"]["observed_compaction_ceilings_by_model"]
+            self.assertEqual(set(ceilings.keys()), {"antigravity:m-a", "antigravity:m-b"})
+            self.assertEqual(ceilings["antigravity:m-a"]["min_pre_compaction_peak_tokens"], 480000)
+            self.assertEqual(ceilings["antigravity:m-b"]["min_pre_compaction_peak_tokens"], 310000)
+
 
 if __name__ == "__main__":
     unittest.main()

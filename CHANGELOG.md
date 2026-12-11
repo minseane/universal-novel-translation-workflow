@@ -5,6 +5,14 @@ UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.
 
+## [1.4.1] - 2026-12-11 — Two-Way Context/Cache Orchestration, Historical Compaction Observability, Opt-In `radar_window_index.json` & Read-Only `reduce-staging --check-only`
+
+### Added & Upgraded
+- **Historical Compaction & Idle Observability (`core/workflow/helpers/context_budget.py`):** Added streaming bounded compaction scan (`--max-scan-bytes`, default `32 MiB`) preserving 100% legacy field semantics while adding 4-way state separation (`compactions_observed` / `historical_compaction_detected`, `latest_compaction_*` / `pre_compaction_peak_tokens`, live `idle_seconds` / `projected_total_tokens` / `payload_to_context_ratio`, `compaction_scan_scope: FULL_FILE | BOUNDED_TAIL` + `PARTIAL_SCAN_EARLIER_COMPACTION_UNKNOWN`) and strict `(runtime, model)` grouping in `observed_compaction_ceilings_by_model`.
+- **Opt-In Window Radar Index & Non-Contiguous Slicing (`core/workflow/helpers/batch.py`):** Upgraded `slice-window` to accept non-contiguous `--chapters` selections via `parse_chapter_selection`, added `--radar <radar.jsonl>` on `w4-semantic` emitting schema-resilient `radar_window_index.json` (`INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE`, `radar_source_sha256`, deduped `watchlist_notes`, safe `reader_slice_line` `int | null` across all `coord_mode`s, snippets `<= 100` chars, priority ordering), preserved canonical `radar.jsonl` and `radar.py compact-view`, and hard-blocked `--radar` on `w4-blind-reader` (`BLIND_CONTEXT_CONTAMINATED`).
+- **Read-Only Staging Validator (`core/workflow/helpers/batch.py`):** Added `reduce-staging --stage w2|w4 --check-only` reusing existing parser/pin/scope/`TASK_RESULT` validation plus fail-closed `tool_obligations` verification with `0` disk writes (`--out` optional and never written), emitting `verification_level: "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS"` and `input_sha256s`.
+- **Two-Way Context/Cache Orchestration Contracts & 5-ADE Bridges (`AGENTS.md`, stages, subagents, skills, `CLI_INTERFACE.md`, 5 ADE bridges):** Codified 4-action dispatch (`Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold`), pipelined scheduling, 3-Branch Post-Compaction Rule, distinct-metrics discipline, continuous warm reuse for `W4 L3` (`w4-failure-family-hunter`), and W2 `|` same-entity-only pipe hygiene synced across all 5 ADE bridges (`0` drift).
+
 ## [1.4.0] - 2026-12-11 — P0–P5 Pre-W4 Upgrade: `context-budget`, Tool Obligations, Adaptive `QA2` v2, Lossless `radar compact-view`, Strict Blind Reader & Surgical `/wiki`+`/compare` Removal
 
 ### Added & Upgraded

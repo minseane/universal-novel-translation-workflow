@@ -1165,6 +1165,251 @@ class TestUNTWv130ParityAndHardening(unittest.TestCase):
             self.assertEqual(len(gp_res["reindexed_negative_keep_warnings"]), 1)
             self.assertEqual(gp_res["reindexed_negative_keep_warnings"][0]["keep_id"], "NK_1")
 
+    def test_w5_b2_alt_radar_window_index_and_b3_reduce_staging_check_only(self):
+        """Track B2-Alt (slice-window --radar) & Track B3 (reduce-staging --check-only) UNTW schema parity."""
+        with tempfile.TemporaryDirectory() as td:
+            ws = _make_ws(Path(td))
+            nd, bd, bid = _seed_batch(
+                ws,
+                "u_w5_b23",
+                [
+                    (1, "One", "林风出发。"),
+                    (2, "Two", "林风驻足。"),
+                    (3, "Three", "林风归来。"),
+                ],
+                terms=[_make_term("T1", "林风", "Lin Feng")],
+            )
+            reader_txt = (
+                "Chapter 1: One\n"
+                "Lin Feng departed.\n"
+                "Line with stray token here.\n"
+                "\n"
+                "Chapter 2: Two\n"
+                "Lin Feng paused.\n"
+                "\n"
+                "Chapter 3: Three\n"
+                "Lin Feng returned.\n"
+                "Final line of chapter three with long prose " + ("very long " * 20) + ".\n"
+            )
+            (bd / "RAW0.txt").write_text(reader_txt, encoding="utf-8", newline="\n")
+            (bd / "Reader_CURRENT.txt").write_text(reader_txt, encoding="utf-8", newline="\n")
+            rdr_sha = c.sha256_file(bd / "Reader_CURRENT.txt")
+            live_auth = c.get_live_authority_version(nd)
+
+            radar_p = bd / "staging" / "radar.jsonl"
+            radar_rows = [
+                {"candidate_id": "RAD_0001", "kind": "watchlist_hit", "chapter_id": 1, "coord_mode": "absolute_line", "anchor": "L2",
+                 "context_sentences": ["Chapter 1: One", "Lin Feng departed.", "Line with stray token here."],
+                 "detail": {"term_source": "风", "branch": "C", "expected_target": "Feng", "ordinary_senses_note": "Ordinary wind kept as wind.", "guard": "keep_ordinary"},
+                 "semantic_verdict": None},
+                {"candidate_id": "RAD_0002", "kind": "strays", "chapter_id": 1, "coord_mode": "absolute_line", "anchor": "L3",
+                 "context_sentences": ["Lin Feng departed.", "Line with stray token here.", ""],
+                 "detail": {"line_text": "Line with stray token here."},
+                 "semantic_verdict": None},
+                {"candidate_id": "RAD_0003", "kind": "terms", "chapter_id": 1, "coord_mode": "nonempty_index", "anchor": "P2",
+                 "context_sentences": ["Lin Feng departed."],
+                 "detail": {"target": "Lin Feng", "source_context_sentences": ["林风出发。"]},
+                 "semantic_verdict": None},
+                {"candidate_id": "RAD_0004", "kind": "strays", "chapter_id": 2, "coord_mode": "absolute_line", "anchor": "L6",
+                 "context_sentences": ["Lin Feng paused."],
+                 "detail": {},
+                 "semantic_verdict": None},
+                {"candidate_id": "RAD_0005", "kind": "chapter_boundary_anomaly", "chapter_id": 3, "coord_mode": "absolute_line", "anchor": "L9",
+                 "context_sentences": ["第3章 Three"],
+                 "detail": {"file": "SOURCE_CLEAN.txt", "anomaly": "prefix_attached", "line_text": "第3章 Three"},
+                 "semantic_verdict": None},
+                {"candidate_id": "RAD_0006", "kind": "number_mismatch", "chapter_id": 3, "coord_mode": "absolute_line", "anchor": "L10",
+                 "context_sentences": ["Final line of chapter three with long prose " + ("very long " * 20) + "."],
+                 "detail": {"missing_from_reader": ["99"]},
+                 "semantic_verdict": None},
+                {"candidate_id": "RAD_0007", "kind": "watchlist_hit", "chapter_id": 3, "coord_mode": "anchor_quote", "anchor": "Lin Feng returned.",
+                 "context_sentences": ["Lin Feng returned."],
+                 "detail": {"term_source": "风", "branch": "C", "expected_target": "Feng", "ordinary_senses_note": "Custom exception note ch3."},
+                 "semantic_verdict": None},
+            ]
+            radar_p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in radar_rows) + "\n", encoding="utf-8")
+            radar_sha_before = c.sha256_file(radar_p)
+
+            # 1. Hard mode guards
+            with self.assertRaises(c.UNTWError) as ctx_bl:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "u_w5_b23", "--batch", bid,
+                    "--chapters", "1-2", "--mode", "w4-blind-reader", "--out-dir", str(bd / "staging" / "blind_rad"),
+                    "--radar", str(radar_p),
+                ])
+            self.assertEqual(ctx_bl.exception.code, "BLIND_CONTEXT_CONTAMINATED")
+
+            with self.assertRaises(c.UNTWError) as ctx_w2:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "u_w5_b23", "--batch", bid,
+                    "--chapters", "1-2", "--mode", "w2-source", "--out-dir", str(bd / "staging" / "w2_rad"),
+                    "--radar", str(radar_p),
+                ])
+            self.assertEqual(ctx_w2.exception.code, "INVALID_FLAG_FOR_MODE")
+
+            # 2. Non-contiguous 1,3 window with --radar
+            out_nc = bd / "staging" / "w4_nc_1_3"
+            _, res_nc, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window", "--novel", "u_w5_b23", "--batch", bid,
+                "--chapters", "1,3", "--mode", "w4-semantic", "--out-dir", str(out_nc),
+                "--radar", str(radar_p),
+            ])
+            self.assertEqual(c.sha256_file(radar_p), radar_sha_before)
+            self.assertIn("radar_window_index", res_nc)
+            idx_doc = json.loads((out_nc / "radar_window_index.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                set(idx_doc.keys()),
+                {
+                    "schema_version", "semantic_evidence_notice", "provenance_mode", "novel_id", "batch_id",
+                    "radar_source_relpath", "radar_source_sha256", "live_reader_sha256", "live_source_sha256",
+                    "unverified_anchor_count", "window_chapters", "total_hits", "counts_by_kind",
+                    "watchlist_notes", "hits",
+                },
+            )
+            self.assertEqual(idx_doc["semantic_evidence_notice"], "INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE")
+            self.assertEqual(idx_doc["total_hits"], 6)
+            by_cid = {h["candidate_id"]: h for h in idx_doc["hits"]}
+            self.assertEqual(by_cid["RAD_0001"]["reader_slice_line"], 2)
+            self.assertEqual(by_cid["RAD_0002"]["reader_slice_line"], 3)
+            self.assertIsNone(by_cid["RAD_0003"]["reader_slice_line"])
+            self.assertIsNone(by_cid["RAD_0005"]["reader_slice_line"])
+            slice_lines = (out_nc / "reader_slice.txt").read_text(encoding="utf-8").splitlines()
+            r6_line = by_cid["RAD_0006"]["reader_slice_line"]
+            self.assertIsNotNone(r6_line)
+            self.assertIn("Final line of chapter three", slice_lines[r6_line - 1])
+            self.assertLessEqual(len(by_cid["RAD_0006"]["reader_snippet"]), 100)
+            self.assertIsNone(by_cid["RAD_0007"]["reader_slice_line"])
+            self.assertEqual(by_cid["RAD_0007"]["detail"]["ordinary_senses_note"], "Custom exception note ch3.")
+
+            # 3. Track B3: reduce-staging --check-only (0 disk writes!)
+            ev_art = bd / "staging" / "ev_receipt.txt"
+            ev_art.write_text("verified untw evidence\n", encoding="utf-8")
+            ev_sha = c.sha256_file(ev_art)
+            w4_in = bd / "staging" / "w4_chk.jsonl"
+            w4_in.write_text("\n".join([
+                json.dumps({"record_type": "chapter_done", "chapter_id": 1, "state": "clean", "covered_100pct": True, "authority_version": live_auth, "reader_sha256": rdr_sha}),
+                json.dumps({"finding_id": "F1", "chapter_id": 1, "family_id": "FAM_A", "blocking_level": "blocking", "reason": "test", "authority_version": live_auth, "reader_sha256": rdr_sha}),
+                json.dumps({
+                    "record_type": "task_result", "work_order_id": "WO1", "role": "w4-chunk-semantic-reviewer", "status": "DONE",
+                    "covered_scope": [1, 2], "authority_version": live_auth, "reader_sha256": rdr_sha,
+                    "selected_tools": [{"tool_id": "rg", "capability": "search", "scope": "staging/", "expected_evidence": "receipt"}],
+                    "tool_receipts": [{"tool_id": "ripgrep", "status": "EXECUTED", "locator": "staging/ev_receipt.txt", "exit_code": 0, "output_sha256": ev_sha}],
+                }),
+            ]) + "\n", encoding="utf-8")
+
+            for lf in (
+                nd / ".novel_commit.lock",
+                ws / "core" / "shared" / "system_patches" / ".system.lock",
+                ws / "core" / "shared" / "system_patches" / "active_helpers.json",
+            ):
+                if lf.exists():
+                    lf.unlink()
+            before_files = {p.relative_to(ws).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns) for p in ws.rglob("*") if p.is_file()}
+            unused_out = bd / "staging" / "must_not_be_created.json"
+
+            _, chk_res, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging", "--novel", "u_w5_b23", "--batch", bid,
+                "--stage", "w4", "--inputs", str(w4_in), "--out", str(unused_out), "--check-only",
+            ])
+            after_files = {p.relative_to(ws).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns) for p in ws.rglob("*") if p.is_file()}
+            self.assertEqual(before_files, after_files)  # 0 disk writes across entire workspace (incl. helper leases)!
+            self.assertFalse(unused_out.exists())
+            self.assertEqual(chk_res["status"], "OK")
+            self.assertTrue(chk_res["check_only"])
+            self.assertEqual(chk_res["verification_level"], "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS")
+            self.assertEqual(chk_res["findings_count"], 1)
+            self.assertEqual(chk_res["chapter_done_count"], 1)
+            self.assertEqual(chk_res["covered_scope_count"], 2)
+            self.assertEqual(chk_res["task_result_count"], 1)
+            self.assertEqual(chk_res["tool_obligations_checked"], 1)
+
+            # Blind QA P1 #2: incomplete / non-terminal TASK_RESULT & invalid/out-of-active covered_scope MUST fail closed!
+            w4_empty_tr = bd / "staging" / "w4_empty_tr.jsonl"
+            w4_empty_tr.write_text(json.dumps({"record_type": "task_result"}) + "\n", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_etr:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging", "--novel", "u_w5_b23", "--batch", bid,
+                    "--stage", "w4", "--inputs", str(w4_empty_tr), "--check-only",
+                ])
+            self.assertEqual(ctx_etr.exception.code, "INVALID_TASK_RESULT")
+
+            w4_running_tr = bd / "staging" / "w4_running_tr.jsonl"
+            w4_running_tr.write_text(
+                "\n".join([
+                    json.dumps({"record_type": "chapter_done", "chapter_id": 1, "authority_version": live_auth, "reader_sha256": rdr_sha}),
+                    json.dumps({"record_type": "task_result", "work_order_id": "WO1", "role": "w4-chunk-semantic-reviewer", "status": "RUNNING", "covered_scope": [999, -1], "authority_version": live_auth, "reader_sha256": rdr_sha}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(c.UNTWError) as ctx_run:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging", "--novel", "u_w5_b23", "--batch", bid,
+                    "--stage", "w4", "--inputs", str(w4_running_tr), "--check-only",
+                ])
+            self.assertEqual(ctx_run.exception.code, "INVALID_TASK_RESULT")
+
+            w4_oob_scope = bd / "staging" / "w4_oob_scope.jsonl"
+            w4_oob_scope.write_text(
+                json.dumps({"record_type": "task_result", "work_order_id": "WO1", "role": "w4-chunk-semantic-reviewer", "status": "DONE", "covered_scope": [999, -1], "authority_version": live_auth, "reader_sha256": rdr_sha}) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(c.UNTWError) as ctx_oob:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging", "--novel", "u_w5_b23", "--batch", bid,
+                    "--stage", "w4", "--inputs", str(w4_oob_scope), "--check-only",
+                ])
+            self.assertEqual(ctx_oob.exception.code, "INVALID_COVERED_SCOPE")
+
+            # Blind QA P2 #6: stale radar MUST fail closed (legacy line shift + provenance sidecar)
+            shifted_reader = reader_txt.replace("Lin Feng departed.\n", "Lin Feng departed.\nInserted extra line before locus.\n", 1)
+            (bd / "Reader_CURRENT.txt").write_text(shifted_reader, encoding="utf-8", newline="\n")
+            with self.assertRaises(c.UNTWError) as ctx_stale_rad:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "u_w5_b23", "--batch", bid,
+                    "--chapters", "1", "--mode", "w4-semantic", "--out-dir", str(bd / "staging" / "w4_stale_rad"),
+                    "--radar", str(radar_p),
+                ])
+            self.assertEqual(ctx_stale_rad.exception.code, "STALE_RADAR_INPUT")
+
+            (bd / "Reader_CURRENT.txt").write_text(reader_txt, encoding="utf-8", newline="\n")
+            scan_rad = bd / "staging" / "radar_scanned.jsonl"
+            from core.workflow.helpers import radar as _radar_mod  # noqa: PLC0415
+            _radar_mod._dispatch([
+                "--workspace", str(ws), "scan", "--novel", "u_w5_b23", "--batch", bid,
+                "--out", str(scan_rad),
+            ])
+            self.assertTrue(scan_rad.with_name(scan_rad.name + ".provenance.json").is_file())
+            (bd / "Reader_CURRENT.txt").write_text(reader_txt.replace("departed", "set out"), encoding="utf-8", newline="\n")
+            with self.assertRaises(c.UNTWError) as ctx_prov:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window", "--novel", "u_w5_b23", "--batch", bid,
+                    "--chapters", "1", "--mode", "w4-semantic", "--out-dir", str(bd / "staging" / "w4_stale_prov"),
+                    "--radar", str(scan_rad),
+                ])
+            self.assertEqual(ctx_prov.exception.code, "STALE_RADAR_INPUT")
+            (bd / "Reader_CURRENT.txt").write_text(reader_txt, encoding="utf-8", newline="\n")
+
+            with self.assertRaises(c.UNTWError) as ctx_no_out:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging", "--novel", "u_w5_b23", "--batch", bid,
+                    "--stage", "w4", "--inputs", str(w4_in),
+                ])
+            self.assertEqual(ctx_no_out.exception.code, "MISSING_REQUIRED_OUT")
+
+            w4_bad_to = bd / "staging" / "w4_badto.jsonl"
+            w4_bad_to.write_text(json.dumps({
+                "record_type": "task_result", "work_order_id": "WO1", "role": "w4-chunk-semantic-reviewer", "status": "DONE",
+                "covered_scope": [1], "authority_version": live_auth, "reader_sha256": rdr_sha,
+                "selected_tools": [{"tool_id": "rg", "capability": "search", "scope": "staging/", "expected_evidence": "receipt"}],
+                "tool_receipts": [{"tool_id": "ripgrep", "status": "EXECUTED", "locator": "staging/missing.txt", "exit_code": 0, "output_sha256": "0" * 64}],
+            }) + "\n", encoding="utf-8")
+            with self.assertRaises(c.UNTWError) as ctx_badto:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging", "--novel", "u_w5_b23", "--batch", bid,
+                    "--stage", "w4", "--inputs", str(w4_bad_to), "--check-only",
+                ])
+            self.assertEqual(ctx_badto.exception.code, "INVALID_TOOL_OBLIGATIONS")
+
 
 if __name__ == "__main__":
     unittest.main()

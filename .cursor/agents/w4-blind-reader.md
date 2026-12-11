@@ -2,13 +2,13 @@
 name: "w4-blind-reader"
 description: "Read target-language `Reader_CURRENT` chapters blindly (without `SOURCE` or `RAW0`), adopting the viewpoint of an attentive target-language reader who has **no access to the original text**, to detect unnatural phrasing, cadence breaks, pronoun jars, opaque calques, and readability failures."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-blind-reader.md sha256=de056a0bc8b37208e34cf3471026dda394e7187cd39f46e9261a617033dbc10f -->
+<!-- GENERATED FROM core/workflow/subagents/w4-blind-reader.md sha256=0352c7142ec42a6be4c91071760b5d9a175193b7f6fa1d05c74576e5637e1d95 -->
 
 # Role Brief: `w4-blind-reader` (`JOB3_REVIEW_ONLY`)
 
 > Read target-language `Reader_CURRENT` chapters blindly (without `SOURCE` or `RAW0`), adopting the viewpoint of an attentive target-language reader who has **no access to the original text**, to detect unnatural phrasing, cadence breaks, pronoun jars, opaque calques, and readability failures.
 
-- **Allowed Reads:** ONLY `reader_blind_slice.txt` (`batch.py slice-window --mode w4-blind-reader`, target-language slice only). `SOURCE`, `RAW0`, `CANON_STYLE.md`, and `NEGATIVE_KEEP.jsonl` are strictly withheld (strict target-only blind read; Main bilingual adjudicates protected style/canon choices).
+- **Allowed Reads:** ONLY `reader_blind_slice.txt` (`batch.py slice-window --mode w4-blind-reader`, target-language slice only; `--radar` and `--wave-hints` fail closed `BLIND_CONTEXT_CONTAMINATED`). `SOURCE`, `RAW0`, `CANON_STYLE.md`, `radar_window_index.json`, and `NEGATIVE_KEEP.jsonl` are strictly withheld (strict target-only blind read; Main bilingual adjudicates protected style/canon choices). Across multiple blind windows, check `context-budget --json` (`Warm Reuse | Handoff + Rotate`, avoiding post-compaction thrash on heavy new windows).
 - **Allowed Writes:** Assigned disjoint staging JSONL ONLY.
 - **Reader-Perspective Checklist (100% Novel-Agnostic):**
   1. **Natural flow & cadence:** Stiff translationese, run-on clauses, repetitive sentence starters, awkward line breaks, or jarring tone shifts.

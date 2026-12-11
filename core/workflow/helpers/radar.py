@@ -603,8 +603,27 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
             )
         )
 
+    prov_p = out_p.with_name(out_p.name + ".provenance.json")
+    c.assert_no_junction_escape(prov_p, bd / "staging")
+    if prov_p.is_file():
+        prov_p.unlink()
     out_lines = [json.dumps(f, ensure_ascii=False) for f in all_findings]
-    c.atomic_write_bytes(out_p, ("\n".join(out_lines) + ("\n" if out_lines else "")).encode("utf-8"), allowed_root=nd)
+    out_sha = c.atomic_write_bytes(out_p, ("\n".join(out_lines) + ("\n" if out_lines else "")).encode("utf-8"), allowed_root=nd)
+    prov_doc = {
+        "schema_version": 1,
+        "novel_id": args.novel,
+        "batch_id": args.batch,
+        "radar_file": out_p.name,
+        "radar_sha256": out_sha,
+        "reader_sha256": c.sha256_bytes(rdr_bytes),
+        "source_sha256": c.sha256_bytes(src_bytes),
+        "generated_at": c.utc_now_iso(),
+    }
+    prov_sha = c.atomic_write_bytes(
+        prov_p,
+        (json.dumps(prov_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        allowed_root=nd,
+    )
     blocking = sum(1 for f in all_findings if f["severity"] == "blocking")
     return {
         "status": "OK",
@@ -612,6 +631,9 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
         "total_findings": len(all_findings),
         "blocking_findings": blocking,
         "out_path": str(out_p),
+        "out_sha256": out_sha,
+        "provenance_out": str(prov_p),
+        "provenance_sha256": prov_sha,
     }
 
 

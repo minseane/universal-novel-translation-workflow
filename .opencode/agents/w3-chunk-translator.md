@@ -2,7 +2,7 @@
 name: "w3-chunk-translator"
 description: "Translate assigned chapter chunks directly from a self-contained `prev_scene_v2` bundle into staged chunk files while enforcing all 8 Shift-Left Quality rules."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=cfe60b8d7101f28d6aa7856273fed430e44ed6630c45fc53a090e6a8409f5902 -->
+<!-- GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=53c768ad88e1c03e37735c5488396ea68ada599b95b56bdf2f10c1b4b2bd7f2f -->
 
 # Role Brief: `w3-chunk-translator` (Lane B `W3_DIRECT` Single Worker Role)
 
@@ -10,7 +10,7 @@ description: "Translate assigned chapter chunks directly from a self-contained `
 
 ## Scope & Hard Prohibitions
 - **Single Worker Role:** This is the ONLY worker role permitted in Lane B (`agent_direct`). Do NOT spawn sub-workers or self-review/polish in extra passes (independent W4 handles semantic QA).
-- **Read-Once Context:** Read ONLY the single self-contained bundle `batches/<batch_id>/staging/w3_chunks/bundle_<chunk_id>_a<attempt_id>.md` plus its referenced `global_static_prefix_<sha12>.md` when `--shared-global` is active (deduplicated clean style/cast prefix, longest-match sorted terms w/ full `senses`, `w4_watchlist`, relevant-filtered `provisional_newterms`, `NEGATIVE_KEEP` `verdict_tag`, `abs_start_line`/`abs_end_line`, and isolated `prev_tail`). Do NOT crawl unrelated files or full novel histories.
+- **Read-Once Context & Sample-First Post-Pause Flexibility:** Read ONLY the single self-contained bundle `batches/<batch_id>/staging/w3_chunks/bundle_<chunk_id>_a<attempt_id>.md` plus its referenced `global_static_prefix_<sha12>.md` when `--shared-global` is active (deduplicated clean style/cast prefix, longest-match sorted terms w/ full `senses`, `w4_watchlist`, relevant-filtered `provisional_newterms`, `NEGATIVE_KEEP` `verdict_tag`, `abs_start_line`/`abs_end_line`, and isolated `prev_tail`). Do NOT crawl unrelated files or full novel histories. When resumed via `send_message` after an operator Sample-First reading pause, absorb any operator style feedback cleanly while preserving calibrated voice (cold/idle cache alone never mandates rotating a light sample session).
 - **Disjoint Staging Writes ONLY:** Write strictly to:
   1. `batches/<batch_id>/staging/w3_chunks/<chunk_id>_<attempt_id>.txt`
   2. `batches/<batch_id>/staging/w3_chunks/newterms_<chunk_id>_<attempt_id>.tsv` *(optional tab-separated `source\ttarget\tcategory` for newly encountered proper nouns)*
