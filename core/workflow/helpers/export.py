@@ -565,17 +565,18 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             cleaned = _strip_author_notes(sp.normalized_text, profile["author_note_policy"])
             pub_tuples.append((ch, sp.heading_line, cleaned))
 
-        # Truthful verification level (never over-claim on mixed or main-only batches!)
+        # Truthful verification level (Astra P1-8: use A51's persisted verification_level for current Reader SHA; never inflate!)
         all_sem_verified = (
             bstate["lifecycle_flags"]["semantic_verified"]
             and not bstate["spot_checked"]
             and all(bstate["chapters"][str(ch)]["state"] == "verified" for ch in pub_chapters)
         )
         independent_qa_exp = False if bstate.get("qa_mode") == "light_mode" else bool(bstate.get("independent_qa_enabled", True))
+        bstate_vl = str(bstate.get("verification_level") or "").strip()
         if not all_sem_verified:
             verification_level = "SPOT_CHECKED"
-        elif independent_qa_exp:
-            verification_level = "INDEPENDENT_VERIFIED"
+        elif bstate_vl in {"SPOT_CHECKED", "FULL_SEMANTIC_MAIN_ONLY", "INDEPENDENT_VERIFIED"} and bstate.get("reader_current_sha") == live_rdr_sha:
+            verification_level = bstate_vl
         else:
             verification_level = "FULL_SEMANTIC_MAIN_ONLY"
 
@@ -801,9 +802,9 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
         prof_advisory_err: str | None = None
         try:
             if prof_pol_exp.get("enabled", False):
-                for ch_e, hdg_e, cleaned_e in pub_tuples:
-                    scan_pub_txt = f"{hdg_e}\n{cleaned_e}" if hdg_e else cleaned_e
-                    for ph in c.scan_explicit_profanity(scan_pub_txt, prof_pol_exp):
+                for ch_e, _hdg_e, cleaned_e in pub_tuples:
+                    # Astra P2-2: cleaned_e already includes the chapter heading line; scan once without duplicating title
+                    for ph in c.scan_explicit_profanity(cleaned_e, prof_pol_exp):
                         exp_prof_total += 1
                         exp_prof_chs.add(ch_e)
                         if len(exp_prof_samples) < 20:
@@ -846,7 +847,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             "source_reader_relpath": f"batches/{args.batch}/Reader_CURRENT.txt",
             "verification_level": verification_level,
             "independent_qa_enabled": independent_qa_exp,
-            "independent_verified": (all_sem_verified and independent_qa_exp),
+            "independent_verified": (verification_level == "INDEPENDENT_VERIFIED"),
             "adjudicated_subjective_exception": bool(bstate.get("adjudicated_subjective_exception", False)),
             "explicit_profanity_hits": explicit_profanity_hits_doc,
             "semantic_verified": all_sem_verified,

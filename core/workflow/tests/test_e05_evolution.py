@@ -1689,6 +1689,14 @@ class TestW5PipelineOptF08ProfanityUNTW(unittest.TestCase):
             })
             fail_q2_ok = dict(fail_q2, adjudication_receipt_ref="staging/adj_subj.json")
             _wl(bd2 / "QA_LEDGER.jsonl", self._base_ledger(sha2) + [fail_q2_ok])
+            rc_q2_only, res_q2_only, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_q2_fw", "--batch", bid2])
+            self.assertEqual(rc_q2_only, 0)
+            # Astra P1-7: Q2 exception alone without actual live INDEPENDENT PASS stays FULL_SEMANTIC_MAIN_ONLY
+            self.assertEqual(res_q2_only["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
+            self.assertTrue(res_q2_only["adjudicated_subjective_exception"])
+            # Adding an actual live-SHA INDEPENDENT PASS elevates to INDEPENDENT_VERIFIED cleanly
+            pass_q2_ch2 = dict(fail_q2, chapter_id=2, finding_id="F_CH2_OK", state="verified", action_status="FIX", verdict="PASS", blocking_level="B", adjudication_receipt_ref=None)
+            _wl(bd2 / "QA_LEDGER.jsonl", self._base_ledger(sha2) + [fail_q2_ok, pass_q2_ch2])
             rc_q2, res_q2, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_q2_fw", "--batch", bid2])
             self.assertEqual(rc_q2, 0)
             self.assertEqual(res_q2["verification_level"], "INDEPENDENT_VERIFIED")

@@ -2421,7 +2421,22 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 disp_set = {str(s).strip() for s in disp_raw if isinstance(s, str) and s.strip()} if isinstance(disp_raw, list) else set()
                 ev_sum = rdoc.get("primary_evidence_summary")
                 dec_basis = rdoc.get("decision_basis")
-                # P1-2: Legacy Q1 branch requires 2+ disputing sessions with a live INDEPENDENT PASS session in ledger
+                # Astra P1-4: Cross-check original FAIL ledger entries for objective defects BEFORE choosing Q1 vs Q2
+                obj_defect_hit = False
+                for frec in (orig_finding_recs or []):
+                    if str(frec.get("verdict") or "") in {"FAIL", "BLOCKED", "HOLD"}:
+                        ftags = {
+                            str(frec.get(k) or "").strip().lower()
+                            for k in ("category", "issue_type", "root_issue_id", "defect_class", "dispute_category")
+                            if frec.get(k)
+                        }
+                        if ftags & _Q2_OBJECTIVE_DEFECT_MARKERS:
+                            obj_defect_hit = True
+                            break
+                if obj_defect_hit:
+                    last_err = f"ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN: finding {fid_s!r} ch {ch_n} has objective defect tag in ledger."
+                    continue
+                # P1-2 + Astra P1-4: Legacy Q1 branch requires 2+ disputing sessions with a live INDEPENDENT PASS session in ledger
                 # (or verified legacy QA2 manifest); single-QA receipts must always satisfy the strict Q2 firewall.
                 is_legacy_dual_dispute = (
                     (has_legacy_qa2_manifest or (len(disp_set) >= 2 and bool(passing_indep_live_sessions & disp_set)))
@@ -2440,21 +2455,6 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                         continue
                     if raw_cat == "OBJECTIVE_DEFECT" or raw_cat not in _Q2_ALLOWED_SUBJECTIVE_CATEGORIES:
                         last_err = f"ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN: finding {fid_s!r} ch {ch_n} category {raw_cat or 'missing'!r} cannot be overridden by CEO signoff."
-                        continue
-                    # Cross-check original FAIL ledger entries so objective defects cannot be relabeled subjective
-                    obj_defect_hit = False
-                    for frec in (orig_finding_recs or []):
-                        if str(frec.get("verdict") or "") in {"FAIL", "BLOCKED", "HOLD"}:
-                            ftags = {
-                                str(frec.get(k) or "").strip().lower()
-                                for k in ("category", "issue_type", "root_issue_id", "defect_class", "dispute_category")
-                                if frec.get(k)
-                            }
-                            if ftags & _Q2_OBJECTIVE_DEFECT_MARKERS:
-                                obj_defect_hit = True
-                                break
-                    if obj_defect_hit:
-                        last_err = f"ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN: finding {fid_s!r} ch {ch_n} has objective defect tag in ledger."
                         continue
                     rounds = rdoc.get("counter_evidence_rounds")
                     if not vs.is_strict_int(rounds) or not (1 <= int(rounds) <= 2):
@@ -2737,10 +2737,8 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     "INDEPENDENT_PASS_REQUIRED",
                     adj_err_msg or f"Cross-session conflict on blocking finding {fid_s!r}: KEEP cannot override unresolved session failure ({sorted(unresolved_fail_sessions)}).",
                 )
-            has_blocking_non_keep = is_blocking_key and any(
-                e["action_status"] != "KEEP" for _sid, e in sess_unres
-            )
-            if has_blocking_non_keep:
+            # Astra P1-1: Enforce closing PASS on ALL blocking (A/B) findings, including KEEP-only items!
+            if is_blocking_key:
                 if unresolved_fail_sessions:
                     err_code_u = "ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN" if (adj_err_msg and "ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN" in adj_err_msg) else (
                         "UNRESOLVED_INDEPENDENT_QA_FAIL" if not independent_qa_enabled else "INDEPENDENT_PASS_REQUIRED"
@@ -2751,7 +2749,14 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                         adj_err_msg
                         or f"Blocking finding {fid_s!r} on chapter {ch_lbl} has unresolved reviewer failure ({sorted(unresolved_fail_sessions)}).",
                     )
-                if not passing_indep_live_sessions and not is_single_qa_subjective_exc:
+                has_indep_keep_pass = any(
+                    e.get("action_status") == "KEEP"
+                    and e.get("review_mode") == "INDEPENDENT"
+                    and e.get("verdict") in {"PASS", "INFO"}
+                    and e.get("reader_readback_sha") == live_reader_sha
+                    for _sid, e in sess_live
+                )
+                if not passing_indep_live_sessions and not is_single_qa_subjective_exc and not has_indep_keep_pass:
                     if not independent_qa_enabled:
                         has_main_res = any(
                             e.get("review_mode") == "SELF_REVIEW"
@@ -2772,7 +2777,8 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                             "INDEPENDENT_PASS_REQUIRED",
                             adj_err_msg or f"Blocking finding {fid_s!r} on chapter {ch_lbl} lacks current INDEPENDENT PASS on live Reader SHA.",
                         )
-            elif unresolved_fail_sessions and (passing_indep_live_sessions or not independent_qa_enabled):
+            elif unresolved_fail_sessions:
+                # Astra P1-2: Block ALL remaining unresolved FAIL sessions unconditionally (ON or OFF, with or without PASS)
                 raise c.UNTWError(
                     c.EXIT_GATE_BLOCKED,
                     "UNRESOLVED_INDEPENDENT_QA_FAIL" if not independent_qa_enabled else "INDEPENDENT_PASS_REQUIRED",
@@ -2843,6 +2849,7 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                     f"Chapter {ch} requires semantic_reviewed + verified state (light_mode+all still requires Tier-1 semantic review).",
                 )
 
+        live_indep_pass_chs_u: set[int] = set()
         if any_spot_ch or bstate["spot_checked"]:
             if not spot_mode:
                 raise c.UNTWError(c.EXIT_GATE_BLOCKED, "SPOT_CHECKED_DISALLOWED", "spot_checked requires light_mode + flagged_only.")
@@ -2929,31 +2936,47 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                         if vs.is_strict_int(_ncu) and int(_ncu) in releasable:
                             neg_req_chs_u.add(int(_ncu))
             neg_cov_u = (not neg_req_chs_u) or neg_req_chs_u.issubset(live_indep_pass_chs_u)
-            has_live_indep_evidence_u = bool(live_indep_pass_chs_u) or bool(adjudicated_findings)
-            if independent_qa_enabled and has_live_indep_evidence_u and neg_cov_u:
+            # Astra P1-7: NEVER elevate batch to INDEPENDENT_VERIFIED from Q2 exceptions alone without actual live INDEPENDENT PASS!
+            if independent_qa_enabled and bool(live_indep_pass_chs_u) and neg_cov_u:
                 verification_level = "INDEPENDENT_VERIFIED"
             else:
                 verification_level = "FULL_SEMANTIC_MAIN_ONLY"
 
-        # P1-5: W3_DIRECT non-translator W4 guard across OFF and ON modes
-        if bstate.get("raw0_origin") == "w3_direct" and translator_sessions:
+        # P1-5 + Astra P1-3: W3_DIRECT non-translator W4 guard across OFF and ON modes
+        # Fail-closed if contaminated batch lacks translator provenance; require INDEPENDENT PASS in ON mode if contaminated.
+        is_w3_contam = bstate.get("w3_contamination_flag") == "CONTAMINATED"
+        if bstate.get("raw0_origin") == "w3_direct" and (is_w3_contam or translator_sessions):
+            if not translator_sessions:
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "W3_MISSING_TRANSLATOR_SESSION_PROVENANCE",
+                    "Contaminated W3_DIRECT batch is missing translator session provenance in BATCH_STATE.json.",
+                )
             check_chs_w3 = (
                 list(bstate.get("audited_chapters") or [])
                 if bstate.get("spot_checked")
                 else releasable
             )
             for rch in check_chs_w3:
-                sem_sids = sem_sessions_by_ch.get((rch, live_reader_sha), {})
-                has_fresh_sem = any(
-                    s_id.strip() and s_id.strip() not in translator_sessions and v == "PASS"
-                    for s_id, v in sem_sids.items()
-                )
-                if not has_fresh_sem:
-                    raise c.UNTWError(
-                        c.EXIT_GATE_BLOCKED,
-                        "W3_CONTAMINATED_REQUIRES_FRESH_W4",
-                        f"W3_DIRECT chapter {rch} requires fresh non-translator W4 semantic_reviewed PASS on live Reader SHA.",
+                if is_w3_contam and independent_qa_enabled:
+                    if rch not in live_indep_pass_chs_u:
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "W3_CONTAMINATED_MISSING_FRESH_INDEPENDENT_QA",
+                            f"Contaminated W3_DIRECT chapter {rch} requires fresh non-translator INDEPENDENT PASS on live Reader SHA.",
+                        )
+                else:
+                    sem_sids = sem_sessions_by_ch.get((rch, live_reader_sha), {})
+                    has_fresh_sem = any(
+                        s_id.strip() and s_id.strip() not in translator_sessions and v == "PASS"
+                        for s_id, v in sem_sids.items()
                     )
+                    if not has_fresh_sem:
+                        raise c.UNTWError(
+                            c.EXIT_GATE_BLOCKED,
+                            "W3_CONTAMINATED_REQUIRES_FRESH_W4",
+                            f"W3_DIRECT chapter {rch} requires fresh non-translator W4 semantic_reviewed PASS on live Reader SHA.",
+                        )
         has_adjudicated_subjective_exception = has_adjudicated_subjective_exception or any(
             a.get("adjudicated_subjective_exception") is True for a in adjudicated_findings
         )

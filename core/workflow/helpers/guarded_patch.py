@@ -965,6 +965,15 @@ def cmd_sync_manual_edit(args: Any, workspace: Path) -> dict[str, Any]:
 
 def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
     check_only = bool(getattr(args, "check_only", False))
+    if check_only:
+        # P1-8 + Astra P2-1: Check pending Tier-3 swap journal BEFORE NOOP early returns
+        journal_ro = workspace / "core" / "shared" / "system_patches" / "pending" / c.TIER3_SWAP_JOURNAL_NAME
+        if journal_ro.exists():
+            raise c.UNTWError(
+                c.EXIT_LOCK_BUSY,
+                "TIER3_RECOVERY_PENDING",
+                "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' before committing deltas.",
+            )
     nd = c.get_novel_dir(workspace, args.novel)
     if args.no_promotion:
         return {"status": "NOOP", "no_promotion": True, "check_only": check_only, "mutated_files": []}
@@ -979,15 +988,6 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
         return {"status": "NOOP", "check_only": check_only, "mutated_files": []}
     proposals = [vs.strict_json_loads(ln) for ln in raw_lines]
 
-    if check_only:
-        # P1-8: Even in read-only --check-only mode, fail closed if an unrecovered Tier-3 swap journal is pending
-        journal_ro = workspace / "core" / "shared" / "system_patches" / "pending" / c.TIER3_SWAP_JOURNAL_NAME
-        if journal_ro.exists():
-            raise c.UNTWError(
-                c.EXIT_LOCK_BUSY,
-                "TIER3_RECOVERY_PENDING",
-                "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' before committing deltas.",
-            )
     lock_ctx = contextlib.nullcontext() if check_only else c.novel_commit_lock(nd, op="commit_deltas")
     with lock_ctx:
         ab = c.load_active_batches(nd)
