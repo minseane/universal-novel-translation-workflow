@@ -2602,17 +2602,7 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 else:
                     redteam_recs_by_key_sess.setdefault((ch_i, fid_s, sid), []).append(e)
 
-        for e in anon_entries:
-            ch = e["chapter_id"]
-            if e["action_status"] == "OPEN":
-                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "OPEN_WARNING_REMAINS", f"Open finding None on chapter {ch}.")
-            if e["blocking_level"] in {"A", "B"} and e["action_status"] != "KEEP":
-                if not (e["review_mode"] == "INDEPENDENT" and e["verdict"] == "PASS" and e["reader_readback_sha"] == live_reader_sha):
-                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INDEPENDENT_PASS_REQUIRED", f"Blocking finding on chapter {ch} lacks current INDEPENDENT PASS.")
-            if e["fix_loop_count"] >= 2 and e["verdict"] != "PASS":
-                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "FIX_LOOP_CAP_REACHED", f"Unresolved fix_loop_count>=2 on chapter {ch}.")
-
-        # F08: Enforce light_mode -> Independent QA OFF and compute effective independent_qa_enabled
+        # F08: Enforce light_mode -> Independent QA OFF and compute effective independent_qa_enabled BEFORE anon_entries check
         if bstate["qa_mode"] == "light_mode" and bstate.get("independent_qa_enabled") is True:
             raise c.UNTWError(
                 c.EXIT_GATE_BLOCKED,
@@ -2621,6 +2611,28 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
             )
         independent_qa_enabled = False if bstate["qa_mode"] == "light_mode" else bool(bstate.get("independent_qa_enabled", True))
         has_adjudicated_subjective_exception = False
+
+        for e in anon_entries:
+            ch = e["chapter_id"]
+            if e["action_status"] == "OPEN":
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "OPEN_WARNING_REMAINS", f"Open finding None on chapter {ch}.")
+            # Astra R2 P1-2: Enforce closing PASS on ALL anonymous blocking A/B findings (including KEEP and FAIL verdicts!)
+            if e["blocking_level"] in {"A", "B"}:
+                if e.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INDEPENDENT_PASS_REQUIRED", f"Blocking finding on chapter {ch} has unresolved FAIL/BLOCKED/HOLD verdict.")
+                if independent_qa_enabled:
+                    if not (e["review_mode"] == "INDEPENDENT" and e["verdict"] == "PASS" and e["reader_readback_sha"] == live_reader_sha):
+                        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "INDEPENDENT_PASS_REQUIRED", f"Blocking finding on chapter {ch} lacks current INDEPENDENT PASS.")
+                else:
+                    if not (
+                        e["review_mode"] in {"INDEPENDENT", "SELF_REVIEW"}
+                        and e["verdict"] == "PASS"
+                        and e["reader_readback_sha"] == live_reader_sha
+                        and str(e.get("session_id") or "").strip() not in translator_sessions
+                    ):
+                        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "MAIN_RESOLUTION_REQUIRED", f"Blocking finding on chapter {ch} lacks current Main SELF_REVIEW PASS.")
+            if e["fix_loop_count"] >= 2 and e["verdict"] != "PASS":
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "FIX_LOOP_CAP_REACHED", f"Unresolved fix_loop_count>=2 on chapter {ch}.")
 
         adjudicated_findings: list[dict[str, Any]] = []
         live_keys = sorted({(ch_i, f) for (ch_i, f, _s) in live_finding_sessions} | {(ch_i, f) for (ch_i, f, _s) in live_unresolved_sessions})
@@ -2749,10 +2761,11 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                         adj_err_msg
                         or f"Blocking finding {fid_s!r} on chapter {ch_lbl} has unresolved reviewer failure ({sorted(unresolved_fail_sessions)}).",
                     )
+                # Astra R2 P1-1: KEEP on blocking A/B finding requires explicit verdict=='PASS' (never 'INFO')
                 has_indep_keep_pass = any(
                     e.get("action_status") == "KEEP"
                     and e.get("review_mode") == "INDEPENDENT"
-                    and e.get("verdict") in {"PASS", "INFO"}
+                    and e.get("verdict") == "PASS"
                     and e.get("reader_readback_sha") == live_reader_sha
                     for _sid, e in sess_live
                 )
@@ -2958,25 +2971,25 @@ def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
                 else releasable
             )
             for rch in check_chs_w3:
-                if is_w3_contam and independent_qa_enabled:
-                    if rch not in live_indep_pass_chs_u:
-                        raise c.UNTWError(
-                            c.EXIT_GATE_BLOCKED,
-                            "W3_CONTAMINATED_MISSING_FRESH_INDEPENDENT_QA",
-                            f"Contaminated W3_DIRECT chapter {rch} requires fresh non-translator INDEPENDENT PASS on live Reader SHA.",
-                        )
-                else:
-                    sem_sids = sem_sessions_by_ch.get((rch, live_reader_sha), {})
-                    has_fresh_sem = any(
-                        s_id.strip() and s_id.strip() not in translator_sessions and v == "PASS"
-                        for s_id, v in sem_sids.items()
+                # Astra R2 P1-3: Always verify non-translator W4 semantic_reviewed PASS on live Reader SHA;
+                # when contaminated AND Independent QA is ON, ALSO require fresh non-translator INDEPENDENT PASS on live SHA.
+                sem_sids = sem_sessions_by_ch.get((rch, live_reader_sha), {})
+                has_fresh_sem = any(
+                    s_id.strip() and s_id.strip() not in translator_sessions and v == "PASS"
+                    for s_id, v in sem_sids.items()
+                )
+                if not has_fresh_sem:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "W3_CONTAMINATED_REQUIRES_FRESH_W4",
+                        f"W3_DIRECT chapter {rch} requires fresh non-translator W4 semantic_reviewed PASS on live Reader SHA.",
                     )
-                    if not has_fresh_sem:
-                        raise c.UNTWError(
-                            c.EXIT_GATE_BLOCKED,
-                            "W3_CONTAMINATED_REQUIRES_FRESH_W4",
-                            f"W3_DIRECT chapter {rch} requires fresh non-translator W4 semantic_reviewed PASS on live Reader SHA.",
-                        )
+                if is_w3_contam and independent_qa_enabled and rch not in live_indep_pass_chs_u:
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "W3_CONTAMINATED_MISSING_FRESH_INDEPENDENT_QA",
+                        f"Contaminated W3_DIRECT chapter {rch} requires fresh non-translator INDEPENDENT PASS on live Reader SHA.",
+                    )
         has_adjudicated_subjective_exception = has_adjudicated_subjective_exception or any(
             a.get("adjudicated_subjective_exception") is True for a in adjudicated_findings
         )
