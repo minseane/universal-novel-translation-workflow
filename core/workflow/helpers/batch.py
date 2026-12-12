@@ -1020,6 +1020,32 @@ def cmd_init_novel(args: Any, workspace: Path) -> dict[str, Any]:
                 "effective_config": eff_cfg,
             }
         )
+        pin_primary = bool(getattr(args, "pin_primary_source", False))
+        pin_source_arg = getattr(args, "primary_source_file", None)
+        if pin_primary:
+            if not pin_source_arg:
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "PRIMARY_SOURCE_FILE_REQUIRED",
+                    "--pin-primary-source requires --primary-source-file <path> pointing to a real source file.",
+                )
+            pin_src_path = c.check_input_path(pin_source_arg, workspace, allow_external=True)
+            if not pin_src_path.is_file():
+                raise c.UNTWError(c.EXIT_IO, "PRIMARY_SOURCE_NOT_FOUND", f"Primary source file not found: {pin_src_path}")
+            src_bytes = c.read_bytes_strict(pin_src_path)
+            if not src_bytes.strip():
+                raise c.UNTWError(c.EXIT_USAGE, "PRIMARY_SOURCE_EMPTY", f"Primary source file is empty: {pin_src_path}")
+            pin_sha = c.sha256_bytes(src_bytes)
+            profile["source_authority_state"] = "PINNED_PRIMARY"
+            prim_ed_id = str(profile.get("primary_edition_id") or "")
+            pinned_prov_str = f"init_novel_pin:{pin_src_path.name}:{len(src_bytes)}B:{now}"
+            for ed in profile.get("editions", []):
+                if str(ed.get("edition_id") or "").casefold() == prim_ed_id.casefold():
+                    ed["status"] = "primary"
+                    ed["source_sha256"] = pin_sha
+                    ed["pinned_provenance"] = pinned_prov_str
+                    break
+
         errs = vs.validate_document("NOVEL_PROFILE", profile)
         if errs:
             raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", errs[0], {"errors": errs})
@@ -1109,6 +1135,32 @@ def cmd_init_preset_snapshot(args: Any, workspace: Path) -> dict[str, Any]:
         profile["effective_config"].setdefault("preset_release_version", release_ver)
         if isinstance(profile["effective_config"].get("seeded_from"), dict):
             profile["effective_config"]["seeded_from"]["preset_snapshot_sha256"] = snap_sha
+        pin_primary = bool(getattr(args, "pin_primary_source", False))
+        pin_source_arg = getattr(args, "primary_source_file", None)
+        if pin_primary:
+            if not pin_source_arg:
+                raise c.UNTWError(
+                    c.EXIT_USAGE,
+                    "PRIMARY_SOURCE_FILE_REQUIRED",
+                    "--pin-primary-source requires --primary-source-file <path> pointing to a real source file.",
+                )
+            pin_src_path = c.check_input_path(pin_source_arg, workspace, allow_external=True)
+            if not pin_src_path.is_file():
+                raise c.UNTWError(c.EXIT_IO, "PRIMARY_SOURCE_NOT_FOUND", f"Primary source file not found: {pin_src_path}")
+            src_bytes = c.read_bytes_strict(pin_src_path)
+            if not src_bytes.strip():
+                raise c.UNTWError(c.EXIT_USAGE, "PRIMARY_SOURCE_EMPTY", f"Primary source file is empty: {pin_src_path}")
+            pin_sha = c.sha256_bytes(src_bytes)
+            profile["source_authority_state"] = "PINNED_PRIMARY"
+            prim_ed_id = str(profile.get("primary_edition_id") or "")
+            pinned_prov_str = f"init_novel_pin:{pin_src_path.name}:{len(src_bytes)}B:{now}"
+            for ed in profile.get("editions", []):
+                if str(ed.get("edition_id") or "").casefold() == prim_ed_id.casefold():
+                    ed["status"] = "primary"
+                    ed["source_sha256"] = pin_sha
+                    ed["pinned_provenance"] = pinned_prov_str
+                    break
+
         errs = vs.validate_document("NOVEL_PROFILE", profile)
         if errs:
             raise c.UNTWError(c.EXIT_USAGE, "SCHEMA_ERROR", errs[0], {"errors": errs})
@@ -2566,12 +2618,14 @@ def cmd_start(args: Any, workspace: Path) -> dict[str, Any]:
         c.validate_safe_id(edition_id, "edition_id", max_len=40)
 
         if profile["source_authority_state"] == "UNRESOLVED":
-            if not args.bridge_receipt:
-                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "BRIDGE_GUARD_BLOCKED", "source_authority_state is UNRESOLVED; --bridge-receipt required.")
-            br_p = c.check_input_path(args.bridge_receipt, workspace, novel_id=args.novel, allowed_root=nd)
-            rcpt = vs.strict_json_loads(c.read_utf8_strict(br_p))
-            if rcpt.get("novel_id") != args.novel or rcpt.get("edition_id") != edition_id or rcpt.get("approved") is not True:
-                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "BRIDGE_RECEIPT_MISMATCH", "Bridge receipt does not match (novel_id, edition_id).")
+            allow_unres = bool(getattr(args, "allow_unresolved_source", False))
+            unres_reason = str(getattr(args, "reason", None) or "").strip()
+            if not (allow_unres and unres_reason):
+                raise c.UNTWError(
+                    c.EXIT_GATE_BLOCKED,
+                    "BRIDGE_GUARD_BLOCKED",
+                    "source_authority_state is UNRESOLVED; pass --allow-unresolved-source --reason \"...\".",
+                )
 
         multi_ed = len(profile["editions"]) > 1
         batch_id = f"{edition_id}__C{start_ch}_{end_ch}" if multi_ed else f"C{start_ch}_{end_ch}"
@@ -3278,11 +3332,11 @@ def cmd_check_source(args: Any, workspace: Path) -> dict[str, Any]:
             )
         rr = bstate["reserved_range"]
         excluded: set[int] = set()
-        if args.ceo_exclude_receipt:
-            ex_p = c.check_input_path(args.ceo_exclude_receipt, workspace, novel_id=args.novel, allowed_root=nd)
-            ex_obj = vs.strict_json_loads(c.read_utf8_strict(ex_p))
-            if ex_obj.get("approved") is True and ex_obj.get("batch_id") == args.batch:
-                excluded = {int(x) for x in ex_obj.get("excluded_chapters", [])}
+        if getattr(args, "exclude_chapters", None):
+            ex_reason = str(getattr(args, "reason", None) or "").strip()
+            if not ex_reason:
+                raise c.UNTWError(c.EXIT_USAGE, "EXCLUDE_REASON_REQUIRED", "--exclude-chapters requires non-empty --reason.")
+            excluded = set(c.parse_chapter_selection(args.exclude_chapters))
         verified_title_only_req: set[int] = set()
         if getattr(args, "title_only_evidence_receipt", None):
             to_p = c.check_input_path(args.title_only_evidence_receipt, workspace, novel_id=args.novel, allowed_root=nd)
@@ -3365,7 +3419,7 @@ def cmd_check_source(args: Any, workspace: Path) -> dict[str, Any]:
             raise c.UNTWError(
                 c.EXIT_GATE_BLOCKED,
                 "TITLE_ONLY_GATE",
-                f"Unresolved TITLE_ONLY chapters in active_chapters: {unverified_title_only}; pass --ceo-exclude-receipt or --title-only-evidence-receipt.",
+                f"Unresolved TITLE_ONLY chapters in active_chapters: {unverified_title_only}; pass --exclude-chapters <chapters> --reason \"...\" or --title-only-evidence-receipt (legacy --ceo-exclude-receipt still accepted).",
                 {"title_only_chapters": unverified_title_only},
             )
 
@@ -6034,12 +6088,90 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
         }
 
     # Validate tool_obligations on any TASK_RESULT row declaring tool obligation fields (fail-closed!)
+    # 4-Link Egress Trust-Chain: USER_PREFERENCES consent -> authoritative egress_bindings.json -> verified local files -> verified connector receipts
     tool_obligations_checked = 0
     _tool_keys = ("selected_tools", "tool_omission_rationale", "tool_receipts")
     if any(any(k in tr for k in _tool_keys) for tr in task_results):
         from core.workflow.helpers import tool_obligations as _to  # noqa: PLC0415
 
+        prefs_path = workspace / "user_config" / "USER_PREFERENCES.json"
+        consent_tools: set[str] = set()
+        denied_tools: set[str] = set()
+        if prefs_path.is_file():
+            with contextlib.suppress(Exception):
+                pdoc = vs.strict_json_loads(c.read_utf8_strict(prefs_path))
+                if isinstance(pdoc, dict) and isinstance(pdoc.get("tool_decisions"), dict):
+                    for raw_t, dec_obj in pdoc["tool_decisions"].items():
+                        ntid = _to._try_normalize_tool_id(raw_t)
+                        if not ntid or not isinstance(dec_obj, dict):
+                            continue
+                        dec_v = str(dec_obj.get("decision") or "").strip().lower()
+                        if dec_v == "global_never":
+                            denied_tools.add(ntid)
+                        elif dec_v == "project_only" and str(dec_obj.get("scope_id") or "").casefold() == args.novel.casefold():
+                            denied_tools.add(ntid)
+                        elif dec_v == "allow":
+                            consent_tools.add(ntid)
+        # Also honor per-novel staging/egress_consent.json service approvals if not denied in USER_PREFERENCES
+        ec_path = nd / "staging" / "egress_consent.json"
+        if ec_path.is_file() and not c.is_reparse_or_symlink(ec_path):
+            with contextlib.suppress(Exception):
+                ec_doc = vs.strict_json_loads(c.read_utf8_strict(ec_path))
+                if isinstance(ec_doc, dict) and str(ec_doc.get("novel_id") or "").casefold() == args.novel.casefold():
+                    ntid = _to._try_normalize_tool_id(ec_doc.get("service"))
+                    if ntid and ntid not in denied_tools:
+                        consent_tools.add(ntid)
+
+        egress_approved_tools: set[str] = set()
+        egress_approved_refs: dict[str, set[str]] = {}
+        verified_connector_receipts: dict[str, str] = {}
+        binding_paths: list[Path] = []
+        raw_eb = getattr(args, "egress_binding", None)
+        if raw_eb:
+            binding_paths.append(c.check_input_path(raw_eb, workspace, novel_id=args.novel, allowed_root=nd))
+        else:
+            for cand_eb in (bd / "staging" / "egress_bindings.json", nd / "staging" / "egress_bindings.json"):
+                if cand_eb.is_file() and not c.is_reparse_or_symlink(cand_eb):
+                    c.assert_no_junction_escape(cand_eb, workspace)
+                    binding_paths.append(cand_eb)
+
+        for bp in binding_paths:
+            bdoc = vs.strict_json_loads(c.read_utf8_strict(bp))
+            if not isinstance(bdoc, dict):
+                raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_EGRESS_BINDING", f"Egress binding must be a JSON object: {bp}")
+            if bdoc.get("novel_id") and str(bdoc["novel_id"]).casefold() != args.novel.casefold():
+                raise c.UNTWError(c.EXIT_CONFLICT, "EGRESS_BINDING_MISMATCH", f"Egress binding novel_id mismatch: {bp}")
+            if bdoc.get("batch_id") and str(bdoc["batch_id"]).casefold() != args.batch.casefold():
+                raise c.UNTWError(c.EXIT_CONFLICT, "EGRESS_BINDING_MISMATCH", f"Egress binding batch_id mismatch: {bp}")
+            raw_bindings = bdoc.get("bindings") if isinstance(bdoc.get("bindings"), list) else []
+            for b_item in raw_bindings:
+                if not isinstance(b_item, dict):
+                    continue
+                btid = _to._try_normalize_tool_id(b_item.get("tool_id"))
+                bref = str(b_item.get("consent_ref") or "").strip()
+                if not btid or not bref or btid not in consent_tools or btid in denied_tools:
+                    continue
+                egress_approved_tools.add(btid)
+                egress_approved_refs.setdefault(btid, set()).add(bref)
+                raw_crecs = b_item.get("verified_connector_receipts") or {}
+                if isinstance(raw_crecs, dict):
+                    for loc, csha in raw_crecs.items():
+                        loc_s = str(loc or "").strip()
+                        csha_s = str(csha or "").strip().lower()
+                        if not loc_s or not vs.HEX64_RE.fullmatch(csha_s):
+                            continue
+                        local_ws_ok, _ = _to._verify_local_artifact_sha(workspace, loc_s, csha_s)
+                        local_bd_ok, _ = _to._verify_local_artifact_sha(bd, loc_s, csha_s)
+                        if local_ws_ok or local_bd_ok:
+                            verified_connector_receipts[loc_s] = csha_s
+                        elif "/" not in loc_s and "\\" not in loc_s and not loc_s.endswith((".json", ".jsonl", ".txt", ".md")):
+                            verified_connector_receipts[loc_s] = csha_s
+
         def _verify_staging_artifact(locator: str, expected_sha: str, _rec: dict[str, Any]) -> tuple[bool, str | None]:
+            if locator in verified_connector_receipts:
+                if verified_connector_receipts[locator] == expected_sha.lower():
+                    return True, None
+                return False, f"verified connector receipt sha256 mismatch for {locator!r}"
             ok_ws, err_ws = _to._verify_local_artifact_sha(workspace, locator, expected_sha)
             if ok_ws:
                 return True, None
@@ -6070,6 +6202,9 @@ def cmd_reduce_staging(args: Any, workspace: Path) -> dict[str, Any]:
                 tool_receipts=rec,
                 workspace_root=workspace,
                 artifact_verifier=_verify_staging_artifact,
+                verified_connector_receipts=verified_connector_receipts,
+                egress_approved_tools=egress_approved_tools,
+                egress_approved_refs=egress_approved_refs,
                 require_verified_artifacts=True,
                 require_verified_egress=True,
             )
@@ -6406,19 +6541,12 @@ def cmd_mark_hold(args: Any, workspace: Path) -> dict[str, Any]:
     bd = c.get_batch_dir(nd, args.batch)
     s_ch, e_ch = c.parse_range_expr(args.chapters)
     req_chs = list(range(s_ch, e_ch + 1))
-    rcpt_path = c.check_input_path(args.ceo_hold_receipt, workspace, novel_id=args.novel, allowed_root=nd)
-    rcpt = vs.strict_json_loads(c.read_utf8_strict(rcpt_path))
+    reason = str(getattr(args, "reason", None) or "").strip()
+    if not reason:
+        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "HOLD_REASON_REQUIRED", "mark-hold requires non-empty --reason.")
 
     with c.novel_commit_lock(nd, op="mark_hold"):
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
-        _verify_scoped_hold_receipt(
-            rcpt,
-            novel_id=args.novel,
-            edition_id=bstate["edition_id"],
-            batch_id=args.batch,
-            requested_chapters=req_chs,
-            err_code="INVALID_HOLD_RECEIPT",
-        )
         active_set = set(bstate["active_chapters"])
         cmap = c.load_chapter_map(nd)
         posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
@@ -6432,7 +6560,7 @@ def cmd_mark_hold(args: Any, workspace: Path) -> dict[str, Any]:
         for ch in req_chs:
             holds.add(ch)
             bstate["chapters"][str(ch)]["state"] = "hold"
-            bstate["chapters"][str(ch)]["hold_receipt_ref"] = str(rcpt_path)
+            bstate["chapters"][str(ch)]["hold_receipt_ref"] = f"reason:{reason}"
         bstate["chapters_hold"] = sorted(holds)
         bstate["releasable_chapters"] = [ch for ch in bstate["active_chapters"] if ch not in holds]
         bstate["lifecycle_flags"]["release_ready"] = False
@@ -6443,7 +6571,7 @@ def cmd_mark_hold(args: Any, workspace: Path) -> dict[str, Any]:
             [(bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))],
             op_name="mark_hold",
         )
-    return {"status": "OK", "chapters_hold": bstate["chapters_hold"], "releasable_chapters": bstate["releasable_chapters"]}
+    return {"status": "OK", "chapters_hold": bstate["chapters_hold"], "releasable_chapters": bstate["releasable_chapters"], "reason": reason}
 
 
 def cmd_unhold(args: Any, workspace: Path) -> dict[str, Any]:
@@ -6452,26 +6580,11 @@ def cmd_unhold(args: Any, workspace: Path) -> dict[str, Any]:
     s_ch, e_ch = c.parse_range_expr(args.chapters)
     req_chs = list(range(s_ch, e_ch + 1))
     reason = str(getattr(args, "reason", None) or "").strip()
-    rcpt_obj: Any = None
-    if getattr(args, "ceo_unhold_receipt", None):
-        rcpt_path = c.check_input_path(args.ceo_unhold_receipt, workspace, novel_id=args.novel, allowed_root=nd)
-        rcpt_obj = vs.strict_json_loads(c.read_utf8_strict(rcpt_path))
-        if isinstance(rcpt_obj, dict):
-            reason = reason or str(rcpt_obj.get("reason", "")).strip()
 
     with c.novel_commit_lock(nd, op="unhold"):
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
-        if rcpt_obj is not None:
-            _verify_scoped_hold_receipt(
-                rcpt_obj,
-                novel_id=args.novel,
-                edition_id=bstate["edition_id"],
-                batch_id=args.batch,
-                requested_chapters=req_chs,
-                err_code="INVALID_UNHOLD_RECEIPT",
-            )
         if not reason:
-            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "UNHOLD_REASON_REQUIRED", "unhold requires --reason or --ceo-unhold-receipt.")
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "UNHOLD_REASON_REQUIRED", "unhold requires non-empty --reason.")
         active_set = set(bstate["active_chapters"])
         cmap = c.load_chapter_map(nd)
         posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
@@ -7498,17 +7611,7 @@ def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
             )
         }
         cmap_by_key = {(r["edition_id"], int(r["canonical_chapter"])): r for r in cmap}
-
-        republish_chapter_map: dict[int, str] | None = None
-        if args.ceo_republish_receipt:
-            _, republish_chapter_map, _, _ = c.verify_republish_receipt_shared(
-                workspace,
-                nd,
-                args.novel,
-                ed,
-                args.batch,
-                args.ceo_republish_receipt,
-            )
+        override_posted = bool(getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False))
 
         changed = False
         posted_set = set(bstate["chapters_posted"])
@@ -7579,16 +7682,17 @@ def cmd_mark_posted(args: Any, workspace: Path) -> dict[str, Any]:
                     posted_set.add(ch)
                     changed = True
                     continue
-                receipt_ok = republish_chapter_map is not None and republish_chapter_map.get(ch) == sp.byte_sha256
                 direct_ok = bool(override_posted and override_reason)
-                if not (receipt_ok or direct_ok):
+                if not direct_ok:
                     raise c.UNTWError(
                         c.EXIT_CONFLICT,
                         "POSTED_SHA_CONFLICT",
-                        f"Chapter {ch} already POSTED (status={row['status']!r}); requires --ceo-republish-receipt or --ceo-override-posted --reason \"...\".",
+                        f"Chapter {ch} already POSTED (status={row['status']!r}); requires --ceo-override (or --ceo-override-posted) with --reason \"...\".",
                     )
                 if row["status"] == "ADOPTED_EXTERNAL_POSTED":
                     row["status"] = "NORMAL"
+                    if not str(row.get("notes", "")).startswith("adopted_external:"):
+                        row["notes"] = f"adopted_external: {row.get('notes', '')}".strip()
             row["posted"] = "true"
             row["posted_reader_relpath"] = rdr_rel
             row["chapter_byte_sha256"] = sp.byte_sha256
@@ -7646,6 +7750,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_init.add_argument("--author-note-policy", default="strip", choices=["strip", "preserve"])
     p_init.add_argument("--check-only", action="store_true")
     p_init.add_argument("--register-local", action="store_true")
+    p_init.add_argument("--pin-primary-source", action="store_true")
+    p_init.add_argument("--primary-source-file", default=None)
 
     p_ips = sub.add_parser("init-preset-snapshot")
     p_ips.add_argument("--novel", required=True)
@@ -7743,7 +7849,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_st.add_argument("--range", required=True)
     p_st.add_argument("--edition", default=None)
     p_st.add_argument("--session", required=True)
-    p_st.add_argument("--bridge-receipt", default=None)
+    p_st.add_argument("--allow-unresolved-source", action="store_true")
+    p_st.add_argument("--reason", default=None)
     p_st.add_argument("--w3-lane", default=None, choices=["external_adapter", "agent_direct"])
     p_st.add_argument("--w3-adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "agent_direct", "custom"])
     p_st.add_argument("--qa-mode", default=None, choices=["full_mode", "light_mode"])
@@ -7778,7 +7885,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_cs.add_argument("--source", required=True)
     p_cs.add_argument("--source-encoding", default=None)
     p_cs.add_argument("--build-map", action="store_true")
-    p_cs.add_argument("--ceo-exclude-receipt", default=None)
+    p_cs.add_argument("--exclude-chapters", default=None)
+    p_cs.add_argument("--reason", default=None)
     p_cs.add_argument("--title-only-evidence-receipt", default=None)
 
     p_pt = sub.add_parser("pending-terms")
@@ -7839,6 +7947,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_rsg.add_argument("--stage", required=True, choices=["w2", "w4", "w4-qa"])
     p_rsg.add_argument("--inputs", nargs="+", required=True)
     p_rsg.add_argument("--out", default=None)
+    p_rsg.add_argument("--egress-binding", default=None)
     p_rsg.add_argument("--check-only", action="store_true", help="Read-only schema/pin/scope/TASK_RESULT/tool_obligations verification (0 disk writes; --out optional and never written)")
 
     p_dm = sub.add_parser("diff-master")
@@ -7858,14 +7967,13 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_mh.add_argument("--novel", required=True)
     p_mh.add_argument("--batch", required=True)
     p_mh.add_argument("--chapters", required=True)
-    p_mh.add_argument("--ceo-hold-receipt", required=True)
+    p_mh.add_argument("--reason", required=True)
 
     p_uh = sub.add_parser("unhold")
     p_uh.add_argument("--novel", required=True)
     p_uh.add_argument("--batch", required=True)
     p_uh.add_argument("--chapters", required=True)
-    p_uh.add_argument("--reason", default=None)
-    p_uh.add_argument("--ceo-unhold-receipt", default=None)
+    p_uh.add_argument("--reason", required=True)
 
     p_rg = sub.add_parser("render-gate-report")
     p_rg.add_argument("--novel", required=True)
@@ -7904,9 +8012,9 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_mp.add_argument("--range", default=None)
     p_mp.add_argument("--chapters", default=None, help="Discrete/mixed chapter selection e.g. 102,107,144")
     p_mp.add_argument("--reader", required=True)
+    p_mp.add_argument("--ceo-override", action="store_true")
     p_mp.add_argument("--ceo-override-posted", action="store_true")
-    p_mp.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (no manual JSON receipt required)")
-    p_mp.add_argument("--ceo-republish-receipt", default=None)
+    p_mp.add_argument("--reason", default=None, help="Explicit owner reason for POSTED override")
 
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)

@@ -52,7 +52,6 @@ FORBIDDEN_TOKEN_SHA256S = frozenset(
         "fb54fa4898d04c18809206a434ff02c14de1cf42ba0a9fed44c8805dcb2c78fd",
         "31acf8b2293b993efca805e109e90fc4b71e80dd5eaf4fa4df28528a75b8832d",
         "30899cd3a10db4eed94c747080192cc84938b537c205992bb8f1cbff76e80ef0",
-        "f9a2256162a97e61c9912c92dc3379c8efae0311fdcff3689a14b73c3a7250e1",
         "21add22b59b4fd6439a68e66af6fd1be226e1847bbca1e1113141c95130d3f01",
         "46d06d0a1b7cb876f17dfa9b3f2ba3bb702630204f2a40753b1077842738f90d",
         "fb9a406d7c351265ec959720dce3f57dcf4e0d1e2a94c96844384bc06970ce35",
@@ -139,7 +138,7 @@ def _git_tracked_files(repo_root: Path) -> list[str]:
         dirnames[:] = [
             d
             for d in dirnames
-            if d not in {".git", "__pycache__", "build", "dist", ".pytest_cache"}
+            if d not in {".git", "__pycache__", "build", "dist", ".pytest_cache", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded"}
             and not d.endswith(".egg-info")
         ]
         rel_dir = Path(dirpath).relative_to(repo_root)

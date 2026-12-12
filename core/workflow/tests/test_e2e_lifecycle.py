@@ -666,8 +666,8 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
                 if (REPO_ROOT / rf).exists():
                     shutil.copy2(REPO_ROOT / rf, ws / rf)
 
-            # Corrupt .active_helpers.json fails closed instead of clobbering
-            ah = ws / "core" / "shared" / "system_patches" / c.ACTIVE_HELPERS_NAME
+            # Corrupt OS-local active_helpers.json fails closed instead of clobbering
+            ah = c.get_active_helpers_path(ws)
             ah.write_text("{corrupt", encoding="utf-8")
             self.assertEqual(batch.main(["--workspace", str(ws), "prefs-get"]), c.EXIT_GATE_BLOCKED)
             ah.unlink()
@@ -761,10 +761,8 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             self.assertNotIn('"before": "Delete me."', prov_txt)
             self.assertEqual(integrity.main(["--workspace", str(ws), "check-a51", "--novel", "r2_n", "--batch", "C1_1"]), c.EXIT_GATE_BLOCKED)
 
-            # Strict boolean receipt ("approved": "false" MUST fail!)
-            bad_hold = bd / "staging" / "bad_hold.json"
-            bad_hold.write_text(json.dumps({"approved": "false", "batch_id": "C1_1"}), encoding="utf-8")
-            self.assertEqual(batch.main(["--workspace", str(ws), "mark-hold", "--novel", "r2_n", "--batch", "C1_1", "--chapters", "1-1", "--ceo-hold-receipt", str(bad_hold)]), c.EXIT_GATE_BLOCKED)
+            # Empty --reason on mark-hold MUST fail closed!
+            self.assertEqual(batch.main(["--workspace", str(ws), "mark-hold", "--novel", "r2_n", "--batch", "C1_1", "--chapters", "1-1", "--reason", "   "]), c.EXIT_GATE_BLOCKED)
 
             # Tier-2 rollback superseded guard + multi-MD restore_full -> S0
             def _mk_term(cid: str, src_s: str, dst_s: str, meaning: str) -> dict:

@@ -1201,10 +1201,43 @@ def check_offline_update_reminder(
         return {"should_remind": False, "reason": "lock_busy", "network_calls": 0}
 
 
+def get_os_lock_dir(workspace: Path) -> Path:
+    """Return an OS-local lock directory outside Google Drive / synced workspace trees."""
+    import tempfile
+
+    env_dir = os.environ.get("UNTW_LOCK_DIR", "").strip()
+    if env_dir:
+        ldir = Path(env_dir)
+    else:
+        ws_norm = os.path.normcase(os.path.realpath(workspace))
+        ws_hash = hashlib.sha256(ws_norm.encode("utf-8")).hexdigest()[:12]
+        ldir = Path(tempfile.gettempdir()) / f"untw_locks_{ws_hash}"
+    ldir.mkdir(parents=True, exist_ok=True)
+    return ldir
+
+
+def get_novel_lock_path(novel_dir: Path) -> Path:
+    """Return OS-local lock file path for a novel workspace (WAL history/intents/ remains inside novel_dir)."""
+    ws_root = novel_dir.parent.parent if novel_dir.parent.name == "novels" else novel_dir.parent
+    ldir = get_os_lock_dir(ws_root)
+    nd_hash = hashlib.sha256(os.path.normcase(os.path.realpath(novel_dir)).encode("utf-8")).hexdigest()[:12]
+    return ldir / f"novel_{novel_dir.name}_{nd_hash}.lock"
+
+
+def get_system_lock_path(workspace: Path) -> Path:
+    """Return OS-local lock file path for Tier-3 system operations."""
+    return get_os_lock_dir(workspace) / "system.lock"
+
+
+def get_active_helpers_path(workspace: Path) -> Path:
+    """Return OS-local active helper lease registry path."""
+    return get_os_lock_dir(workspace) / "active_helpers.json"
+
+
 @contextlib.contextmanager
 def novel_commit_lock(novel_dir: Path, *, op: str = "novel_op", recover: bool = True) -> Iterator[list[str]]:
-    """Acquire stable novels/<id>/.novel.lock and optionally recover any pending WAL intents first."""
-    lock_path = novel_dir / NOVEL_LOCK_NAME
+    """Acquire stable OS-local novel lock and optionally recover any pending WAL intents first."""
+    lock_path = get_novel_lock_path(novel_dir)
     try:
         with _os_lock.acquire_stable_lock(lock_path, op=op):
             recovered = recover_pending_intents(novel_dir) if recover else []
@@ -1215,14 +1248,15 @@ def novel_commit_lock(novel_dir: Path, *, op: str = "novel_op", recover: bool = 
 
 @contextlib.contextmanager
 def helper_lease(workspace: Path, *, op: str = "helper", role: str = "helper") -> Iterator[None]:
-    """Register active helper PID+start-time lease under core/shared/system_patches/.system.lock (P0-3)."""
+    """Register active helper PID+start-time lease under OS-local system lock (P0-3)."""
     sys_dir = workspace / "core" / "shared" / "system_patches"
     if not sys_dir.is_dir():
         yield
         return
-    lock_path = sys_dir / SYSTEM_LOCK_NAME
+    lock_dir = get_os_lock_dir(workspace)
+    lock_path = get_system_lock_path(workspace)
     journal_path = sys_dir / "pending" / TIER3_SWAP_JOURNAL_NAME
-    leases_path = sys_dir / ACTIVE_HELPERS_NAME
+    leases_path = get_active_helpers_path(workspace)
     lease_id = f"{os.getpid()}_{uuid.uuid4().hex[:8]}"
 
     if role == "promoter":
@@ -1256,7 +1290,7 @@ def helper_lease(workspace: Path, *, op: str = "helper", role: str = "helper") -
                 leases = loaded
             ident = _os_lock.get_current_process_identity()
             leases.append({"lease_id": lease_id, "role": role, "op": op, **ident})
-            atomic_write_json(leases_path, leases, allowed_root=workspace)
+            atomic_write_json(leases_path, leases, allowed_root=lock_dir)
     except _os_lock.LockBusyError as exc:
         raise UNTWError(EXIT_LOCK_BUSY, "SYSTEM_LOCK_BUSY", str(exc)) from exc
 
@@ -1269,13 +1303,13 @@ def helper_lease(workspace: Path, *, op: str = "helper", role: str = "helper") -
                     loaded = vs.strict_json_loads(read_utf8_strict(leases_path))
                     if isinstance(loaded, list):
                         remaining = [entry for entry in loaded if entry.get("lease_id") != lease_id]
-                        atomic_write_json(leases_path, remaining, allowed_root=workspace)
+                        atomic_write_json(leases_path, remaining, allowed_root=lock_dir)
 
 
 def reap_dead_helper_leases(workspace: Path) -> list[dict[str, Any]]:
     """Return currently alive helper leases (reaping verified dead PIDs; fail-closed on EPERM or corrupt registry)."""
-    sys_dir = workspace / "core" / "shared" / "system_patches"
-    leases_path = sys_dir / ACTIVE_HELPERS_NAME
+    lock_dir = get_os_lock_dir(workspace)
+    leases_path = get_active_helpers_path(workspace)
     if not leases_path.is_file():
         return []
     try:
@@ -1305,7 +1339,7 @@ def reap_dead_helper_leases(workspace: Path) -> list[dict[str, Any]]:
         if _os_lock.is_process_alive_matching(pid, str(tok) if tok else None):
             alive.append(entry)
     if len(alive) != len(loaded):
-        atomic_write_json(leases_path, alive, allowed_root=workspace)
+        atomic_write_json(leases_path, alive, allowed_root=lock_dir)
     return alive
 
 

@@ -21,9 +21,181 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from core.workflow.helpers import _common as c  # noqa: E402
-from core.workflow.helpers import _os_lock  # noqa: E402
-from core.workflow.tests import validate_schemas as vs  # noqa: E402
+
+def _stdlib_emergency_untw_recover(argv: list[str]) -> int:
+    """Stdlib-only emergency upgrade_zip recovery if _common.py is broken mid-upgrade.
+
+    Enforces OS-local system lock, --patch-id check, full pre-write backup + live SHA validation,
+    and post-rollback manifest verification before unlinking the swap journal.
+    """
+    import hashlib as _hl
+    import tempfile as _tf
+
+    ws = _REPO_ROOT
+    as_json = "--json" in argv
+    req_pid: str | None = None
+    if "--workspace" in argv:
+        wi = argv.index("--workspace")
+        if wi + 1 < len(argv):
+            ws = Path(argv[wi + 1]).resolve()
+    if "--patch-id" in argv:
+        pi = argv.index("--patch-id")
+        if pi + 1 < len(argv):
+            req_pid = str(argv[pi + 1]).strip()
+
+    ws_real = os.path.realpath(str(ws))
+    ws_norm = os.path.normcase(ws_real) if os.name == "nt" else ws_real
+    lock_dir = Path(_tf.gettempdir()) / f"untw_locks_{_hl.sha256(ws_norm.encode('utf-8')).hexdigest()[:12]}"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_p = lock_dir / "system.lock"
+    lfd = os.open(str(lock_p), os.O_CREAT | os.O_RDWR)
+    locked = False
+    try:
+        if os.name == "nt":
+            import msvcrt as _ms
+            try:
+                os.lseek(lfd, 0, os.SEEK_SET)
+                _ms.locking(lfd, _ms.LK_NBLCK, 1)
+                locked = True
+            except OSError:
+                sys.stderr.write("ERROR [LOCK_BUSY]: Could not acquire OS-local system lock for emergency recovery.\n")
+                return 4
+        else:
+            import fcntl as _fc
+            try:
+                _fc.flock(lfd, _fc.LOCK_EX | _fc.LOCK_NB)
+                locked = True
+            except OSError:
+                sys.stderr.write("ERROR [LOCK_BUSY]: Could not acquire OS-local system lock for emergency recovery.\n")
+                return 4
+
+        sys_dir = ws / "core" / "shared" / "system_patches"
+        jp = sys_dir / "pending" / ".tier3_swap_journal.json"
+        if not jp.is_file():
+            out = {"status": "NOOP", "emergency_stdlib": True, "message": "No pending swap journal."}
+            sys.stdout.write((json.dumps(out, indent=2) if as_json else "[NOOP] No pending swap journal.") + "\n")
+            return 0
+        journal = json.loads(jp.read_text(encoding="utf-8"))
+        pid = str(journal.get("patch_id") or "")
+        if req_pid and req_pid != pid:
+            sys.stderr.write(f"ERROR [TIER3_PATCH_ID_MISMATCH]: Requested {req_pid!r} != journal {pid!r}.\n")
+            return 5
+        bdir = sys_dir / "backups" / pid
+        changes = list(journal.get("changes", []))
+
+        # Phase 1: Validate 100% of paths, live SHAs, and backup SHAs BEFORE mutating ANY file!
+        prepared_ops: list[tuple[str, Path, bytes | None, str | None]] = []
+        ws_rp = Path(ws_real)
+        for chg in reversed(changes):
+            rel = str(chg.get("target_relpath", "")).replace("\\", "/")
+            if not rel or rel.startswith("/") or ".." in Path(rel).parts:
+                sys.stderr.write(f"ERROR [PATH_CONTAINMENT_VIOLATION]: Unsafe journal path {rel!r}\n")
+                return 5
+            dest = (ws_rp / rel).resolve()
+            try:
+                dest.relative_to(ws_rp)
+            except ValueError:
+                sys.stderr.write(f"ERROR [PATH_CONTAINMENT_VIOLATION]: Journal path escapes workspace {rel!r}\n")
+                return 5
+            base_sha = chg.get("base_sha256")
+            res_sha = chg.get("result_sha256")
+            if dest.is_file():
+                live_sha = _hl.sha256(dest.read_bytes()).hexdigest()
+                allowed = {s for s in (base_sha, res_sha) if s}
+                if allowed and live_sha not in allowed:
+                    sys.stderr.write(f"ERROR [TARGET_MODIFIED_SINCE_APPLY]: Refusing to overwrite modified {rel}\n")
+                    return 5
+            if chg.get("existed_before"):
+                bak = bdir / str(chg.get("backup_name") or "")
+                if not bak.is_file():
+                    if dest.is_file() and _hl.sha256(dest.read_bytes()).hexdigest() == base_sha:
+                        prepared_ops.append((rel, dest, None, base_sha))
+                        continue
+                    sys.stderr.write(f"ERROR [TIER3_BACKUP_MISSING]: {rel}\n")
+                    return 6
+                raw = bak.read_bytes()
+                if _hl.sha256(raw).hexdigest() != base_sha:
+                    sys.stderr.write(f"ERROR [TIER3_BACKUP_CORRUPT]: {rel}\n")
+                    return 6
+                prepared_ops.append((rel, dest, raw, base_sha))
+            else:
+                prepared_ops.append((rel, dest, None, None))
+
+        sv_p = sys_dir / "SYSTEM_VERSIONS.json"
+        sv_existed = bool(journal.get("sv_existed_before", True))
+        sv_base = journal.get("sv_base_sha256")
+        sv_res = journal.get("sv_result_sha256")
+        if sv_p.is_file():
+            live_sv_sha = _hl.sha256(sv_p.read_bytes()).hexdigest()
+            allowed_sv = {s for s in (sv_base, sv_res) if s}
+            if allowed_sv and live_sv_sha not in allowed_sv:
+                sys.stderr.write("ERROR [TARGET_MODIFIED_SINCE_APPLY]: SYSTEM_VERSIONS.json modified externally.\n")
+                return 5
+        sv_raw: bytes | None = None
+        if sv_existed:
+            sv_bak = bdir / "SYSTEM_VERSIONS.json.bak"
+            if not sv_bak.is_file():
+                if not (sv_p.is_file() and _hl.sha256(sv_p.read_bytes()).hexdigest() == sv_base):
+                    sys.stderr.write("ERROR [TIER3_BACKUP_MISSING]: SYSTEM_VERSIONS.json.bak\n")
+                    return 6
+            else:
+                sv_raw = sv_bak.read_bytes()
+                if _hl.sha256(sv_raw).hexdigest() != sv_base:
+                    sys.stderr.write("ERROR [TIER3_BACKUP_CORRUPT]: SYSTEM_VERSIONS.json.bak\n")
+                    return 6
+
+        # Phase 2: All backups & live SHAs verified -> perform atomic rollback
+        for rel, dest, raw, expected_sha in prepared_ops:
+            if raw is not None:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dest.with_name(f".{dest.name}.emg_tmp")
+                tmp.write_bytes(raw)
+                os.replace(tmp, dest)
+            elif expected_sha is None and dest.is_file():
+                dest.unlink()
+        if sv_existed and sv_raw is not None:
+            tmp_sv = sv_p.with_name(".SYSTEM_VERSIONS.json.emg_tmp")
+            tmp_sv.write_bytes(sv_raw)
+            os.replace(tmp_sv, sv_p)
+        elif not sv_existed and sv_p.is_file():
+            sv_p.unlink()
+
+        # Phase 3: Verify post-rollback tracked manifest BEFORE unlinking swap journal
+        if sv_p.is_file():
+            sv_doc = json.loads(sv_p.read_text(encoding="utf-8"))
+            for trel, meta in (sv_doc.get("tracked_files") or {}).items():
+                tp = (ws_rp / trel).resolve()
+                if not tp.is_file() or _hl.sha256(tp.read_bytes()).hexdigest() != meta.get("sha256"):
+                    sys.stderr.write(f"ERROR [POST_ROLLBACK_MANIFEST_DRIFT]: {trel}\n")
+                    return 5
+
+        jp.unlink()
+        out = {"status": "RECOVERED_ROLLED_BACK", "emergency_stdlib": True, "patch_id": pid}
+        sys.stdout.write((json.dumps(out, indent=2) if as_json else f"[OK] Emergency rolled back {pid}") + "\n")
+        return 0
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt as _ms
+                    os.lseek(lfd, 0, os.SEEK_SET)
+                    _ms.locking(lfd, _ms.LK_UNLCK, 1)
+                else:
+                    import fcntl as _fc
+                    _fc.flock(lfd, _fc.LOCK_UN)
+            except OSError:
+                pass
+        os.close(lfd)
+
+
+try:
+    from core.workflow.helpers import _common as c  # noqa: E402
+    from core.workflow.helpers import _os_lock  # noqa: E402
+    from core.workflow.tests import validate_schemas as vs  # noqa: E402
+except Exception:
+    if __name__ == "__main__" and "system-recover" in sys.argv[1:]:
+        raise SystemExit(_stdlib_emergency_untw_recover(sys.argv[1:]))
+    raise
 
 HAN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
 KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
@@ -1831,9 +2003,131 @@ def _check_feedback_queue_zero_pending(queue_path: Path, target_stage: str) -> l
     return sorted(pending)
 
 
+def _chapter_unchanged_since_reader_sha(
+    nd: Path,
+    bd: Path,
+    profile: dict[str, Any],
+    live_bytes: bytes,
+    ch: int,
+    prior_sha: str | None,
+) -> bool:
+    """Return True iff chapter ch's exact bytes in Reader_CURRENT.txt match a historical Reader snapshot with SHA prior_sha."""
+    if not prior_sha or not vs.HEX64_RE.fullmatch(prior_sha):
+        return False
+    h_re = c.get_target_heading_regex(profile)
+    openers = c.get_dialogue_openers(profile)
+    num_re = c.get_target_number_regex(profile)
+    live_spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(live_bytes, h_re, dialogue_openers=openers, target_number_regex=num_re)}
+    if ch not in live_spans:
+        return False
+    live_ch_sha = live_spans[ch].byte_sha256
+    cand_paths: list[Path] = [bd / "RAW0.txt", bd / "history" / "Reader_LAST_COMMITTED.txt"]
+    for hist_dir in (bd / "history", nd / "history" / "posted_readers"):
+        if hist_dir.is_dir():
+            cand_paths.extend(sorted(hist_dir.glob("*.txt")))
+    for cp in cand_paths:
+        if not cp.is_file() or c.is_reparse_or_symlink(cp):
+            continue
+        b = c.read_bytes_strict(cp)
+        if c.sha256_bytes(b) == prior_sha:
+            p_spans = {s.chapter_num: s for s in c.parse_chapters_from_bytes(b, h_re, dialogue_openers=openers, target_number_regex=num_re)}
+            return ch in p_spans and p_spans[ch].byte_sha256 == live_ch_sha
+    return False
+
+
+def check_a51_scoped(
+    workspace: Path,
+    nd: Path,
+    bd: Path,
+    *,
+    scope_chapters: set[int],
+) -> dict[str, Any]:
+    """Read-only scoped A51 verification for --publish-only --chapters (never mutates/inflates batch release_ready)."""
+    if not scope_chapters:
+        raise c.UNTWError(c.EXIT_USAGE, "EMPTY_SCOPE_CHAPTERS", "scope_chapters must be non-empty.")
+    profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+    bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+    live_ver = c.get_live_authority_version(nd)
+    if bstate["contamination_flag"] == "CONTAMINATED":
+        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "BLIND_CONTEXT_CONTAMINATED", "Batch is permanently marked CONTAMINATED.")
+    reader_path = bd / "Reader_CURRENT.txt"
+    if not reader_path.is_file():
+        raise c.UNTWError(c.EXIT_GATE_BLOCKED, "READER_MISSING", "Missing Reader_CURRENT.txt.")
+    live_bytes = c.read_bytes_strict(reader_path)
+    live_reader_sha = c.sha256_bytes(live_bytes)
+    if bstate.get("reader_current_sha") != live_reader_sha:
+        raise c.UNTWError(c.EXIT_CONFLICT, "UNSYNCED_MANUAL_EDIT", "Reader_CURRENT.txt SHA drifted; run sync-manual-edit first.")
+
+    ledger_entries: list[dict[str, Any]] = []
+    ledger_path = bd / "QA_LEDGER.jsonl"
+    if ledger_path.is_file():
+        for ln in c.read_utf8_strict(ledger_path).splitlines():
+            if ln.strip():
+                ledger_entries.append(vs.strict_json_loads(ln))
+
+    releasable_set = set(bstate["releasable_chapters"])
+    for ch in sorted(scope_chapters):
+        if ch not in releasable_set:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "HOLD_OR_EXCLUDED_CHAPTER", f"Chapter {ch} is HOLD or not releasable.")
+        cobj = bstate["chapters"].get(str(ch))
+        if not isinstance(cobj, dict):
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHAPTER_NOT_IN_BATCH", f"Chapter {ch} not found in BATCH_STATE.")
+        if cobj.get("state") == "stale":
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "STALE_CHAPTER_REMAINS", f"Scoped chapter {ch} is stale.")
+        ch_sha_ok = cobj.get("input_sha256") == live_reader_sha or _chapter_unchanged_since_reader_sha(
+            nd, bd, profile, live_bytes, ch, cobj.get("input_sha256")
+        )
+        if not ch_sha_ok:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHAPTER_INPUT_SHA_STALE", f"Scoped chapter {ch} input_sha256 is stale.")
+        if int(cobj.get("reviewed_authority_version", 0)) != live_ver:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "CHAPTER_AUTHORITY_STALE", f"Scoped chapter {ch} authority version stale.")
+        if cobj.get("state") not in {"verified", "spot_checked"}:
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "SEMANTIC_REVIEW_REQUIRED", f"Scoped chapter {ch} is not verified.")
+
+    # Check open/blocking ledger items ONLY inside scope_chapters (closing PASS MUST appear AFTER blocking finding!)
+    for idx_e, e in enumerate(ledger_entries):
+        ch = e.get("chapter_id")
+        if ch is None or int(ch) not in scope_chapters:
+            continue
+        if e.get("action_status") == "OPEN":
+            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "OPEN_WARNING_REMAINS", f"Open finding on scoped chapter {ch}.")
+        if e.get("blocking_level") in {"A", "B"} and e.get("verdict") in {"FAIL", "BLOCKED", "HOLD"}:
+            fid = e.get("finding_id")
+            closed = any(
+                e2.get("chapter_id") == ch
+                and e2.get("finding_id") == fid
+                and e2.get("verdict") == "PASS"
+                and (
+                    e2.get("reader_readback_sha") == live_reader_sha
+                    or _chapter_unchanged_since_reader_sha(nd, bd, profile, live_bytes, int(ch), e2.get("reader_readback_sha"))
+                )
+                for e2 in ledger_entries[idx_e + 1 :]
+            )
+            if not closed:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "UNRESOLVED_SCOPED_BLOCKING_FINDING", f"Unresolved blocking finding {fid!r} on scoped chapter {ch}.")
+
+    unrelated_warnings: list[str] = []
+    for ch in sorted(releasable_set - scope_chapters):
+        cobj = bstate["chapters"].get(str(ch), {})
+        if cobj.get("state") != "verified":
+            unrelated_warnings.append(f"chapter {ch} state={cobj.get('state')!r} (outside publish scope)")
+
+    return {
+        "status": "OK",
+        "gate": "A51_SCOPED_PASS",
+        "scope_chapters": sorted(scope_chapters),
+        "release_ready_unchanged": True,
+        "unrelated_batch_warnings": unrelated_warnings,
+    }
+
+
 def cmd_check_a51(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
+    if getattr(args, "chapters", None):
+        scoped = set(c.parse_chapter_selection(args.chapters))
+        with c.novel_commit_lock(nd, op="check_a51_scoped"):
+            return check_a51_scoped(workspace, nd, bd, scope_chapters=scoped)
     with c.novel_commit_lock(nd, op="check_a51"):
         bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
         live_ver = c.get_live_authority_version(nd)
@@ -3304,7 +3598,7 @@ def _check_candidate_leaks(workspace: Path, rel: str, text: str) -> list[str]:
 
 
 def _copy_workspace_for_tier3_staging(workspace: Path, stage_root: Path) -> None:
-    skip_dirs = {".git", "__pycache__", "build", "dist", ".pytest_cache"}
+    skip_dirs = {".git", "__pycache__", "build", "dist", ".pytest_cache", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded"}
     for entry in sorted(workspace.iterdir()):
         name = entry.name
         if name in skip_dirs or name.endswith(".egg-info") or c.is_reparse_or_symlink(entry):
@@ -3698,25 +3992,14 @@ def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
         raise c.UNTWError(c.EXIT_CONFLICT, "BUNDLE_SHA_DRIFT", "Staged candidate_bundle_sha256 does not match changes[].")
 
     needs_human = bool(record.get("requires_human_review") or recomputed_hr)
-    hrcpt: dict[str, Any] | None = None
+    approve_presets = bool(getattr(args, "approve_presets", False) or getattr(args, "ceo_override", False))
+    approve_reason = str(getattr(args, "reason", None) or "").strip()
     if needs_human:
-        if not args.human_review_receipt:
+        if not (approve_presets and approve_reason):
             raise c.UNTWError(
                 c.EXIT_GATE_BLOCKED,
                 "QUEUED_FOR_HUMAN_REVIEW",
-                f"Patch {patch_id!r} touches GOVERNANCE/code/presets {recomputed_hr or record.get('protected_targets')} and requires --human-review-receipt.",
-            )
-        hrcpt_p = c.check_input_path(args.human_review_receipt, workspace, allowed_root=workspace)
-        hrcpt = vs.strict_json_loads(c.read_utf8_strict(hrcpt_p))
-        if (
-            hrcpt.get("approved") is not True
-            or hrcpt.get("patch_id") != patch_id
-            or hrcpt.get("candidate_bundle_sha256") != expected_bundle_sha
-        ):
-            raise c.UNTWError(
-                c.EXIT_GATE_BLOCKED,
-                "INVALID_HUMAN_REVIEW_RECEIPT",
-                "Human review receipt must have approved=true and bind exact patch_id + candidate_bundle_sha256.",
+                f"Patch {patch_id!r} touches GOVERNANCE/code/presets {recomputed_hr or record.get('protected_targets')} and requires --approve-presets (or --ceo-override) with non-empty --reason.",
             )
 
     qa_p = c.check_input_path(args.qa_receipt, workspace, allowed_root=workspace)
@@ -3776,7 +4059,7 @@ def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
                 "SELF_REVIEW signoff JSON must have ceo_approved=true and bind exact patch_id + candidate_bundle_sha256.",
             )
 
-    lock_path = sys_dir / c.SYSTEM_LOCK_NAME
+    lock_path = c.get_system_lock_path(workspace)
     try:
         with _os_lock.acquire_stable_lock(lock_path, op=f"system_apply:{patch_id}"):
             journal_path = sys_dir / "pending" / c.TIER3_SWAP_JOURNAL_NAME
@@ -3786,12 +4069,90 @@ def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
                     "TIER3_RECOVERY_PENDING",
                     "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' before applying another patch.",
                 )
-            active_batches = c.any_novel_has_active_batch(workspace)
-            if active_batches:
-                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "TIER3_NOT_QUIESCENT", f"Active batches block Tier-3 apply: {active_batches}")
-            live_helpers = c.reap_dead_helper_leases(workspace)
-            if live_helpers:
-                raise c.UNTWError(c.EXIT_LOCK_BUSY, "ACTIVE_HELPERS_PRESENT", f"Live helper leases block Tier-3 apply: {len(live_helpers)}")
+            # 3-Level Capability-Based Tier-3 Quiescence (Adaptive Harness D1)
+            all_rels_low = [chg["target_relpath"].replace("\\", "/").lower() for chg in norm_changes]
+            has_code_or_schema = any(
+                r.endswith((".py", ".schema.json")) or r.startswith("novels/_template/")
+                for r in all_rels_low
+            )
+            preset_slugs_touched = {
+                Path(r).stem for r in all_rels_low if r.startswith("presets/genres/") and r.endswith(".md")
+            }
+            is_presets_only = bool(preset_slugs_touched) and all(
+                r.startswith("presets/genres/") and r.endswith(".md") for r in all_rels_low
+            )
+            is_behavioral_md = any(
+                r in {"agents.md", "claude.md"}
+                or r.startswith((".agents/", "core/workflow/stages/", "core/workflow/subagents/"))
+                for r in all_rels_low
+            )
+            is_pure_desc_only = all(
+                r.endswith(".md") and not (
+                    r in {"agents.md", "claude.md"}
+                    or r.startswith((".agents/", "core/workflow/stages/", "core/workflow/subagents/", "presets/"))
+                )
+                for r in all_rels_low
+            )
+
+            active_batches_all = c.any_novel_has_active_batch(workspace)
+            affected_batches: list[str] = []
+            if has_code_or_schema:
+                quiescence_level = "LEVEL_3_CODE_OR_ACTIVE_CONTRACT"
+                affected_batches = list(active_batches_all)
+            elif is_presets_only:
+                for ab_label in active_batches_all:
+                    nid = ab_label.split("/", 1)[0]
+                    prof_p = workspace / "novels" / nid / "NOVEL_PROFILE.json"
+                    used_slugs: set[str] = set()
+                    if prof_p.is_file():
+                        try:
+                            pdoc = vs.strict_json_loads(c.read_utf8_strict(prof_p))
+                            if isinstance(pdoc.get("primary_genre"), str):
+                                used_slugs.add(pdoc["primary_genre"].strip().lower())
+                            for sm in pdoc.get("secondary_mixins") or []:
+                                if isinstance(sm, str):
+                                    used_slugs.add(sm.strip().lower())
+                            eff = pdoc.get("effective_config")
+                            if isinstance(eff, dict):
+                                sf = eff.get("seeded_from")
+                                if isinstance(sf, str) and sf.strip():
+                                    used_slugs.add(sf.strip().lower())
+                                elif isinstance(sf, dict):
+                                    if isinstance(sf.get("primary_genre"), str) and sf["primary_genre"].strip():
+                                        used_slugs.add(sf["primary_genre"].strip().lower())
+                                    for sm in sf.get("secondary_mixins") or []:
+                                        if isinstance(sm, str) and sm.strip():
+                                            used_slugs.add(sm.strip().lower())
+                                    for sm in sf.get("presets") or []:
+                                        if isinstance(sm, str) and sm.strip():
+                                            used_slugs.add(sm.strip().lower())
+                                elif isinstance(sf, list):
+                                    for sm in sf:
+                                        if isinstance(sm, str) and sm.strip():
+                                            used_slugs.add(sm.strip().lower())
+                        except Exception:
+                            used_slugs.update(preset_slugs_touched)
+                    else:
+                        # Missing NOVEL_PROFILE.json in an active novel fails conservatively like unreadable profile
+                        used_slugs.update(preset_slugs_touched)
+                    if used_slugs & preset_slugs_touched:
+                        affected_batches.append(ab_label)
+                quiescence_level = "LEVEL_3_CODE_OR_ACTIVE_CONTRACT" if affected_batches else "LEVEL_1_NON_BLOCKING"
+            elif is_behavioral_md:
+                quiescence_level = "LEVEL_2_BEHAVIORAL_DOC"
+                affected_batches = list(active_batches_all)
+            elif is_pure_desc_only:
+                quiescence_level = "LEVEL_1_NON_BLOCKING"
+            else:
+                quiescence_level = "LEVEL_3_CODE_OR_ACTIVE_CONTRACT"
+                affected_batches = list(active_batches_all)
+
+            if quiescence_level != "LEVEL_1_NON_BLOCKING":
+                if affected_batches:
+                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "TIER3_NOT_QUIESCENT", f"Active batches block {quiescence_level} Tier-3 apply: {affected_batches}")
+                live_helpers = c.reap_dead_helper_leases(workspace)
+                if live_helpers:
+                    raise c.UNTWError(c.EXIT_LOCK_BUSY, "ACTIVE_HELPERS_PRESENT", f"Live helper leases block Tier-3 apply: {len(live_helpers)}")
 
             sv_path = sys_dir / "SYSTEM_VERSIONS.json"
             sv_raw_before = c.read_bytes_strict(sv_path)
@@ -3813,9 +4174,7 @@ def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
                 live_digest_rows.append({**chg, "result_sha256": live_csha})
 
             live_bundle_sha = _compute_candidate_bundle_sha256(live_digest_rows)
-            if live_bundle_sha != qa_rcpt.get("candidate_bundle_sha256") or (
-                hrcpt is not None and live_bundle_sha != hrcpt.get("candidate_bundle_sha256")
-            ):
+            if live_bundle_sha != qa_rcpt.get("candidate_bundle_sha256"):
                 raise c.UNTWError(c.EXIT_CONFLICT, "TOCTOU_BUNDLE_DIGEST_MISMATCH", "In-memory candidate bundle digest failed receipt binding under lock.")
 
             # Preflight 100% of targets BEFORE dry-run, backups, or live swap
@@ -3922,9 +4281,330 @@ def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
     return {"status": "OK", "patch_id": patch_id, "rules_version": sv["rules_version"], "candidate_bundle_sha256": expected_bundle_sha}
 
 
+_UPGRADE_MANAGED_ROOT_FILES = frozenset(
+    {
+        ".gitignore",
+        ".gitattributes",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "untw.py",
+        "harness_surfaces.json",
+        "pyproject.toml",
+        "LICENSE",
+        "NOTICE",
+        "THIRD_PARTY_NOTICES.json",
+        "THIRD_PARTY_LICENSES.md",
+        "README.md",
+        "START_HERE.md",
+        "UPGRADE.md",
+        "CONTRIBUTING.md",
+        "CHANGELOG.md",
+        "user_config/.gitkeep",
+    }
+)
+_UPGRADE_MANAGED_DIR_PREFIXES = (
+    ".agents/",
+    ".claude/",
+    ".codex/",
+    ".opencode/",
+    ".cursor/",
+    ".github/",
+    "assets/",
+    "core/",
+    "docs/",
+    "presets/",
+    "tools/",
+    "novels/_template/",
+)
+_UPGRADE_SKIP_PARTS = frozenset({"__pycache__", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded"})
+
+
+def _is_upgrade_managed_relpath(raw_rel: str) -> bool:
+    if not _is_safe_relpath(raw_rel):
+        return False
+    norm = raw_rel.replace("\\", "/")
+    parts_low = {p.lower() for p in Path(norm).parts}
+    if parts_low & _UPGRADE_SKIP_PARTS or norm.lower().endswith(".pyc"):
+        return False
+    if norm == "core/shared/system_patches/SYSTEM_VERSIONS.json":
+        return False
+    if norm.startswith("core/shared/system_patches/pending/") or norm.startswith("core/shared/system_patches/backups/") or norm.startswith("core/shared/system_patches/applied/"):
+        return False
+    if norm in _UPGRADE_MANAGED_ROOT_FILES:
+        return True
+    return any(norm.startswith(pfx) for pfx in _UPGRADE_MANAGED_DIR_PREFIXES)
+
+
+def cmd_upgrade_zip(args: Any, workspace: Path) -> dict[str, Any]:
+    """Crash-safe in-place zero-novel-copy Core/Managed upgrade from an official UNTW Release ZIP."""
+    zip_path = c.check_input_path(args.zip, workspace, allow_external=True)
+    if not zip_path.is_file():
+        raise c.UNTWError(c.EXIT_IO, "UPGRADE_ZIP_NOT_FOUND", f"Release ZIP not found: {zip_path}")
+    check_only = bool(getattr(args, "check_only", False))
+
+    raw_members: dict[str, bytes] = {}
+    total_uncompressed = 0
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "UPGRADE_ZIP_SYMLINK_FORBIDDEN", f"Symlink entry forbidden in Release ZIP: {info.filename!r}")
+                total_uncompressed += info.file_size
+                if total_uncompressed > 256 * 1024 * 1024:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "UPGRADE_ZIP_TOO_LARGE", "Release ZIP exceeds 256 MiB safety cap.")
+                raw_members[info.filename.replace("\\", "/")] = zf.read(info)
+    except zipfile.BadZipFile as exc:
+        raise c.UNTWError(c.EXIT_USAGE, "UPGRADE_ZIP_CORRUPT", f"Corrupt Release ZIP {zip_path}: {exc}") from exc
+    if not raw_members:
+        raise c.UNTWError(c.EXIT_USAGE, "UPGRADE_ZIP_EMPTY", f"Release ZIP has no files: {zip_path}")
+
+    sv_rel = "core/shared/system_patches/SYSTEM_VERSIONS.json"
+    top_dirs = {m.split("/", 1)[0] for m in raw_members if "/" in m}
+    has_root = any("/" not in m for m in raw_members)
+    strip_prefix = ""
+    if not has_root and len(top_dirs) == 1:
+        cand = next(iter(top_dirs)) + "/"
+        if (cand + sv_rel) in raw_members:
+            strip_prefix = cand
+
+    members: dict[str, bytes] = {}
+    for raw_name, payload in raw_members.items():
+        rel = raw_name[len(strip_prefix) :] if (strip_prefix and raw_name.startswith(strip_prefix)) else raw_name
+        rel = rel.replace("\\", "/").lstrip("/")
+        if not rel:
+            continue
+        if not _is_safe_relpath(rel):
+            raise c.UNTWError(c.EXIT_CONFLICT, "UPGRADE_ZIP_UNSAFE_PATH", f"Unsafe member path in Release ZIP: {raw_name!r}")
+        members[rel] = payload
+
+    if sv_rel not in members:
+        raise c.UNTWError(c.EXIT_USAGE, "UPGRADE_ZIP_MISSING_MANIFEST", f"Release ZIP missing {sv_rel}.")
+    try:
+        inc_sv = vs.strict_json_loads(members[sv_rel].decode("utf-8", errors="strict"))
+    except Exception as exc:
+        raise c.UNTWError(c.EXIT_USAGE, "UPGRADE_ZIP_INVALID_MANIFEST", f"Invalid {sv_rel} in Release ZIP: {exc}") from exc
+    if not isinstance(inc_sv, dict) or not isinstance(inc_sv.get("tracked_files"), dict) or not inc_sv["tracked_files"]:
+        raise c.UNTWError(c.EXIT_USAGE, "UPGRADE_ZIP_INVALID_MANIFEST", "Incoming SYSTEM_VERSIONS.json missing tracked_files.")
+
+    inc_tracked: dict[str, dict[str, Any]] = inc_sv["tracked_files"]
+    incoming_managed: dict[str, bytes] = {}
+    for rel, meta in sorted(inc_tracked.items()):
+        norm_rel = str(rel).replace("\\", "/")
+        if not _is_upgrade_managed_relpath(norm_rel):
+            raise c.UNTWError(c.EXIT_CONFLICT, "UPGRADE_ZIP_ALLOWLIST_VIOLATION", f"Tracked file escapes Upstream Managed Allowlist: {norm_rel!r}")
+        if norm_rel not in members:
+            raise c.UNTWError(c.EXIT_CONFLICT, "UPGRADE_ZIP_MISSING_TRACKED_FILE", f"Tracked file missing from ZIP: {norm_rel!r}")
+        exp_sha = meta.get("sha256") if isinstance(meta, dict) else None
+        actual_bytes = members[norm_rel]
+        if not isinstance(exp_sha, str) or c.sha256_bytes(actual_bytes) != exp_sha:
+            raise c.UNTWError(c.EXIT_CONFLICT, "UPGRADE_ZIP_SHA_MISMATCH", f"Release ZIP SHA mismatch for {norm_rel!r}.")
+        incoming_managed[norm_rel] = actual_bytes
+
+    # Also include all other Upstream Managed Allowlist files from ZIP (docs/*, assets/*, tools/*, 5 ADE bridges, etc.)
+    for rel, payload in sorted(members.items()):
+        if rel not in incoming_managed and _is_upgrade_managed_relpath(rel):
+            incoming_managed[rel] = payload
+
+    sys_dir = workspace / "core" / "shared" / "system_patches"
+    sv_live_path = sys_dir / "SYSTEM_VERSIONS.json"
+    old_tracked: dict[str, Any] = {}
+    old_rules_ver: int | None = None
+    def _classify_untw_upgrade_live() -> tuple[dict[str, Any], Any, list[str], list[str], list[str], list[str]]:
+        o_tracked: dict[str, Any] = {}
+        o_rules_ver: Any = None
+        if sv_live_path.is_file():
+            o_sv = vs.strict_json_loads(c.read_utf8_strict(sv_live_path))
+            if isinstance(o_sv, dict):
+                o_tracked = o_sv.get("tracked_files") if isinstance(o_sv.get("tracked_files"), dict) else {}
+                o_rules_ver = o_sv.get("rules_version")
+        a_files: list[str] = []
+        u_files: list[str] = []
+        uc_files: list[str] = []
+        for rel, payload in sorted(incoming_managed.items()):
+            live_p = c.assert_no_junction_escape(workspace / rel, workspace)
+            if not live_p.exists():
+                a_files.append(rel)
+            elif c.sha256_file(live_p) != c.sha256_bytes(payload):
+                u_files.append(rel)
+            else:
+                uc_files.append(rel)
+        r_files = sorted(
+            rel
+            for rel in o_tracked
+            if rel not in incoming_managed and _is_upgrade_managed_relpath(rel) and (workspace / rel).is_file()
+        )
+        return o_tracked, o_rules_ver, a_files, u_files, uc_files, r_files
+
+    if check_only:
+        _ot, old_rules_ver, added_files, updated_files, unchanged_files, removed_files = _classify_untw_upgrade_live()
+        return {
+            "status": "OK",
+            "check_only": True,
+            "operation": "integrity.upgrade-zip",
+            "zip_path": str(zip_path),
+            "zip_sha256": c.sha256_file(zip_path),
+            "from_rules_version": old_rules_ver,
+            "to_rules_version": inc_sv.get("rules_version"),
+            "added_count": len(added_files),
+            "updated_count": len(updated_files),
+            "removed_count": len(removed_files),
+            "unchanged_count": len(unchanged_files),
+            "added_files": added_files[:50],
+            "updated_files": updated_files[:50],
+            "removed_files": removed_files[:50],
+            "novels_copied": 0,
+            "user_data_untouched": True,
+        }
+
+    lock_path = c.get_system_lock_path(workspace)
+    with _os_lock.acquire_stable_lock(lock_path, op="upgrade_zip"):
+        old_tracked, old_rules_ver, added_files, updated_files, unchanged_files, removed_files = _classify_untw_upgrade_live()
+        journal_path = sys_dir / "pending" / c.TIER3_SWAP_JOURNAL_NAME
+        if journal_path.exists():
+            raise c.UNTWError(c.EXIT_LOCK_BUSY, "TIER3_RECOVERY_PENDING", "Incomplete Tier-3 swap journal detected; run system-recover first.")
+        active_batches = c.any_novel_has_active_batch(workspace)
+        live_helpers = c.reap_dead_helper_leases(workspace)
+        pending_intents: list[str] = []
+        novels_dir = workspace / "novels"
+        if novels_dir.is_dir():
+            for nd_child in sorted(novels_dir.iterdir()):
+                if nd_child.is_dir() and nd_child.name != "_template":
+                    hist_dirs = [nd_child / "history"]
+                    broot = nd_child / "batches"
+                    if broot.is_dir():
+                        hist_dirs.extend(sorted(broot.glob("*/history")))
+                    for hdir in hist_dirs:
+                        if hdir.is_dir():
+                            for ip in sorted(hdir.glob("intent_*.json")):
+                                pending_intents.append(ip.relative_to(workspace).as_posix())
+        if active_batches or live_helpers or pending_intents:
+            raise c.UNTWError(
+                c.EXIT_GATE_BLOCKED,
+                "UPGRADE_QUIESCENCE_BLOCKED",
+                "Cannot upgrade while batches are active, helper leases are live, or WAL intents are pending.",
+                {"active_batches": active_batches, "live_helper_leases": live_helpers, "pending_wal_intents": pending_intents},
+            )
+
+        now = c.utc_now_iso()
+        sv_new_sha = c.sha256_bytes(members[sv_rel])
+        ts_compact = now.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
+        backup_id = f"upgrade_{ts_compact}_{sv_new_sha[:8]}"
+        backup_dir = c.assert_no_junction_escape(sys_dir / "backups" / backup_id, sys_dir / "backups")
+        backup_dir.mkdir(parents=True, exist_ok=True)
+
+        sv_existed = sv_live_path.is_file()
+        sv_base_sha: str | None = None
+        if sv_existed:
+            sv_orig = c.read_bytes_strict(sv_live_path)
+            sv_base_sha = c.sha256_bytes(sv_orig)
+            c.atomic_write_bytes(backup_dir / "SYSTEM_VERSIONS.json.bak", sv_orig, allowed_root=workspace)
+
+        journal_changes: list[dict[str, Any]] = []
+        for rel in sorted(updated_files):
+            live_p = c.assert_no_junction_escape(workspace / rel, workspace)
+            orig_b = c.read_bytes_strict(live_p)
+            bname = f"{c.sha256_bytes(rel.encode('utf-8'))[:16]}__{Path(rel).name}.bak"
+            c.atomic_write_bytes(backup_dir / bname, orig_b, allowed_root=workspace)
+            journal_changes.append(
+                {
+                    "target_relpath": rel,
+                    "existed_before": True,
+                    "removed": False,
+                    "base_sha256": c.sha256_bytes(orig_b),
+                    "result_sha256": c.sha256_bytes(incoming_managed[rel]),
+                    "backup_name": bname,
+                }
+            )
+        for rel in sorted(added_files):
+            journal_changes.append(
+                {
+                    "target_relpath": rel,
+                    "existed_before": False,
+                    "removed": False,
+                    "base_sha256": None,
+                    "result_sha256": c.sha256_bytes(incoming_managed[rel]),
+                    "backup_name": None,
+                }
+            )
+        for rel in sorted(removed_files):
+            live_p = c.assert_no_junction_escape(workspace / rel, workspace)
+            orig_b = c.read_bytes_strict(live_p)
+            bname = f"{c.sha256_bytes(rel.encode('utf-8'))[:16]}__{Path(rel).name}.bak"
+            c.atomic_write_bytes(backup_dir / bname, orig_b, allowed_root=workspace)
+            journal_changes.append(
+                {
+                    "target_relpath": rel,
+                    "existed_before": True,
+                    "removed": True,
+                    "base_sha256": c.sha256_bytes(orig_b),
+                    "result_sha256": None,
+                    "backup_name": bname,
+                }
+            )
+
+        journal_doc = {
+            "schema_version": 1,
+            "kind": "upgrade_zip",
+            "patch_id": backup_id,
+            "status": "APPLYING",
+            "sv_existed_before": sv_existed,
+            "sv_base_sha256": sv_base_sha,
+            "sv_result_sha256": sv_new_sha,
+            "started_at": now,
+            "changes": journal_changes,
+        }
+        c.atomic_write_json(journal_path, journal_doc, allowed_root=workspace)
+
+        crash_stage = os.environ.get("UNTW_TEST_UPGRADE_CRASH_STAGE", "").strip() if os.environ.get("UNTW_TEST_MODE") == "1" else ""
+
+        for rel in sorted(updated_files):
+            dest = c.assert_no_junction_escape(workspace / rel, workspace)
+            c.atomic_write_bytes(dest, incoming_managed[rel], allowed_root=workspace)
+        if crash_stage == "after_updated":
+            os._exit(99)
+
+        for rel in sorted(added_files):
+            dest = c.assert_no_junction_escape(workspace / rel, workspace)
+            c.atomic_write_bytes(dest, incoming_managed[rel], allowed_root=workspace)
+        if crash_stage == "after_added":
+            os._exit(99)
+
+        for rel in sorted(removed_files):
+            dest = c.assert_no_junction_escape(workspace / rel, workspace)
+            if dest.is_file():
+                dest.unlink()
+        if crash_stage == "before_sv":
+            os._exit(99)
+
+        c.atomic_write_bytes(sv_live_path, members[sv_rel], allowed_root=workspace)
+        if crash_stage == "before_journal_unlink":
+            os._exit(99)
+
+        journal_path.unlink()
+
+    return {
+        "status": "UPGRADED_VERIFIED",
+        "operation": "integrity.upgrade-zip",
+        "patch_id": backup_id,
+        "zip_path": str(zip_path),
+        "zip_sha256": c.sha256_file(zip_path),
+        "from_rules_version": old_rules_ver,
+        "to_rules_version": inc_sv.get("rules_version"),
+        "backup_relpath": f"core/shared/system_patches/backups/{backup_id}",
+        "added_count": len(added_files),
+        "updated_count": len(updated_files),
+        "removed_count": len(removed_files),
+        "unchanged_count": len(unchanged_files),
+        "novels_copied": 0,
+        "user_data_untouched": True,
+    }
+
+
 def cmd_system_recover(args: Any, workspace: Path) -> dict[str, Any]:
     sys_dir = workspace / "core" / "shared" / "system_patches"
-    lock_path = sys_dir / c.SYSTEM_LOCK_NAME
+    lock_path = c.get_system_lock_path(workspace)
     journal_path = sys_dir / "pending" / c.TIER3_SWAP_JOURNAL_NAME
     sv_path = sys_dir / "SYSTEM_VERSIONS.json"
     with _os_lock.acquire_stable_lock(lock_path, op="system_recover"):
@@ -3938,6 +4618,115 @@ def cmd_system_recover(args: Any, workspace: Path) -> dict[str, Any]:
                 "PATCH_ID_MISMATCH",
                 f"Active swap journal belongs to patch_id={pid!r}, not requested {args.patch_id!r}.",
             )
+
+        if journal.get("kind") == "upgrade_zip":
+            hex64_re = re.compile(r"^[0-9a-f]{64}$")
+            changes = journal.get("changes", [])
+            sv_res_sha = str(journal.get("sv_result_sha256") or "")
+            sv_matches_post = bool(hex64_re.fullmatch(sv_res_sha) and sv_path.is_file() and c.sha256_file(sv_path) == sv_res_sha)
+            all_match_post = sv_matches_post
+            if all_match_post:
+                for chg in changes:
+                    rel = str(chg.get("target_relpath", "")).replace("\\", "/")
+                    if not _is_upgrade_managed_relpath(rel):
+                        all_match_post = False
+                        break
+                    dest = c.assert_no_junction_escape(workspace / rel, workspace)
+                    if chg.get("removed"):
+                        if dest.exists():
+                            all_match_post = False
+                            break
+                    else:
+                        if not dest.is_file() or c.sha256_file(dest) != chg.get("result_sha256"):
+                            all_match_post = False
+                            break
+            if all_match_post:
+                # Verify EVERY tracked_files entry in post-upgrade SYSTEM_VERSIONS.json matches live disk!
+                post_sv = vs.strict_json_loads(c.read_utf8_strict(sv_path))
+                for trel, tmeta in (post_sv.get("tracked_files") or {}).items():
+                    if not isinstance(tmeta, dict) or not _is_upgrade_managed_relpath(trel):
+                        continue
+                    tp = c.assert_no_junction_escape(workspace / trel, workspace)
+                    if not tp.is_file() or c.sha256_file(tp) != tmeta.get("sha256"):
+                        all_match_post = False
+                        break
+            if all_match_post:
+                journal_path.unlink()
+                return {"status": "RECOVERED_FINALIZED", "action": "finalized", "kind": "upgrade_zip", "patch_id": pid}
+
+            backup_dir = c.assert_no_junction_escape(sys_dir / "backups" / pid, sys_dir / "backups")
+            restores: list[tuple[Path, bytes | None]] = []
+            for chg in reversed(changes):
+                rel = str(chg.get("target_relpath", "")).replace("\\", "/")
+                if not _is_upgrade_managed_relpath(rel):
+                    raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ALLOWLIST_VIOLATION", f"Upgrade journal target outside allowlist: {rel!r}")
+                dest = c.assert_no_junction_escape(workspace / rel, workspace)
+                live_exists = dest.is_file()
+                live_sha = c.sha256_file(dest) if live_exists else None
+                if chg.get("existed_before"):
+                    if chg.get("removed"):
+                        if live_exists and live_sha != chg.get("base_sha256"):
+                            raise c.UNTWError(c.EXIT_CONFLICT, "TARGET_MODIFIED_SINCE_APPLY", f"Unexpected live SHA for removed target {rel!r}.")
+                    else:
+                        if not live_exists or live_sha not in {chg.get("base_sha256"), chg.get("result_sha256")}:
+                            raise c.UNTWError(c.EXIT_CONFLICT, "TARGET_MODIFIED_SINCE_APPLY", f"Unexpected live SHA for updated target {rel!r}.")
+                    bak = c.assert_no_junction_escape(backup_dir / str(chg.get("backup_name") or ""), backup_dir)
+                    if not bak.is_file():
+                        raise c.UNTWError(c.EXIT_IO, "TIER3_BACKUP_MISSING", f"Missing backup for {rel!r}.")
+                    bbytes = c.read_bytes_strict(bak)
+                    if c.sha256_bytes(bbytes) != chg.get("base_sha256"):
+                        raise c.UNTWError(c.EXIT_IO, "TIER3_BACKUP_CORRUPT", f"Backup SHA mismatch for {rel!r}.")
+                    restores.append((dest, bbytes))
+                else:
+                    if live_exists and live_sha != chg.get("result_sha256"):
+                        raise c.UNTWError(c.EXIT_CONFLICT, "CREATED_FILE_MODIFIED_SINCE_APPLY", f"Unexpected live SHA for added target {rel!r}.")
+                    restores.append((dest, None))
+
+            if journal.get("sv_existed_before"):
+                sv_base = str(journal.get("sv_base_sha256") or "")
+                sv_live_sha = c.sha256_file(sv_path) if sv_path.is_file() else None
+                if sv_live_sha is not None and sv_live_sha not in {sv_base, sv_res_sha}:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "TARGET_MODIFIED_SINCE_APPLY",
+                        f"Refusing to overwrite SYSTEM_VERSIONS.json: live SHA ({sv_live_sha}) matches neither base nor result.",
+                    )
+                sv_bak = c.assert_no_junction_escape(backup_dir / "SYSTEM_VERSIONS.json.bak", backup_dir)
+                if not sv_bak.is_file():
+                    raise c.UNTWError(c.EXIT_IO, "TIER3_BACKUP_MISSING", "Missing SYSTEM_VERSIONS.json.bak.")
+                sv_bbytes = c.read_bytes_strict(sv_bak)
+                if c.sha256_bytes(sv_bbytes) != sv_base:
+                    raise c.UNTWError(c.EXIT_IO, "TIER3_BACKUP_CORRUPT", "SYSTEM_VERSIONS.json.bak SHA mismatch.")
+                restores.append((sv_path, sv_bbytes))
+            elif sv_path.is_file():
+                sv_live_sha = c.sha256_file(sv_path)
+                if sv_live_sha != sv_res_sha:
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "CREATED_FILE_MODIFIED_SINCE_APPLY",
+                        "Refusing to remove modified SYSTEM_VERSIONS.json created during upgrade.",
+                    )
+                restores.append((sv_path, None))
+
+            for dest, bbytes in restores:
+                if bbytes is not None:
+                    c.atomic_write_bytes(dest, bbytes, allowed_root=workspace)
+                elif dest.is_file():
+                    dest.unlink()
+            if sv_path.is_file():
+                restored_sv = vs.strict_json_loads(c.read_utf8_strict(sv_path))
+                for trel, tmeta in (restored_sv.get("tracked_files") or {}).items():
+                    if not isinstance(tmeta, dict) or not _is_upgrade_managed_relpath(trel):
+                        continue
+                    tp = c.assert_no_junction_escape(workspace / trel, workspace)
+                    if not tp.is_file() or c.sha256_file(tp) != tmeta.get("sha256"):
+                        raise c.UNTWError(
+                            c.EXIT_CONFLICT,
+                            "SYSTEM_MANIFEST_DRIFT",
+                            f"Post-rollback tracked file {trel!r} does not match restored SYSTEM_VERSIONS.json.",
+                        )
+            journal_path.unlink()
+            return {"status": "RECOVERED_ROLLED_BACK", "action": "rolled_back", "kind": "upgrade_zip", "patch_id": pid}
 
         j_status = journal.get("status")
         hex64_re = re.compile(r"^[0-9a-f]{64}$")
@@ -4169,7 +4958,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_bg = sub.add_parser("bridge-guard")
     p_bg.add_argument("--novel", required=True)
     p_bg.add_argument("--edition", default=None)
-    p_bg.add_argument("--bridge-receipt", default=None)
+    p_bg.add_argument("--allow-unresolved-source", action="store_true")
+    p_bg.add_argument("--reason", default=None)
 
     p_eg = sub.add_parser("check-egress-consent")
     p_eg.add_argument("--novel", required=True)
@@ -4210,6 +5000,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_a51 = sub.add_parser("check-a51")
     p_a51.add_argument("--novel", required=True)
     p_a51.add_argument("--batch", required=True)
+    p_a51.add_argument("--chapters", default=None, help="Optional scoped chapter selection for read-only A51 check")
 
     p_ss = sub.add_parser("system-stage")
     p_ss.add_argument("--proposal", required=True)
@@ -4217,14 +5008,20 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_sa = sub.add_parser("system-apply")
     p_sa.add_argument("--patch-id", required=True)
     p_sa.add_argument("--qa-receipt", required=True)
-    p_sa.add_argument("--human-review-receipt", default=None)
+    p_sa.add_argument("--approve-presets", action="store_true")
+    p_sa.add_argument("--ceo-override", action="store_true")
+    p_sa.add_argument("--reason", default=None)
 
     p_sr = sub.add_parser("system-recover")
     p_sr.add_argument("--patch-id", default=None)
 
+    p_uz = sub.add_parser("upgrade-zip")
+    p_uz.add_argument("--zip", required=True)
+    p_uz.add_argument("--check-only", action="store_true")
+
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)
-    role = "promoter" if args.subcmd in {"system-apply", "system-recover"} else "helper"
+    role = "promoter" if args.subcmd in {"system-apply", "system-recover", "upgrade-zip"} else "helper"
 
     with c.helper_lease(workspace, op=f"integrity:{args.subcmd}", role=role):
         if args.subcmd == "sha256":
@@ -4237,12 +5034,12 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
             ed = args.edition or profile["primary_edition_id"]
             if profile["source_authority_state"] == "UNRESOLVED":
-                if not args.bridge_receipt:
-                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "BRIDGE_GUARD_BLOCKED", "UNRESOLVED source authority requires --bridge-receipt.")
-                br_p = c.check_input_path(args.bridge_receipt, workspace, novel_id=args.novel, allowed_root=nd)
-                rcpt = vs.strict_json_loads(c.read_utf8_strict(br_p))
-                if rcpt.get("approved") is not True or rcpt.get("novel_id") != args.novel or rcpt.get("edition_id") != ed:
-                    raise c.UNTWError(c.EXIT_GATE_BLOCKED, "BRIDGE_RECEIPT_MISMATCH", "Bridge receipt mismatch.")
+                if not (getattr(args, "allow_unresolved_source", False) and str(getattr(args, "reason", None) or "").strip()):
+                    raise c.UNTWError(
+                        c.EXIT_GATE_BLOCKED,
+                        "BRIDGE_GUARD_BLOCKED",
+                        "UNRESOLVED source authority requires --allow-unresolved-source --reason \"...\".",
+                    )
             res = {"status": "OK", "novel_id": args.novel, "edition_id": ed, "source_authority_state": profile["source_authority_state"]}
         elif args.subcmd == "check-egress-consent":
             res = cmd_check_egress_consent(args, workspace)
@@ -4262,6 +5059,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_system_apply(args, workspace)
         elif args.subcmd == "system-recover":
             res = cmd_system_recover(args, workspace)
+        elif args.subcmd == "upgrade-zip":
+            res = cmd_upgrade_zip(args, workspace)
         else:
             raise c.UNTWError(c.EXIT_USAGE, "UNKNOWN_SUBCOMMAND", f"Unknown subcommand {args.subcmd}")
     return c.EXIT_OK, res, bool(args.json)

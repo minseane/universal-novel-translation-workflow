@@ -15,9 +15,9 @@ Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
 ---
 
 ## Upgrading from `v1.4.x` to `v1.5.0`
-- **Zero forced migration:** All existing `v1.4.x` / `v1.3.x` / `v1.2.x` novels, glossaries, archived QA2 ledgers/manifests (preserved read-only), paused batches, and `QUICK_START_*.pdf` guides continue working with zero schema breaks.
-- **What's new in `v1.5.0` (Single Independent QA `ON/OFF`, `Q2` Objective-Defect Firewall, Multilingual Slang & Profanity Fidelity, Scoped Preferences & Pipeline Efficiency):**
-  - **Single Independent QA (`ON/OFF`) & `Q2` Firewall (`batch.py`, `integrity.py`, `export.py`):** Retired redundant `QA2` / `redteam` active dispatches (`QA2_RETIRED` on new `build-review-pkg`; read-only historical compat preserved), added `--independent-qa on|off|auto` (`light_mode` forces `OFF` with fail-closed `LIGHT_MODE_INDEPENDENT_QA_CONFLICT`), honest `verification_level` (`INDEPENDENT_VERIFIED | FULL_SEMANTIC_MAIN_ONLY | SPOT_CHECKED`), anti-waiver `UNRESOLVED_INDEPENDENT_QA_FAIL` + `W3_CONTAMINATED_REQUIRES_FRESH_W4`, and `Q2` `single_qa_adjudication_receipt` firewall hard-banning `OBJECTIVE_DEFECT` overrides (`ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN`).
+- **Zero forced migration:** All existing `v1.4.x` / `v1.3.x` / `v1.2.x` novels, glossaries, historical QA ledgers/manifests (preserved read-only), paused batches, and `QUICK_START_*.pdf` guides continue working with zero schema breaks.
+- **What's new in `v1.5.0` (Adaptive Harness, Direct CEO Intent, Hybrid Runtime, Inline Notes, Hako Extension & Single Independent QA `ON/OFF`):**
+  - **Single Independent QA (`ON/OFF`) & `Q2` Firewall (`batch.py`, `integrity.py`, `export.py`):** Standardized on Single Independent QA (`ON/OFF`; legacy multi-tier review dispatch retired on new `build-review-pkg` with read-only historical compat preserved), added `--independent-qa on|off|auto` (`light_mode` forces `OFF` with fail-closed `LIGHT_MODE_INDEPENDENT_QA_CONFLICT`), honest `verification_level` (`INDEPENDENT_VERIFIED | FULL_SEMANTIC_MAIN_ONLY | SPOT_CHECKED`), anti-waiver `UNRESOLVED_INDEPENDENT_QA_FAIL` + `W3_CONTAMINATED_REQUIRES_FRESH_W4`, and `Q2` `single_qa_adjudication_receipt` firewall hard-banning `OBJECTIVE_DEFECT` overrides (`ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN`).
   - **True Multilingual Slang & Profanity Fidelity (`presets/target_languages/*/profile.json`, `_common.py`, `radar.py`, `export.py`, `W2`/`W3`/`W4`/`W5`/`W6`):** Populated script-aware `profanity_policy` (`word_boundary` vs `substring_with_exclusions`) across all 16 target language presets (with `platform_filter_disclaimer` separating stylistic ALL-CAPS from platform filter guarantees), wired non-blocking `explicit_profanity` radar advisories and `explicit_profanity_hits` pre-export warnings with an active Main consumer in `W5_CORRECTION_EXPORT.md`.
   - **Pipeline Efficiency, Scoped Preferences & Volume Stats (`batch.py`, `guarded_patch.py`, `integrity.py`, `validate_schemas.py`):** Fixed `F01` radar unverified-anchor certification, added Compact 1-Record-Per-Line JSON (`W2_SHARED_GLOBAL_TERMS` & `shared_authority_compact.json`), `reduce-staging --stage w4-qa` + `line_anchor` W5 preservation, `commit-deltas --check-only` (`0` disk writes), `allow_paragraph_split` validation, W2 pipe/slash alias sentinel, W3 `< 1%` FP structural advisories, 1-line schema example hints, `batch.py close` `w6_signals_summary`, honest source `volume_stats` (`probe-source` / `check-source`), scoped `prefs-set --scope workspace|novel`, and `F09` substantive chat reporting.
 
@@ -69,14 +69,25 @@ Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
    ```
    *(To disable or customize the zero-network 21-day reminder anytime, run `python -B untw.py batch prefs-set --update-reminder off --json` or `--update-reminder-days <N>`.)*
 
-## Path B — Release ZIP Upgrade (No Git)
+## Path B — Release ZIP Upgrade (No Git — PC & Mobile-Only Google Drive)
 
-1. Download the complete **`source.zip`** archive and `SHA256SUMS.txt` from GitHub Releases and verify checksums (optional wheel builds are local-only for advanced CLI usage via `UNTW_ROOT`/`--workspace`).
-2. **Clean Sibling-Folder Upgrade (Recommended — prevents stale removed upstream files from lingering):**
-   - Extract the new release ZIP into a fresh sibling folder (e.g., `UNTW_vNext/`).
-   - Move or copy your protected `novels/<your_novel_id>/` directories and `user_config/` files into the fresh folder.
-   - Verify with Step 3 above before retiring the old folder.
-3. **In-Place Overlay Alternative:** If overlaying onto an existing folder, copy **only** the Upstream Managed Allowlist paths listed above (do **NOT** delete or overwrite `novels/<your_novel_id>/` or `user_config/`), then run `python -B tools/sync_agent_bridges.py --apply` to clean up any retired generated ADE wrappers before running Step 3.
+### B1. Recommended: Crash-Safe In-Place Zero-Novel-Copy Upgrade (`untw.py upgrade --zip`)
+Works identically on **PC (no Git)** and **Mobile-Only / Hybrid (Google Drive + Gemini Tasks)** without copying your `novels/` directory:
+1. Download the official UNTW Release `.zip` from GitHub Releases (on Mobile-Only, upload it to your Drive folder).
+2. Preview changes read-only (`0` disk writes):
+   ```bash
+   python -B untw.py upgrade --zip <path/to/UNTW_release.zip> --check-only --json
+   ```
+3. Apply the crash-safe journaled in-place upgrade (verifies `SYSTEM_VERSIONS.json`, checks active batches / live helper leases / pending WAL intents, backs up replaced/removed managed files + `SYSTEM_VERSIONS.json`, writes `.tier3_swap_journal.json` before the first live write so any crash recovers via `python -B untw.py integrity system-recover --patch-id <id>`, updates the entire Upstream Managed Allowlist incl. `docs/*`, `assets/*`, `tools/*`, and 5 ADE bridges, and copies **`0` bytes** of `novels/<your_novel_id>/` or `user_config/`):
+   ```bash
+   python -B untw.py upgrade --zip <path/to/UNTW_release.zip> --json
+   ```
+4. Verify with `python -B untw.py diagnose --json`, `lint --strict`, `bridges --check`, and `batch prefs-set --mark-update-checked --json`.
+
+### B2. Clean Sibling-Folder Fallback (Class 0 Bootstrap)
+1. If Python cannot start `untw.py upgrade --zip`, extract the new release ZIP into a fresh sibling folder (e.g., `UNTW_vNext/`).
+2. Copy ONLY your protected `novels/<your_novel_id>/` directories and `user_config/` files into the fresh folder.
+3. Verify with Step 3 of Path A before retiring the old folder.
 
 ## Controlled Preset Refresh (Opt-In for Existing Novels)
 

@@ -21,6 +21,13 @@ dist/
 .pytest_cache/
 .mypy_cache/
 
-# OS / editor noise
+# OS / editor / runtime locks & Google Drive transient/superseded artifacts
+# Note: .gitignore does NOT exclude files from Google Drive Desktop sync.
+*.lock
+.tmp.driveupload/
+.tmp.drivedownload/
+_drive_superseded/
 .DS_Store
 Thumbs.db
+desktop.ini
+Desktop.ini

@@ -68,13 +68,13 @@
   ],
   "concurrency_model": {
     "tier_1": "novels/<id>/batches/<batch_id>/ locked by ACTIVE_BATCHES.json (inclusive range + canonical path)",
-    "tier_2": "7 novel-level files via authority_snapshot_at_start.json + novel_deltas.jsonl + guarded_patch.py under stable .novel.lock + WAL",
-    "tier_3": "core/shared/system_patches/ + SYSTEM_VERSIONS.json + .system.lock enforced inside integrity.py with Protected Evaluators"
+    "tier_2": "7 novel-level files via authority_snapshot_at_start.json + novel_deltas.jsonl + guarded_patch.py under OS-local stable novel lock + WAL",
+    "tier_3": "core/shared/system_patches/ + SYSTEM_VERSIONS.json + OS-local system lock enforced inside integrity.py with Protected Evaluators"
   },
   "novel_isolation": {
     "novels_root": "novels",
     "template_path": "novels/_template",
     "registered_novels": []
   },
-  "updated_date": "2026-12-11"
+  "updated_date": "2026-12-12"
 }

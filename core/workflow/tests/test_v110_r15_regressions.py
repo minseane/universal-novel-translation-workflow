@@ -362,11 +362,9 @@ class TestV110R15Regressions(unittest.TestCase):
             p_partial.write_text(json.dumps({"hunks": [{"chapter_id": 1, "line_index": 2, "expected_before": "Phong", "after": "Bình"}]}), encoding="utf-8")
             self.assertEqual(guarded_patch.main(["--workspace", str(ws), "apply-reader", "--novel", "gp_demo", "--batch", "C1_1", "--patch-file", str(p_partial)]), c.EXIT_CONFLICT)
 
-            # Even with --ceo-override-posted, missing --ceo-lock-receipt fails; succeeds with valid receipt!
+            # Even with --ceo-override-posted, missing --reason fails; succeeds with --ceo-override --reason!
             self.assertEqual(guarded_patch.main(["--workspace", str(ws), "apply-reader", "--novel", "gp_demo", "--batch", "C1_1", "--patch-file", str(p_partial), "--ceo-override-posted"]), c.EXIT_CONFLICT)
-            ceo_lock_r = bd / "staging" / "ceo_lock_r.json"
-            ceo_lock_r.write_text(json.dumps({"approved": True, "novel_id": "gp_demo", "operator": "CEO", "reason": "intentional rename", "target": "Lâm Phong"}), encoding="utf-8")
-            self.assertEqual(guarded_patch.main(["--workspace", str(ws), "apply-reader", "--novel", "gp_demo", "--batch", "C1_1", "--patch-file", str(p_partial), "--ceo-override-posted", "--ceo-lock-receipt", str(ceo_lock_r)]), 0)
+            self.assertEqual(guarded_patch.main(["--workspace", str(ws), "apply-reader", "--novel", "gp_demo", "--batch", "C1_1", "--patch-file", str(p_partial), "--ceo-override", "--reason", "intentional rename"]), 0)
 
             # 4. Heading edit blocked without allow_heading_edit
             p_head = bd / "staging" / "p_head.json"
@@ -498,9 +496,7 @@ class TestV110R15Regressions(unittest.TestCase):
             )
 
             # D06 + D07 + unhold: hold ch 2 -> w5-export excludes ch 2 from FULL_Reader -> close requires export receipt or --early-close-reason
-            hold_r = bd / "staging" / "hold2.json"
-            hold_r.write_text(json.dumps({"approved": True, "novel_id": "g_demo", "edition_id": "main", "batch_id": "C1_3", "chapters": [2]}), encoding="utf-8")
-            self.assertEqual(batch.main(["--workspace", str(ws), "mark-hold", "--novel", "g_demo", "--batch", "C1_3", "--chapters", "2-2", "--ceo-hold-receipt", str(hold_r)]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "mark-hold", "--novel", "g_demo", "--batch", "C1_3", "--chapters", "2-2", "--reason", "hold ch2 for editorial review"]), 0)
             rsha = c.sha256_file(bd / "Reader_CURRENT.txt")
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "g_demo", "--batch", "C1_3", "--chapters", "1-1", "--input-sha", rsha]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "g_demo", "--batch", "C1_3", "--chapters", "3-3", "--input-sha", rsha]), 0)
@@ -656,20 +652,16 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertEqual(bs_after_nk["chapters"]["2"]["state"], "stale")
 
             # HOLD chapter 2 only, then unhold 1-3 -> only chapter 2 becomes stale; ch 1 & 3 stay verified; second unhold returns NOOP
-            hold2 = bd / "staging" / "hold2.json"
-            hold2.write_text(json.dumps({"approved": True, "novel_id": "h_demo", "edition_id": "main", "batch_id": "C1_3", "chapters": [2], "reason": "hold ch2"}), encoding="utf-8")
-            self.assertEqual(batch.main(["--workspace", str(ws), "mark-hold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "2-2", "--ceo-hold-receipt", str(hold2)]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "mark-hold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "2-2", "--reason", "hold ch2"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "1-1", "--input-sha", rsha]), 0)
-            unhold2 = bd / "staging" / "unhold2.json"
-            unhold2.write_text(json.dumps({"approved": True, "novel_id": "h_demo", "edition_id": "main", "batch_id": "C1_3", "chapters": "1-3", "reason": "release hold ch2"}), encoding="utf-8")
-            rc_u1, res_u1, _ = batch._dispatch(["--workspace", str(ws), "unhold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "1-3", "--ceo-unhold-receipt", str(unhold2)])
+            rc_u1, res_u1, _ = batch._dispatch(["--workspace", str(ws), "unhold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "1-3", "--reason", "release hold ch2"])
             self.assertEqual(rc_u1, 0)
             self.assertEqual(res_u1["unheld_chapters"], [2])
             bs_u = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
             self.assertEqual(bs_u["chapters"]["1"]["state"], "verified")
             self.assertEqual(bs_u["chapters"]["2"]["state"], "stale")
             self.assertEqual(bs_u["chapters"]["3"]["state"], "verified")
-            rc_u2, res_u2, _ = batch._dispatch(["--workspace", str(ws), "unhold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "1-3", "--ceo-unhold-receipt", str(unhold2)])
+            rc_u2, res_u2, _ = batch._dispatch(["--workspace", str(ws), "unhold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "1-3", "--reason", "release hold ch2"])
             self.assertEqual(rc_u2, 0)
             self.assertEqual(res_u2["status"], "NOOP")
 
@@ -815,7 +807,7 @@ class TestV110R15Regressions(unittest.TestCase):
                 os.environ.pop("UNTW_TEST_CRASH_AFTER_TARGET_INDEX", None)
             self.assertEqual(len(list((bd / "history").glob("intent_*.json"))), 1)
             # Any subsequent lock-acquiring command replays the committed export WAL (payloads, ZIP, receipt) & deletes stale PUBLISH.txt!
-            self.assertEqual(batch.main(["--workspace", str(ws), "unhold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "2-2", "--ceo-unhold-receipt", str(unhold2)]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "unhold", "--novel", "h_demo", "--batch", "C1_3", "--chapters", "2-2", "--reason", "release hold ch2"]), 0)
             self.assertEqual(len(list((bd / "history").glob("intent_*.json"))), 0)
             self.assertFalse((bd / "exports" / "PUBLISH.txt").exists())
             self.assertTrue((bd / "exports" / "PUBLISH.md").is_file() and zip_md.is_file())
@@ -1421,10 +1413,8 @@ class TestBuild1WP0WP2Regressions(unittest.TestCase):
             self.assertEqual(ctx_w3.exception.code, "W2_DELIVERY_REQUIRED")
 
             # R03-03: mark-hold rejects out-of-batch chapter cleanly (no KeyError)
-            bad_hr = bd / "staging" / "hr.json"
-            bad_hr.write_text(json.dumps({"approved": True, "novel_id": "wp2_n", "edition_id": "main", "batch_id": "C1_2", "chapters": [99]}), encoding="utf-8")
             with self.assertRaises(c.UNTWError) as ctx_oob:
-                batch._dispatch(["--workspace", str(ws), "mark-hold", "--novel", "wp2_n", "--batch", "C1_2", "--chapters", "99-99", "--ceo-hold-receipt", str(bad_hr)])
+                batch._dispatch(["--workspace", str(ws), "mark-hold", "--novel", "wp2_n", "--batch", "C1_2", "--chapters", "99-99", "--reason", "out of batch test"])
             self.assertEqual(ctx_oob.exception.exit_code, c.EXIT_USAGE)
             self.assertEqual(ctx_oob.exception.code, "CHAPTER_NOT_IN_BATCH")
 

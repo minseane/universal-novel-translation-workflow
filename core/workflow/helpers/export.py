@@ -21,6 +21,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from core.workflow.helpers import _common as c  # noqa: E402
+from core.workflow.helpers import inline_notes  # noqa: E402
 from core.workflow.tests import validate_schemas as vs  # noqa: E402
 
 EPUB_CSS = """/* UNTW Dark/Sepia-Safe EPUB 3 Stylesheet */
@@ -159,8 +160,9 @@ def _build_epub3_bytes(
     chapters: list[tuple[int, str, str]],
     toc_title: str | None = None,
     rtl: bool = False,
+    note_mode: str = "keep",
 ) -> bytes:
-    """Build valid EPUB 3 archive (uncompressed mimetype first, OPF, nav.xhtml, toc.ncx, RTL support, dark-safe CSS)."""
+    """Build valid EPUB 3 archive (uncompressed mimetype first, OPF, nav.xhtml, toc.ncx, EPUB 3 footnotes, RTL support, dark-safe CSS)."""
     resolved_toc = (toc_title or "").strip() or TOC_TITLE_BY_LANG.get(lang.split("-", 1)[0].lower(), "Table of Contents")
     dir_attr = ' dir="rtl"' if rtl else ""
     spine_dir_attr = ' page-progression-direction="rtl"' if rtl else ""
@@ -203,19 +205,37 @@ def _build_epub3_bytes(
                 f'    <navPoint id="np-{idx}" playOrder="{idx}">'
                 f'<navLabel><text>{esc_h}</text></navLabel><content src="{fname}"/></navPoint>'
             )
+            eff_body = body_text
+            if note_mode == "strip":
+                eff_body, _ = inline_notes.render_notes_for_text(eff_body, mode="strip")
+            else:
+                eff_body = inline_notes.normalize_multiline_inline_notes(eff_body)
             para_html: list[str] = []
-            for ln in body_text.splitlines()[1:]:
+            ch_asides: list[tuple[int, str]] = []
+            fn_cursor = 1
+            for ln in eff_body.splitlines()[1:]:
                 s = ln.strip()
                 if not s:
                     continue
                 if SCENE_BREAK_RE.match(s):
                     para_html.append('  <hr class="scene-break" />')
+                elif inline_notes.OPEN_MARKER in s and note_mode != "strip":
+                    p_xhtml, p_asides, fn_cursor = inline_notes.render_paragraph_for_epub_xhtml(
+                        s,
+                        chapter_num=ch_num,
+                        start_index=fn_cursor,
+                    )
+                    ch_asides.extend(p_asides)
+                    para_html.append(f"  <p>{p_xhtml}</p>")
                 else:
                     para_html.append(f"  <p>{html.escape(s)}</p>")
+            footnotes_block = inline_notes.build_epub_footnotes_section(ch_num, ch_asides)
+            if footnotes_block:
+                para_html.append(footnotes_block)
             ch_xhtml = (
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<!DOCTYPE html>\n'
-                f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{html.escape(lang)}" lang="{html.escape(lang)}"{dir_attr}>\n'
+                f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{html.escape(lang)}" lang="{html.escape(lang)}"{dir_attr}>\n'
                 f'<head><meta charset="utf-8"/><title>{esc_h}</title>'
                 '<link rel="stylesheet" type="text/css" href="style.css"/></head>\n'
                 f'<body>\n  <h1>{esc_h}</h1>\n'
@@ -274,6 +294,7 @@ def verify_epub3_export_gate(
     expected_chapters: list[tuple[int, str, str]] | None = None,
     *,
     expected_rtl: bool = False,
+    expected_note_mode: str = "keep",
 ) -> None:
     """EPUB 3 Export Gate verifying mimetype position/storage, OPF/nav/ncx 1:1 spine parity, xml:lang/dir/RTL on all XHTMLs & ordered readback."""
     with zipfile.ZipFile(io.BytesIO(epub_bytes), "r") as zf:
@@ -367,17 +388,68 @@ def verify_epub3_export_gate(
                 h1s = ["".join(e.itertext()) for e in root.iter() if e.tag.endswith("}h1") or e.tag == "h1"]
                 if len(h1s) != 1 or h1s[0] != heading:
                     raise c.UNTWError(c.EXIT_GATE_BLOCKED, "EPUB3_READBACK_MISMATCH", f"Heading mismatch in {href} readback")
-                got_paras = ["".join(e.itertext()) for e in root.iter() if e.tag.endswith("}p") or e.tag == "p"]
-                want_paras = [
+                body_el = next((e for e in root if e.tag.endswith("}body") or e.tag == "body"), root)
+                got_paras = ["".join(e.itertext()) for e in list(body_el) if e.tag.endswith("}p") or e.tag == "p"]
+                norm_body = inline_notes.normalize_multiline_inline_notes(body_text)
+                want_paras_raw = [
                     ln.strip()
-                    for ln in body_text.splitlines()[1:]
+                    for ln in norm_body.splitlines()[1:]
                     if ln.strip() and not SCENE_BREAK_RE.match(ln.strip())
                 ]
-                if got_paras != want_paras:
+                has_inline_notes = any(inline_notes.OPEN_MARKER in p for p in want_paras_raw)
+                if has_inline_notes:
+                    # Verify EXACT transformed paragraph text AND exact noteref -> footnote content parity!
+                    want_transformed_paras: list[str] = []
+                    want_fn_map: dict[str, str] = {}
+                    fn_cursor = 1
+                    for p_raw in want_paras_raw:
+                        if inline_notes.OPEN_MARKER in p_raw:
+                            p_xhtml, p_asides, fn_cursor = inline_notes.render_paragraph_for_epub_xhtml(
+                                p_raw, chapter_num=_ch, start_index=fn_cursor
+                            )
+                            p_node = ET.fromstring(f'<p xmlns:epub="http://www.idpf.org/2007/ops">{p_xhtml}</p>')
+                            want_transformed_paras.append("".join(p_node.itertext()))
+                            for fn_i, body_x in p_asides:
+                                f_node = ET.fromstring(f"<p>{body_x}</p>")
+                                want_fn_map[f"fn-c{_ch}-{fn_i}"] = f"[{fn_i}] " + "".join(f_node.itertext())
+                        else:
+                            want_transformed_paras.append(p_raw)
+                    # Only allow stripped-note output when expected_note_mode == 'strip' (never silently drop notes in keep/endnotes!)
+                    want_stripped_paras = [inline_notes.render_notes_for_text(p_raw, mode="strip")[0].strip() for p_raw in want_paras_raw]
+                    if (
+                        expected_note_mode == "strip"
+                        and got_paras == want_stripped_paras
+                        and not any(e.attrib.get("{http://www.idpf.org/2007/ops}type") == "noteref" for e in root.iter())
+                    ):
+                        pass
+                    else:
+                        if got_paras != want_transformed_paras:
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "EPUB3_READBACK_MISMATCH",
+                                f"Ordered inline-note paragraph readback mismatch in {href}",
+                            )
+                        got_noterefs = [
+                            e.attrib.get("href", "").lstrip("#")
+                            for e in root.iter()
+                            if e.attrib.get("{http://www.idpf.org/2007/ops}type") == "noteref"
+                        ]
+                        got_footnotes = {
+                            e.attrib.get("id", ""): "".join(e.itertext()).strip()
+                            for e in root.iter()
+                            if e.attrib.get("{http://www.idpf.org/2007/ops}type") == "footnote"
+                        }
+                        if got_noterefs != list(want_fn_map.keys()) or got_footnotes != want_fn_map:
+                            raise c.UNTWError(
+                                c.EXIT_GATE_BLOCKED,
+                                "EPUB3_FOOTNOTE_READBACK_MISMATCH",
+                                f"EPUB 3 noteref/footnote content mismatch in {href}",
+                            )
+                elif got_paras != want_paras_raw:
                     raise c.UNTWError(
                         c.EXIT_GATE_BLOCKED,
                         "EPUB3_READBACK_MISMATCH",
-                        f"Ordered paragraph readback mismatch in {href}: got {len(got_paras)} vs expected {len(want_paras)}",
+                        f"Ordered paragraph readback mismatch in {href}: got {len(got_paras)} vs expected {len(want_paras_raw)}",
                     )
 
 
@@ -440,7 +512,7 @@ def cmd_freeze_exports(args: Any, workspace: Path) -> dict[str, Any]:
     return {"status": "OK", "frozen_exports": frozen}
 
 
-RESERVED_EXPORT_META_LOWER = frozenset({"export_receipt.json", ".frozen_export.json", ".frozen_exports.json"})
+RESERVED_EXPORT_META_LOWER = frozenset({"export_receipt.json", "export_manifest.json", ".frozen_export.json", ".frozen_exports.json"})
 
 
 def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
@@ -496,15 +568,30 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     f"--out-zip target {zpath_pre.name!r} lies inside a frozen export bundle.",
                 )
 
-        if not bstate["lifecycle_flags"]["release_ready"]:
-            raise c.UNTWError(c.EXIT_GATE_BLOCKED, "A51_NOT_PASSED", "Pass integrity.py check-a51 before w5-export.")
-
+        scoped_publish_mode = False
+        unrelated_batch_warnings: list[str] = []
         rdr_path = bd / "Reader_CURRENT.txt"
         if not rdr_path.is_file():
             raise c.UNTWError(c.EXIT_GATE_BLOCKED, "READER_MISSING", f"Missing Reader_CURRENT.txt in batch {args.batch!r}.")
         rdr_bytes = c.read_bytes_strict(rdr_path)
         live_rdr_sha = c.sha256_bytes(rdr_bytes)
-        c.assert_release_ready_binding(nd, bstate, live_rdr_sha, caller="w5-export")
+
+        if not bstate["lifecycle_flags"]["release_ready"]:
+            if publish_only and raw_chs:
+                from core.workflow.helpers import integrity as _integ  # noqa: PLC0415
+
+                scoped_res = _integ.check_a51_scoped(
+                    workspace,
+                    nd,
+                    bd,
+                    scope_chapters=set(pub_chapters),
+                )
+                scoped_publish_mode = True
+                unrelated_batch_warnings = list(scoped_res.get("unrelated_batch_warnings") or [])
+            else:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, "A51_NOT_PASSED", "Pass integrity.py check-a51 before w5-export.")
+        else:
+            c.assert_release_ready_binding(nd, bstate, live_rdr_sha, caller="w5-export")
 
         spans = {
             s.chapter_num: s
@@ -516,16 +603,12 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             )
         }
         posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
-
-        republish_chapter_map: dict[int, str] | None = None
-        if args.ceo_republish_receipt:
-            _, republish_chapter_map, _, _ = c.verify_republish_receipt_shared(
-                workspace,
-                nd,
-                args.novel,
-                bstate["edition_id"],
-                args.batch,
-                args.ceo_republish_receipt,
+        ceo_override_any = bool(getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False))
+        if ceo_override_any and not override_reason:
+            raise c.UNTWError(
+                c.EXIT_USAGE,
+                "CEO_OVERRIDE_REASON_REQUIRED",
+                "--ceo-override / --ceo-override-posted requires a non-empty --reason.",
             )
 
         # Verify POSTED chapter_byte_sha256 in FULL_Reader (fail closed if active POSTED chapter vanishes!)
@@ -542,28 +625,53 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     )
                 continue
             if spans[ch].byte_sha256 != row["chapter_byte_sha256"]:
-                receipt_ok = bool(args.ceo_override_posted and republish_chapter_map is not None and republish_chapter_map.get(ch) == spans[ch].byte_sha256)
-                direct_ok = bool(args.ceo_override_posted and override_reason)
-                if not (receipt_ok or direct_ok):
+                if not (ceo_override_any and override_reason):
                     raise c.UNTWError(
                         c.EXIT_CONFLICT,
                         "POSTED_SHA_DRIFT",
-                        f"POSTED chapter {ch} byte SHA drifted; requires --ceo-override-posted with either --reason \"...\" or matching --ceo-republish-receipt.",
+                        f"POSTED chapter {ch} byte SHA drifted; requires --ceo-override (or --ceo-override-posted) with --reason \"...\".",
                     )
 
         releasable_set = set(bstate["releasable_chapters"])
         for ch in pub_chapters:
             if ch not in releasable_set:
                 raise c.UNTWError(c.EXIT_GATE_BLOCKED, "HOLD_OR_EXCLUDED_CHAPTER", f"Chapter {ch} is HOLD or not releasable.")
-            if ch in posted_rows and not args.ceo_override_posted:
-                raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_REEXPORT_BLOCKED", f"Chapter {ch} already POSTED; --ceo-override-posted required.")
+            if ch in posted_rows and not ceo_override_any:
+                raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_REEXPORT_BLOCKED", f"Chapter {ch} already POSTED; --ceo-override --reason required.")
 
         pub_fmt = args.publish_format or profile["export_profile"]["publish_format"]
+        note_mode = str(getattr(args, "note_mode", None) or "keep").strip() or "keep"
+        if note_mode not in {"keep", "endnotes", "strip"}:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_NOTE_MODE", f"--note-mode must be keep|endnotes|strip, got {note_mode!r}")
         pub_tuples: list[tuple[int, str, str]] = []
+        raw_note_chapters: list[dict[str, Any]] = []
         for ch in pub_chapters:
             sp = spans[ch]
             cleaned = _strip_author_notes(sp.normalized_text, profile["author_note_policy"])
-            pub_tuples.append((ch, sp.heading_line, cleaned))
+            try:
+                raw_note_chapters.append(
+                    inline_notes.extract_chapter_note_manifest(ch, sp.heading_line, cleaned, max_note_chars=None)
+                )
+                rendered_cleaned, _ = inline_notes.render_notes_for_text(
+                    cleaned,
+                    mode=("keep" if pub_fmt == "epub" else note_mode),
+                )
+            except inline_notes.InlineNoteError as exc:
+                raise c.UNTWError(c.EXIT_GATE_BLOCKED, exc.code, exc.message) from exc
+            pub_tuples.append((ch, sp.heading_line, rendered_cleaned))
+        total_inline_notes = sum(item["note_count"] for item in raw_note_chapters)
+        export_manifest_doc: dict[str, Any] = {
+            "schema_version": 1,
+            "novel_id": args.novel,
+            "batch_id": args.batch,
+            "edition_id": bstate["edition_id"],
+            "publish_format": pub_fmt,
+            "note_mode": note_mode,
+            "total_notes": total_inline_notes,
+            "chapters": raw_note_chapters,
+        }
+        export_manifest_bytes = (json.dumps(export_manifest_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        export_manifest_sha = c.sha256_bytes(export_manifest_bytes)
 
         # Truthful verification level (Astra P1-8: use A51's persisted verification_level for current Reader SHA; never inflate!)
         all_sem_verified = (
@@ -621,8 +729,16 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                 chapters=pub_tuples,
                 toc_title=toc_title,
                 rtl=rtl,
+                note_mode=note_mode,
             )
-            verify_epub3_export_gate(epub_bytes, profile["target_language"], len(pub_tuples), expected_chapters=pub_tuples, expected_rtl=rtl)
+            verify_epub3_export_gate(
+                epub_bytes,
+                profile["target_language"],
+                len(pub_tuples),
+                expected_chapters=pub_tuples,
+                expected_rtl=rtl,
+                expected_note_mode=note_mode,
+            )
             _stage_write("PUBLISH.epub", epub_bytes)
         elif pub_fmt == "custom":
             tpl_rel = args.custom_template or profile["export_profile"].get("custom_template_path")
@@ -734,8 +850,16 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                 chapters=full_tuples,
                 toc_title=toc_title,
                 rtl=rtl,
+                note_mode=note_mode,
             )
-            verify_epub3_export_gate(f_epub, profile["target_language"], len(full_tuples), expected_chapters=full_tuples, expected_rtl=rtl)
+            verify_epub3_export_gate(
+                f_epub,
+                profile["target_language"],
+                len(full_tuples),
+                expected_chapters=full_tuples,
+                expected_rtl=rtl,
+                expected_note_mode=note_mode,
+            )
             _stage_write("FULL_Reader.epub", f_epub)
 
         if out_dir.exists() and (c.is_reparse_or_symlink(out_dir) or not out_dir.is_dir()):
@@ -836,13 +960,19 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
         }
 
         written_files = {fname: c.sha256_bytes(payload) for fname, payload in planned_writes}
+        written_files["export_manifest.json"] = export_manifest_sha
         receipt = {
             "schema_version": 1,
             "novel_id": args.novel,
             "batch_id": args.batch,
             "publish_format": pub_fmt,
+            "note_mode": note_mode,
+            "total_inline_notes": total_inline_notes,
+            "export_manifest_sha256": export_manifest_sha,
             "publish_chapters": pub_chapters,
             "publish_only": publish_only,
+            "export_scope": "SCOPED_PUBLISH_ONLY" if scoped_publish_mode else "FULL_BATCH",
+            "unrelated_batch_warnings": unrelated_batch_warnings,
             "full_reader_omitted": publish_only,
             "source_reader_relpath": f"batches/{args.batch}/Reader_CURRENT.txt",
             "verification_level": verification_level,
@@ -854,7 +984,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             "audited_chapters": list(bstate.get("audited_chapters", [])),
             "reader_current_sha": live_rdr_sha,
             "excluded_hold_chapters": sorted(ch for ch in hold_set if ch in spans),
-            "ceo_override_posted": bool(args.ceo_override_posted),
+            "ceo_override_posted": ceo_override_any,
             "ceo_override_reason": override_reason or None,
             "files": written_files,
             "zip_sha256": zip_sha,
@@ -866,6 +996,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
         wal_writes.extend((out_dir / fname, payload) for fname, payload in planned_writes)
         if zpath is not None and zip_bytes is not None:
             wal_writes.append((zpath, zip_bytes))
+        wal_writes.append((out_dir / "export_manifest.json", export_manifest_bytes))
         wal_writes.append((out_dir / "export_receipt.json", receipt_bytes))
 
         new_resolved = {p.resolve() for p, _payload in wal_writes}
@@ -887,10 +1018,12 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             if wp_real in protected_posted_paths and wp.is_file():
                 if c.read_bytes_strict(wp) != new_payload:
                     linked_chs = sorted(posted_chs_by_path.get(wp_real, set()))
-                    can_override_all = bool(args.ceo_override_posted) and (
-                        bool(override_reason)
-                        or (bool(linked_chs) and all(ch in repub_map for ch in linked_chs))
-                    ) and all(ch in sel_chs for ch in linked_chs)
+                    can_override_all = (
+                        ceo_override_any
+                        and bool(override_reason)
+                        and bool(linked_chs)
+                        and all(ch in pub_chapters for ch in linked_chs)
+                    )
                     if not can_override_all:
                         raise c.UNTWError(
                             c.EXIT_CONFLICT,
@@ -959,11 +1092,12 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_exp.add_argument("--out-zip", default=None)
     p_exp.add_argument("--publish-format", default=None, choices=["plain_txt", "markdown", "epub", "custom"])
     p_exp.add_argument("--reader-format", default=None, choices=["plain_txt", "markdown", "epub"])
+    p_exp.add_argument("--note-mode", default="keep", choices=["keep", "endnotes", "strip"], help="How to render [[note: ...]] in publish outputs (default: keep)")
     p_exp.add_argument("--custom-template", default=None)
     p_exp.add_argument("--maintenance-tier", default="micro_fix", choices=["micro_fix", "batch_patch", "canon_revision"])
+    p_exp.add_argument("--ceo-override", action="store_true")
     p_exp.add_argument("--ceo-override-posted", action="store_true")
-    p_exp.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (no manual JSON receipt required)")
-    p_exp.add_argument("--ceo-republish-receipt", default=None)
+    p_exp.add_argument("--reason", default=None, help="Explicit owner reason for POSTED override")
 
     p_fr = sub.add_parser("freeze-exports")
     p_fr.add_argument("--novel", required=True)

@@ -61,7 +61,9 @@
           "edition_id": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9_-])?$" },
           "label": { "type": "string", "minLength": 1 },
           "source_relpath": { "type": "string", "minLength": 1 },
-          "status": { "enum": ["primary", "witness", "archived"] }
+          "status": { "enum": ["primary", "witness", "archived"] },
+          "source_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "pinned_provenance": { "type": ["string", "null"] }
         }
       }
     },

@@ -133,15 +133,49 @@ def _check_type(val: Any, expected: str | list[str]) -> bool:
     return False
 
 
+MAX_VALIDATION_ERRORS = 20
+MAX_VALIDATION_ERROR_BYTES = 8192
+
+
+def _safe_repr(val: Any, max_len: int = 160) -> str:
+    """Bounded repr preventing giant payloads (e.g. 500 KB strings/enums) from flooding LLM context."""
+    raw = repr(val)
+    if len(raw) <= max_len:
+        return raw
+    return raw[: max(16, max_len - 24)] + f"...<len={len(raw)}>"
+
+
+def _bound_errors(errors: list[str]) -> list[str]:
+    if not errors:
+        return errors
+    total = len(errors)
+    bounded: list[str] = []
+    used_bytes = 0
+    truncated = False
+    for err in errors:
+        if len(bounded) >= MAX_VALIDATION_ERRORS:
+            truncated = True
+            break
+        eb = len(err.encode("utf-8", errors="replace"))
+        if bounded and used_bytes + eb > MAX_VALIDATION_ERROR_BYTES - 96:
+            truncated = True
+            break
+        bounded.append(err)
+        used_bytes += eb
+    if truncated:
+        bounded.append(f"... (truncated=true, total_errors={total}, shown={len(bounded)})")
+    return bounded
+
+
 def validate_against_schema(data: Any, schema: dict[str, Any], path: str = "$") -> list[str]:
     errors: list[str] = []
     if "const" in schema:
         if data != schema["const"] or type(data) is not type(schema["const"]):
-            errors.append(f"{path}: expected const {schema['const']!r}, got {data!r}")
+            errors.append(f"{path}: expected const {_safe_repr(schema['const'])}, got {_safe_repr(data)}")
             return errors
     if "enum" in schema:
         if not any(data == opt and type(data) is type(opt) for opt in schema["enum"]):
-            errors.append(f"{path}: value {data!r} not in enum {schema['enum']!r}")
+            errors.append(f"{path}: value {_safe_repr(data)} not in enum {_safe_repr(schema['enum'])}")
             return errors
     if "type" in schema:
         if not _check_type(data, schema["type"]):
@@ -154,7 +188,7 @@ def validate_against_schema(data: Any, schema: dict[str, Any], path: str = "$") 
         if "maxLength" in schema and len(data) > schema["maxLength"]:
             errors.append(f"{path}: string longer than maxLength {schema['maxLength']}")
         if "pattern" in schema and re.search(schema["pattern"], data) is None:
-            errors.append(f"{path}: string {data!r} does not match pattern {schema['pattern']!r}")
+            errors.append(f"{path}: string {_safe_repr(data)} does not match pattern {_safe_repr(schema['pattern'])}")
 
     if is_strict_number(data):
         if "minimum" in schema and data < schema["minimum"]:
@@ -173,7 +207,7 @@ def validate_against_schema(data: Any, schema: dict[str, Any], path: str = "$") 
             seen: list[Any] = []
             for item in data:
                 if item in seen:
-                    errors.append(f"{path}: duplicate array item {item!r}")
+                    errors.append(f"{path}: duplicate array item {_safe_repr(item)}")
                     break
                 seen.append(item)
         item_schema = schema.get("items")
@@ -199,6 +233,7 @@ def validate_against_schema(data: Any, schema: dict[str, Any], path: str = "$") 
         hint = format_schema_example_hint(schema)
         if hint:
             errors[0] = f"{errors[0]} | example: {hint}"
+        errors = _bound_errors(errors)
     return errors
 
 

@@ -80,7 +80,9 @@ def _fold_for_lang(text: str, lang_tag: str) -> str:
 
 
 def _strip_exemptions_for_strays(text: str, master_terms: list[dict[str, Any]]) -> str:
-    cleaned = MARKUP_RE.sub(" ", text)
+    from core.workflow.helpers import inline_notes as _inotes  # noqa: PLC0415
+
+    cleaned = _inotes.strip_markup_outside_inline_notes(text, MARKUP_RE)
     tokens: list[str] = []
     for t in master_terms:
         if t.get("decision_status") == "deprecated":
@@ -243,8 +245,15 @@ def scan_chapter_pair(
     if dst_base == "hi" and DEVANAGARI_ASCII_PERIOD_RE.search(dst_body):
         _add("hindi_ascii_period", "warning", "ASCII '.' after Devanagari word; prefer purna viram (danda) '।'")
 
-    # 5. Leftover source-script strays across FULL chapter text (heading + body, exempting MASTER_GLOSSARY & [...], allowing Kanji in ja target)
-    exempt_dst = _strip_exemptions_for_strays(rdr_nfc, master_terms)
+    # 5. Leftover source-script strays across FULL chapter text (exempting MASTER_GLOSSARY, [...], and valid short
+    # original-script glosses inside [[note: ...]], while NEVER exempting predominantly untranslated note bodies!)
+    from core.workflow.helpers import inline_notes as _inotes  # noqa: PLC0415
+
+    src_script_re = HAN_RE if src_base == "zh" else (HANGUL_RE if src_base == "ko" else (KANA_RE if src_base == "ja" else HAN_RE))
+    rdr_note_masked, note_syntax_errs = _inotes.mask_inline_notes_for_radar(rdr_nfc, source_script_re=src_script_re)
+    for nerr in note_syntax_errs:
+        _add("inline_note_syntax_error", "blocking", f"{nerr['code']}: {nerr['message']}")
+    exempt_dst = _strip_exemptions_for_strays(rdr_note_masked, master_terms)
     if src_base == "zh" and dst_base not in {"zh", "ja"}:
         leftover = HAN_RE.findall(exempt_dst)
         if leftover:

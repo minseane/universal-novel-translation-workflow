@@ -190,7 +190,7 @@ class TestHelpersAndLocks(unittest.TestCase):
             ws = _make_isolated_workspace(Path(tmp))
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "lock_demo"]), 0)
             nd = ws / "novels" / "lock_demo"
-            lock_path = nd / ".novel.lock"
+            lock_path = c.get_novel_lock_path(nd)
 
             # 1. Real 2-subprocess lock contention
             holder_code = "\n".join(

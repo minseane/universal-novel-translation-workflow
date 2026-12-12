@@ -114,10 +114,13 @@ def _print_help() -> None:
         "  patch      Guarded Reader patching, Tier-2 7-file delta commits, /save-edits & compaction\n"
         "  export     W5 multi-format & EPUB 3 export & freeze-exports\n"
         "  radar      Deterministic Layer-1 multilang radar & Layer-3 family sweep\n"
+        "  crawl      Optional pluggable crawler / pull adapter (--source hako|doctor; resume, offline --rebuild)\n"
+        "  publish    Optional pluggable publisher adapter (--target hako doctor|sync|export-bundle|plan-delete)\n"
         "  diagnose   Read-only workspace, Python, helper-import, WAL/lock & Tier-3 health check (0 writes)\n"
         "  context-budget  One-call read-only context budget & workload estimator (Main + subagents, 0 writes)\n"
         "  lint       Run harness integrity & leak sensor (tools/lint_harness.py)\n"
         "  bridges    Check or regenerate 5-ADE subagent bridges (tools/sync_agent_bridges.py)\n"
+        "  upgrade    In-place crash-safe zero-novel-copy Core upgrade from official Release ZIP\n"
         "  --version  Print UNTW version\n"
     )
 
@@ -203,6 +206,8 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
         "patch": "core.workflow.helpers.guarded_patch",
         "export": "core.workflow.helpers.export",
         "radar": "core.workflow.helpers.radar",
+        "crawl": "core.workflow.crawlers.hako",
+        "publish": "core.workflow.publishers.hako",
         "context_budget": "core.workflow.helpers.context_budget",
         "tool_obligations": "core.workflow.helpers.tool_obligations",
     }
@@ -404,10 +409,12 @@ def main(argv: list[str] | None = None) -> int:
         "patch": "core.workflow.helpers.guarded_patch",
         "export": "core.workflow.helpers.export",
         "radar": "core.workflow.helpers.radar",
+        "crawl": "core.workflow.crawlers.hako",
+        "publish": "core.workflow.publishers.hako",
         "context_budget": "core.workflow.helpers.context_budget",
         "tool_obligations": "core.workflow.helpers.tool_obligations",
     }
-    if group not in {"lint", "bridges"} and group not in helper_map:
+    if group not in {"lint", "bridges", "upgrade"} and group not in helper_map:
         sys.stderr.write(f"ERROR: Unknown UNTW command group {group!r}. Run 'python untw.py --help'.\n")
         return 2
 
@@ -469,11 +476,32 @@ def main(argv: list[str] | None = None) -> int:
             rest = ["--root", str(root)] + rest
         return int(sync_agent_bridges.main(rest))
 
+    if group == "upgrade":
+        mod = importlib.import_module("core.workflow.helpers.integrity")
+        pre_flags: list[str] = []
+        if root is not None and not _has_cli_flag(rest, "--workspace") and not is_sub_help:
+            pre_flags.extend(["--workspace", str(root)])
+        up_tail: list[str] = []
+        for tok in rest:
+            if tok == "--json":
+                pre_flags.append("--json")
+            else:
+                up_tail.append(tok)
+        up_rest = pre_flags + ["upgrade-zip"] + up_tail
+        return int(mod.main(up_rest))
+
     mod_name = helper_map[group]
     if root is not None and not _has_cli_flag(rest, "--workspace") and not is_sub_help:
         rest = ["--workspace", str(root)] + rest
 
-    mod = importlib.import_module(mod_name)
+    try:
+        mod = importlib.import_module(mod_name)
+    except Exception:
+        if group == "integrity" and "system-recover" in rest:
+            import subprocess as _sp
+            integ_py = (root or Path(__file__).resolve().parent) / "core" / "workflow" / "helpers" / "integrity.py"
+            return int(_sp.run([sys.executable, "-B", str(integ_py), *rest], check=False).returncode)
+        raise
     return int(mod.main(rest))
 
 

@@ -14,9 +14,22 @@
 
 [Why Translators Use UNTW](#-why-translators-use-untw) · [What Makes UNTW Different](#-what-makes-untw-different) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Two Ways to Translate](#-two-ways-to-translate) · [Quick Start](#-quick-start) · [Chat Commands](#-everyday-chat-commands) · [FAQ](#-faq) · [Quick Start PDF (EN)](docs/QUICK_START_EN.pdf) · [PDF (VI)](docs/QUICK_START_VI.pdf) · [Operator Guide](START_HERE.md)
 
-> 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly on GitHub or download and drop into your AI editor chat.
+> 📘 **Standalone Quick Start Guide (PDF EN/VI):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — mobile-friendly, self-contained, ready to share or drop straight into your AI chat.
 
 </div>
+
+---
+
+## 📱 No PC? Run UNTW Directly on Phone (Mobile-Only · Gemini Tasks + Google Drive)
+
+You need **zero PC, zero Antigravity, zero Google Drive Desktop, and zero local Python install** to run the full `/new → W1..W6 → /upgrade` lifecycle:
+
+1. Download the latest official **Release ZIP** from [`/releases/latest`](https://github.com/minseane/universal-novel-translation-workflow/releases/latest).
+2. Create one folder on **Google Drive** (suggested name `UNTW` or `UNTW_SHARED`) and upload the ZIP into it.
+3. Open **Gemini Tasks**, copy-paste **Variant B (Mobile-Only)** from [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md) (or directly from the [Quick Start PDF](docs/QUICK_START_EN.pdf)) to create and enable your Native User Skill once, then ask Gemini to unpack and verify the workspace.
+4. Send your novel source file and type `/new` to start translating!
+
+*(Already have UNTW on PC and want cloud/phone access too? Sync your existing UNTW folder via Google Drive Desktop keeping your PC path, then use **Variant A: PC Hybrid** in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). On Gemini Tasks, AI always uses **Selective Download / On-Demand Loading** — fetching only the active novel/batch and minimal core files and reusing valid sandbox files in-session instead of bulk-downloading large workspaces or other novels. If you want to use another Google account on Gemini Tasks now or later, share your current UNTW project folder with that account with Editor access, then copy the sample Skill prompt and send it to Gemini Tasks on that account to create the Skill. No extra folder or project copy is needed.)*
 
 <p align="center">
   <img alt="Universal Novel Translation Workflow Pipeline: Source Cleanup, Glossary and Character Locking, Flexible Translation, Quality Review, and Publishing" src="assets/untw-workflow-hero.svg" width="100%" />

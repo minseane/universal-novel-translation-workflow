@@ -186,39 +186,18 @@ def compute_preset_snapshot_sha256(snap_dir: Path, manifest_files: dict[str, dic
     return c.sha256_bytes(json.dumps(records, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
-def _verify_ceo_lock_receipt(
+def _require_ceo_override(
     args: Any,
-    workspace: Path,
-    novel_id: str,
     *,
-    target: str | None = None,
-    chapter_id: int | None = None,
-    before_sha: str | None = None,
-    after_sha: str | None = None,
-) -> dict[str, Any]:
-    raw_r = getattr(args, "ceo_lock_receipt", None)
-    if not raw_r:
-        raise c.UNTWError(
-            c.EXIT_CONFLICT,
-            "CEO_LOCK_RECEIPT_REQUIRED",
-            "Overriding ceo_lock requires BOTH --ceo-override-posted AND --ceo-lock-receipt <receipt.json>.",
-        )
-    nd = c.get_novel_dir(workspace, novel_id)
-    r_path = c.check_input_path(raw_r, workspace, novel_id=novel_id, allowed_root=nd)
-    rcpt = vs.strict_json_loads(c.read_utf8_strict(r_path))
-    if not isinstance(rcpt, dict) or rcpt.get("approved") is not True or rcpt.get("novel_id") != novel_id:
-        raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_CEO_LOCK_RECEIPT", "CEO lock receipt requires approved=true and matching novel_id.")
-    if not str(rcpt.get("reason", "")).strip() or not str(rcpt.get("operator", "")).strip():
-        raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_CEO_LOCK_RECEIPT", "CEO lock receipt requires non-empty operator and reason.")
-    if rcpt.get("target") is not None and target is not None and str(rcpt["target"]) != target:
-        raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_RECEIPT_MISMATCH", f"CEO lock receipt target {rcpt['target']!r} != {target!r}.")
-    if rcpt.get("chapter_id") is not None and chapter_id is not None and int(rcpt["chapter_id"]) != chapter_id:
-        raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_RECEIPT_MISMATCH", f"CEO lock receipt chapter_id {rcpt['chapter_id']!r} != {chapter_id!r}.")
-    if rcpt.get("before_sha") is not None and before_sha is not None and str(rcpt["before_sha"]) != before_sha:
-        raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_RECEIPT_MISMATCH", "CEO lock receipt before_sha mismatch.")
-    if rcpt.get("after_sha") is not None and after_sha is not None and str(rcpt["after_sha"]) != after_sha:
-        raise c.UNTWError(c.EXIT_CONFLICT, "CEO_LOCK_RECEIPT_MISMATCH", "CEO lock receipt after_sha mismatch.")
-    return rcpt
+    code: str = "CEO_OVERRIDE_REQUIRED",
+    message: str = "Protected target requires explicit --ceo-override (or --ceo-override-posted) with non-empty --reason.",
+) -> str:
+    """Unified owner-override check replacing manual chat-receipt JSON files (Adaptive Harness D1)."""
+    flag = bool(getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False))
+    reason = str(getattr(args, "reason", None) or "").strip()
+    if not flag or not reason:
+        raise c.UNTWError(c.EXIT_CONFLICT, code, message)
+    return reason
 
 
 def _anchor_line_matches(
@@ -533,15 +512,11 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
             # ceo_lock guard on prospective overlapping lines (catches partial-token edits!)
             for locked_t in ceo_locked_targets:
                 if new_region.count(locked_t) < orig_region.count(locked_t):
-                    if args.ceo_override_posted:
-                        _verify_ceo_lock_receipt(
+                    if getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False):
+                        _require_ceo_override(
                             args,
-                            workspace,
-                            args.novel,
-                            target=locked_t,
-                            chapter_id=ch,
-                            before_sha=orig_reg_sha,
-                            after_sha=new_reg_sha,
+                            code="CEO_OVERRIDE_REASON_REQUIRED",
+                            message=f"Hunk {idx} alters ceo_lock target {locked_t!r}; pass --ceo-override --reason.",
                         )
                     else:
                         raise c.UNTWError(
@@ -674,7 +649,7 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
             (bd / "history" / "Reader_LAST_COMMITTED.txt", new_bytes),
         ]
 
-        if touched_posted_chs and bool(args.ceo_override_posted):
+        if touched_posted_chs and bool(getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False)):
             ts_compact = now_ts.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
             bak_name = f"{args.batch}_PRE_ERRATA_{ts_compact}_{live_sha[:8]}.txt"
             bak_dir = nd / "history" / "posted_readers"
@@ -694,6 +669,8 @@ def cmd_apply_reader(args: Any, workspace: Path) -> dict[str, Any]:
                             row["posted_reader_relpath"] = f"batches/{args.batch}/Reader_CURRENT.txt"
                             if row.get("status") == "ADOPTED_EXTERNAL_POSTED":
                                 row["status"] = "NORMAL"
+                                if not str(row.get("notes", "")).startswith("adopted_external:"):
+                                    row["notes"] = f"adopted_external: {row.get('notes', '')}".strip()
                             updated_posted_chs.append(rch)
                             cmap_mutated = True
                 if cmap_mutated:
@@ -818,27 +795,40 @@ def cmd_sync_manual_edit(args: Any, workspace: Path) -> dict[str, Any]:
             )
 
         posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
+        ceo_override_any = bool(getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False))
+        override_reason = str(getattr(args, "reason", None) or "").strip()
+        if ceo_override_any and not override_reason:
+            raise c.UNTWError(c.EXIT_USAGE, "CEO_OVERRIDE_REASON_REQUIRED", "--ceo-override / --ceo-override-posted requires non-empty --reason.")
+        scoped_chs = set(c.parse_chapter_selection(args.chapters)) if getattr(args, "chapters", None) else None
 
         prov_items = _load_provenance(bd)
         changed_chs: list[int] = []
         byte_only_changed_chs: list[int] = []
+        overridden_posted_chs: list[int] = []
         now = c.utc_now_iso()
         for ch in sorted(live_spans):
+            if scoped_chs is not None and ch not in scoped_chs and live_spans[ch].byte_sha256 != base_spans[ch].byte_sha256:
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "OUT_OF_SCOPE_MANUAL_EDIT",
+                    f"Manual edit modified chapter {ch} outside requested --chapters scope {sorted(scoped_chs)}.",
+                )
             if ch in posted_rows:
                 prow = posted_rows[ch]
-                if prow.get("status") == "ADOPTED_EXTERNAL_POSTED" and not prow.get("chapter_byte_sha256"):
-                    if live_spans[ch].normalized_text != base_spans[ch].normalized_text:
+                is_adopted_no_sha = prow.get("status") == "ADOPTED_EXTERNAL_POSTED" and not prow.get("chapter_byte_sha256")
+                modified_posted = (
+                    (live_spans[ch].normalized_text != base_spans[ch].normalized_text)
+                    if is_adopted_no_sha
+                    else (live_spans[ch].byte_sha256 != prow["chapter_byte_sha256"])
+                )
+                if modified_posted:
+                    if not (ceo_override_any and override_reason):
                         raise c.UNTWError(
                             c.EXIT_CONFLICT,
                             "POSTED_CHAPTER_MODIFIED",
-                            f"Manual edit modified ADOPTED_EXTERNAL_POSTED chapter {ch}; refusing to sync without override.",
+                            f"Manual edit modified {'ADOPTED_EXTERNAL_POSTED' if is_adopted_no_sha else 'POSTED'} chapter {ch}; refusing to sync without --ceo-override --reason.",
                         )
-                elif live_spans[ch].byte_sha256 != prow["chapter_byte_sha256"]:
-                    raise c.UNTWError(
-                        c.EXIT_CONFLICT,
-                        "POSTED_CHAPTER_MODIFIED",
-                        f"Manual edit modified POSTED chapter {ch}; refusing to sync without override.",
-                    )
+                    overridden_posted_chs.append(ch)
             if live_spans[ch].normalized_text == base_spans[ch].normalized_text and live_spans[ch].byte_sha256 != base_spans[ch].byte_sha256:
                 byte_only_changed_chs.append(ch)
             if live_spans[ch].normalized_text != base_spans[ch].normalized_text:
@@ -937,18 +927,40 @@ def cmd_sync_manual_edit(args: Any, workspace: Path) -> dict[str, Any]:
 
         bstate["reader_current_sha"] = live_sha
         bstate["updated_at"] = now
+        wal_targets: list[tuple[Path, bytes]] = [
+            (bd / "history" / "Reader_LAST_COMMITTED.txt", live_bytes),
+            (bd / "history" / "provenance.jsonl", _format_jsonl_bytes(prov_items)),
+            (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+        ]
+        posted_backup_rel: str | None = None
+        if overridden_posted_chs:
+            ts_compact = now.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
+            bak_dir = nd / "history" / "posted_readers"
+            bak_dir.mkdir(parents=True, exist_ok=True)
+            bak_p = c.assert_no_junction_escape(bak_dir / f"{args.batch}_PRE_MANUAL_{ts_compact}_{base_sha[:8]}.txt", nd)
+            posted_backup_rel = bak_p.relative_to(Path(os.path.realpath(nd))).as_posix()
+            wal_targets.append((bak_p, base_bytes))
+            ed_id = bstate["edition_id"]
+            for row in cmap:
+                if row.get("edition_id") == ed_id and row.get("posted", "").strip().lower() == "true":
+                    rch = int(row["canonical_chapter"])
+                    if rch in overridden_posted_chs and rch in live_spans:
+                        row["chapter_byte_sha256"] = live_spans[rch].byte_sha256
+                        row["posted_reader_relpath"] = f"batches/{args.batch}/Reader_CURRENT.txt"
+                        if row.get("status") == "ADOPTED_EXTERNAL_POSTED":
+                            row["status"] = "NORMAL"
+                            if not str(row.get("notes", "")).startswith("adopted_external:"):
+                                row["notes"] = f"adopted_external: {row.get('notes', '')}".strip()
+            wal_targets.append((nd / "CHAPTER_MAP.csv", c.format_csv_bytes(vs.CHAPTER_MAP_HEADER, cmap)))
+
         # Note: intentionally does NOT modify NEGATIVE_KEEP.jsonl
         c.run_wal_transaction(
             nd,
             bd / "history",
-            [
-                (bd / "history" / "Reader_LAST_COMMITTED.txt", live_bytes),
-                (bd / "history" / "provenance.jsonl", _format_jsonl_bytes(prov_items)),
-                (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
-            ],
+            wal_targets,
             op_name="sync_manual_edit",
         )
-    return {
+    res_sm: dict[str, Any] = {
         "status": "OK",
         "reader_current_sha": live_sha,
         "changed_chapters": changed_chs,
@@ -957,6 +969,325 @@ def cmd_sync_manual_edit(args: Any, workspace: Path) -> dict[str, Any]:
         "provenance_actor": "user_manual_edit",
         "negative_keep_untouched": True,
     }
+    if overridden_posted_chs:
+        res_sm["overridden_posted_chapters"] = sorted(overridden_posted_chs)
+        res_sm["posted_backup_relpath"] = posted_backup_rel
+        res_sm["ceo_override_reason"] = override_reason
+    return res_sm
+
+
+def _load_bulk_replace_rules(workspace: Path, novel_id: str, args: Any) -> list[dict[str, Any]]:
+    rules: list[dict[str, Any]] = []
+    if getattr(args, "rules_file", None):
+        nd = c.get_novel_dir(workspace, novel_id)
+        rp = c.check_input_path(args.rules_file, workspace, novel_id=novel_id, allowed_roots=(nd, workspace / "user_config"))
+        doc = vs.strict_json_loads(c.read_utf8_strict(rp))
+        items = doc.get("rules") if isinstance(doc, dict) else doc
+        if not isinstance(items, list) or not items:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_BULK_REPLACE_RULES", "rules-file must contain a non-empty list of {find, replace} objects.")
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("find"), str) or not item["find"] or not isinstance(item.get("replace"), str):
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_BULK_REPLACE_RULES", f"Invalid bulk-replace rule entry: {item!r}")
+            rules.append(
+                {
+                    "find": item["find"],
+                    "replace": item["replace"],
+                    "regex": bool(item.get("regex", False)),
+                    "case_sensitive": bool(item.get("case_sensitive", True)),
+                    "reason": str(item.get("reason") or "").strip(),
+                }
+            )
+    if getattr(args, "find", None) is not None:
+        if getattr(args, "replace", None) is None:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_BULK_REPLACE_RULES", "--find requires --replace.")
+        if not args.find:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_BULK_REPLACE_RULES", "--find must be non-empty.")
+        rules.append(
+            {
+                "find": args.find,
+                "replace": args.replace,
+                "regex": bool(getattr(args, "regex", False)),
+                "case_sensitive": not bool(getattr(args, "ignore_case", False)),
+                "reason": str(getattr(args, "reason", None) or "").strip(),
+            }
+        )
+    if not rules:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_BULK_REPLACE_RULES", "Provide --find/--replace or --rules-file.")
+    return rules
+
+
+def cmd_bulk_replace(args: Any, workspace: Path) -> dict[str, Any]:
+    """Intentional Replace All executed deterministically in Python with WAL, SHA sync, POSTED backup & rollback."""
+    nd = c.get_novel_dir(workspace, args.novel)
+    bd = c.get_batch_dir(nd, args.batch)
+    rules = _load_bulk_replace_rules(workspace, args.novel, args)
+    compiled: list[tuple[re.Pattern[str] | None, dict[str, Any]]] = []
+    for r in rules:
+        if r["regex"] or not r["case_sensitive"]:
+            flags = 0 if r["case_sensitive"] else re.IGNORECASE
+            pat_s = r["find"] if r["regex"] else re.escape(r["find"])
+            try:
+                compiled.append((re.compile(pat_s, flags), r))
+            except re.error as exc:
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_BULK_REPLACE_REGEX", f"Invalid regex {r['find']!r}: {exc}") from exc
+        else:
+            compiled.append((None, r))
+
+    ceo_override_any = bool(getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False))
+    override_reason = str(getattr(args, "reason", None) or "").strip()
+    if ceo_override_any and not override_reason:
+        raise c.UNTWError(c.EXIT_USAGE, "CEO_OVERRIDE_REASON_REQUIRED", "--ceo-override requires non-empty --reason.")
+    check_only = bool(getattr(args, "check_only", False))
+    allow_heading_edit = bool(getattr(args, "allow_heading_edit", False))
+    scoped_chs = set(c.parse_chapter_selection(args.chapters)) if getattr(args, "chapters", None) else None
+
+    lock_ctx = contextlib.nullcontext([]) if check_only else c.novel_commit_lock(nd, op="bulk_replace")
+    with lock_ctx:
+        profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
+        bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+        cmap = c.load_chapter_map(nd)
+        rdr_path = bd / "Reader_CURRENT.txt"
+        before_bytes = c.read_bytes_strict(rdr_path)
+        live_sha = c.sha256_bytes(before_bytes)
+        pinned_sha = bstate.get("reader_current_sha")
+        if isinstance(pinned_sha, str) and vs.HEX64_RE.fullmatch(pinned_sha) and pinned_sha != live_sha:
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "UNSYNCED_MANUAL_EDIT",
+                "Reader_CURRENT.txt drifted from BATCH_STATE.json; run sync-manual-edit before bulk-replace.",
+            )
+
+        openers = c.get_dialogue_openers(profile)
+        num_re = c.get_target_number_regex(profile)
+        h_re = c.get_target_heading_regex(profile)
+        spans = c.parse_chapters_from_bytes(before_bytes, h_re, dialogue_openers=openers, target_number_regex=num_re)
+        posted_rows = c.posted_chapters_for_edition(cmap, bstate["edition_id"])
+        nk_items = _load_negative_keep(nd)
+        ceo_locked_targets: list[str] = []
+        mg_p = nd / "MASTER_GLOSSARY.json"
+        if mg_p.is_file():
+            mg_doc = vs.strict_json_loads(c.read_utf8_strict(mg_p))
+            for term in mg_doc.get("terms") or []:
+                if isinstance(term, dict) and term.get("ceo_lock") is True and term.get("decision_status") != "deprecated":
+                    tgt = str(term.get("target") or "").strip()
+                    if tgt:
+                        ceo_locked_targets.append(tgt)
+
+        buf = bytearray()
+        prev_end = 0
+        affected_chs: list[int] = []
+        touched_posted_chs: list[int] = []
+        total_replacements = 0
+        matched_lines = 0
+        hunks: list[dict[str, Any]] = []
+        new_prov: list[dict[str, Any]] = []
+        now_ts = c.utc_now_iso()
+
+        for sp in spans:
+            if sp.start_byte > prev_end:
+                buf.extend(before_bytes[prev_end : sp.start_byte])
+            ch_raw = before_bytes[sp.start_byte : sp.end_byte]
+            if scoped_chs is not None and sp.chapter_num not in scoped_chs:
+                buf.extend(ch_raw)
+                prev_end = sp.end_byte
+                continue
+            ch_text = ch_raw.decode("utf-8", errors="strict")
+            lines_keep = ch_text.splitlines(keepends=True)
+            ch_changed = False
+            out_lines: list[str] = []
+            for idx_l, raw_ln in enumerate(lines_keep):
+                eol = "\r\n" if raw_ln.endswith("\r\n") else ("\n" if raw_ln.endswith("\n") else ("\r" if raw_ln.endswith("\r") else ""))
+                body_ln = raw_ln[: len(raw_ln) - len(eol)] if eol else raw_ln
+                if idx_l == 0 and not allow_heading_edit:
+                    out_lines.append(raw_ln)
+                    continue
+                cur = body_ln
+                hits_here = 0
+                for pat, r in compiled:
+                    if pat is None:
+                        cnt = cur.count(r["find"])
+                        if cnt:
+                            cur = cur.replace(r["find"], r["replace"])
+                            hits_here += cnt
+                    else:
+                        if r["regex"]:
+                            cur, cnt = pat.subn(r["replace"], cur)
+                        else:
+                            cur, cnt = pat.subn(lambda _m, rep=r["replace"]: rep, cur)
+                        hits_here += cnt
+                if cur != body_ln:
+                    if "\n" in cur or "\r" in cur:
+                        raise c.UNTWError(c.EXIT_USAGE, "INVALID_BULK_REPLACE_NEWLINE", f"bulk-replace at ch {sp.chapter_num} cannot introduce raw newlines.")
+                    # Guard NEGATIVE_KEEP (exact occurrence count!) and MASTER_GLOSSARY ceo_lock terms unless --ceo-override --reason
+                    if not (ceo_override_any and override_reason):
+                        for nk in nk_items:
+                            if int(nk.get("chapter_id", -1)) == sp.chapter_num:
+                                src_ex = str(nk.get("source_exact") or "")
+                                if src_ex and body_ln.count(src_ex) > cur.count(src_ex):
+                                    raise c.UNTWError(
+                                        c.EXIT_CONFLICT,
+                                        "NEGATIVE_KEEP_VIOLATION",
+                                        f"bulk-replace would alter NEGATIVE_KEEP entry {src_ex!r} in ch {sp.chapter_num}; pass --ceo-override --reason.",
+                                    )
+                        for locked_tgt in ceo_locked_targets:
+                            if body_ln.count(locked_tgt) > cur.count(locked_tgt):
+                                raise c.UNTWError(
+                                    c.EXIT_CONFLICT,
+                                    "CEO_LOCK_TERM_VIOLATION",
+                                    f"bulk-replace would alter ceo_lock glossary term {locked_tgt!r} in ch {sp.chapter_num}; pass --ceo-override --reason.",
+                                )
+                    ch_changed = True
+                    matched_lines += 1
+                    total_replacements += hits_here
+                    hunks.append(
+                        {
+                            "chapter_id": sp.chapter_num,
+                            "before": body_ln,
+                            "after": cur,
+                            "reason": override_reason or "Intentional bulk-replace",
+                        }
+                    )
+                    new_prov.append(
+                        {
+                            "chapter_id": sp.chapter_num,
+                            "actor": "bulk_replace",
+                            "action": "edit",
+                            "before": body_ln,
+                            "after": cur,
+                            "reason": override_reason or "Intentional bulk-replace",
+                            "timestamp": now_ts,
+                        }
+                    )
+                    out_lines.append(cur + eol)
+                else:
+                    out_lines.append(raw_ln)
+            new_ch_bytes = "".join(out_lines).encode("utf-8")
+            if ch_changed:
+                if sp.chapter_num in posted_rows and not (ceo_override_any and override_reason):
+                    raise c.UNTWError(
+                        c.EXIT_CONFLICT,
+                        "POSTED_CHAPTER_MODIFIED",
+                        f"bulk-replace touches POSTED chapter {sp.chapter_num}; pass --ceo-override --reason.",
+                    )
+                affected_chs.append(sp.chapter_num)
+                if sp.chapter_num in posted_rows:
+                    touched_posted_chs.append(sp.chapter_num)
+            buf.extend(new_ch_bytes)
+            prev_end = sp.end_byte
+        if prev_end < len(before_bytes):
+            buf.extend(before_bytes[prev_end:])
+
+        if not affected_chs:
+            return {
+                "status": "NOOP",
+                "operation": "guarded_patch.bulk-replace",
+                "novel_id": args.novel,
+                "batch_id": args.batch,
+                "check_only": check_only,
+                "reader_current_sha": live_sha,
+                "matched_lines": 0,
+                "total_replacements": 0,
+                "affected_chapters": [],
+            }
+
+        new_bytes = bytes(buf)
+        new_sha = c.sha256_bytes(new_bytes)
+        if check_only:
+            return {
+                "status": "OK",
+                "operation": "guarded_patch.bulk-replace",
+                "novel_id": args.novel,
+                "batch_id": args.batch,
+                "check_only": True,
+                "before_sha": live_sha,
+                "after_sha": new_sha,
+                "matched_lines": matched_lines,
+                "total_replacements": total_replacements,
+                "affected_chapters": sorted(affected_chs),
+                "touched_posted_chapters": sorted(touched_posted_chs),
+            }
+
+        new_spans = {
+            s.chapter_num: s
+            for s in c.parse_chapters_from_bytes(new_bytes, h_re, dialogue_openers=openers, target_number_regex=num_re)
+        }
+        delta_id = f"bulk_{uuid.uuid4().hex[:10]}"
+        for ch in affected_chs:
+            if str(ch) in bstate.get("chapters", {}):
+                bstate["chapters"][str(ch)]["state"] = "stale"
+                bstate["chapters"][str(ch)]["input_sha256"] = new_sha
+        bstate["reader_current_sha"] = new_sha
+        bstate["lifecycle_flags"]["release_ready"] = False
+        bstate["lifecycle_flags"]["semantic_verified"] = False
+        bstate["updated_at"] = now_ts
+
+        wal_targets: list[tuple[Path, bytes]] = [
+            (rdr_path, new_bytes),
+            (bd / "history" / "Reader_LAST_COMMITTED.txt", new_bytes),
+        ]
+        posted_backup_rel: str | None = None
+        if touched_posted_chs:
+            ts_compact = now_ts.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
+            bak_dir = nd / "history" / "posted_readers"
+            bak_dir.mkdir(parents=True, exist_ok=True)
+            bak_p = c.assert_no_junction_escape(bak_dir / f"{args.batch}_PRE_BULK_{ts_compact}_{live_sha[:8]}.txt", nd)
+            posted_backup_rel = bak_p.relative_to(Path(os.path.realpath(nd))).as_posix()
+            wal_targets.append((bak_p, before_bytes))
+            ed_id = bstate["edition_id"]
+            for row in cmap:
+                if row.get("edition_id") == ed_id and row.get("posted", "").strip().lower() == "true":
+                    rch = int(row["canonical_chapter"])
+                    if rch in touched_posted_chs and rch in new_spans:
+                        row["chapter_byte_sha256"] = new_spans[rch].byte_sha256
+                        row["posted_reader_relpath"] = f"batches/{args.batch}/Reader_CURRENT.txt"
+                        if row.get("status") == "ADOPTED_EXTERNAL_POSTED":
+                            row["status"] = "NORMAL"
+                            if not str(row.get("notes", "")).startswith("adopted_external:"):
+                                row["notes"] = f"adopted_external: {row.get('notes', '')}".strip()
+            wal_targets.append((nd / "CHAPTER_MAP.csv", c.format_csv_bytes(vs.CHAPTER_MAP_HEADER, cmap)))
+
+        prov_items = _load_provenance(bd) + new_prov
+        # Compute rollback-compatible hunks (reverse replace)
+        delta_rec: dict[str, Any] = {
+            "schema_version": 1,
+            "delta_id": delta_id,
+            "kind": "reader_patch",
+            "operation": "bulk_replace",
+            "batch_id": args.batch,
+            "before_sha": live_sha,
+            "after_sha": new_sha,
+            "hunks": hunks,
+            "before_snapshot_relpath": f"history/bulk_before_{delta_id}.txt",
+            "timestamp": now_ts,
+        }
+        if posted_backup_rel:
+            delta_rec["posted_backup_relpath"] = posted_backup_rel
+        if override_reason:
+            delta_rec["ceo_override_reason"] = override_reason
+        wal_targets.extend(
+            [
+                (bd / "history" / f"bulk_before_{delta_id}.txt", before_bytes),
+                (bd / "history" / "provenance.jsonl", _format_jsonl_bytes(prov_items)),
+                (bd / "history" / f"delta_{delta_id}.json", (json.dumps(delta_rec, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+                (bd / "BATCH_STATE.json", (json.dumps(bstate, ensure_ascii=False, indent=2) + "\n").encode("utf-8")),
+            ]
+        )
+        c.run_wal_transaction(nd, bd / "history", wal_targets, op_name="bulk_replace")
+
+    res_br: dict[str, Any] = {
+        "status": "OK",
+        "operation": "guarded_patch.bulk-replace",
+        "delta_id": delta_id,
+        "before_sha": live_sha,
+        "after_sha": new_sha,
+        "matched_lines": matched_lines,
+        "total_replacements": total_replacements,
+        "affected_chapters": sorted(affected_chs),
+    }
+    if touched_posted_chs:
+        res_br["updated_posted_chapters"] = sorted(touched_posted_chs)
+        res_br["posted_backup_relpath"] = posted_backup_rel
+    return res_br
 
 
 # ---------------------------------------------------------------------------
@@ -984,8 +1315,6 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
     raw_deltas_bytes = c.read_bytes_strict(deltas_path)
     deltas_sha = c.sha256_bytes(raw_deltas_bytes)
     raw_lines = [ln for ln in raw_deltas_bytes.decode("utf-8", errors="strict").splitlines() if ln.strip()]
-    if not raw_lines:
-        return {"status": "NOOP", "check_only": check_only, "mutated_files": []}
     proposals = [vs.strict_json_loads(ln) for ln in raw_lines]
 
     lock_ctx = contextlib.nullcontext() if check_only else c.novel_commit_lock(nd, op="commit_deltas")
@@ -997,10 +1326,43 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
             "w2": {"MASTER_GLOSSARY.json", "NEGATIVE_KEEP.jsonl", "CANON_STYLE.md", "DOMAIN_ERRORS_AND_LORE.md", "NOVEL_PROFILE.json"},
             "w4": set(c.TIER2_FILES),
             "w6": set(c.TIER2_FILES),
+            "maintenance": set(c.TIER2_FILES),
             "new-adoption": set(c.TIER2_FILES),
             "preset-refresh": {"CANON_STYLE.md", "DOMAIN_ERRORS_AND_LORE.md", "NOVEL_PROFILE.json"},
         }
         live_ver = c.get_live_authority_version(nd)
+
+        # P0 Idempotent Replay NOOP & CAS expected_authority_version check (evaluated BEFORE empty-payload NOOP!)
+        req_delta_id = str(getattr(args, "delta_id", None) or "").strip()
+        if req_delta_id:
+            req_delta_id = c.validate_safe_id(req_delta_id, "delta_id")
+            existing_delta_p = nd / "history" / f"delta_{req_delta_id}.json"
+            if existing_delta_p.is_file():
+                prev_d = vs.strict_json_loads(c.read_utf8_strict(existing_delta_p))
+                if isinstance(prev_d, dict) and prev_d.get("deltas_sha256") == deltas_sha:
+                    return {
+                        "status": "NOOP",
+                        "already_committed": True,
+                        "delta_id": req_delta_id,
+                        "authority_version": live_ver,
+                        "mutated_files": [],
+                    }
+                raise c.UNTWError(
+                    c.EXIT_CONFLICT,
+                    "DELTA_ID_CONFLICT",
+                    f"delta_id {req_delta_id!r} already committed with different payload SHA.",
+                )
+        exp_ver = getattr(args, "expected_authority_version", None)
+        if exp_ver is not None and int(exp_ver) != int(live_ver):
+            raise c.UNTWError(
+                c.EXIT_CONFLICT,
+                "AUTHORITY_VERSION_CONFLICT",
+                f"CAS mismatch: expected authority_version={exp_ver}, live={live_ver}.",
+                {"expected_authority_version": int(exp_ver), "live_authority_version": int(live_ver)},
+            )
+        if not proposals:
+            return {"status": "NOOP", "check_only": check_only, "authority_version": live_ver, "mutated_files": []}
+
         profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
 
         adoption_receipt_obj: dict[str, Any] | None = None
@@ -1130,7 +1492,7 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
 
         archived_issue_ids = _load_archived_issue_ids(nd)
         now = c.utc_now_iso()
-        delta_id = f"t2_{uuid.uuid4().hex[:10]}"
+        delta_id = req_delta_id or f"t2_{uuid.uuid4().hex[:10]}"
 
         # Load all 7 Tier-2 files inside lock
         mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
@@ -1248,8 +1610,8 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                         or old_t.get("target_lock") == "ceo_lock"
                     )
                     if is_non_prunable:
-                        if args.ceo_override_posted:
-                            _verify_ceo_lock_receipt(args, workspace, args.novel, target=key_src)
+                        if getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False):
+                            _require_ceo_override(args, code="CEO_OVERRIDE_REASON_REQUIRED", message=f"Overriding NON_PRUNABLE/ceo_lock term {key_src!r} requires --ceo-override --reason.")
                         else:
                             err_c = "CEO_LOCK_PRUNE_FORBIDDEN" if old_t.get("target_lock") == "ceo_lock" else "NON_PRUNABLE_LOCKED"
                             raise c.UNTWError(c.EXIT_CONFLICT, err_c, f"Cannot retire protected/NON_PRUNABLE term {key_src!r}.")
@@ -1282,8 +1644,8 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
                             and term_norm.get("decision_status") == "deprecated"
                         )
                         if lock_downgrade or target_changed or soft_retired:
-                            if args.ceo_override_posted:
-                                _verify_ceo_lock_receipt(args, workspace, args.novel, target=key_src)
+                            if getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False):
+                                _require_ceo_override(args, code="CEO_OVERRIDE_REASON_REQUIRED", message=f"Overriding ceo_lock term {key_src!r} requires --ceo-override --reason.")
                             else:
                                 msg = (
                                     f"Cannot downgrade ceo_lock on term {key_src!r}."
@@ -1591,6 +1953,7 @@ def cmd_commit_deltas(args: Any, workspace: Path) -> dict[str, Any]:
             "schema_version": 1,
             "delta_id": delta_id,
             "kind": "tier2_commit",
+            "deltas_sha256": deltas_sha,
             "authority_version": new_ver,
             "stage_context": args.stage_context,
             "changes": change_log,
@@ -1753,36 +2116,48 @@ def cmd_rollback(args: Any, workspace: Path) -> dict[str, Any]:
                             "ROLLBACK_HUNK_OVERWRITTEN",
                             f"Cannot roll back {delta_id!r}: Reader_CURRENT.txt was modified after this delta.",
                         )
-                    buf = bytearray(live_rdr_bytes)
-                    for h in reversed(rec.get("hunks", [])):
-                        ch = int(h["chapter_id"])
-                        if ch in posted_chs and not args.ceo_override_posted:
-                            raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_CHAPTER_PROTECTED", f"Cannot roll back POSTED chapter {ch}.")
-                        spans = {
-                            s.chapter_num: s
-                            for s in c.parse_chapters_from_bytes(
-                                bytes(buf),
-                                heading_re,
-                                dialogue_openers=c.get_dialogue_openers(profile),
-                                target_number_regex=c.get_target_number_regex(profile),
-                            )
-                        }
-                        if ch not in spans:
-                            raise c.UNTWError(c.EXIT_CONFLICT, "ROLLBACK_HUNK_OVERWRITTEN", f"Chapter {ch} missing during rollback.")
-                        span = spans[ch]
-                        ch_raw_str = bytes(buf[span.start_byte:span.end_byte]).decode("utf-8", errors="strict")
-                        after_s, before_s = str(h["after"]), str(h["before"])
-                        if isinstance(h.get("match_pos"), int):
-                            pos = int(h["match_pos"])
-                            if pos < 0 or pos + len(after_s) > len(ch_raw_str) or ch_raw_str[pos:pos + len(after_s)] != after_s:
-                                raise c.UNTWError(c.EXIT_CONFLICT, "ROLLBACK_HUNK_OVERWRITTEN", f"Cannot revert modified hunk at offset {pos} on chapter {ch}.")
-                        else:
-                            if not after_s or ch_raw_str.count(after_s) != 1:
-                                raise c.UNTWError(c.EXIT_CONFLICT, "ROLLBACK_HUNK_OVERWRITTEN", f"Cannot unambiguously revert legacy hunk on chapter {ch}.")
-                            pos = ch_raw_str.find(after_s)
-                        new_ch = ch_raw_str[:pos] + before_s + ch_raw_str[pos + len(after_s):]
-                        buf[span.start_byte:span.end_byte] = new_ch.encode("utf-8")
-                    new_bytes = bytes(buf)
+                    if rec.get("operation") == "bulk_replace" and rec.get("before_snapshot_relpath"):
+                        snap_p = c.assert_no_junction_escape(bd / str(rec["before_snapshot_relpath"]), bd)
+                        if not snap_p.is_file():
+                            raise c.UNTWError(c.EXIT_IO, "ROLLBACK_SNAPSHOT_MISSING", f"Missing bulk-replace rollback snapshot {snap_p.name}.")
+                        for h in rec.get("hunks", []):
+                            ch = int(h["chapter_id"])
+                            if ch in posted_chs and not (getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False)):
+                                raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_CHAPTER_PROTECTED", f"Cannot roll back POSTED chapter {ch}.")
+                        new_bytes = c.read_bytes_strict(snap_p)
+                        if rec.get("before_sha") and c.sha256_bytes(new_bytes) != rec["before_sha"]:
+                            raise c.UNTWError(c.EXIT_CONFLICT, "ROLLBACK_SNAPSHOT_DRIFT", "Bulk-replace rollback snapshot SHA mismatch.")
+                    else:
+                        buf = bytearray(live_rdr_bytes)
+                        for h in reversed(rec.get("hunks", [])):
+                            ch = int(h["chapter_id"])
+                            if ch in posted_chs and not (getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False)):
+                                raise c.UNTWError(c.EXIT_CONFLICT, "POSTED_CHAPTER_PROTECTED", f"Cannot roll back POSTED chapter {ch}.")
+                            spans = {
+                                s.chapter_num: s
+                                for s in c.parse_chapters_from_bytes(
+                                    bytes(buf),
+                                    heading_re,
+                                    dialogue_openers=c.get_dialogue_openers(profile),
+                                    target_number_regex=c.get_target_number_regex(profile),
+                                )
+                            }
+                            if ch not in spans:
+                                raise c.UNTWError(c.EXIT_CONFLICT, "ROLLBACK_HUNK_OVERWRITTEN", f"Chapter {ch} missing during rollback.")
+                            span = spans[ch]
+                            ch_raw_str = bytes(buf[span.start_byte:span.end_byte]).decode("utf-8", errors="strict")
+                            after_s, before_s = str(h["after"]), str(h["before"])
+                            if isinstance(h.get("match_pos"), int):
+                                pos = int(h["match_pos"])
+                                if pos < 0 or pos + len(after_s) > len(ch_raw_str) or ch_raw_str[pos:pos + len(after_s)] != after_s:
+                                    raise c.UNTWError(c.EXIT_CONFLICT, "ROLLBACK_HUNK_OVERWRITTEN", f"Cannot revert modified hunk at offset {pos} on chapter {ch}.")
+                            else:
+                                if not after_s or ch_raw_str.count(after_s) != 1:
+                                    raise c.UNTWError(c.EXIT_CONFLICT, "ROLLBACK_HUNK_OVERWRITTEN", f"Cannot unambiguously revert legacy hunk on chapter {ch}.")
+                                pos = ch_raw_str.find(after_s)
+                            new_ch = ch_raw_str[:pos] + before_s + ch_raw_str[pos + len(after_s):]
+                            buf[span.start_byte:span.end_byte] = new_ch.encode("utf-8")
+                        new_bytes = bytes(buf)
                     new_sha = c.sha256_bytes(new_bytes)
                     expected_before_sha = rec.get("before_sha")
                     if expected_before_sha and new_sha != expected_before_sha:
@@ -2431,33 +2806,57 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_ar.add_argument("--novel", required=True)
     p_ar.add_argument("--batch", required=True)
     p_ar.add_argument("--patch-file", required=True)
+    p_ar.add_argument("--ceo-override", action="store_true", help="Unified owner override for POSTED/ceo_lock/NEGATIVE_KEEP (requires --reason)")
     p_ar.add_argument("--ceo-override-posted", action="store_true")
-    p_ar.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (enables atomic CHAPTER_MAP.csv sync without manual JSON receipt)")
-    p_ar.add_argument("--ceo-lock-receipt", default=None)
+    p_ar.add_argument("--reason", default=None, help="Explicit owner reason for override")
     p_ar.add_argument("--override-protected-provenance", action="store_true")
 
     p_sm = sub.add_parser("sync-manual-edit")
     p_sm.add_argument("--novel", required=True)
     p_sm.add_argument("--batch", required=True)
     p_sm.add_argument("--baseline", default=None)
+    p_sm.add_argument("--chapters", default=None)
+    p_sm.add_argument("--ceo-override", action="store_true")
+    p_sm.add_argument("--ceo-override-posted", action="store_true")
+    p_sm.add_argument("--reason", default=None)
+
+    p_br = sub.add_parser("bulk-replace", help="Deterministic Python Intentional Replace All with WAL, SHA sync & rollback")
+    p_br.add_argument("--novel", required=True)
+    p_br.add_argument("--batch", required=True)
+    p_br.add_argument("--find", default=None)
+    p_br.add_argument("--replace", default=None)
+    p_br.add_argument("--rules-file", default=None)
+    p_br.add_argument("--chapters", default=None)
+    p_br.add_argument("--regex", action="store_true")
+    p_br.add_argument("--ignore-case", action="store_true")
+    p_br.add_argument("--allow-heading-edit", action="store_true")
+    p_br.add_argument("--check-only", action="store_true")
+    p_br.add_argument("--ceo-override", action="store_true")
+    p_br.add_argument("--ceo-override-posted", action="store_true")
+    p_br.add_argument("--reason", default=None)
 
     p_cd = sub.add_parser("commit-deltas")
     p_cd.add_argument("--novel", required=True)
     p_cd.add_argument("--batch", default=None)
     p_cd.add_argument("--deltas", default=None)
-    p_cd.add_argument("--stage-context", default="w4", choices=["w1", "w2", "w4", "w6", "new-adoption", "preset-refresh"])
+    p_cd.add_argument("--stage-context", default="w4", choices=["w1", "w2", "w4", "w6", "maintenance", "new-adoption", "preset-refresh"])
     p_cd.add_argument("--adoption-receipt", default=None)
     p_cd.add_argument("--gate1-approved", action="store_true")
     p_cd.add_argument("--no-promotion", action="store_true")
+    p_cd.add_argument("--ceo-override", action="store_true")
     p_cd.add_argument("--ceo-override-posted", action="store_true")
-    p_cd.add_argument("--ceo-lock-receipt", default=None)
+    p_cd.add_argument("--reason", default=None)
+    p_cd.add_argument("--expected-authority-version", type=int, default=None, help="CAS expected authority_version")
+    p_cd.add_argument("--delta-id", default=None, help="Optional idempotent delta_id for crash-safe replay NOOP")
     p_cd.add_argument("--check-only", action="store_true", help="Read-only full validation dry-run (0 disk writes, no commit lock/lease)")
 
     p_rb = sub.add_parser("rollback")
     p_rb.add_argument("--novel", required=True)
     p_rb.add_argument("--batch", default=None)
     p_rb.add_argument("--delta-id", required=True)
+    p_rb.add_argument("--ceo-override", action="store_true")
     p_rb.add_argument("--ceo-override-posted", action="store_true")
+    p_rb.add_argument("--reason", default=None)
 
     p_ch = sub.add_parser("compact-history")
     p_ch.add_argument("--novel", required=True)
@@ -2470,7 +2869,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     workspace = c.resolve_workspace(args.workspace)
     is_readonly_gp = (
         (args.subcmd == "compact-history" and not bool(getattr(args, "apply", False)))
-        or (args.subcmd == "commit-deltas" and bool(getattr(args, "check_only", False)))
+        or (args.subcmd in {"commit-deltas", "bulk-replace"} and bool(getattr(args, "check_only", False)))
     )
     lease_ctx = contextlib.nullcontext() if is_readonly_gp else c.helper_lease(workspace, op=f"patch:{args.subcmd}")
     with lease_ctx:
@@ -2478,6 +2877,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_apply_reader(args, workspace)
         elif args.subcmd == "sync-manual-edit":
             res = cmd_sync_manual_edit(args, workspace)
+        elif args.subcmd == "bulk-replace":
+            res = cmd_bulk_replace(args, workspace)
         elif args.subcmd == "commit-deltas":
             res = cmd_commit_deltas(args, workspace)
         elif args.subcmd == "rollback":
