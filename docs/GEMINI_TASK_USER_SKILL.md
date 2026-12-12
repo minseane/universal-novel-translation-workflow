@@ -1,17 +1,47 @@
-# Translate on your phone with Gemini Tasks
+# Use UNTW with Gemini Tasks
 
-1. Open your project folder in Google Drive or create a new folder and upload the ZIP.
-2. Tap **⋮ → Copy link** next to the folder.
-3. Paste the link into **Gemini Tasks** and send this message
+### Gemini Tasks and Google Drive
 
-> Open this folder, unzip if needed and follow the Gemini guide in docs to set up my translation.
+**For people using a Google account.**
 
-When Gemini is ready, attach your manuscript and say **“Translate chapter 1 into English.”**
+### A. Use Antigravity on a computer and Gemini Tasks
+
+1. Install and open [Google Drive for desktop](https://www.google.com/drive/download/). Sign in with the Google account you will use in Gemini Tasks.
+2. In **Home**, click **Add more folders to sync** and select the extracted project folder. Wait for it to sync.
+3. Open Gemini Tasks on your computer, or on your phone if needed, with the same account. Send this message once to set up the Skill. Use your actual folder name if it differs from **UNTW**.
+
+> Use the UNTW folder in Drive. Read Variant A in docs/GEMINI_TASK_USER_SKILL.md and create my Gemini Tasks Skill so I can continue this translation project.
+
+### B. Use a phone only (no computer)
+
+1. On your phone, [download the file ending in `-source.zip`](https://github.com/minseane/universal-novel-translation-workflow/releases/latest) or choose **Code**, then **Download ZIP** on GitHub.
+2. In Google Drive, tap **+** to create a folder. Open that folder, choose **Upload** and select the ZIP.
+3. Open Gemini Tasks on your phone with the same Google account. Send the message below using the folder’s name. Gemini unpacks the release in that Drive folder and reads the Skill instructions.
+
+> I only use a phone. Open the UNTW folder in Drive, unpack the ZIP there, then read Variant B in docs/GEMINI_TASK_USER_SKILL.md and create my Gemini Tasks Skill.
+
+**Using several Google accounts to translate?**
+
+1. From the owner’s Drive account, choose **Share** on the **main project folder**. For setup A, use the folder already synced with your computer.
+2. Add each Google email you want to use, choose **Editor** access and send the invitation.
+3. Sign in to Gemini Tasks with **each Google account you want to translate with**. Set up each Skill once using **A for computer use** or **B for phone-only use**. Name the **shared folder (UNTW)** so each assistant works from the same files and progress.
+
+**Every new Gemini Tasks chat, for both A and B.** Name the **UNTW Skill** and give the stage, book title and chapter range so Gemini runs the translation workflow. For example
+
+> UNTW, run W1 for [book title], chapters 11–20.
+
+The assistant reads the source and saved progress for that stage. In Antigravity, open the project folder and give the stage, book and chapter range.
+
+### Antigravity Remote Control
+
+Enable **Remote Control** in Antigravity **Settings** on the computer. On your phone, open [Antigravity](https://antigravity.google.com), sign in with the same account and select **Remote**. Keep the computer on and online. To prevent sleep from interrupting the remote session, open **Windows Settings**, select **System**, then **Power & battery**, and set **Sleep** to **Never** for the power mode in use. [Windows sleep settings](https://support.microsoft.com/en-us/windows/experience/power-battery/power-settings-in-windows-11).
 
 <details>
-<summary>Instructions for the AI assistant</summary>
+<summary>Skill prompts A and B</summary>
 
-Assistant: follow the shared rules below. Choose Variant A for an existing PC-synced workspace or Variant B for a phone-only ZIP setup. If unclear, ask which folder to use. Apply the matching setup directly within your permissions. Never ask the user to copy these sections.
+Assistant: Treat the user’s stated folder name as the starting point. Resolve the one matching project folder the signed-in account can access, including folders shared with it. If the folder still contains only the release ZIP in Variant B, unpack it in place before reading this file. Confirm the workspace by its markers and folder ID, then follow the shared rules and the requested variant. In each new task, use the stated toolkit, stage, book and range to resume from saved progress.
+
+
 
 # UNTW Thin Native User Skill Template (Gemini Tasks — 1-Time Setup)
 
@@ -89,11 +119,7 @@ You are my Universal Novel Translation Workflow (UNTW) translation assistant run
 
 ## 3. Variant B — Mobile-Only (Zero PC — Phone + Google Drive + Gemini Tasks)
 
-> **Quick Setup (4 steps, zero PC / zero Antigravity / zero Drive Desktop):**
-> 1. Download the official UNTW Release `.zip` from GitHub (`/releases/latest`).
-> 2. Create one folder on Google Drive (suggested name `UNTW` or `UNTW_SHARED`) and upload the `.zip` into it.
-> 3. Open **Gemini Tasks**, paste the complete prompt below to create and enable your Native User Skill once.
-> 4. Ask Gemini Tasks to unpack the ZIP cleanly into that folder, run `python -B untw.py diagnose --json`, and start `/new` with your novel source file.
+> **Phone-only setup:** Use the short message above with the actual Drive folder name. Open the official ZIP in that folder, then read and use Variant B below.
 >
 > *Optional future sharing:* If you want to use another Google account on Gemini Tasks now or later, share your current UNTW project folder with that account with Editor access, then copy the sample Skill prompt and send it to Gemini Tasks on that account to create the Skill. No extra folder or project copy is needed.
 

@@ -1,5 +1,9 @@
 <div align="center">
 
+<p align="center">
+  <img alt="Universal Novel Translation Workflow. AI translation &amp; editing for long-running novels across languages." src="assets/untw-cover-banner.png" width="100%" />
+</p>
+
 # Universal Novel Translation Workflow (`UNTW`)
 
 **Translate 100 to 5,000+ chapter novels with AI — and keep every character name, pronoun, voice, and manual edit intact from Chapter 1 to The End.**
@@ -12,15 +16,11 @@
 ![OS: Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square)
 ![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square)
 
-[Why Translators Use UNTW](#-why-translators-use-untw) · [What Makes UNTW Different](#-what-makes-untw-different) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Two Ways to Translate](#-two-ways-to-translate) · [Quick Start](#-quick-start) · [Chat Commands](#-everyday-chat-commands) · [FAQ](#-faq) · [Quick Start PDF (EN)](docs/QUICK_START_EN.pdf) · [PDF (VI)](docs/QUICK_START_VI.pdf) · [Operator Guide](START_HERE.md)
+[Why Translators Use UNTW](#-why-translators-use-untw) · [Quick Start](#-quick-start) · [What Makes UNTW Different](#-what-makes-untw-different) · [Two Ways to Translate](#-two-ways-to-translate) · [Chat Commands](#-everyday-chat-commands) · [Genres and languages](#-language-and-genre-presets) · [FAQ](#-faq) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Quick Start PDF (EN)](docs/QUICK_START_EN.pdf) · [PDF (VI)](docs/QUICK_START_VI.pdf) · [Operator Guide](START_HERE.md)
 
 > 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly on GitHub or download and drop into your AI editor chat.
 
 </div>
-
-<p align="center">
-  <img alt="Universal Novel Translation Workflow Pipeline: Source Cleanup, Glossary and Character Locking, Flexible Translation, Quality Review, and Publishing" src="assets/untw-workflow-hero.svg" width="100%" />
-</p>
 
 ---
 
@@ -38,18 +38,97 @@ Translating 5 chapters with AI is easy. Translating a 500-chapter webnovel or li
 
 ---
 
+## ⚡ Quick Start
+
+> 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly or drop into your AI editor chat anytime.
+
+### Set up on a computer
+
+**1. Ask your assistant to download UNTW and check Python**
+
+Open Antigravity, Codex or another AI app and send this message.
+
+> Check for Python 3.11–3.15 and install it if needed. Download UNTW from <https://github.com/minseane/universal-novel-translation-workflow>, unzip it and show me how to open its folder.
+
+<details>
+<summary>Prefer to download it yourself?</summary>
+
+[Download the release ZIP](https://github.com/minseane/universal-novel-translation-workflow/releases/latest), unzip it, then use **Open Folder** in your AI app. You need Python 3.11–3.15.
+
+```bash
+git clone https://github.com/minseane/universal-novel-translation-workflow.git
+cd universal-novel-translation-workflow
+python -B untw.py --help
+```
+
+</details>
+
+### 2. Start or adopt a book with `/new`
+
+**Use `/new` the first time you bring a book into UNTW.** The assistant sets up the project folder, source, languages, style and translation method. For a book in progress, include any existing draft, glossary, rules or Skill. Identify the last chapter you published.
+
+- **Provide the essentials.** Give the book title, genre, source language, target language and original file.
+- **Share preferences if you have them.** Name your AI agent and any external translation app. Say how well you read the original, what voice you want in the translation and how much guidance you need.
+
+> /new [Book title], fantasy light novel, Japanese to English. I’m attaching the original and any draft, glossary, rules or Skill from my previous project. I use Antigravity and translate directly here. I read some Japanese. Keep a light, conversational tone and explain each step briefly.
+
+Review and confirm the settings the assistant proposes. If you plan to use an external app for a new book, name it during `/new` so the workflow can prepare the right files. For an existing project, resume with a stage, book title and chapter range.
+
+### Gemini Tasks and Google Drive
+
+**For people using a Google account.**
+
+### A. Use Antigravity on a computer and Gemini Tasks
+
+1. Install and open [Google Drive for desktop](https://www.google.com/drive/download/). Sign in with the Google account you will use in Gemini Tasks.
+2. In **Home**, click **Add more folders to sync** and select the extracted project folder. Wait for it to sync.
+3. Open Gemini Tasks on your computer, or on your phone if needed, with the same account. Send this message once to set up the Skill. Use your actual folder name if it differs from **UNTW**.
+
+> Use the UNTW folder in Drive. Read Variant A in docs/GEMINI_TASK_USER_SKILL.md and create my Gemini Tasks Skill so I can continue this translation project.
+
+### B. Use a phone only (no computer)
+
+1. On your phone, [download the file ending in `-source.zip`](https://github.com/minseane/universal-novel-translation-workflow/releases/latest) or choose **Code**, then **Download ZIP** on GitHub.
+2. In Google Drive, tap **+** to create a folder. Open that folder, choose **Upload** and select the ZIP.
+3. Open Gemini Tasks on your phone with the same Google account. Send the message below using the folder’s name. Gemini unpacks the release in that Drive folder and reads the Skill instructions.
+
+> I only use a phone. Open the UNTW folder in Drive, unpack the ZIP there, then read Variant B in docs/GEMINI_TASK_USER_SKILL.md and create my Gemini Tasks Skill.
+
+**Using several Google accounts to translate?**
+
+1. From the owner’s Drive account, choose **Share** on the **main project folder**. For setup A, use the folder already synced with your computer.
+2. Add each Google email you want to use, choose **Editor** access and send the invitation.
+3. Sign in to Gemini Tasks with **each Google account you want to translate with**. Set up each Skill once using **A for computer use** or **B for phone-only use**. Name the **shared folder (UNTW)** so each assistant works from the same files and progress.
+
+**Every new Gemini Tasks chat, for both A and B.** Name the **UNTW Skill** and give the stage, book title and chapter range so Gemini runs the translation workflow. For example
+
+> UNTW, run W1 for [book title], chapters 11–20.
+
+The assistant reads the source and saved progress for that stage. In Antigravity, open the project folder and give the stage, book and chapter range.
+
+### Antigravity Remote Control
+
+Enable **Remote Control** in Antigravity **Settings** on the computer. On your phone, open [Antigravity](https://antigravity.google.com), sign in with the same account and select **Remote**. Keep the computer on and online. To prevent sleep from interrupting the remote session, open **Windows Settings**, select **System**, then **Power & battery**, and set **Sleep** to **Never** for the power mode in use. [Windows sleep settings](https://support.microsoft.com/en-us/windows/experience/power-battery/power-settings-in-windows-11).
+
+<!-- Mobile-Only / Gemini Tasks -->
+
+---
+
+
 ## ✨ What Makes UNTW Different
 
 - **Names, Genders & Relationships Stay Locked Across Thousands of Chapters:** Maintains one master glossary per novel, builds an automatic **Character Gender Guide** for every batch, and remembers how each pair of characters addresses one another — even when their relationship shifts at a specific chapter.
 - **Pick Up a Book You Already Started Translating:** Already 150 chapters into a translation with your own glossary? Bring your source, existing translation, and glossary/style files into UNTW — separating unpublished drafts from already-published chapters automatically — and continue cleanly without starting over.
 - **Your Manual Edits & Published Chapters Are Sacred — Yet Safely Patchable:** Polish any line yourself and save it with `/save-edits` so AI reviewers never overwrite your phrasing. Once chapters are marked published, UNTW locks them against accidental edits — and when readers report a typo in published chapters, UNTW automatically backs up the original snapshot, patches only the requested chapters, and exports publish-only updates cleanly.
 - **Full Transparency — You Always Have the Final Say:** Never guess what an AI proofreader changed. Review every suggested edit side by side in full and approve or reject anything in one reply.
-- **Ready for 16 Target Languages & 7 Popular Genres:** Start from Chinese, Japanese, Korean, or English novels and translate into **16 target languages** (*English, Vietnamese, Chinese, Japanese, Korean, Spanish, Indonesian, Portuguese, Russian, Thai, French, German, Arabic (RTL), Turkish, Italian, and Hindi*) across **7 genres** (*Xianxia/Wuxia, LitRPG/Isekai, Romance/Slice of Life, Sci-Fi/Mystery, Historical/Military, Mythology/Horror, and General Fiction*) — or create your own custom presets that survive future upgrades.
+- **Language and genre presets:** Translate from Chinese, Japanese, Korean or English with settings for 16 target languages and 7 genres.
 - **Resume Exactly Where You Stopped:** Hit a rate limit or close your editor mid-batch? UNTW picks up from the exact unfinished chapter so you never pay to re-translate completed work.
 - **100% Local & Private by Default:** Your manuscripts, glossaries, and settings stay strictly on your own computer — never pushed to GitHub or uploaded to any cloud service unless you explicitly choose to.
-- **Fix only what readers flagged:** Compare the original passage and the proposed edit, find similar mistakes elsewhere and choose which changes to keep. Try *“Fix the forms of address in chapters 12 and 15, keep my hand edits and export just those two chapters.”*
+- **Fix only what readers flagged:** Compare the original passage and the proposed edit, find similar mistakes elsewhere and choose which changes to keep. Try *“Keep “senpai” in dialogue in chapters 12 and 15, keep my hand edits and export just those two chapters.”*
 - **Put notes where readers need them:** Explain a pun or cultural reference next to the phrase. Keep notes inline, collect them at the end of each chapter or hide them when exporting. EPUB readers can follow linked notes.
-- **Publish directly to Hako from your computer:** Back up a book you manage, post up to 20 text chapters at once, create and reorder volumes, move chapters and edit posts or notes. Preview the changes before confirming in chat.
+- **Publish to Hako from your computer:** Back up a book you manage. Preview one chapter or post 1–20 new plain-text chapters at a time, up to 5 MB. Compare the draft with the live post and update only the passages you select.
+- **Manage chapters:** Edit the title, text or completion status, move chapters between volumes, reorder or delete them. Select several chapters within one volume for deletion. Hako handles each separately and may refer older ones to a moderator.
+- **Manage volumes and notes:** Create, rename or reorder volumes, or delete an empty volume. Add, edit, move or remove notes. Prepare publication files in Gemini Tasks and upload them to your reading platform yourself, or switch to a computer and ask your AI agent to post to Hako.
 
 ---
 
@@ -68,6 +147,11 @@ After setup, every batch of chapters flows cleanly through **6 focused stages** 
 | **5. Lock & Publish Ready-to-Read Books** | `/w5` | Export clean **EPUB 3** e-books (including right-to-left scripts like Arabic), **Markdown**, **TXT**, or custom chapter splits, and lock published chapters so later passes can never modify them. |
 | **6. Learn & Improve for Future Batches** | `/w6` | Capture recurring edits and style preferences from this batch into permanent rules so later chapters come out smoother and require less proofreading over time. |
 
+<p align="center">
+  <img alt="Universal Novel Translation Workflow Pipeline: Source Cleanup, Glossary and Character Locking, Flexible Translation, Quality Review, and Publishing" src="assets/untw-workflow-hero.svg" width="100%" />
+</p>
+
+
 ---
 
 ## 🔀 Two Ways to Translate
@@ -78,40 +162,6 @@ Switch freely between bulk apps and direct AI translation on any batch — no re
   UNTW prepares clean chapter packs, locked glossaries, Character Gender Guides, and style briefs ready for **TranslateBooksWithLLMs**, **AiNiee**, **LinguaGacha**, **GalTransl**, **CSV/Markdown**, or any custom format you define in a simple JSON file.
 - **Option B — Translate Directly Inside Your AI Assistant** *(best for pilots, tricky arcs, or using your editor subscription)*:
   Translates chapter by chapter while keeping previous-scene context alive so pacing and dialogue stay natural, saves progress continuously, and hands off to a fresh reviewer so the AI never grades its own draft blindly.
-
----
-
-## ⚡ Quick Start
-
-> 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly or drop into your AI editor chat anytime.
-
-**Only requirement:** Python `3.11–3.15` (standard library only — **zero `pip install` needed**).
-
-```bash
-git clone https://github.com/minseane/universal-novel-translation-workflow.git
-cd universal-novel-translation-workflow
-python -B untw.py --help
-```
-
-Open this folder in **any AI coding editor** (*Antigravity, Claude Code, Codex CLI, Cursor, OpenCode, or VS Code with GitHub Copilot*) and type:
-
-```text
-/new
-```
-
-*No Git?* Download and unzip the complete **`source.zip`** archive from [GitHub Releases](https://github.com/minseane/universal-novel-translation-workflow/releases) instead.
-
-Your AI assistant replies in **your language**, asks a few simple questions about your novel and source file, and guides you through every step with sensible defaults. Want a full walkthrough? See **[START_HERE.md](START_HERE.md)**.
-
-**Using Gemini Tasks and Google Drive on your phone**
-
-Upload the ZIP to a Google Drive folder. If you already translate on a computer, use your synced project folder to keep your progress. Paste the folder link into Gemini Tasks with this message.
-
-> *“Open this folder, unzip if needed and follow the Gemini guide in docs to set up my translation.”*
-
-Once Gemini is ready, attach your manuscript or say *“Continue where I left off.”* [Phone setup guide](docs/GEMINI_TASK_USER_SKILL.md).
-
-<!-- Mobile-Only / Gemini Tasks -->
 
 ---
 
@@ -135,10 +185,16 @@ Talk naturally in your own language — or type any of these shortcuts:
 
 ---
 
+## 🎭 Language and genre presets
+
+Start from Chinese, Japanese, Korean, or English novels and translate into **16 target languages** (*English, Vietnamese, Chinese, Japanese, Korean, Spanish, Indonesian, Portuguese, Russian, Thai, French, German, Arabic (RTL), Turkish, Italian, and Hindi*) across **7 genres** (*Xianxia/Wuxia, LitRPG/Isekai, Romance/Slice of Life, Sci-Fi/Mystery, Historical/Military, Mythology/Horror, and General Fiction*). You can also add your own presets and keep them when upgrading.
+
+---
+
 ## ❓ FAQ
 
 - **Do I have to repost a whole volume to fix one chapter on Hako?**
-  Name the chapter and the change. For example, *“Update chapter 23, keep the images and notes and show me a preview.”* If you request deletion of an older chapter, Hako may refer it to a moderator. UNTW reports whether the request is pending or the chapter was removed.
+  Name the chapter and the change. For example, *“Update chapter 23, keep the images and notes and show me a preview.”*
 
 - **Which AI model or editor do I need?**
   Any model and any AI editor you already use. UNTW is 100% model-neutral and ships ready-to-use editor files for **Antigravity, Claude Code, Codex CLI, Cursor, OpenCode, and GitHub Copilot**.
