@@ -97,7 +97,7 @@ Review and confirm the settings the assistant proposes. If you plan to use an ex
 **Using several Google accounts to translate?**
 
 1. From the owner’s Drive account, choose **Share** on the **main project folder**. For setup A, use the folder already synced with your computer.
-2. Add each Google email you want to use, choose **Editor** access and send the invitation.
+2. Add each Gmail address or Google account you want to use, choose **Editor** access and send the invitation.
 3. Sign in to Gemini Tasks with **each Google account you want to translate with**. Set up each Skill once using **A for computer use** or **B for phone-only use**. Name the **shared folder (UNTW)** so each assistant works from the same files and progress.
 
 **Every new Gemini Tasks chat, for both A and B.** Name the **UNTW Skill** and give the stage, book title and chapter range so Gemini runs the translation workflow. For example
