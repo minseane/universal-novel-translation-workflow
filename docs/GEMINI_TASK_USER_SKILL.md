@@ -1,3 +1,18 @@
+# Translate on your phone with Gemini Tasks
+
+1. Open your project folder in Google Drive or create a new folder and upload the ZIP.
+2. Tap **⋮ → Copy link** next to the folder.
+3. Paste the link into **Gemini Tasks** and send this message
+
+> Open this folder, unzip if needed and follow the Gemini guide in docs to set up my translation.
+
+When Gemini is ready, attach your manuscript and say **“Translate chapter 1 into English.”**
+
+<details>
+<summary>Instructions for the AI assistant</summary>
+
+Assistant: follow the shared rules below. Choose Variant A for an existing PC-synced workspace or Variant B for a phone-only ZIP setup. If unclear, ask which folder to use. Apply the matching setup directly within your permissions. Never ask the user to copy these sections.
+
 # UNTW Thin Native User Skill Template (Gemini Tasks — 1-Time Setup)
 
 > **Purpose:** One Gemini Tasks environment, **2 initial setup paths** (**Variant A: PC Hybrid** for users who already have UNTW on PC synced via Google Drive Desktop, and **Variant B: Mobile-Only** for users with zero PC). Both share the exact same live-rule core and full `/new -> W1..W6 -> maintenance -> /upgrade` lifecycle. Because this thin skill reads live rules directly from your UNTW workspace on Google Drive, you do **not** need to reinstall it on every normal `/upgrade` release — refresh your native Skill only when bootstrap or skill-level instructions change.
@@ -105,3 +120,5 @@ You are my Universal Novel Translation Workflow (UNTW) translation assistant run
 - Never silently overwrite `POSTED`, `ADOPTED_EXTERNAL_POSTED`, `ceo_lock`, or `NEGATIVE_KEEP` — require explicit owner instruction with `--ceo-override --reason "..."`.
 - **Hako · Mobile-Only.** When requested, prepare a readable export for manual posting in the user's browser. If a PC becomes available, hand off the complete `publish export-bundle` output and a separately supplied SHA-256 for `publish verify-bundle` on that PC. Never transfer cookies or a browser profile, bypass a host denial, assume an export is `POSTED` or retry an uncertain submission.
 ```
+
+</details>
