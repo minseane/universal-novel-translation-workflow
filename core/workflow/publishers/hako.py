@@ -1336,6 +1336,8 @@ def _finish_admin(ledger, run, job, cid, state, result):
 
 def _manage(request, scope, args, site, ledger, persist, integrity):
     _require(not getattr(args, "confirm_unapplied", None) or args.reconcile, "HAKO_RECONCILE_ONLY")
+    # Caller already checked the run against the resolved novel root. macOS aliases /var to /private/var.
+    scope = scope.resolve()
     path = scope / "prepared.json"
     _require(path.resolve() == path.absolute(), "HAKO_PACKET_PATH")
     if args.apply:
