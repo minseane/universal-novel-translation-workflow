@@ -51,6 +51,436 @@ SAMPLE_CH1_HTML = """
 
 
 class TestInlineNotesAndHakoUNTW(unittest.TestCase):
+    def test_hako_chapter_selection(self):
+        items = [{"chapter_num": n, "chapter_id": str(n + 90), "age_hours": 24}
+                 for n in range(1, 5)]
+
+        def preview(rows):
+            return hako_pub.chapter_delete_preview(rows, hako_pub.plan_smart_delete(rows), "")
+
+        self.assertEqual(preview(items[:2])["expected_topic_comments"], 2)
+        self.assertEqual(len(preview(items)["serial_forms"]), 4)
+        items[0]["age_hours"] = 23.999
+        self.assertEqual(preview(items)["expected_topic_comments"], 3)
+        self.assertEqual(preview(items)["serial_forms"][0]["delete_reason"], "N/a")
+        with self.assertRaises(hako_pub.HakoPublishError):
+            preview([dict(items[0], age_hours=-0.1)])
+        for novel, site in [("OTHER", "https://docln.sbs"), ("N", "https://ln.hako.vn")]:
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub._check_delete_scope({"novel_id": novel, "base_url": site}, "N", "https://docln.sbs")
+        for bad in ["", "92"]:
+            with self.assertRaises(hako_pub.HakoPublishError):
+                preview([dict(items[0], chapter_id=bad), items[1]])
+
+    def test_export_selected_reader_uses_target_profile(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch = root / "novels" / "Demo" / "batches" / "B"
+            batch.mkdir(parents=True)
+            (batch / "Reader_CURRENT.txt").write_text("Chương 1: A\nA\nChương 2: B\nB [[note: test]]\n", encoding="utf-8")
+            with patch.object(c, "load_json_validated", return_value={}):
+                result = hako_pub._load_chapters_from_reader(root, "Demo", "B", "2")
+            self.assertEqual([x["chapter_num"] for x in result], [2])
+            self.assertIn("[[note: test]]", result[0]["text"])
+
+    def test_manage_native_forms_and_readback(self):
+        import html
+        import json
+        from types import SimpleNamespace as Obj
+        from unittest.mock import Mock
+        from urllib.parse import parse_qs
+        h = hako_pub
+        site = "https://docln.sbs"
+        chapters = {"3": ["7", "8"], "4": []}
+        titles = {"3": "A", "4": "B"}
+        rows = {x: dict(title=x, content="<p>one</p>", chapter_id=x, complete="1") for x in ("7", "8")}
+        notes = {}
+        request = Mock()
+        topic = []
+        def form(action, **fields):
+            body = '<form method="post" action="/action/' + action + '"><input name="_token" value="example">'
+            for key, value in fields.items():
+                if key == "content":
+                    body += '<textarea name="content">' + html.escape(value) + '</textarea>'
+                else:
+                    for v in value if isinstance(value, list) else [value]:
+                        body += f'<input name="{key}" value="{v}">'
+            return body + '</form>'
+
+        def get(url, **kwargs):
+            ident = url.split("/")[-2]
+            if "/thao-luan/" in url:
+                body = '<div id="navbar-user"><a href="/thanh-vien/6"></a></div><div id="ln-comment-1"></div>' + "".join(topic)
+            elif "/index?" in url:
+                body = "/action/series/2/manage"
+            elif url.endswith("/manage"):
+                body = ""
+                for k, seq in chapters.items():
+                    body += f'<h3 class="font-bold text-lg text-gray-800 dark:text-gray-100">{titles[k]}</h3>'
+                    for kind, x in [("book", k)] + [("chapter", i) for i in seq]:
+                        body += f"/action/{kind}/{x}/edit openModal('{site}/action/{kind}/{x}/delete'"
+                        body += f' href="/ai-dich/2-demo/c{x}-title"'
+            elif url.endswith("/order"):
+                if ident == "2":
+                    body = form("order/book", series_id="2", **{"order[]": list(chapters)})
+                else:
+                    body = form("order/chapter", book_id=ident, **{"order[]": chapters[ident]})
+            elif url.endswith("/edit"):
+                if "/book/" in url:
+                    if ident not in chapters:
+                        return Obj(status=404)
+                    body = form("book/update", book_id=ident, title=titles[ident], download="")
+                elif ident not in rows:
+                    return Obj(status=404)
+                else:
+                    body = form("chapter/update", **rows[ident]) + "\nnotes: " + json.dumps(
+                        [dict(id=k, content=v) for k, v in notes.items()])
+            elif url.endswith("/delete"):
+                kind = url.split("/")[-3]
+                body = form(kind + "/destroy", delete_reason="", **{kind + "_id": ident})
+            elif url.endswith("/move-chapters"):
+                body = form("book/move-chapters", book_id=ident)
+            elif "series=" in url:
+                body = form("book/store", series_id="2")
+            elif "book=" in url:
+                body = form("chapter/" + ("batch-" if "batch-" in url else "") + "store",
+                            book_id="3", chapters_file="")
+            else:
+                self.fail(url)
+            return Obj(status=200, text=lambda: body, url=url)
+
+        def post(url, **kw):
+            fields = kw.get("form") or kw.get("multipart") or parse_qs(kw["data"])
+            path = url.split("/action/")[1]
+            location = "/action/series/2/manage"
+            if path == "book/store":
+                chapters["5"] = []
+                titles["5"] = fields["title"]
+                location = "/action/book/5/edit"
+            elif path == "book/update":
+                titles[fields["book_id"]] = fields["title"]
+            elif path == "book/destroy":
+                del chapters[fields["book_id"]]
+            elif path == "order/book":
+                reordered = {k: chapters[k] for k in fields["order[]"]}
+                chapters.clear()
+                chapters.update(reordered)
+            elif path == "order/chapter":
+                chapters["3"] = fields["order[]"]
+            elif path == "book/move-chapters":
+                self.assertTrue(fields["chapter_links"].endswith("/c7-title"))
+                chapters["3"].remove("7")
+                chapters["4"].append("7")
+            elif path == "chapter/update":
+                rows["7"] = {k: fields[k] for k in rows["7"]}
+            elif path == "chapter/store":
+                chapters["3"].append("9")
+                rows["9"] = dict(chapter_id="9", **{k: fields[k] for k in ("title", "complete", "content")})
+                location = "/action/chapter/9/edit"
+            elif path == "chapter/batch-store":
+                self.assertEqual(fields["chapters_file"]["buffer"], h.batch_txt([("A", "a"), ("B", "b")]))
+                for x, title in (("10", "A"), ("11", "B")):
+                    chapters["3"].append(x)
+                    rows[x] = dict(chapter_id=x, title=title, complete="1", content=f"<p>{title.lower()}</p>")
+                return Obj(status=200, text=lambda: "")
+            elif path == "chapter/destroy":
+                if fields["chapter_id"] == "8":
+                    topic.append('<div id="ln-comment-13"><a href="/thanh-vien/6"></a>'
+                                 '<div class="ln-comment-content">yêu cầu xóa chương /truyen/2-demo/c8-title N/a</div></div>')
+                    return Obj(status=200, text=lambda: "")
+                chapters["3"].remove(fields["chapter_id"])
+                del rows[fields["chapter_id"]]
+            elif path.startswith("note/"):
+                if path == "note/destroy":
+                    notes.clear()
+                else:
+                    notes["12"] = fields["content"]
+                return Obj(status=200, json=lambda: dict(status="success", note_id=12))
+            else:
+                self.fail(path)
+            return Obj(status=302, headers={"location": location})
+        request.get.side_effect, request.post.side_effect = get, post
+        ledger = dict(novel_id="demo", base_url=site, chapters={"1": dict(chapter_id="7", book_id="3")})
+        def run(op, **kwargs):
+            from tempfile import TemporaryDirectory
+            with TemporaryDirectory() as folder:
+                scope = Path(folder)
+                job = dict(novel="demo", category="convert", site=site, series="2", book="3",
+                           run=str(len(ledger.get("admin_runs", {}))), expires="2099-01-01T00:00:00Z", op=op)
+                job.update(kwargs)
+                (scope / "request.json").write_text(json.dumps(job), encoding="utf-8")
+                args = Obj(apply=False, reconcile=False, novel="demo", packet=job["run"])
+                integrity = Mock()
+                def call():
+                    return h._manage(request, scope, args, site, ledger, Mock(), integrity)
+                count = request.post.call_count
+                preview = call()
+                self.assertEqual(count, request.post.call_count)
+                raw = (scope / "prepared.json").read_bytes()
+                self.assertNotIn(b"_token", raw)
+                integrity.verify_egress_consent_for_files.return_value = ({}, "", [("", raw, preview["sha256"])])
+                args.apply = True
+                if op == "move":
+                    def lost_after_send(url, **kw):
+                        post(url, **kw)
+                        raise TimeoutError()
+                    request.post.side_effect = lost_after_send
+                    with self.assertRaises(TimeoutError):
+                        call()
+                    request.post.side_effect = post
+                    args.apply, args.reconcile = False, True
+                    self.assertEqual(call()["status"], "RECONCILED")
+                    args.apply, args.reconcile = True, False
+                if op == "rename-book" and job["title"] == "Interrupted":
+                    request.post.side_effect = TimeoutError()
+                    with self.assertRaises(TimeoutError):
+                        call()
+                    request.post.side_effect = post
+                    args.apply, args.reconcile = False, True
+                    args.confirm_unapplied = preview["sha256"]
+                    self.assertEqual(call()["status"], "CLOSED_UNAPPLIED")
+                    args.apply, args.reconcile, args.confirm_unapplied = True, False, None
+                    with self.assertRaises(h.HakoPublishError):
+                        call()
+                    self.assertEqual(count + 1, request.post.call_count)
+                    return
+                result = call()
+                self.assertEqual(call(), result)
+                self.assertEqual(request.post.call_count - count, preview["requests"])
+                return result["results"]
+
+        run("create-book", title="New")
+        run("rename-book", book="5", title="Interrupted")
+        run("rename-book", book="5", title="Renamed")
+        run("order-books", order=["4", "3", "5"])
+        with self.assertRaises(h.HakoPublishError):
+            run("delete-book", book="5", title="Renamed", id="7")
+        run("delete-book", book="5", title="Renamed")
+        self.assertNotIn("sync_status", ledger["chapters"]["1"])
+        run("create", title="Test", content="<p>test</p>")
+        run("batch", rows=[dict(title="A", text="a"), dict(title="B", text="b")])
+        run("note-create", id="7", content="<p>x</p>")
+        run("edit", id="7", reason="attach", content="<p>one[note12]</p>", before_sha256=h._digest(rows["7"]))
+        run("note-edit", id="7", note_id="12", content="<p>y</p>")
+        with self.assertRaises(h.HakoPublishError):
+            run("note-delete", id="7", note_id="12")
+        run("edit", id="7", reason="detach", content="<p>one</p>", before_sha256=h._digest(rows["7"]))
+        run("note-delete", id="7", note_id="12")
+        run("move", id="7", destination="4")
+        self.assertEqual(ledger["chapters"]["1"]["book_id"], "4")
+        run("order-chapters", order=["9", "8", "10", "11"])
+        self.assertEqual([x["status"] for x in run("delete", ids=["10", "11"])], ["DELETED"] * 2)
+        with self.assertRaises(h.HakoPublishError):
+            run("delete-book", title="A")
+        self.assertEqual(run("delete", ids=["8"])[0]["comment_id"], "13")
+        with self.assertRaises(h.HakoPublishError):
+            run("delete", ids=["8"])
+        request.post.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            run("delete", ids=["9"])
+        count = request.post.call_count
+        with self.assertRaises(h.HakoPublishError):
+            run("delete", ids=["9"])
+        self.assertEqual(request.post.call_count, count)
+
+    def test_http_single_update_readback_and_stop(self):
+        row = dict(chapter_id="42", title="One", complete="1", content="<p>old &amp; ok</p><p>[note7]<img src='x'></p>")
+        after = dict(row, content=row["content"].replace("old", "new"))
+        item = dict(before=row, after=after, edits=[["old", "new"]], reason="review", allow_title=False)
+        self.assertEqual(hako_pub.plan_http_update(item, row), "UPDATE")
+        self.assertEqual(hako_pub.plan_http_update(item, after), "NOOP")
+        for change in ({"chapter_id": "43"}, {"complete": "0"}, {"content": "drift"}):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.plan_http_update(item, dict(row, **change))
+        for change in ({"content": "<p>new</p>"}, {"title": "changed"}):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.plan_http_update(dict(item, after=dict(after, **change)), row)
+
+    def test_created_id_requires_receipt_and_unchanged_inventory(self):
+        initial = ["1", "2"]
+        receipt = {"status": "created", "id": "3", "parent": "9", "kind": "chapter",
+                   "series": "8", "sha256": "a"*64, "run": "r", "marker": "A"}
+        args = dict(initial=initial, prior=initial, current=initial + ["3"], created=["3"],
+                    expected=receipt, observed=dict(receipt))
+        self.assertEqual(hako_pub.prove_created(**args), "3")
+        for change in ({"prior": ["1"], "current": ["1","3"]}, {"prior": ["1","3"]}, {"initial": ["3"]}, {"current": ["2","1","3"]},
+                       {"current": ["1","2","3","4"]}, {"expected": None},
+                       {"observed": dict(receipt, parent="10")}, {"observed": dict(receipt, id="1")}):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.prove_created(**{**args, **change})
+
+    def test_no_silent_loss_in_editor(self):
+        site = "https://docln.sbs"
+        action = "/action/chapter/update"
+        for content in ("<p>hello<img src='x'></p>", "&lt;p&gt;hello&lt;img src='x'&gt;&lt;/p&gt;"):
+            form = hako_pub._HakoForm(f'<form action="{action}" method="post"><textarea name="content">{content}</textarea></form>', site, action)
+            self.assertEqual(form.one("content"), "<p>hello<img src='x'></p>")
+        for html, old, new in (("[xote7]", "xote", "note"), ("[[note: a [x] b]]", "b", "z")):
+            row = dict(chapter_id="42", complete="1", title="Title", content=html)
+            item = dict(before=row, after=dict(row, content=html.replace(old, new)), edits=[[old, new]], reason="review")
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.plan_http_update(item, row)
+
+    def test_trial_budget_and_cleanup_require_independent_receipts(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            initial = {"9": ["848253", "848254"]}
+            ids = {"9": ["848253", "848254"], "10": []}
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.trial_reserve(d, "A", "f"*64, initial)
+            hako_pub.trial_reserve(d, "V", "f"*64, initial)
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.trial_reserve(d, "V", "f"*64, initial)
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.trial_reserve(d, "A", "f"*64, initial)
+            for cid in ["848253", "848254"]:
+                with self.assertRaises(hako_pub.HakoPublishError):
+                    hako_pub.trial_target(initial, ids, "9", cid, {"id": cid}, "chapter")
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.trial_target(initial, ids, "10", "11", None, "chapter")
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.trial_target(initial, dict(ids, **{"10": ["11"]}), "10", "10",
+                                      {"id": "10", "kind": "book"}, "book", deleting=True)
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.trial_target(initial, ids, "10", "12", {"id": "12", "kind": "note"},
+                                      "note", deleting=True, anchors=1)
+
+    def test_batch_wire_format(self):
+        with self.assertRaises(hako_pub.HakoPublishError):
+            hako_pub.batch_txt([])
+        for n in (1, 2, 20):
+            payload = hako_pub.batch_txt([(str(i), "Việt\r\nNam") for i in range(n)])
+            self.assertEqual(payload.count(b"*** "), n)
+            self.assertIn("Việt\nNam".encode(), payload)
+        for rows in ([("X", "a"), ("X", "b")], [("Y", "*** z")], [("Y", "\ufeffbody")],
+                     [(str(i), "x") for i in range(21)], [("A", "x"*5000000)]):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.batch_txt(rows)
+
+    def test_http_stop_resume_and_exact_readback(self):
+        from unittest.mock import Mock, patch
+        site = "https://docln.sbs"
+        order = (["9"], ["42", "43"])
+        def item(cid):
+            before = dict(chapter_id=cid, complete="1", content="<p>one</p>", title="Title")
+            return dict(before=before, after=dict(before, content="<p>two</p>"), chapter_num=int(cid),
+                        edits=[["one", "two"]], reason="edit", allow_title=False)
+        packet = dict(site=site, series="8", book="9", items=[item("42"), item("43")], category="convert",
+                      owner="self", purpose="update", expires="2099-01-01T00:00:00Z",
+                      order_sha256=hako_pub._digest(order))
+        first = packet["items"][0]
+        uncertain = dict(base_url=site, series_id="8", chapters={}, admin_runs={"test": {"pending": {"index": 0}}})
+        blocked = Mock()
+        with self.assertRaises(hako_pub.HakoPublishError):
+            hako_pub._http_updates(blocked, packet, uncertain, Mock(), True)
+        blocked.post.assert_not_called()
+        for code, loc in ((429, ""), (403, ""), (200, ""), (302, "/login"), (302, "/action/series/8/manage")):
+            ledger = dict(base_url=site, series_id="8", book_id="9", chapters={x: dict(chapter_id=x) for x in order[1]})
+            request = Mock()
+            request.post.return_value = Mock(status=code, headers={"location": loc})
+            persist = Mock()
+            with patch.object(hako_pub, "_inventory", return_value=order), patch.object(
+                    hako_pub, "_editor", return_value=(first["before"], "test")):
+                for _ in range(2):
+                    with self.assertRaises(hako_pub.HakoPublishError):
+                        hako_pub._http_updates(request, packet, ledger, persist, True)
+            self.assertEqual(request.post.call_count, 1)
+            self.assertEqual(persist.call_count, 1)
+            self.assertEqual(ledger["chapters"]["42"]["sync_status"], "unknown_submit")
+            self.assertNotIn("sync_status", ledger["chapters"]["43"])
+        request = Mock()
+        request.post.return_value = Mock(status=302, headers={"location": "/action/series/8/manage"})
+        ledger = dict(base_url=site, series_id="8", book_id="9", chapters={x: dict(chapter_id=x) for x in order[1]})
+        with patch.object(hako_pub, "_inventory", return_value=order), patch.object(
+                hako_pub, "_editor", side_effect=[(first["before"], "test"), (first["after"], "test"),
+                                                  (packet["items"][1]["after"], "test")]):
+            result = hako_pub._http_updates(request, packet, ledger, Mock(), True)
+        changed = (["9"], ["43", "42"])
+        ledger["chapters"]["42"] = dict(chapter_id="42")
+        with patch.object(hako_pub, "_inventory", side_effect=[order, changed]), patch.object(
+                hako_pub, "_editor", side_effect=[(first["before"], "test"), (first["after"], "test")]):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub._http_updates(request, dict(packet, items=[first]), ledger, Mock(), True)
+            self.assertEqual(ledger["chapters"]["42"]["sync_status"], "unknown_submit")
+        self.assertEqual([r["action"] for r in result["results"]], ["UPDATED_READBACK_VERIFIED", "NOOP"])
+        self.assertEqual(request.post.call_count, 2)
+        second = packet["items"][1]
+        reads = [(x[key], "test") for x in (first, second) for key in ("before", "after")]
+        ledger["chapters"] = {x: dict(chapter_id=x) for x in order[1]}
+        request.reset_mock()
+        with patch.object(hako_pub, "_inventory", return_value=order) as full, patch.object(
+                hako_pub, "_editor", side_effect=reads) as editor:
+            hako_pub._http_updates(request, packet, ledger, Mock(), True)
+            self.assertEqual((full.call_count, editor.call_count, request.post.call_count), (3, 4, 2))
+        ledger["chapters"] = {x: dict(chapter_id=x) for x in order[1]}
+        request.reset_mock()
+        with patch.object(hako_pub, "_inventory", side_effect=[order, (["8", "9"], order[1])]), patch.object(
+                hako_pub, "_editor", side_effect=reads):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub._http_updates(request, packet, ledger, Mock(), True)
+            self.assertEqual(request.post.call_count, 1)
+            self.assertEqual(ledger["chapters"]["42"]["sync_status"], "unknown_submit")
+        ledger["chapters"] = {x: dict(chapter_id=x) for x in order[1]}
+        request.reset_mock()
+        with patch.object(hako_pub, "_inventory", return_value=order), patch.object(
+                hako_pub, "_editor", side_effect=[reads[1], reads[2], (dict(second["before"], title="drift"), "test")]):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub._http_updates(request, packet, ledger, Mock(), True)
+            request.post.assert_not_called()
+
+    def test_bundle_receiver_rejects_drift(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            result = hako_pub.export_publish_bundle(
+                dest, novel_id="demo", batch_id="B", chapters=[dict(chapter_num=1, title="One", text="Body")],
+                out_dir=dest / "out", note_mode="keep")
+            folder = dest / "out"
+            self.assertEqual(hako_pub.verify_bundle(folder, result["bundle_sha256"])["verified"], 1)
+            for file in ("ch_0001.txt", "export_manifest.json", "publish_bundle.json"):
+                path = folder / file
+                old = path.read_bytes()
+                path.write_bytes(old + b" ")
+                with self.assertRaises(hako_pub.HakoPublishError):
+                    hako_pub.verify_bundle(folder, result["bundle_sha256"])
+                path.write_bytes(old)
+
+    def test_stop_on_rate_limit_or_auth(self):
+        for code in (401, 403, 404, 429, 302, 200):
+            with self.subTest(code=code):
+                calls = []
+                def fetch(url, timeout):
+                    calls.append(url)
+                    return code, '<form action="/login">' if code == 200 else "blocked"
+                with self.assertRaises(hako_crawl.HakoCrawlError):
+                    hako_crawl.fetch_html_with_mirror_failover("https://docln.sbs/truyen/1-demo", fetcher=fetch)
+                self.assertEqual(len(calls), 1)
+
+    def test_unknown_title_is_never_creation_proof(self):
+        for toc in ([], [{"title": "Same", "chapter_id": "42"}]):
+            entry = {"title": "Same", "sync_status": "unknown_submit"}
+            hako_pub.reconcile_unknown_submit({"chapters": {"1": entry}}, toc)
+            self.assertEqual(entry, {"title": "Same", "sync_status": "unknown_submit"})
+
+    def test_unmapped_and_consent_bytes(self):
+        from core.workflow.helpers import integrity
+        from unittest.mock import patch
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            ws = Path(temp)
+            nd = ws / "novels" / "demo"
+            nd.mkdir(parents=True)
+            proof = ({}, "f"*64, [("a.txt", b"payload", "a"*64)])
+            with patch.object(integrity, "verify_egress_consent_for_files", return_value=proof):
+                info = hako_pub.check_hako_egress_consent(ws, novel_id="demo", target_files=[nd / "a.txt"])
+                self.assertEqual(info["verified_bytes_by_path"][(nd / "a.txt").resolve()], b"payload")
+            plan = hako_pub.HakoPublisherAdapter().plan_sync(ws, novel_id="demo", chapters=[
+                {"chapter_num": 1, "title": "Test", "text": "Body"}])
+            self.assertEqual(plan.operations[0]["action"], "UNMAPPED")
+
     def test_inline_notes_parser_optional_cap_and_rtl_arabic_epub3_footnotes(self) -> None:
         sample = "Paragraph[[note: Explanation (with nested [brackets] and \\] escape)]] and [[note: " + ("x" * 540) + "]]."
         spans = inline_notes.validate_inline_notes(sample, max_note_chars=None)

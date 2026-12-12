@@ -1694,8 +1694,22 @@ class TestW5PipelineOptF08ProfanityUNTW(unittest.TestCase):
             # Astra P1-7: Q2 exception alone without actual live INDEPENDENT PASS stays FULL_SEMANTIC_MAIN_ONLY
             self.assertEqual(res_q2_only["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
             self.assertTrue(res_q2_only["adjudicated_subjective_exception"])
-            # Adding an actual live-SHA INDEPENDENT PASS elevates to INDEPENDENT_VERIFIED cleanly
-            pass_q2_ch2 = dict(fail_q2, chapter_id=2, finding_id="F_CH2_OK", state="verified", action_status="FIX", verdict="PASS", blocking_level="B", adjudication_receipt_ref=None)
+            # Adding an actual artifact-backed live-SHA INDEPENDENT PASS elevates to INDEPENDENT_VERIFIED cleanly
+            ch2_art_u = bd2 / "staging" / "indep_ch2_verdicts.jsonl"
+            ch2_art_u.write_text(
+                json.dumps({
+                    "chapter_id": 2, "finding_id": "F_CH2_OK", "review_mode": "INDEPENDENT",
+                    "verdict": "PASS", "input_sha256": sha2, "reader_readback_sha": sha2, "session_id": "s_qa1",
+                }) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            ch2_art_u_sha = c.sha256_file(ch2_art_u)
+            pass_q2_ch2 = dict(
+                fail_q2, chapter_id=2, finding_id="F_CH2_OK", state="verified", action_status="FIX",
+                verdict="PASS", blocking_level="B", review_package_sha256=ch2_art_u_sha,
+                evidence_ref="staging/indep_ch2_verdicts.jsonl", adjudication_receipt_ref=None,
+            )
             _wl(bd2 / "QA_LEDGER.jsonl", self._base_ledger(sha2) + [fail_q2_ok, pass_q2_ch2])
             rc_q2, res_q2, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_q2_fw", "--batch", bid2])
             self.assertEqual(rc_q2, 0)
@@ -1875,6 +1889,79 @@ class TestW5PipelineOptF08ProfanityUNTW(unittest.TestCase):
             self.assertGreaterEqual(int(eph.get("total_hits", 0)), 1)
             self.assertIn("platform_filter_disclaimer", eph)
             self.assertIn("main_consumer_action", eph)
+
+    def test_a51_evidence_integrity_false_pass_manifest_cheat_and_valid_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = _make_ws(Path(td))
+            nd, bd, bid, sha = self._seed_batch(ws, "u_a51_int", independent_qa="on")
+
+            def _wl(p: Path, rows: list[dict[str, Any]]) -> None:
+                p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8", newline="\n")
+
+            bare_ind = [
+                {
+                    "operation_id": f"OP_FAKE_{ch}", "pass_id": "L4", "chapter_id": ch,
+                    "state": "verified", "input_sha256": sha, "coord_mode": "anchor_quote",
+                    "action": "KEEP", "family_id": None, "finding_id": None,
+                    "root_issue_id": None, "candidate_key": None,
+                    "owner_job": "JOB3_REVIEW_ONLY", "consumer": "W4",
+                    "action_status": "KEEP", "review_mode": "INDEPENDENT", "verdict": "PASS",
+                    "review_package_sha256": None, "reader_readback_sha": sha,
+                    "blocking_level": "NONE", "fix_loop_count": 0,
+                    "scope_expansion_reason": None, "evidence_ref": None,
+                    "readback_sha": sha, "session_id": "fake_indep_str",
+                    "timestamp": "2026-12-12T00:00:01Z",
+                }
+                for ch in (1, 2)
+            ]
+            # 1. Bare unbacked INDEPENDENT PASS -> MUST stay FULL_SEMANTIC_MAIN_ONLY
+            _wl(bd / "QA_LEDGER.jsonl", self._base_ledger(sha) + bare_ind)
+            rc1, res1, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_a51_int", "--batch", bid])
+            self.assertEqual(rc1, 0)
+            self.assertEqual(res1["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
+            self.assertFalse(res1["independent_verified"])
+            self.assertEqual(res1["independent_qa_unverified_claims"], 2)
+
+            # 2. Partial 1-of-2 chapters backed by artifact without manifest scope -> FULL_SEMANTIC_MAIN_ONLY
+            part_p = bd / "staging" / "indep_part.jsonl"
+            _wl(part_p, [{"chapter_id": 1, "review_mode": "INDEPENDENT", "verdict": "PASS", "reader_readback_sha": sha, "session_id": "ext_qa_1"}])
+            part_sha = c.sha256_file(part_p)
+            _wl(bd / "QA_LEDGER.jsonl", self._base_ledger(sha) + [dict(bare_ind[0], session_id="ext_qa_1", evidence_ref="staging/indep_part.jsonl", review_package_sha256=part_sha)])
+            rc2, res2, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_a51_int", "--batch", bid])
+            self.assertEqual(rc2, 0)
+            self.assertEqual(res2["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
+            self.assertEqual(res2["independent_qa_verified_chapters"], [1])
+
+            # 3. Full scope backed by reviewer verdict artifact -> INDEPENDENT_VERIFIED
+            full_p = bd / "staging" / "indep_full.jsonl"
+            _wl(full_p, [{"chapter_id": ch, "review_mode": "INDEPENDENT", "verdict": "PASS", "reader_readback_sha": sha, "session_id": "ext_qa_1"} for ch in (1, 2)])
+            full_sha = c.sha256_file(full_p)
+            _wl(bd / "QA_LEDGER.jsonl", self._base_ledger(sha) + [dict(r, session_id="ext_qa_1", evidence_ref="staging/indep_full.jsonl", review_package_sha256=full_sha) for r in bare_ind])
+            rc3, res3, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_a51_int", "--batch", bid])
+            self.assertEqual(rc3, 0)
+            self.assertEqual(res3["verification_level"], "INDEPENDENT_VERIFIED")
+            self.assertTrue(res3["independent_verified"])
+
+            # A result must bind the exact review scope, identity and Reader bytes.
+            for change in ({"finding_id": "other"}, {"finding_id": False}, {"session_id": None},
+                           {"reader_readback_sha": None}, {"stale_claim": True}):
+                with self.subTest(change=change):
+                    rows = [dict(chapter_id=ch, review_mode="INDEPENDENT", verdict="PASS",
+                                 reader_readback_sha=sha, session_id="ext_qa_1") for ch in (1, 2)]
+                    stale = change.get("stale_claim")
+                    if not stale:
+                        rows[0].update(change)
+                    proof = bd / "staging/indep_full.jsonl"
+                    proof.write_bytes("".join(json.dumps(row) + "\n" for row in rows).encode())
+                    claims = [dict(r, session_id="ext_qa_1", evidence_ref="staging/indep_full.jsonl",
+                                   review_package_sha256=c.sha256_file(proof)) for r in bare_ind]
+                    if stale:
+                        claims[0]["reader_readback_sha"] = "a" * 64
+                    _wl(bd / "QA_LEDGER.jsonl", self._base_ledger(sha) + claims)
+                    rc, result, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "u_a51_int", "--batch", bid])
+                    self.assertEqual(rc, 0)
+                    self.assertFalse(result["independent_verified"])
+
 
 
 if __name__ == "__main__":

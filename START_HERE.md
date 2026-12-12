@@ -62,7 +62,35 @@ Switch lanes anytime per batch by saying *"Run this batch with Lane B direct tra
 2. **Two-Scope Surgical Errata for `POSTED` Chapters, Intentional `bulk-replace` & Hybrid / Mobile-Only**
    - **Scope 1 (in-scope / authorized chapters):** Automatically backs up the pre-edit snapshot under `history/posted_readers/`, applies atomic WAL patches (`apply-reader`, `sync-manual-edit`, or Python `bulk-replace`) with `--ceo-override --reason "..."` (or `--ceo-override-posted --reason "..."`), and supports discrete `--chapters 102,107,144` plus `--publish-only` scoped export (no duplicate `FULL_Reader.txt`).
    - **Scope 2 (older published chapters outside the current batch):** Always scans read-only first (`python -B untw.py radar sweep-posted --novel <id> --term "..."`) and asks explicit user confirmation before expanding edits.
-   - **Mobile-Only / Hybrid, Selective Download & Antigravity Remote Control:** Run zero-PC on phone + Google Drive + Gemini Tasks (**Variant B** in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md)), sync your existing PC folder via Drive Desktop (**Variant A: PC Hybrid**; optional sharing: share the same folder with Editor access and create the Skill on each additional Google account), or control your running Antigravity PC remotely in 3 steps (Settings -> Remote Control -> `https://antigravity.google.com` -> Remote tab). In Gemini Tasks (both PC Hybrid & Mobile-Only, Main & subagents), AI uses **Selective Download / On-Demand Loading** — loading lightweight Core code intact (bounded parallel downloads, 0-byte file materialization when Drive size is 0, exact relative paths) while strictly scoping heavy `novels/` data to the active novel/batch, reusing valid sandbox files in-session, and excluding other novels, `.git/`, caches, and unrelated history/exports. *Runtime note:* Gemini Tasks sandbox may enforce `POLICY_DECISION_DENY` on direct Hako network calls (do not bypass; run Hako crawl/publish on PC or use `publish_bundle.json` Cloud -> PC handoff). Upgrade in place anytime with `python -B untw.py upgrade --zip <release.zip>`.
+   - **Mobile-Only / Hybrid, Complete System Bootstrap & Antigravity Remote Control:** Run zero-PC on phone + Google Drive + Gemini Tasks (**Variant B** in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md)), sync your existing PC folder via Drive Desktop (**Variant A: PC Hybrid**; optional sharing: share the same folder with Editor access and create the Skill on each additional Google account), or control your running Antigravity PC remotely in 3 steps (Settings -> Remote Control -> `https://antigravity.google.com` -> Remote tab). In Gemini Tasks (both PC Hybrid & Mobile-Only, Main & subagents), AI **hydrates the entire canonical lightweight working system** at session start (bounded parallel downloads, 0-byte file materialization when Drive size is 0, exact relative paths, verified `diagnose OK`) plus the active novel's complete lightweight authority files, then fetches heavy `novels/` source/history data selectively (`PINNED_PRIMARY` uses pinned canonical corrected source without eager `ORIGINAL`/`WITNESSES`, reuses valid sandbox files in-session, and excludes other novels, `.git/`, caches, `_drive_superseded/`, and unrelated history/exports). *Runtime note:* Gemini Tasks sandbox may enforce `POLICY_DECISION_DENY` on direct Hako network calls (do not bypass; run Hako crawl/publish on PC or use `publish_bundle.json` Cloud -> PC handoff). Upgrade in place anytime with `python -B untw.py upgrade --zip <release.zip>`.
+
+---
+
+<a id="hako"></a>
+
+### Optional Hako publishing
+
+> “Preview chapters 21–24 for volume 2. Keep the note in chapter 22 at the same phrase. Wait before posting.”
+
+Name the novel and the change. The assistant prepares the files, checks the volume and chapter IDs and shows the proposed changes. Keep chapters that require rich formatting or anchored notes out of a plain-text batch.
+
+| Goal | What the assistant does |
+| --- | --- |
+| Retrieve authorized text | Preview the table of contents, select volumes, a range or individual chapters, resume or update a saved download, and rebuild TXT, Markdown or EPUB 3 offline. |
+| Preserve notes | Place `[[note: explanation]]` after the phrase. Keep notes inline, collect endnotes or omit notes from the export on request. EPUB 3 supports linked footnotes. |
+| Publish and revise | Create one chapter or upload a batch of 1–20 plain-text chapters up to 5 MB. Update existing chapters by ID, move or reorder chapters, and create, edit, reposition or remove notes. |
+| Manage volumes and deletions | Create, rename and reorder volumes. Delete only empty volumes. Send one deletion request per chapter ID and distinguish a pending moderator request from a confirmed deletion. Never remove comments automatically. |
+
+**Mobile-Only** users can prepare exports and post manually in a browser. With **Hybrid**, hand the bundle to the PC and verify its SHA-256 before use. **On PC**, authenticated actions require Playwright and a local browser profile outside synced folders. Keep passwords and cookies out of chat.
+
+Review the target and changes before submission. If the outcome is unclear, the assistant stops to reconcile it without retrying. Exporting a file leaves publication status unchanged.
+
+<details>
+<summary>Preview commands for operators</summary>
+
+Check `publish --help` first. If `manage` is unavailable, stop after export. For novel `N` and a fresh run ID `RUN`, the assistant prepares `novels/<novel_id>/staging/RUN/request.json` and runs `python -B untw.py publish manage --novel N --packet RUN` to produce `prepared.json`. Add `--apply` only with consent covering the exact data and operation. For updates to multiple mapped IDs, use a separate `update.json` packet with `publish sync --novel N --batch B --packet RUN`.
+
+</details>
 
 ---
 

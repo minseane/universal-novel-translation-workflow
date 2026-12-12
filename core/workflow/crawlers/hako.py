@@ -499,7 +499,10 @@ def fetch_html_with_mirror_failover(
             with opener.open(req, timeout=t_out) as resp:
                 return int(getattr(resp, "status", 200)), resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as he:
-            return int(he.code), he.read().decode("utf-8", errors="replace")
+            if he.code == 429:
+                retry = he.headers.get("Retry-After") if he.headers else None
+                raise HakoCrawlError(c.EXIT_IO, "HAKO_RATE_LIMIT", f"HTTP 429, stop. Retry-After: {retry}")
+            return int(he.code), ""
 
     fn = fetcher or _default_fetch
     last_err = ""
@@ -509,11 +512,20 @@ def fetch_html_with_mirror_failover(
             cand += f"?{parsed.query}"
         try:
             status, body = fn(cand, timeout)
-            if status == 200 and body.strip():
-                return cand, body
-            last_err = f"{cand}: HTTP {status}"
+        except urllib.error.HTTPError as exc:
+            status, body = exc.code, ""
+        except (TimeoutError, ConnectionError, urllib.error.URLError) as exc:
+            last_err = type(exc).__name__
+            continue
+        except HakoCrawlError:
+            raise
         except Exception as exc:
-            last_err = f"{cand}: {exc}"
+            raise HakoCrawlError(c.EXIT_IO, "HAKO_FETCH_STOP", type(exc).__name__) from exc
+        if status == 200 and body.strip() and not re.search(r"""<form\b[^>]*action=["'][^"']*/login["']""", body, re.I):
+            return cand, body
+        if status not in (500, 502, 503, 504):
+            raise HakoCrawlError(c.EXIT_IO, "HAKO_HTTP_STOP", f"HTTP {status}: stop without mirror retry.")
+        last_err = f"HTTP {status}"
     raise HakoCrawlError(c.EXIT_IO, "HAKO_ALL_MIRRORS_FAILED", f"All Hako mirrors failed: {last_err}")
 
 

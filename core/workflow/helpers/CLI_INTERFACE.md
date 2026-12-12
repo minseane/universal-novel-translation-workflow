@@ -111,3 +111,39 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 | `python -B untw.py patch bulk-replace` / `commit-deltas` | `bulk-replace --novel --batch --find --replace [--chapters --reason]`; `commit-deltas [--expected-authority-version N --delta-id ID --stage-context maintenance]` | Fast deterministic multi-chapter find/replace with backup/rollback; P0 CAS + idempotent NOOP replay + direct maintenance commits. Unified `--ceo-override --reason` replaces legacy receipt JSON boilerplate across helpers. |
 | `python -B untw.py export w5-export` | `--note-mode keep\|endnotes\|strip`, `--publish-only --chapters <sel>` | Universal `[[note: ...]]` rendering (EPUB 3 footnotes incl. RTL, `export_manifest.json` sidecar) and surgical `--publish-only --chapters` scoped A51 export. |
 | `python -B untw.py crawl` / `publish` | `crawl doctor\|[--source hako] ...`; `publish [--target hako] doctor\|sync\|export-bundle\|plan-delete ...` | Optional pluggable crawler & publisher adapters (stdlib Core, lazy optional `.[hako]` Playwright, zero-orphan note diff, Smart Delete Router, Cloud -> PC `publish_bundle.json`). |
+
+### Hako HTTP
+
+Use the same commands for natural-language requests. Start with read-only inspection. Keep W5 and W6 independent of publishing.
+
+- `inspect --site https://docln.sbs --category convert --series SERIES --book BOOK --id ID --json` reads the signed-in owner's order and editor hashes. Repeat `--id` for a bounded selection. Categories are `convert`, `translation` and `original`. Shared listings are read-only. Use the existing OS-local profile. Stop on login, access denial or rate limiting.
+- `verify-bundle --folder DIR --sha256 DIGEST` checks the trusted bundle digest, manifest and every listed chapter before use.
+- `sync --novel N --batch B` previews Reader changes. UNMAPPED requires verified adoption. A TOC title, a missing chapter and a seed never grant create or retry rights. Native TXT batch is create-only.
+- `sync --novel N --batch B --site SITE --packet RUN` previews scoped HTTP updates against a mapped ledger. Add `--apply` only with separate Group D approval. The legacy canary switch cannot authorize writes. Keep a private folder under `novels/<novel_id>/staging/RUN/` with `update.json` and its own `staging/egress_consent.json` covering the exact update bytes for service hako. Never reuse another run's consent.
+- The packet contains novel, batch, site, series and book IDs as strings, category, owner self, purpose update, timezone-aware expires, order_sha256 from inspection and ordered items. Each item has integer chapter_num, before and after (chapter_id, title, complete, content as exact editor strings), reason, allow_title and edits as unique literal [old, new] text pairs. Preserve markup and completion. An unknown submit blocks the next write. Inspect by ID and compare the saved before and intended hashes before resolving it. Never replay on a title match.
+- `plan-delete --novel N --chapters 101-102 --reason N/a` previews both mapped IDs in one selection. Read `native.serial_forms` for the individual operations and `native.expected_topic_comments` for the estimate. Older chapters normally generate one request each. A consolidated draft is for review only. A volume targets its entire membership. Removing a comment does not verify cancellation by moderators.
+### Native administration on PC
+
+Run `publish manage --novel N --packet RUN --site SITE --json` through the product launcher. Given a natural-language instruction, the assistant prepares one private `novels/<novel_id>/staging/RUN/request.json`, previews the actual selection, then uses the same command with `--apply` only after approval. Users need not write JSON. Reuse a selection for several chapters, never use a volume as a range shortcut.
+
+Example request for a move after confirming the IDs in the owner's listing
+
+```json
+{"run":"move_one","novel":"demo","site":"https://docln.sbs","series":"12","category":"convert","book":"34","op":"move","id":"56","destination":"78","expires":"2030-01-01T10:00:00+07:00"}
+```
+
+Use the real expiry for the current operation. Each request needs run, novel, site, series, category, op, expires and the current book ID except where indicated. All IDs are decimal strings. Previews read official forms and save a private `prepared.json` with the approved baseline, editor backup where applicable and exact fields. Use a fresh run name if changing the plan. Use the standard Group D receipt in `RUN/staging/egress_consent.json` for service `hako`, novel_id N and allowed_files entry with relpath `prepared.json` and the preview SHA-256. No cookies or tokens belong in these files. The publisher only sends business fields to Hako.
+
+| op | Additional input and behavior |
+|---|---|
+| create-book / rename-book | title. Omit book for creation. Rename preserves an empty download field and stops on an existing download. |
+| order-books / order-chapters | order is the full permutation of book or chapter IDs. Omit book for order-books. |
+| create | title, content as editor HTML, complete as "0" or "1" (default "1"). |
+| batch | rows of title and plain text in the text field. 1–20 chapters, at most 5,000,000 UTF-8 bytes. No note anchors or HTML. Creation only. |
+| move | id of the chapter and destination book ID. Move appends. Use order-chapters for a specific position. |
+| edit | id, reason, before_sha256 from inspect and intended title, content or complete. Use the exact editor HTML, preserve images and reuse [noteID] to move a note. Remove its anchor before deleting a note. Use sync for literal selective text changes. |
+| note-create / note-edit / note-delete | id of the chapter. Set content for creation and editing. For editing or deletion, supply note_id. Use the returned new ID to attach the note with edit. |
+| delete | ids is a nonempty list in the current book. Optional reason defaults to N/a. One form per chapter. PENDING_REQUEST refers to a new matching comment in topic 1610. Do not auto-post or remove comments. |
+| delete-book | Exact title, empty membership verified independently, optional reason. Never use for selected chapters. |
+
+Keep the run folder and private ledger together. A completed run returns its receipts without resubmitting. If the outcome is unknown, run the same command with `--reconcile` instead of `--apply`. It reads the server and closes the outstanding entry only on an exact match. If creation evidence is missing, keep it unresolved for manual review. Only if the owner confirms that nothing was submitted, use `--reconcile --confirm-unapplied SHA256` with the original packet digest. This checks that the whole plan and baseline are unchanged, closes the run locally and forbids replay. Never infer creation from a title.

@@ -1044,6 +1044,8 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_PRIOR_EXPORT_RECEIPT", "Prior export_receipt.json must be an object with files{}.")
                 hex64_re = re.compile(r"^[0-9a-f]{64}$")
                 for stale_fname, expected_sha in prev_rcpt["files"].items():
+                    if isinstance(stale_fname, str) and stale_fname.lower() == "export_manifest.json":
+                        continue
                     if (
                         not isinstance(stale_fname, str)
                         or not stale_fname
