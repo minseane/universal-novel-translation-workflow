@@ -27,6 +27,7 @@ dist/
 .tmp.driveupload/
 .tmp.drivedownload/
 _drive_superseded/
+_gemini_tasks/
 .DS_Store
 Thumbs.db
 desktop.ini

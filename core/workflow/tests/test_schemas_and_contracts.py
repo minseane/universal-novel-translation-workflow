@@ -68,11 +68,24 @@ class TestSchemasAndContracts(unittest.TestCase):
         self.assertTrue(any("light_mode" in e for e in vs.validate_document("NOVEL_PROFILE", bad_scope)))
 
     def test_legacy_default_migration(self) -> None:
-        minimal_prefs = {"schema_version": 1}
+        minimal_prefs = {
+            "schema_version": 1,
+            "adaptive_level_enabled": True,
+            "guidance_level": "standard",
+            "level_nudge_shown": False,
+        }
+        # Raw strict validation rejects retired communication-level keys
+        self.assertTrue(vs.validate_document("USER_PREFERENCES", minimal_prefs, apply_defaults=False))
+        # Legacy default loader strips ONLY the 3 retired keys while preserving strict validation
         migrated = vs.apply_legacy_defaults("USER_PREFERENCES", minimal_prefs)
         self.assertEqual(vs.validate_document("USER_PREFERENCES", migrated), [])
-        self.assertFalse(migrated["level_nudge_shown"])
-        self.assertEqual(migrated["guidance_level"], "standard")
+        for retired_k in ("adaptive_level_enabled", "guidance_level", "level_nudge_shown"):
+            self.assertNotIn(retired_k, migrated)
+        self.assertEqual(migrated["language"], "en")
+        self.assertEqual(migrated["session_habit"], "recommended")
+        # Unknown keys are still rejected strictly
+        bad_unknown = vs.apply_legacy_defaults("USER_PREFERENCES", {"schema_version": 1, "unknown_key": 1})
+        self.assertTrue(vs.validate_document("USER_PREFERENCES", bad_unknown))
 
     def test_issues_11_column_csv_roundtrip_and_invalid_rejected(self) -> None:
         csv_ok = (

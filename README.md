@@ -68,9 +68,9 @@ python -B untw.py --help
 **Use `/new` the first time you bring a book into UNTW.** The assistant sets up the project folder, source, languages, style and translation method. For a book in progress, include any existing draft, glossary, rules or Skill. Identify the last chapter you published.
 
 - **Provide the essentials.** Give the book title, genre, source language, target language and original file.
-- **Share preferences if you have them.** Name your AI agent and any external translation app. Say how well you read the original, what voice you want in the translation and how much guidance you need.
+- **Share preferences if you have them.** Name your AI agent and any external translation app. Say how well you read the original and what voice you want in the translation.
 
-> /new [Book title], fantasy light novel, Japanese to English. I’m attaching the original and any draft, glossary, rules or Skill from my previous project. I use Antigravity and translate directly here. I read some Japanese. Keep a light, conversational tone and explain each step briefly.
+> /new [Book title], fantasy light novel, Japanese to English. I’m attaching the original and any draft, glossary, rules or Skill from my previous project. I use Antigravity and translate directly here. I read some Japanese. Keep a light, conversational tone.
 
 Review and confirm the settings the assistant proposes. If you plan to use an external app for a new book, name it during `/new` so the workflow can prepare the right files. For an existing project, resume with a stage, book title and chapter range.
 
@@ -104,7 +104,7 @@ Review and confirm the settings the assistant proposes. If you plan to use an ex
 
 > UNTW, run W1 for [book title], chapters 11–20.
 
-The assistant reads the source and saved progress for that stage. In Antigravity, open the project folder and give the stage, book and chapter range.
+The assistant reads the source and saved progress for that stage. In Gemini Tasks, UNTW uses a fast core startup bundle, supports splitting oversized source files into compact parts for smooth cloud work, and always summarizes key outputs for your approval before syncing final deliverables back to Drive. In Antigravity, open the project folder and give the stage, book and chapter range.
 
 ### Antigravity Remote Control
 
@@ -120,7 +120,7 @@ Enable **Remote Control** in Antigravity **Settings** on the computer. On your p
 - **Names, Genders & Relationships Stay Locked Across Thousands of Chapters:** Maintains one master glossary per novel, builds an automatic **Character Gender Guide** for every batch, and remembers how each pair of characters addresses one another — even when their relationship shifts at a specific chapter.
 - **Pick Up a Book You Already Started Translating:** Already 150 chapters into a translation with your own glossary? Bring your source, existing translation, and glossary/style files into UNTW — separating unpublished drafts from already-published chapters automatically — and continue cleanly without starting over.
 - **Your Manual Edits & Published Chapters Are Sacred — Yet Safely Patchable:** Polish any line yourself and save it with `/save-edits` so AI reviewers never overwrite your phrasing. Once chapters are marked published, UNTW locks them against accidental edits — and when readers report a typo in published chapters, UNTW automatically backs up the original snapshot, patches only the requested chapters, and exports publish-only updates cleanly.
-- **Full Transparency — You Always Have the Final Say:** Never guess what an AI proofreader changed. Review every suggested edit side by side in full and approve or reject anything in one reply.
+- **Full Transparency & Plain-Language Replies — You Always Have the Final Say:** The assistant always communicates clearly without unnecessary technical jargon and adapts naturally to your questions. Review every suggested edit side by side in full and approve or reject anything in one reply.
 - **Language and genre presets:** Translate from Chinese, Japanese, Korean or English with settings for 16 target languages and 7 genres.
 - **Resume Exactly Where You Stopped:** Hit a rate limit or close your editor mid-batch? UNTW picks up from the exact unfinished chapter so you never pay to re-translate completed work.
 - **100% Local & Private by Default:** Your manuscripts, glossaries, and settings stay strictly on your own computer — never pushed to GitHub or uploaded to any cloud service unless you explicitly choose to.
@@ -180,7 +180,6 @@ Talk naturally in your own language — or type any of these shortcuts:
 | `/w5` | Lock published chapters and export clean **EPUB 3**, **Markdown**, **TXT**, or custom splits. |
 | `/w6` | Turn recurring fixes into permanent style & glossary lessons for future batches. |
 | `/save-edits` | Lock manual edits you made in your text editor so AI reviewers never undo them. |
-| `/level` | Choose how much guidance you want (`beginner`, `standard`, `veteran`, or `off`). |
 | `/upgrade` | Update UNTW safely without touching your novels or personal settings (see [UPGRADE.md](UPGRADE.md)). |
 
 ---

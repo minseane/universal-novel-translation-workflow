@@ -333,11 +333,10 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
                     term.setdefault("first_use", None)
                     term.setdefault("gender", "unknown")
     elif kind == "USER_PREFERENCES":
+        for _retired_k in ("adaptive_level_enabled", "guidance_level", "level_nudge_shown"):
+            out.pop(_retired_k, None)
         out.setdefault("language", "en")
-        out.setdefault("adaptive_level_enabled", True)
-        out.setdefault("guidance_level", "standard")
         out.setdefault("language_proficiency", {})
-        out.setdefault("level_nudge_shown", False)
         out.setdefault("session_habit", "recommended")
         out.setdefault("host_environment", None)
         out.setdefault("external_ai_assist", False)

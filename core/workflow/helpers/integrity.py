@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import importlib
+import io
 import json
 import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -3759,7 +3761,7 @@ def _check_candidate_leaks(workspace: Path, rel: str, text: str) -> list[str]:
 
 
 def _copy_workspace_for_tier3_staging(workspace: Path, stage_root: Path) -> None:
-    skip_dirs = {".git", "__pycache__", "build", "dist", ".pytest_cache", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded"}
+    skip_dirs = {".git", "__pycache__", "build", "dist", ".pytest_cache", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded", "_gemini_tasks"}
     for entry in sorted(workspace.iterdir()):
         name = entry.name
         if name in skip_dirs or name.endswith(".egg-info") or c.is_reparse_or_symlink(entry):
@@ -4439,7 +4441,8 @@ def cmd_system_apply(args: Any, workspace: Path) -> dict[str, Any]:
             journal_path.unlink()
     except _os_lock.LockBusyError as exc:
         raise c.UNTWError(c.EXIT_LOCK_BUSY, "SYSTEM_LOCK_BUSY", str(exc)) from exc
-    return {"status": "OK", "patch_id": patch_id, "rules_version": sv["rules_version"], "candidate_bundle_sha256": expected_bundle_sha}
+    hydration_refresh = maybe_refresh_core_hydration_zip(workspace)
+    return {"status": "OK", "patch_id": patch_id, "rules_version": sv["rules_version"], "candidate_bundle_sha256": expected_bundle_sha, "core_hydration_zip_refresh": hydration_refresh}
 
 
 _UPGRADE_MANAGED_ROOT_FILES = frozenset(
@@ -4477,7 +4480,7 @@ _UPGRADE_MANAGED_DIR_PREFIXES = (
     "tools/",
     "novels/_template/",
 )
-_UPGRADE_SKIP_PARTS = frozenset({"__pycache__", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded"})
+_UPGRADE_SKIP_PARTS = frozenset({"__pycache__", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded", "_gemini_tasks"})
 
 
 def _is_upgrade_managed_relpath(raw_rel: str) -> bool:
@@ -4745,6 +4748,7 @@ def cmd_upgrade_zip(args: Any, workspace: Path) -> dict[str, Any]:
 
         journal_path.unlink()
 
+    hydration_refresh = maybe_refresh_core_hydration_zip(workspace)
     return {
         "status": "UPGRADED_VERIFIED",
         "operation": "integrity.upgrade-zip",
@@ -4760,7 +4764,332 @@ def cmd_upgrade_zip(args: Any, workspace: Path) -> dict[str, Any]:
         "unchanged_count": len(unchanged_files),
         "novels_copied": 0,
         "user_data_untouched": True,
+        "core_hydration_zip_refresh": hydration_refresh,
     }
+
+
+# ---------------------------------------------------------------------------
+# WP-E: Gemini Tasks-Only Derived Core Hydration ZIP (stdlib-only, 0 PC impact)
+# ---------------------------------------------------------------------------
+
+_CORE_HYDRATION_META_NAME = "_CORE_HYDRATION_META.json"
+_CORE_HYDRATION_MAX_FILE_BYTES = 20 * 1024 * 1024
+_CORE_HYDRATION_MAX_TOTAL_BYTES = 64 * 1024 * 1024
+_CORE_HYDRATION_SKIP_TOP = frozenset({
+    ".git",
+    "user_config",
+    "assets",
+    "releases",
+    "_drive_superseded",
+    "_gemini_tasks",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+})
+_CORE_HYDRATION_SKIP_PARTS = frozenset({
+    "__pycache__",
+    ".git",
+    ".tmp.driveupload",
+    ".tmp.drivedownload",
+    "_drive_superseded",
+    "_gemini_tasks",
+})
+_CORE_HYDRATION_SKIP_NAMES = frozenset({
+    "desktop.ini",
+    "thumbs.db",
+    ".ds_store",
+    ".gitignore",
+    ".gitattributes",
+    ".active_helpers.json",
+    ".system.lock",
+})
+
+
+def collect_core_hydration_files(workspace: Path) -> tuple[dict[str, Any], str, dict[str, bytes], int, int]:
+    """Collect 100% of SYSTEM_VERSIONS tracked files (incl. 9 .github bridges) + static operational non-manifest files."""
+    ws_real = workspace.resolve()
+    sv_rel = "core/shared/system_patches/SYSTEM_VERSIONS.json"
+    sv_path = c.assert_no_junction_escape(ws_real / sv_rel, ws_real)
+    if not sv_path.is_file():
+        raise c.UNTWError(c.EXIT_IO, "SYSTEM_VERSIONS_MISSING", f"Missing {sv_rel} in workspace {ws_real}")
+    sv_bytes = c.read_bytes_strict(sv_path)
+    sv_sha = c.sha256_bytes(sv_bytes)
+    sv_doc = vs.strict_json_loads(sv_bytes.decode("utf-8", errors="strict"))
+    tracked_meta = sv_doc.get("tracked_files")
+    if not isinstance(tracked_meta, dict) or not tracked_meta:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_SYSTEM_VERSIONS", "SYSTEM_VERSIONS.json missing tracked_files")
+
+    collected: dict[str, bytes] = {}
+    for rel, meta in sorted(tracked_meta.items()):
+        if not _is_safe_relpath(rel) or not isinstance(meta, dict):
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_SYSTEM_VERSIONS", f"Invalid tracked_files entry: {rel!r}")
+        fp = c.assert_no_junction_escape(ws_real / rel, ws_real)
+        if not fp.is_file() or fp.is_symlink():
+            raise c.UNTWError(c.EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"Tracked file missing on disk: {rel}")
+        raw = c.read_bytes_strict(fp)
+        if c.sha256_bytes(raw) != meta.get("sha256"):
+            raise c.UNTWError(c.EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"Tracked file SHA drift for {rel}")
+        collected[rel] = raw
+    tracked_count = len(collected)
+
+    for fp in sorted(ws_real.rglob("*")):
+        if not fp.is_file() or fp.is_symlink():
+            continue
+        rel_p = fp.relative_to(ws_real)
+        parts = rel_p.parts
+        if not parts:
+            continue
+        if parts[0] in _CORE_HYDRATION_SKIP_TOP:
+            continue
+        if any(pt in _CORE_HYDRATION_SKIP_PARTS for pt in parts):
+            continue
+        if parts[0] == "novels" and (len(parts) < 2 or parts[1] != "_template"):
+            continue
+        if parts[0] == ".github" and len(parts) >= 2 and parts[1] == "workflows":
+            continue
+        if fp.name.lower() in _CORE_HYDRATION_SKIP_NAMES or fp.suffix.lower() in {".pdf", ".pyc", ".pyo"}:
+            continue
+        rel = rel_p.as_posix()
+        if rel in collected:
+            continue
+        if rel.startswith(("core/shared/system_patches/backups/", "core/shared/system_patches/applied/", "core/shared/system_patches/pending/")):
+            if fp.name != ".gitkeep":
+                continue
+        if fp.name.startswith(".") and ".tmp." in fp.name:
+            continue
+        c.assert_no_junction_escape(fp, ws_real)
+        collected[rel] = c.read_bytes_strict(fp)
+
+    extra_count = len(collected) - tracked_count
+    return sv_doc, sv_sha, dict(sorted(collected.items())), tracked_count, extra_count
+
+
+def build_core_hydration_zip(workspace: Path, out_zip: Path | None = None) -> dict[str, Any]:
+    """Build deterministic _gemini_tasks/CORE_HYDRATION.zip with full static operational set & CRC readback."""
+    ws_real = workspace.resolve()
+    sv_doc, sv_sha, files_map, tracked_count, extra_count = collect_core_hydration_files(ws_real)
+    target_zip = out_zip if out_zip is not None else (ws_real / "_gemini_tasks" / "CORE_HYDRATION.zip")
+    if not target_zip.is_absolute():
+        target_zip = ws_real / target_zip
+    c.assert_no_junction_escape(target_zip, ws_real)
+    target_zip.parent.mkdir(parents=True, exist_ok=True)
+
+    meta_files = {
+        rel: {"sha256": c.sha256_bytes(raw), "bytes": len(raw)}
+        for rel, raw in files_map.items()
+    }
+    meta_doc = {
+        "schema_version": 1,
+        "workspace_kind": "UNTW",
+        "rules_version": sv_doc.get("rules_version"),
+        "system_versions_sha256": sv_sha,
+        "tracked_count": tracked_count,
+        "extra_count": extra_count,
+        "total_files": len(files_map),
+        "raw_total_bytes": sum(len(v) for v in files_map.values()),
+        "files": meta_files,
+    }
+    meta_bytes = (json.dumps(meta_doc, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        mi = zipfile.ZipInfo(_CORE_HYDRATION_META_NAME, date_time=(2026, 1, 1, 0, 0, 0))
+        mi.compress_type = zipfile.ZIP_DEFLATED
+        zf.writestr(mi, meta_bytes)
+        for rel, raw in files_map.items():
+            zi = zipfile.ZipInfo(rel, date_time=(2026, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(zi, raw)
+    zip_bytes = buf.getvalue()
+    c.atomic_write_bytes(target_zip, zip_bytes, allowed_root=ws_real)
+    zip_sha = c.sha256_file(target_zip)
+    if zip_sha != c.sha256_bytes(zip_bytes):
+        raise c.UNTWError(c.EXIT_IO, "READBACK_SHA_MISMATCH", f"Readback SHA mismatch for {target_zip}")
+    with zipfile.ZipFile(target_zip, mode="r") as zf:
+        bad = zf.testzip()
+        if bad is not None:
+            raise c.UNTWError(c.EXIT_IO, "CORE_ZIP_CRC_FAILED", f"CRC failure in built Core hydration ZIP: {bad}")
+    return {
+        "status": "OK",
+        "action": "build",
+        "zip_path": str(target_zip),
+        "zip_sha256": zip_sha,
+        "zip_bytes": len(zip_bytes),
+        "raw_total_bytes": meta_doc["raw_total_bytes"],
+        "system_versions_sha256": sv_sha,
+        "rules_version": sv_doc.get("rules_version"),
+        "tracked_count": tracked_count,
+        "extra_count": extra_count,
+        "total_files": len(files_map),
+    }
+
+
+def extract_core_hydration_zip(zip_path: Path, target_dir: Path, *, live_system_versions_path: Path) -> dict[str, Any]:
+    """Point-1 Anti-Mixed-Generation safe extraction into clean sandbox verified against live SYSTEM_VERSIONS.json."""
+    if not zip_path.is_file() or zip_path.is_symlink():
+        raise c.UNTWError(c.EXIT_IO, "CORE_ZIP_MISSING", f"Core hydration ZIP not found: {zip_path}")
+    if not live_system_versions_path.is_file() or live_system_versions_path.is_symlink():
+        raise c.UNTWError(c.EXIT_IO, "LIVE_SYSTEM_VERSIONS_MISSING", f"Live SYSTEM_VERSIONS.json not found: {live_system_versions_path}")
+
+    live_sv_bytes = c.read_bytes_strict(live_system_versions_path)
+    live_sv_sha = c.sha256_bytes(live_sv_bytes)
+    live_sv_doc = vs.strict_json_loads(live_sv_bytes.decode("utf-8", errors="strict"))
+    live_tracked = live_sv_doc.get("tracked_files")
+    if not isinstance(live_tracked, dict) or not live_tracked:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_SYSTEM_VERSIONS", "Live SYSTEM_VERSIONS.json missing tracked_files")
+
+    members: dict[str, bytes] = {}
+    total_uncompressed = 0
+    try:
+        with zipfile.ZipFile(zip_path, mode="r") as zf:
+            seen_names: set[str] = set()
+            seen_norm_names: set[str] = set()
+            for info in zf.infolist():
+                name = info.filename
+                if info.is_dir():
+                    continue
+                norm_key = Path(name.replace("\\", "/")).as_posix().casefold()
+                if name in seen_names or norm_key in seen_norm_names:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_DUPLICATE_MEMBER", f"Duplicate or case-colliding ZIP member: {name}")
+                seen_names.add(name)
+                seen_norm_names.add(norm_key)
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if unix_mode == stat.S_IFLNK:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_SYMLINK_FORBIDDEN", f"Symlink member forbidden in Core ZIP: {name}")
+                if name != _CORE_HYDRATION_META_NAME:
+                    if not _is_safe_relpath(name):
+                        raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_UNSAFE_PATH", f"Unsafe path in Core ZIP: {name}")
+                    parts = Path(name).parts
+                    top_cf = parts[0].casefold()
+                    if top_cf in {"user_config", "_gemini_tasks", "_drive_superseded", ".git"}:
+                        raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_FORBIDDEN_MEMBER", f"Forbidden member in Core ZIP: {name}")
+                    if top_cf == "novels" and (len(parts) < 2 or parts[1].casefold() != "_template"):
+                        raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_FORBIDDEN_MEMBER", f"Active novel path forbidden in Core ZIP: {name}")
+                if info.file_size > _CORE_HYDRATION_MAX_FILE_BYTES:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_DECOMPRESSION_LIMIT", f"ZIP member exceeds per-file limit: {name}")
+                total_uncompressed += info.file_size
+                if total_uncompressed > _CORE_HYDRATION_MAX_TOTAL_BYTES:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_DECOMPRESSION_LIMIT", "Core ZIP exceeds total uncompressed budget")
+                data = zf.read(info)
+                if len(data) > _CORE_HYDRATION_MAX_FILE_BYTES:
+                    raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_DECOMPRESSION_LIMIT", f"Actual member size exceeds limit: {name}")
+                members[name] = data
+    except zipfile.BadZipFile as exc:
+        raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_CORRUPT", f"Corrupt Core hydration ZIP: {exc}") from exc
+
+    if _CORE_HYDRATION_META_NAME not in members:
+        raise c.UNTWError(c.EXIT_CONFLICT, "CORE_ZIP_MISSING_META", "Core hydration ZIP missing _CORE_HYDRATION_META.json")
+    meta_doc = vs.strict_json_loads(members.pop(_CORE_HYDRATION_META_NAME).decode("utf-8", errors="strict"))
+    if meta_doc.get("system_versions_sha256") != live_sv_sha:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "MIXED_GENERATION_CACHE_STALE",
+            f"Core hydration ZIP system_versions_sha256 ({meta_doc.get('system_versions_sha256')}) != live SYSTEM_VERSIONS.json ({live_sv_sha}); re-hydrate directly from Drive and refresh cache.",
+            {"cache_sv_sha256": meta_doc.get("system_versions_sha256"), "live_sv_sha256": live_sv_sha},
+        )
+
+    missing_tracked: list[str] = []
+    drifted_tracked: list[str] = []
+    for rel, tmeta in sorted(live_tracked.items()):
+        if rel not in members:
+            missing_tracked.append(rel)
+            continue
+        raw = members[rel]
+        if c.sha256_bytes(raw) != tmeta.get("sha256") or len(raw) != tmeta.get("bytes"):
+            drifted_tracked.append(rel)
+    if missing_tracked or drifted_tracked:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "CORE_ZIP_INCOMPLETE_OR_DRIFT",
+            f"Core hydration ZIP failed live manifest verification: missing={len(missing_tracked)}, drifted={len(drifted_tracked)}",
+            {"missing_tracked": missing_tracked[:20], "drifted_tracked": drifted_tracked[:20]},
+        )
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_real = target_dir.resolve()
+    for rel, raw in sorted(members.items()):
+        dest = c.assert_no_junction_escape(target_real / rel, target_real)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        c.atomic_write_bytes(dest, raw, allowed_root=target_real)
+
+    sv_dest = c.assert_no_junction_escape(target_real / "core/shared/system_patches/SYSTEM_VERSIONS.json", target_real)
+    sv_dest.parent.mkdir(parents=True, exist_ok=True)
+    c.atomic_write_bytes(sv_dest, live_sv_bytes, allowed_root=target_real)
+
+    return {
+        "status": "OK",
+        "action": "extract",
+        "target_dir": str(target_real),
+        "live_system_versions_sha256": live_sv_sha,
+        "rules_version": live_sv_doc.get("rules_version"),
+        "tracked_verified": len(live_tracked),
+        "extracted_files": len(members),
+        "extra_files": len(members) - len(live_tracked),
+    }
+
+
+def check_live_manifest_parity(workspace: Path, *, live_system_versions_path: Path) -> dict[str, Any]:
+    """Point-2 Anti-Mixed-Generation check before Core-dependent writes or cache refreshes."""
+    ws_real = workspace.resolve()
+    sandbox_sv = c.assert_no_junction_escape(ws_real / "core/shared/system_patches/SYSTEM_VERSIONS.json", ws_real)
+    if not sandbox_sv.is_file():
+        raise c.UNTWError(c.EXIT_IO, "SANDBOX_SYSTEM_VERSIONS_MISSING", f"Sandbox SYSTEM_VERSIONS.json missing: {sandbox_sv}")
+    if not live_system_versions_path.is_file():
+        raise c.UNTWError(c.EXIT_IO, "LIVE_SYSTEM_VERSIONS_MISSING", f"Live SYSTEM_VERSIONS.json missing: {live_system_versions_path}")
+    sandbox_sha = c.sha256_file(sandbox_sv)
+    live_sha = c.sha256_file(live_system_versions_path)
+    if sandbox_sha != live_sha:
+        raise c.UNTWError(
+            c.EXIT_CONFLICT,
+            "MIXED_GENERATION_DRIFT",
+            f"Sandbox SYSTEM_VERSIONS.json ({sandbox_sha}) drifted from live Drive SYSTEM_VERSIONS.json ({live_sha}); halt write and re-hydrate.",
+            {"sandbox_sv_sha256": sandbox_sha, "live_sv_sha256": live_sha},
+        )
+    return {
+        "status": "MATCH",
+        "action": "check-live-manifest",
+        "system_versions_sha256": sandbox_sha,
+    }
+
+
+def maybe_refresh_core_hydration_zip(workspace: Path) -> dict[str, Any]:
+    """Non-fatal post-Core-change refresh ONLY when _gemini_tasks/ exists (zero PC-only impact)."""
+    ws_real = workspace.resolve()
+    gt_dir = ws_real / "_gemini_tasks"
+    if not gt_dir.is_dir() or gt_dir.is_symlink():
+        return {"refreshed": False, "reason": "pc_only_no_gemini_tasks_dir"}
+    try:
+        res = build_core_hydration_zip(ws_real)
+        return {
+            "refreshed": True,
+            "zip_sha256": res["zip_sha256"],
+            "total_files": res["total_files"],
+            "rules_version": res["rules_version"],
+        }
+    except Exception as exc:
+        return {"refreshed": False, "warning": f"Core hydration cache refresh failed (Core commit preserved): {exc}"}
+
+
+def cmd_core_hydration_zip(args: Any, workspace: Path | None) -> dict[str, Any]:
+    action = str(args.action)
+    if action == "build":
+        assert workspace is not None
+        out_p = Path(args.zip) if getattr(args, "zip", None) else None
+        return build_core_hydration_zip(workspace, out_zip=out_p)
+    if action == "extract":
+        if not getattr(args, "zip", None) or not getattr(args, "target_dir", None) or not getattr(args, "live_system_versions", None):
+            raise c.UNTWError(c.EXIT_USAGE, "MISSING_EXTRACT_ARGS", "extract requires --zip, --target-dir, and --live-system-versions")
+        return extract_core_hydration_zip(
+            Path(args.zip).resolve(),
+            Path(args.target_dir).resolve(),
+            live_system_versions_path=Path(args.live_system_versions).resolve(),
+        )
+    if action == "check-live-manifest":
+        assert workspace is not None
+        if not getattr(args, "live_system_versions", None):
+            raise c.UNTWError(c.EXIT_USAGE, "MISSING_LIVE_SV", "check-live-manifest requires --live-system-versions")
+        return check_live_manifest_parity(workspace, live_system_versions_path=Path(args.live_system_versions).resolve())
+    raise c.UNTWError(c.EXIT_USAGE, "INVALID_ACTION", f"Unsupported core-hydration-zip action: {action}")
 
 
 def cmd_system_recover(args: Any, workspace: Path) -> dict[str, Any]:
@@ -5180,7 +5509,15 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_uz.add_argument("--zip", required=True)
     p_uz.add_argument("--check-only", action="store_true")
 
+    p_chz = sub.add_parser("core-hydration-zip")
+    p_chz.add_argument("--action", required=True, choices=["build", "extract", "check-live-manifest"])
+    p_chz.add_argument("--zip", default=None)
+    p_chz.add_argument("--target-dir", default=None)
+    p_chz.add_argument("--live-system-versions", default=None)
+
     args = parser.parse_args(argv)
+    if args.subcmd == "core-hydration-zip" and args.action == "extract":
+        return c.EXIT_OK, cmd_core_hydration_zip(args, None), bool(args.json)
     workspace = c.resolve_workspace(args.workspace)
     role = "promoter" if args.subcmd in {"system-apply", "system-recover", "upgrade-zip"} else "helper"
 
@@ -5222,6 +5559,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             res = cmd_system_recover(args, workspace)
         elif args.subcmd == "upgrade-zip":
             res = cmd_upgrade_zip(args, workspace)
+        elif args.subcmd == "core-hydration-zip":
+            res = cmd_core_hydration_zip(args, workspace)
         else:
             raise c.UNTWError(c.EXIT_USAGE, "UNKNOWN_SUBCOMMAND", f"Unknown subcommand {args.subcmd}")
     return c.EXIT_OK, res, bool(args.json)

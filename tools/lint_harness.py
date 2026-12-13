@@ -138,7 +138,7 @@ def _git_tracked_files(repo_root: Path) -> list[str]:
         dirnames[:] = [
             d
             for d in dirnames
-            if d not in {".git", "__pycache__", "build", "dist", ".pytest_cache", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded"}
+            if d not in {".git", "__pycache__", "build", "dist", ".pytest_cache", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded", "_gemini_tasks"}
             and not d.endswith(".egg-info")
         ]
         rel_dir = Path(dirpath).relative_to(repo_root)

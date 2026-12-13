@@ -21,7 +21,7 @@ Do NOT create duplicate folders for these 5 meta-behaviors inside `.agents/skill
 
 | Host ADE | Auto-Loaded Entrypoint | Subagent Wrapper Dir | Conversational Keywords | Deterministic CLI |
 |---|---|---|---|---|
-| Antigravity | `AGENTS.md` + `.agents/rules/untw-safety-invariants.md` + `.agents/skills/untw-*` | `core/workflow/subagents/*.md` | `/new`, `/clean-source`, `/w1`..`/w6`, `/level`, `/save-edits`, `/upgrade` | `python -B untw.py <group> ...` |
+| Antigravity | `AGENTS.md` + `.agents/rules/untw-safety-invariants.md` + `.agents/skills/untw-*` | `core/workflow/subagents/*.md` | `/new`, `/clean-source`, `/w1`..`/w6`, `/save-edits`, `/upgrade` | `python -B untw.py <group> ...` |
 | Claude Code | `CLAUDE.md` -> `AGENTS.md` + `.agents/skills/untw-*` | `.claude/agents/*.md` | Same conversational keywords | Same `python -B untw.py` |
 | Codex CLI | `AGENTS.md` + `.agents/skills/untw-*` | `.codex/agents/*.toml` | Same conversational keywords | Same `python -B untw.py` |
 | Cursor | `.cursor/rules/untw-core.mdc` -> `AGENTS.md` + `.agents/skills/untw-*` | `.cursor/agents/*.md` | Same conversational keywords | Same `python -B untw.py` |

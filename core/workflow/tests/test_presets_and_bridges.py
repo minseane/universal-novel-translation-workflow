@@ -187,7 +187,7 @@ class TestPresetsAndBridges(unittest.TestCase):
             subprocess.run(git_base + ["clone", str(origin), str(live_git)], check=True, capture_output=True, env=env)
             (live_git / "novels" / "my_private_story").mkdir(parents=True)
             (live_git / "novels" / "my_private_story" / "MASTER_GLOSSARY.json").write_text('{"terms":["keep"]}\n', encoding="utf-8")
-            (live_git / "user_config" / "USER_PREFERENCES.json").write_text('{"guidance_level":"veteran"}\n', encoding="utf-8")
+            (live_git / "user_config" / "USER_PREFERENCES.json").write_text('{"session_habit":"freeform"}\n', encoding="utf-8")
             # Private user data MUST remain git-ignored (clean git status)
             st = subprocess.run(["git", "-C", str(live_git), "status", "--short"], check=True, capture_output=True, text=True, env=env)
             self.assertEqual(st.stdout.strip(), "")
@@ -202,7 +202,7 @@ class TestPresetsAndBridges(unittest.TestCase):
             self.assertIn("1.0.1", (live_git / "core" / "WORKSPACE.json").read_text(encoding="utf-8"))
             self.assertIn("# v1.0.1", (live_git / ".gitignore").read_text(encoding="utf-8"))
             self.assertIn("keep", (live_git / "novels" / "my_private_story" / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
-            self.assertIn("veteran", (live_git / "user_config" / "USER_PREFERENCES.json").read_text(encoding="utf-8"))
+            self.assertIn("freeform", (live_git / "user_config" / "USER_PREFERENCES.json").read_text(encoding="utf-8"))
 
             # Path B: Real ZIP release archive overlay using UPGRADE.md allowlist + archive leak scan
             rel_zip = base / "untw-1.0.1.zip"
@@ -220,7 +220,7 @@ class TestPresetsAndBridges(unittest.TestCase):
             (live_zip / "novels" / "my_private_story").mkdir(parents=True)
             (live_zip / "novels" / "my_private_story" / "MASTER_GLOSSARY.json").write_text('{"terms":["keep_zip"]}\n', encoding="utf-8")
             (live_zip / "user_config").mkdir(parents=True)
-            (live_zip / "user_config" / "USER_PREFERENCES.json").write_text('{"guidance_level":"veteran"}\n', encoding="utf-8")
+            (live_zip / "user_config" / "USER_PREFERENCES.json").write_text('{"session_habit":"freeform"}\n', encoding="utf-8")
 
             ext_dir = base / "extracted"
             with zipfile.ZipFile(rel_zip, "r") as zf:
@@ -237,7 +237,7 @@ class TestPresetsAndBridges(unittest.TestCase):
 
             self.assertIn("1.0.1", (live_zip / "core" / "WORKSPACE.json").read_text(encoding="utf-8"))
             self.assertIn("keep_zip", (live_zip / "novels" / "my_private_story" / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
-            self.assertIn("veteran", (live_zip / "user_config" / "USER_PREFERENCES.json").read_text(encoding="utf-8"))
+            self.assertIn("freeform", (live_zip / "user_config" / "USER_PREFERENCES.json").read_text(encoding="utf-8"))
 
             # Verify scan_archive catches nested private novels/ & non-UTF-8 text files inside a prefixed ZIP!
             bad_zip = base / "bad_release.zip"

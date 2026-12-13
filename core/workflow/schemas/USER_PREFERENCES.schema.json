@@ -6,22 +6,16 @@
   "required": [
     "schema_version",
     "language",
-    "adaptive_level_enabled",
-    "guidance_level",
     "language_proficiency",
-    "level_nudge_shown",
     "session_habit"
   ],
   "properties": {
     "schema_version": { "const": 1 },
     "language": { "type": "string", "minLength": 2 },
-    "adaptive_level_enabled": { "type": "boolean" },
-    "guidance_level": { "enum": ["beginner", "standard", "veteran"] },
     "language_proficiency": {
       "type": "object",
       "additionalProperties": { "enum": ["none", "basic", "strong"] }
     },
-    "level_nudge_shown": { "type": "boolean" },
     "session_habit": { "enum": ["recommended", "per_stage", "freeform"] },
     "host_environment": { "type": ["string", "null"] },
     "external_ai_assist": { "type": "boolean" },
