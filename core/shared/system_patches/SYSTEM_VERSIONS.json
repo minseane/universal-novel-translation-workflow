@@ -456,8 +456,8 @@
       "bytes": 187
     },
     "core/workflow/tests/test_adaptive_harness_block2.py": {
-      "sha256": "6701e39b0e253fdd094ca89d27e06f310d94fcdc7a43df899df7eb12d39b050d",
-      "bytes": 27124
+      "bytes": 27164,
+      "sha256": "b63c2e897221bf887788822760061f3252207802d6c96f875ab57cfa45059b69"
     },
     "core/workflow/tests/test_build2_parity.py": {
       "sha256": "484df65aec4259be78cd57abcbbe2d75b650626564908904621b7c3046c0ccc7",

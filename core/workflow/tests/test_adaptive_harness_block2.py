@@ -273,8 +273,9 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
         else:
             expected_count = None
 
-        with tempfile.TemporaryDirectory() as tmp:
-            ws_src = _copy_ws(Path(tmp))
+        with tempfile.TemporaryDirectory() as tmp_raw:
+            tmp = Path(tmp_raw).resolve()
+            ws_src = _copy_ws(tmp)
             # Seal ws_src SYSTEM_VERSIONS.json to match ws_src disk state cleanly
             sv_p = ws_src / "core" / "shared" / "system_patches" / "SYSTEM_VERSIONS.json"
             sv_doc = json.loads(sv_p.read_text(encoding="utf-8"))
