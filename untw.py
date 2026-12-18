@@ -64,7 +64,8 @@ def _validate_workspace_marker(candidate: Path, label: str) -> None:
     if (
         not isinstance(obj, dict)
         or type(obj.get("schema_version")) is not int
-        or obj.get("schema_version") != 1
+        or obj.get("schema_version") not in (1, 2)
+        or obj.get("workspace_id") != "untw-universal-workspace"
         or not isinstance(obj.get("workspace_id"), str)
         or not obj["workspace_id"].strip()
     ):
@@ -102,22 +103,22 @@ def _print_help() -> None:
     try:
         from core import __version__ as _ver
     except Exception:
-        _ver = "1.4.0"
+        _ver = "1.5.2"
     sys.stdout.write(
         f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
         "Usage:\n"
         "  python -B untw.py <group> [args...]\n\n"
         "Groups:\n"
-        "  batch      Novel onboarding, probing, converting, cleaning, W3 planning & batch lifecycle\n"
-        "  integrity  Checksums, Data-Egress Gate, W2/W3/RAW0/A51 verification & Tier-3 patching\n"
-        "  patch      Guarded Reader patching, Tier-2 7-file delta commits, /save-edits & compaction\n"
-        "  export     W5 multi-format & EPUB 3 export & freeze-exports\n"
+        "  batch      Novel onboarding, probing, converting, cleaning, drafting & bilingual review\n"
+        "  integrity  Checksums, delivery, translation checks and upgrades\n"
+        "  patch      term, apply-reader, bulk-replace\n"
+        "  export     W5 multi-format & EPUB 3 export\n"
         "  radar      Deterministic Layer-1 multilang radar & Layer-3 family sweep\n"
         "  crawl      Optional pluggable crawler / pull adapter (--source hako|doctor; resume, offline --rebuild)\n"
         "  publish    Optional pluggable publisher adapter (--target hako doctor|sync|export-bundle|plan-delete)\n"
-        "  diagnose   Read-only workspace, Python, helper-import, WAL/lock & Tier-3 health check (0 writes)\n"
-        "  context-budget  One-call read-only context budget & workload estimator (Main + subagents, 0 writes)\n"
+        "  hydrate    Verify an external manifest and extract Core into a clean folder\n"
+        "  diagnose   Read-only workspace, Python, helper-import, WAL/lock & upgrade health check (0 writes)\n"
         "  lint       Run harness integrity & leak sensor (tools/lint_harness.py)\n"
         "  bridges    Check or regenerate 5-ADE subagent bridges (tools/sync_agent_bridges.py)\n"
         "  upgrade    In-place crash-safe zero-novel-copy Core upgrade from official Release ZIP\n"
@@ -178,7 +179,7 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
             if (
                 isinstance(wdoc, dict)
                 and type(wdoc.get("schema_version")) is int
-                and wdoc.get("schema_version") == 1
+                and type(wdoc.get("schema_version")) is int and wdoc["schema_version"] in (1, 2)
                 and isinstance(wdoc.get("workspace_id"), str)
                 and wdoc["workspace_id"].strip()
             ):
@@ -208,8 +209,6 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
         "radar": "core.workflow.helpers.radar",
         "crawl": "core.workflow.crawlers.hako",
         "publish": "core.workflow.publishers.hako",
-        "context_budget": "core.workflow.helpers.context_budget",
-        "tool_obligations": "core.workflow.helpers.tool_obligations",
     }
     helper_imports: dict[str, str] = {}
     for h_key, mod_name in helper_map.items():
@@ -221,8 +220,7 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
             issues.append(f"HELPER_IMPORT_FAILED:{h_key}")
 
     sys_versions_ok = False
-    tier3_journal_pending = False
-    pending_t3_count = 0
+    upgrade_journal_pending = False
     novels_report: list[dict[str, object]] = []
     if ws_root is not None:
         ws_real = os.path.realpath(str(ws_root))
@@ -238,11 +236,10 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
             except OSError as exc:
                 p_items = []
                 issues.append(f"DIAGNOSE_IO_ERROR:pending:{exc}")
-            tier3_journal_pending = any(p.name.endswith("journal.json") for p in p_items)
-            pending_t3_count = sum(1 for p in p_items if p.name.endswith(".json") and not p.name.endswith("journal.json") and not p.name.startswith("."))
-            if tier3_journal_pending:
-                issues.append("TIER3_SWAP_JOURNAL_PENDING")
-                next_steps.append("Run 'python -B untw.py integrity system-recover --patch-id <id> --json'.")
+            upgrade_journal_pending = any(p.name.endswith("journal.json") for p in p_items)
+            if upgrade_journal_pending:
+                issues.append("UPGRADE_JOURNAL_PENDING")
+                next_steps.append("Run 'python -B untw.py integrity upgrade-recover --patch-id <id> --json'.")
         novels_dir = ws_root / "novels"
         if not _is_reparse_or_symlink_safe(novels_dir) and novels_dir.is_dir() and _is_within_real(novels_dir, ws_real):
             try:
@@ -256,27 +253,7 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
                 if novel_filter and nd.name.casefold() != novel_filter.casefold():
                     continue
                 nd_real = os.path.realpath(str(nd))
-                ab_p = nd / "ACTIVE_BATCHES.json"
-                active_cnt: int | None = 0
-                ab_err = None
-                if ab_p.exists() or ab_p.is_symlink():
-                    if _is_reparse_or_symlink_safe(ab_p) or not ab_p.is_file() or not _is_within_real(ab_p, nd_real):
-                        active_cnt = None
-                        ab_err = "UNSAFE_ACTIVE_BATCHES_LINK"
-                        issues.append(f"UNSAFE_ACTIVE_BATCHES_LINK:{nd.name}")
-                    else:
-                        try:
-                            ab_d = json.loads(ab_p.read_text(encoding="utf-8"))
-                            if isinstance(ab_d, dict) and isinstance(ab_d.get("active_batches"), list):
-                                active_cnt = len(ab_d["active_batches"])
-                            else:
-                                active_cnt = None
-                                ab_err = "INVALID_ACTIVE_BATCHES_SCHEMA"
-                                issues.append(f"CORRUPT_ACTIVE_BATCHES:{nd.name}")
-                        except Exception as exc:
-                            active_cnt = None
-                            ab_err = str(exc)
-                            issues.append(f"CORRUPT_ACTIVE_BATCHES:{nd.name}")
+                issues.extend(_novel_issues(nd))
                 wal_intents: list[Path] = []
                 wal_unverified = False
                 hist_dirs: list[Path] = []
@@ -300,6 +277,8 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
                             wal_unverified = True
                             issues.append(f"DIAGNOSE_IO_ERROR:{nd.name}:batches:{exc}")
                         for bdir in b_children:
+                            if bdir.name == ".gitkeep" and not _is_reparse_or_symlink_safe(bdir) and bdir.is_file():
+                                continue
                             if _is_reparse_or_symlink_safe(bdir) or not bdir.is_dir() or not _is_within_real(bdir, nd_real):
                                 wal_unverified = True
                                 issues.append(f"UNSAFE_WAL_DIR_LINK:{nd.name}:batches/{bdir.name}")
@@ -326,12 +305,10 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
                         wal_intents.append(ip)
                 if wal_intents:
                     issues.append(f"PENDING_WAL_INTENTS:{nd.name}:{len(wal_intents)}")
-                    next_steps.append(f"Run 'python -B untw.py batch resume --novel {nd.name} --batch <id> --session <sid> --json' to recover WAL intents.")
+                    next_steps.append(f"Run 'python -B untw.py batch recover --novel {nd.name} --intent <filename> --json' only after checking the unfinished write and its authorization.")
                 novels_report.append({
                     "novel_id": nd.name,
-                    "active_batches": active_cnt,
                     "pending_wal_intents": None if wal_unverified else len(wal_intents),
-                    "active_batches_error": ab_err,
                 })
 
     status = "OK" if not issues else ("ERROR" if (not py_supported or not ws_valid or any(v != "ok" for v in helper_imports.values())) else "WARN")
@@ -346,8 +323,7 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
         "workspace_root": str(ws_root) if ws_root is not None else str(cand),
         "workspace_valid": ws_valid,
         "system_versions_present": sys_versions_ok,
-        "tier3_recovery_pending": tier3_journal_pending,
-        "pending_tier3_patches": pending_t3_count,
+        "upgrade_recovery_pending": upgrade_journal_pending,
         "helper_imports": helper_imports,
         "novels": novels_report,
         "issues": issues,
@@ -364,6 +340,87 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
     return 0 if status != "ERROR" else 2
 
 
+def hydrate(argv):
+    import argparse, hashlib, stat, subprocess, zipfile
+    parser = argparse.ArgumentParser(prog="untw.py hydrate")
+    for key in ("zip","target-dir","live-system-versions"):
+        parser.add_argument("--"+key,required=True,type=Path)
+    opt = parser.parse_args(argv)
+    target = opt.target_dir.absolute()
+    try:
+        trusted = opt.live_system_versions.read_bytes()
+        manifest = json.loads(trusted)
+        files = manifest["tracked_files"].copy()
+        digest = lambda data: hashlib.sha256(data).hexdigest()
+        files["core/shared/system_patches/SYSTEM_VERSIONS.json"] = {"bytes":len(trusted),"sha256":digest(trusted)}
+        meta = "_CORE_HYDRATION_META.json"
+        if any(p.is_symlink() or getattr(os.path,"isjunction",lambda _:False)(p) for p in (target,*target.parents)) or (target.exists() and any(target.iterdir())):
+            raise ValueError("Choose an empty local directory")
+        with zipfile.ZipFile(opt.zip) as z:
+            if "untw.py" not in files or "core/workflow/helpers/integrity.py" not in files:
+                raise ValueError("Incomplete Core manifest")
+            names = z.namelist()
+            if set(names)!=set(files)|{meta} or len(names)!=len(set(x.casefold() for x in names)):
+                raise ValueError("Wrong archive members")
+            for info in z.infolist():
+                name = info.filename
+                if (any(k in ("",".","..") or k.endswith((" ",".")) for k in name.split("/"))
+                    or "\\" in name or ":" in name or stat.S_ISLNK(info.external_attr >> 16)
+                    or info.file_size > 64*1024*1024):
+                    raise ValueError("Unsafe archive member")
+                if name==meta:
+                    expected = dict(schema_version=1, workspace_kind="UNTW", rules_version=manifest["rules_version"],
+                                    system_versions_sha256=digest(trusted), files=files, tracked_count=len(files)-1,
+                                    extra_count=1,total_files=len(files),raw_total_bytes=sum(f["bytes"] for f in files.values()))
+                    if json.loads(z.read(info)) != expected:
+                        raise ValueError("Mixed generation")
+                elif info.file_size!=files[name]["bytes"] or digest(z.read(info))!=files[name]["sha256"]:
+                    raise ValueError(f"Content drift: {name}")
+            target.mkdir(parents=True,exist_ok=True)
+            for name in files:
+                path = target/name
+                path.parent.mkdir(parents=True,exist_ok=True)
+                if path.resolve()!=path or not path.is_relative_to(target):
+                    raise ValueError("Unsafe output")
+                with path.open("xb") as stream:
+                    stream.write(z.read(name))
+        return subprocess.run([sys.executable,"-B",str(target/"untw.py"),"integrity","core-hydration-zip",
+            "--action","check-live-manifest","--live-system-versions",str(opt.live_system_versions.resolve()),"--json"],
+            cwd=target,env={**os.environ,"UNTW_ROOT":str(target)}).returncode
+    except (OSError,KeyError,TypeError,ValueError,RuntimeError,zipfile.BadZipFile) as exc:
+        print("HYDRATION_REJECTED",exc,file=sys.stderr)
+        return 2
+
+
+def _novel_issues(nd):
+    junction = getattr(os.path,"isjunction",lambda p: bool(getattr(p.lstat(),"st_file_attributes",0)&1024))
+    def check(folder, expected):
+        for path in folder.iterdir():
+            name = path.name
+            clean = name.removesuffix(".gdoc").replace(" (1)","")
+            if clean!=name and (clean in expected or (folder/clean).is_file() or any(Path(k).stem==clean for k in expected)):
+                yield f"CHECK_DRIVE_COPY:{nd.name}/{folder.name}/{name}"
+        for key in expected:
+            if not (folder/key).is_file():
+                yield f"MISSING_PROJECT_FILE:{nd.name}/{folder.name}/{key}"
+    if nd.is_symlink() or junction(nd):
+        return
+    try:
+        yield from check(nd,("NOVEL_PROFILE.json","MASTER_GLOSSARY.json","CANON_STYLE.md"))
+        batches = nd/"batches"
+        if batches.is_dir() and not batches.is_symlink() and not junction(batches):
+            for folder in batches.iterdir():
+                state = folder/"BATCH_STATE.json"
+                if folder.is_symlink() or junction(folder) or not state.is_file() or state.is_symlink():
+                    continue
+                stage = json.loads(state.read_bytes()).get("stage")
+                expected = {"W2":["SOURCE_CLEAN.txt"],"W3":["SOURCE_CLEAN.txt"],"W4":["SOURCE_CLEAN.txt","RAW0.txt"],
+                            "W5":["Reader_CURRENT.txt"],"W6":["Reader_CURRENT.txt"]}
+                yield from check(folder,expected.get(stage,[]))
+    except (OSError,ValueError,AttributeError):
+        yield f"CHECK_PROJECT:{nd.name}"
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -372,19 +429,32 @@ def main(argv: list[str] | None = None) -> int:
             except Exception:
                 pass
 
+    command = list(sys.argv[1:] if argv is None else argv)
+    if command[:1]==["hydrate"]:
+        return hydrate(command[1:])
+    # The Core archive deliberately omits the project marker. Only this read-only
+    # parity check is meaningful before retrieving the independent workspace.
+    if (len(command)==7 and command[:5]==["integrity","core-hydration-zip","--action",
+            "check-live-manifest","--live-system-versions"] and command[-1]=="--json"
+            and not (DEFAULT_ROOT/"core/WORKSPACE.json").exists()
+            and (DEFAULT_ROOT/"core/workflow/helpers/integrity.py").is_file()):
+        from core.workflow.helpers import integrity
+        try:
+            result = integrity.check_live_manifest_parity(DEFAULT_ROOT,live_system_versions_path=Path(command[5]))
+        except (OSError,ValueError,integrity.c.UNTWError) as exc:
+            print("HYDRATION_REJECTED",exc,file=sys.stderr)
+            return 2
+        print(json.dumps(result))
+        return 0
+    if not (Path(__file__).parent/"core/workflow/helpers/integrity.py").is_file() and not any(
+            (Path(folder)/"core/workflow/helpers/integrity.py").is_file() for folder in sys.path if folder):
+        print("CORE_NOT_HYDRATED: python -B untw.py hydrate --zip FILE --target-dir DIR --live-system-versions MANIFEST",file=sys.stderr)
+        return 2
     os.environ["GIT_TERMINAL_PROMPT"] = "0"
     env_val = os.environ.get("UNTW_ROOT")
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "diagnose":
         return _run_diagnose(args[1:], env_val)
-    if args and args[0] == "context-budget":
-        default_str = str(DEFAULT_ROOT)
-        if not sys.path or sys.path[0] != default_str:
-            sys.path.insert(0, default_str)
-        from core.workflow.helpers import context_budget as _cb  # noqa: PLC0415
-
-        return int(_cb.main(args[1:]))
-
     env_root: Path | None = None
     if env_val is not None and env_val != "":
         env_root = Path(env_val).resolve()
@@ -411,8 +481,6 @@ def main(argv: list[str] | None = None) -> int:
         "radar": "core.workflow.helpers.radar",
         "crawl": "core.workflow.crawlers.hako",
         "publish": "core.workflow.publishers.hako",
-        "context_budget": "core.workflow.helpers.context_budget",
-        "tool_obligations": "core.workflow.helpers.tool_obligations",
     }
     if group not in {"lint", "bridges", "upgrade"} and group not in helper_map:
         sys.stderr.write(f"ERROR: Unknown UNTW command group {group!r}. Run 'python untw.py --help'.\n")
@@ -491,13 +559,15 @@ def main(argv: list[str] | None = None) -> int:
         return int(mod.main(up_rest))
 
     mod_name = helper_map[group]
+    if "--json" in rest and "--" not in rest:
+        rest = ["--json", *[arg for arg in rest if arg != "--json"]]
     if root is not None and not _has_cli_flag(rest, "--workspace") and not is_sub_help:
         rest = ["--workspace", str(root)] + rest
 
     try:
         mod = importlib.import_module(mod_name)
     except Exception:
-        if group == "integrity" and "system-recover" in rest:
+        if group == "integrity" and "upgrade-recover" in rest:
             import subprocess as _sp
             integ_py = (root or Path(__file__).resolve().parent) / "core" / "workflow" / "helpers" / "integrity.py"
             return int(_sp.run([sys.executable, "-B", str(integ_py), *rest], check=False).returncode)

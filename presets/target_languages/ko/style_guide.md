@@ -1,7 +1,7 @@
 # Target Language Style Guide — Korean (`ko`)
 
 > **Authorities:** National Institute of Korean Language (국립국어원 / NIKL) Loanword Orthography (`외래어 표기법`) & Spacing Standards (`한글 맞춤법`), Munpia/KakaoPage/Ridibooks webnovel editorial conventions, and Unicode CLDR `ko`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -11,7 +11,7 @@
   - Spoken dialogue: `"..."` or `“...”` (Korean webnovels strongly prefer straight `"..."` or curved `“...”`).
   - Unspoken internal thought: `'...'` or `‘...’` — strictly separated from spoken quotes!
   - System / Status windows / Skill names: `[ ... ]`, `< ... >`, `『 ... 』` (keep clean consistent delimiters).
-  - Ellipsis: `……` or `...` (lock ONE style at `/new`, default `...` in webnovels).
+  - Ellipsis: `……` or `...` (lock ONE style at `NEW`, default `...` in webnovels).
 - **Spacing (`띄어쓰기`) & NFC Hangul:** Maintain standard Korean word spacing (particles attached directly to preceding nouns; bound nouns like `수`, `것`, `때` spaced after modifiers: `할 수 있다`, `그럴 때`). Normalize NFC Hangul so decomposed Jamo never break glossary/radar checks.
 - **Narration Ending Lock:** Use literary plain form **`해라체` (`~다 / ~했다`)** for standard third-person narration (never mix `해요체` into third-person narration unless writing a deliberate conversational first-person narrator!).
 
@@ -39,8 +39,8 @@
 - **`[STYLE_OPTION]` Strategy by Source:**
   - **`zh`:** **Genre-dependent!**
     - *Xianxia / Wuxia / Historical (`선협 / 무협 / 고대`):* Read Chinese characters via **Sino-Korean (`한자 음독`)** (`金丹 -> 금단`, `筑基 -> 축기`, `青莲剑 -> 청련검`, `李白 -> 이백`) — standard for Korean martial/cultivation readers!
-    - *Modern Urban / Contemporary (`현대`):* NIKL Chinese loanword Hangul transcription (`베이징`, `리밍`) per editorial convention — lock once at `/new`!
-  - **`ja`:** Follow NIKL Japanese-to-Hangul orthography (`도쿄`, `하루카`, `가즈토` — NIKL writes word-initial Japanese `ka/ta/pa` as `가/다/바` without aspiration, e.g., `도쿄` not `토쿄`, `가즈토` not `카즈토`; if webnovel fan convention `카즈토` is preferred, lock that `[STYLE_OPTION]` consistently at `/new`!).
+    - *Modern Urban / Contemporary (`현대`):* NIKL Chinese loanword Hangul transcription (`베이징`, `리밍`) per editorial convention — lock once at `NEW`!
+  - **`ja`:** Follow NIKL Japanese-to-Hangul orthography (`도쿄`, `하루카`, `가즈토` — NIKL writes word-initial Japanese `ka/ta/pa` as `가/다/바` without aspiration, e.g., `도쿄` not `토쿄`, `가즈토` not `카즈토`; if webnovel fan convention `카즈토` is preferred, lock that `[STYLE_OPTION]` consistently at `NEW`!).
   - **`en`:** Follow NIKL English-to-Hangul orthography (`아서`, `엘레나`, `던전`, `헌터`, `스킬`) consistently across chapters.
 - **`[HARD]` Numbers:** `1 billion` (`en`) = **`10억`** (NEVER `1억`!); `10,000` = **`1만`**.
 

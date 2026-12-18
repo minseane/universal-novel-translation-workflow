@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UNTW Workspace Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "workspace_id",
+    "name",
+    "workspace_type",
+    "version",
+    "license",
+    "w3_lanes",
+    "novel_isolation",
+    "updated_date"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "workspace_id": {
+      "const": "untw-universal-workspace",
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workspace_type": {
+      "const": "standalone_universal_novel_workflow"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "license": {
+      "const": "AGPL-3.0-only"
+    },
+    "w3_lanes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "external_adapter",
+        "agent_direct"
+      ],
+      "properties": {
+        "external_adapter": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "tbl",
+              "ainiee",
+              "linguagacha",
+              "galtransl",
+              "generic_csv_md",
+              "custom"
+            ]
+          }
+        },
+        "agent_direct": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "worker_role",
+            "single_integrator"
+          ],
+          "properties": {
+            "worker_role": {
+              "const": "w3-chunk-translator"
+            },
+            "single_integrator": {
+              "const": true
+            }
+          }
+        }
+      }
+    },
+    "novel_isolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "novels_root",
+        "template_path",
+        "registered_novels"
+      ],
+      "properties": {
+        "novels_root": {
+          "const": "novels"
+        },
+        "template_path": {
+          "const": "novels/_template"
+        },
+        "registered_novels": {
+          "type": "array",
+          "maxItems": 0
+        }
+      }
+    },
+    "updated_date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    }
+  }
+}

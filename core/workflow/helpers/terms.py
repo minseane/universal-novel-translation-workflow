@@ -1,0 +1,186 @@
+"""Live meanings and chapter-specific renderings. Intervals are inclusive."""
+from __future__ import annotations
+import re
+
+DIMENSIONS = ("edition_id", "sense_id", "condition")
+
+
+def interval(row):
+    lo, hi = row.get("from_chapter", 1), row.get("through_chapter")
+    if type(lo) is not int or lo < 1 or hi is not None and (type(hi) is not int or hi < lo):
+        raise ValueError("Invalid chapter interval")
+    return lo, hi
+
+
+def set_use(term, rule):
+    """Replace just the intersection on this edition, sense and condition."""
+    lo, hi = interval(rule)
+    if not str(rule.get("target") or "").strip():
+        raise ValueError("Missing target")
+    if rule.get("sense_id") and rule["sense_id"] not in {s["sense_id"] for s in term.get("senses",[])}:
+        raise ValueError("Unknown sense")
+    keep = []
+    for old in term.get("uses", []):
+        a, b = interval(old)
+        if (any(old.get(k) != rule.get(k) for k in DIMENSIONS)
+                or b is not None and b < lo or hi is not None and a > hi):
+            keep.append(old)
+            continue
+        if a < lo:
+            keep.append(dict(old, through_chapter=lo - 1))
+        if hi is not None and (b is None or hi < b):
+            keep.append(dict(old, from_chapter=hi + 1))
+    term["uses"] = sorted(keep + [rule], key=lambda r: interval(r)[0])
+
+
+def single_name(term):
+    senses = term.get("senses") or []
+    return len(senses)==1 and senses[0].get("usage_type") in ("proper","proper_noun")
+
+
+def sync_name(term, previous):
+    if single_name(term) and term["senses"][0]["meaning"] == previous:
+        term["senses"] = [dict(term["senses"][0], meaning=term["target"])]
+
+
+def mismatches(terms):
+    return [t["canonical_id"] for t in terms if single_name(t)
+            and t.get("scope","global")=="global" and t.get("decision_status","approved")=="approved"
+            and t["senses"][0]["meaning"]!=t["target"]]
+
+
+def project(terms, edition=None, chapters=None, *, include_deprecated=False):
+    """Return copies. Conditional or mixed mappings belong in notes, never a flat table."""
+    numbers = tuple(chapters or ())
+    result = []
+    for term in terms:
+        if term.get("decision_status") == "deprecated":
+            if include_deprecated:
+                result.append(term)
+            continue
+        if not term.get("uses"):
+            result.append(term)
+            continue
+        rules = [r for r in term["uses"] if not edition or r.get("edition_id",edition)==edition]
+        active, labels = [], set()
+        for number in numbers or (None,):
+            matches = [r for r in rules if number is None or
+                       r.get("from_chapter",1) <= number and (r.get("through_chapter") is None or number <= r["through_chapter"])]
+            if number and edition:
+                matches = [r for r in matches if r.get("edition_id") or not any(
+                    x.get("edition_id") and all(r.get(k)==x.get(k) for k in DIMENSIONS[1:]) for x in matches)]
+            if not number or not any(not (r.get("condition") or r.get("sense_id")) for r in matches):
+                labels.add(term["target"])
+            for r in matches:
+                labels.add(r["target"])
+                if r not in active:
+                    active.append(r)
+        t = dict(term, uses=active)
+        if len(labels)==1:
+            t["target"] = next(iter(labels))
+            if t["target"] != term["target"]:
+                if term.get("senses"):
+                    from copy import deepcopy
+                    t["senses"] = deepcopy(term["senses"])
+                sync_name(t, term["target"])
+        else:
+            t["decision_status"] = "branch_c_watchlist"
+            if term["target"] not in labels:
+                t["target"] = " / ".join(sorted(labels))
+        notes = [f"C{r.get('from_chapter',1)}–{r.get('through_chapter','∞')} "
+                 + " ".join(str(r[k]) for k in DIMENSIONS if r.get(k)) + " → " + r["target"] for r in active]
+        if notes:
+            t["remark"] = " · ".join(filter(None,[term.get("remark"), *notes]))
+        result.append(t)
+    return result
+
+
+def next_id(terms, novel):
+    used = {t["canonical_id"] for t in terms}
+    ids = [m.groups() for k in used if (m := re.fullmatch(r"(.+?_TERM_)(\d+)",k))]
+    prefixes = {x for x,_ in ids}
+    if len(prefixes)>1:
+        raise ValueError("Mixed ID prefixes. Supply canonical_id for the new term.")
+    prefix = next(iter(prefixes), novel + "_TERM_")
+    return prefix + str(max((int(i) for _,i in ids),default=0)+1).zfill(max([4]+[len(i) for _,i in ids]))
+
+
+def scoped_notes(records, state, numbers=None):
+    return [r for r in records
+            if (not r.get("edition_id") or r["edition_id"]==state.get("edition_id"))
+            and (not r.get("batch_id") or r["batch_id"]==state.get("batch_id"))
+            and (r.get("scope")!="batch" or r.get("batch_id") or r.get("chapter_id") in state.get("active_chapters",[]))
+            and (not numbers or r.get("scope") in {"global","batch"} or r.get("chapter_id") in numbers)]
+
+
+def live_glossary(doc):
+    """Read pre-upgrade projects without rewriting or losing their archive."""
+    retired = {"target_lock","authority_tier","version","owner","occurrences_by_batch","change_history"}
+    if isinstance(doc,dict) and isinstance(doc.get("terms"),list):
+        return dict(doc,terms=[{k:v for k,v in row.items() if k not in retired} if isinstance(row,dict) else row for row in doc["terms"]])
+    return doc
+
+
+def normalize_watch(rows, *, strict=False):
+    """Read old spellings without changing the meaning of an explicit empty list."""
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("w4_watchlist must be a list of objects")
+    result = []
+    seen = {}
+    for row in rows:
+        item = dict(row)
+        if strict:
+            for key in ("source","term_source","term_cn","expected_target","target","ordinary_senses_note","condition","context_condition"):
+                if key in item and not isinstance(item[key], str):
+                    raise ValueError(f"Row {len(result)+1}: invalid {key}")
+            if "target" in item and item.setdefault("expected_target",item["target"]) != item.pop("target"):
+                raise ValueError("Conflicting watch targets")
+            if not item.get("ordinary_senses_note"):
+                item["ordinary_senses_note"] = item.get("condition") or item.get("context_condition")
+            if (item.get("branch") not in ("B","C") or not (item.get("expected_target") or "").strip()
+                    or not (item.get("ordinary_senses_note") or "").strip()):
+                raise ValueError(f"Row {len(result)+1}: supply branch B/C, expected_target, ordinary_senses_note")
+            variants = item.get("source_variants",[])
+            if not isinstance(variants,list) or any(not isinstance(x,str) or not x.strip() for x in variants):
+                raise ValueError("Invalid source_variants")
+        names = {str(item.pop(k) or "").strip() for k in ("source","term_source","term_cn") if k in item} - {""}
+        if len(names) != 1:
+            raise ValueError("Conflicting or missing watch source")
+        item["term_source"] = names.pop()
+        if strict:
+            key = (item["term_source"],item["ordinary_senses_note"],item.get("condition"),item.get("context_condition"))
+            value = (item["branch"],item["expected_target"])
+            if seen.setdefault(key,value)!=value:
+                raise ValueError("Conflicting watch decisions for "+item["term_source"])
+        result.append(item)
+    return result
+
+
+def review_terms(terms, edition, number):
+    """Project first. Inactive names are search clues only."""
+    for raw in live_glossary({"terms": terms})["terms"]:
+        for term in project([raw], edition, [number]):
+            labels = [raw["target"]]
+            labels.extend(u["target"] for u in raw.get("uses", []) if u.get("edition_id",edition)==edition)
+            labels.extend(v.get("stale_target") if isinstance(v,dict) else v for v in raw.get("deprecated_targets",[]))
+            active = {term["target"], *(u["target"] for u in term.get("uses",[]))}
+            past = sorted({v for v in labels if isinstance(v,str) and v.strip()} - active)
+            yield dict(term, past_clues=past) if past else term
+
+
+def old_names(term, text):
+    """Avoid matching a shorter historical name inside a valid longer one."""
+    if not term.get("past_clues"):
+        return
+    active = {term["target"], *(u["target"] for u in term.get("uses",[]))}
+    spans = [(m.start(),m.end()) for word in active if word
+             for m in re.finditer(re.escape(word),text,re.I)]
+    for old in term.get("past_clues", []):
+        if not old:
+            continue
+        left = r"(?<!\w)" if old[0].isalpha() and ord(old[0]) < 0x3000 else ""
+        right = r"(?!\w)" if old[-1].isalpha() and ord(old[-1]) < 0x3000 else ""
+        for m in re.finditer(left + re.escape(old) + right, text, re.I):
+            if not any(i <= m.start() and m.end() <= j for i,j in spans):
+                yield old
+                break

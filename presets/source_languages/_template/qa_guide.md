@@ -1,6 +1,6 @@
 # Source Language QA Guide — Template
 
-Copy this folder to `user_config/presets/source_languages/<iso_code>/` (personal reusable preset) or propose via Tier-3 human-reviewed PR to `presets/source_languages/<iso_code>/`:
+Use these prompts to investigate real passages. Keep decisions and exceptions with the book. A change to a shared preset requires separate maintainer approval.
 
 - **Schema Compliance:** Validate `hygiene_patterns.json` against `PRESET_SOURCE_LANGUAGE.schema.json`. Every regex in `heading_regex`, `noise_line_patterns`, and `author_note_patterns` MUST compile cleanly, resist ReDoS backtracking, and pass a `0%` false-positive Retention check on authentic story prose.
 - **Required Craft Sections in `qa_guide.md`:**

@@ -1,18 +1,18 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "novel_id": "template_novel",
   "display_title": "Template Novel",
   "source_language": "zh",
   "target_language": "en",
   "primary_genre": "generic_prose",
   "secondary_mixins": [],
-  "source_authority_state": "PINNED_PRIMARY",
+  "source_authority_state": "UNRESOLVED",
   "primary_edition_id": "main",
   "editions": [
     {
       "edition_id": "main",
       "label": "Primary Edition",
-      "source_relpath": "SOURCE/ORIGINAL/source.txt",
+      "source_relpath": "SOURCE/ORIGINAL/",
       "status": "primary"
     }
   ],
@@ -25,17 +25,14 @@
   "false_heading_guards": [],
   "w3_lane": "external_adapter",
   "w3_adapter": "tbl",
-  "qa_mode": "full_mode",
-  "review_scope": "all",
   "export_profile": {
     "publish_format": "markdown",
     "full_reader_format": "plain_txt",
     "source_input_format": "txt",
     "custom_template_path": null
   },
-  "post_w4_mode": "full_w5_w6",
   "author_note_policy": {
-    "strip_in_publish": true,
+    "strip_in_publish": false,
     "preserve_in_full_reader": true,
     "separator_patterns": [
       "^\\s*(?:Author'?s?\\s+Note|PS:|あとがき|작가의\\s*말|作者的话|本章完)\\b"
@@ -58,14 +55,53 @@
     "min_ratio_chars": 80,
     "source_detection_markers": {
       "script": "cjk_han",
-      "stopwords": ["的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "他", "她", "这", "那"]
+      "stopwords": [
+        "的",
+        "了",
+        "在",
+        "是",
+        "我",
+        "有",
+        "和",
+        "就",
+        "不",
+        "人",
+        "都",
+        "一",
+        "他",
+        "她",
+        "这",
+        "那"
+      ]
     },
     "target_detection_markers": {
       "script": "latin",
       "diacritic_chars": "",
-      "stopwords": ["the", "and", "of", "to", "in", "a", "was", "that", "he", "she", "with", "for", "his", "her", "it", "as"]
+      "stopwords": [
+        "the",
+        "and",
+        "of",
+        "to",
+        "in",
+        "a",
+        "was",
+        "that",
+        "he",
+        "she",
+        "with",
+        "for",
+        "his",
+        "her",
+        "it",
+        "as"
+      ]
     },
-    "encoding_fallbacks": ["utf-8-sig", "utf-8", "gb18030", "big5"],
+    "encoding_fallbacks": [
+      "utf-8-sig",
+      "utf-8",
+      "gb18030",
+      "big5"
+    ],
     "punctuation_policy": {
       "flag_fullwidth_cjk_punct": true,
       "flag_fullwidth_bracket_spacing": true,
@@ -86,8 +122,16 @@
         "^\\s*[（(]本章完[）)]\\s*$",
         "^\\s*(?:求月票|求推荐票|求订阅|请假条).*$"
       ],
-      "dialogue_quote_openers": ["“", "「", "『", "\""],
-      "two_in_one_markers": ["二合一", "大章"]
+      "dialogue_quote_openers": [
+        "“",
+        "「",
+        "『",
+        "\""
+      ],
+      "two_in_one_markers": [
+        "二合一",
+        "大章"
+      ]
     }
   },
   "q1_editorial_allowed": false,

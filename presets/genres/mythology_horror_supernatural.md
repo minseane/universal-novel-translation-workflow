@@ -1,7 +1,7 @@
 # Genre Seed — Mythology, Cosmic/Folk Horror, Supernatural & Rule-Survival (`mythology_horror_supernatural`)
 
-> **Scope:** Language-neutral genre seed covering Cosmic / Lovecraftian Horror (*Cthulhu*), Mythic World-Genesis & Civilization Epics, Folk Horror & Occult Rituals (East Asian or Western folklore, ghosts, feng shui, exorcism, tomb-raiding), and Apocalypse / Infinite-Flow / Rule-Based Horror Survival (*规则怪谈 / 无限流 / 末世*). Read once at `/new` (`Zero Live-Link`).
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Scope:** Language-neutral genre seed covering Cosmic / Lovecraftian Horror (*Cthulhu*), Mythic World-Genesis & Civilization Epics, Folk Horror & Occult Rituals (East Asian or Western folklore, ghosts, feng shui, exorcism, tomb-raiding), and Apocalypse / Infinite-Flow / Rule-Based Horror Survival (*规则怪谈 / 无限流 / 末世*). Read once at `NEW` (`Zero Live-Link`).
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -31,7 +31,7 @@ Never mash these three sub-genres into one generic "spooky" vocabulary:
 
 ## 3. Terminology, Taboo Speech & Sensory Dread
 
-- **`[HARD]` Lock Core Genre Choices Once at `/new`:**
+- **`[HARD]` Lock Core Genre Choices Once at `NEW`:**
   - Apocalypse/Survival: lock ONE term for undead/mutants (`zombie` vs `corpse-fiend`/`tang thi`), cores, abilities, safe zones, and points so chapters never drift.
   - Folk Horror: translate cultural idioms by **functional dread**, never comedy-inducing literalisms (e.g., `zh` `鬼打墙` = phantom-loop / spirit-blinded path, NOT *"ghost hitting wall"*; tomb-raider slang `粽子` = mummified corpse/jiangshi, NOT *"rice dumpling"*!).
   - Cosmic/Mythic `Branch B/C` Polysemy: separate entity/realm proper nouns (`the Abyss`, `the Void`, `the Anchor`) from ordinary literal terrain (`a deep abyss`, `an empty void`, `a ship's anchor`) via `W4_WATCHLIST`.

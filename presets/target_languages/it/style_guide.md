@@ -1,13 +1,13 @@
 # Target Language Style Guide — Italian (`it`)
 
 > **Authorities:** Accademia della Crusca, Italian literary publishing norms (*norme redazionali* — Mondadori / Einaudi / Garzanti conventions), and Unicode CLDR `it`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Literary Dialogue Typography (`Caporali` `«...»` — NO NBSP! — `[HARD]`)
 
-Unlike French, **Italian guillemets (`virgolette caporali «...»`) take NO spaces inside** (`«Non muoverti,» sussurrò lui.` or `«Non muoverti», sussurrò lui.` — lock comma inside/outside once at `/new`!):
+Unlike French, **Italian guillemets (`virgolette caporali «...»`) take NO spaces inside** (`«Non muoverti,» sussurrò lui.` or `«Non muoverti», sussurrò lui.` — lock comma inside/outside once at `NEW`!):
 - **`[STYLE_OPTION]` Dialogue Quote Styles:**
   - *Classic Italian print (default):* `«...»` (`«Vieni qui» disse lui.`), nested `“...”`, internal thoughts in *italics* or `“...”`.
   - *Alternative print:* Em-dash `— ` (`— Non muoverti — sussurrò lui.`).

@@ -1,0 +1,408 @@
+"""Use the installed workspace launcher with isolated synthetic projects and actual files."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.workflow.helpers import _common as c
+from core.workflow.tests.test_adaptive_harness_block2 import _copy_ws
+from core.workflow.tests.test_helpers_and_locks import _sample_term
+
+
+class ReaderFlow(unittest.TestCase):
+    def test_bulk_phrase_does_not_cascade(self):
+        import re
+        from core.workflow.helpers.guarded_patch import _bulk_line
+        rules = [(re.compile("red"), "blue", False), (re.compile("red queen"), "queen in red", False),
+                 (re.compile("blue"), "green", False), (re.compile(r"room (\d+)"), r"no. \1", True)]
+        self.assertEqual(_bulk_line("red queen, red, blue, room 3", rules), "queen in red, blue, green, no. 3")
+        with self.assertRaises(c.UNTWError) as err:
+            _bulk_line("ba lượng bạch ngân", [(re.compile("bạch ngân"), "bạc", False),
+                                             (re.compile("ba lượng bạc"), "ba lượng", False)])
+        self.assertEqual(err.exception.code, "OVERLAPPING_EDITS")
+
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ws = _copy_ws(Path(tmp.name))
+        self.nd = self.ws/"novels"/"Story"
+        self.bd = self.nd/"batches"/"C1_2"
+        self.stage = self.bd/"staging"
+
+    def cli(self, action, *args, error=None):
+        group, cmd = action.split()
+        flags = [] if cmd in ("init-novel","start","term") else ["--batch",self.bd.name]
+        proc = subprocess.run([sys.executable,"-B","untw.py",group,"--json",cmd,"--novel",self.nd.name,
+                               *flags,*map(str,args)],cwd=self.ws,capture_output=True,encoding="utf8",
+                              env={**os.environ,"PYTHONUTF8":"1","UNTW_ROOT":str(self.ws)})
+        log = proc.stdout + proc.stderr
+        if error:
+            self.assertNotEqual(proc.returncode,0,log)
+            self.assertIn(error,log)
+            return
+        self.assertEqual(proc.returncode,0,log)
+        return json.loads(proc.stdout)
+
+    def start(self, lang, target, text):
+        self.cli("batch init-novel","--source-lang",lang,"--target-lang",target,"--w3-lane","agent_direct")
+        self.assertFalse(json.loads((self.nd/"NOVEL_PROFILE.json").read_bytes())["author_note_policy"]["strip_in_publish"])
+        self.cli("batch start","--range","1-2")
+        src = self.nd/"SOURCE/ORIGINAL/book.txt"
+        src.write_bytes(text.encode())
+        self.cli("batch check-source","--source",src,"--build-map")
+        self.assertEqual(len(c.load_chapter_map(self.nd)),2)
+
+    def delivery(self, did, *flags):
+        folder = self.bd/"deliveries"/did
+        self.cli("integrity project-w2-delivery","--out-dir",folder)
+        self.cli("integrity verify-w2-delivery","--out-dir",folder,*flags)
+        return folder
+
+
+
+
+    def test_release_alias_merge_replace_and_nested_update(self):
+        self.start("ja","en","第1章 星\n星が降る。\n第2章 夜\n雨が降った。\n")
+        stage=self.nd/"staging"
+        stage.mkdir(exist_ok=True)
+        file=stage/"terms.json"
+        def submit(item,**kwargs):
+            file.write_text(json.dumps(item),encoding="utf8")
+            return self.cli("patch term","--patch-file",file,**kwargs)
+        result=submit(dict(op="add",source="雨木",target="Amaki",category="entity.character",source_variants=["あまき"],
+                           senses=[dict(sense_id="S1",meaning="Amaki",usage_type="proper_noun")]))
+        cid=result["terms"][0]["canonical_id"]
+        submit(dict(op="add",canonical_id="OTHER",source="雨木",target="Amaki",
+                    senses=[dict(sense_id="S2",meaning="Amaki",usage_type="proper_noun")]),error="CHECK_NEW_TERM")
+        item=dict(op="update",term=dict(canonical_id=cid,target="A",source_variants=["雨木君","あまき"]))
+        term=submit(item)["terms"][0]
+        self.assertEqual(term["senses"][0]["meaning"],"A")
+        self.assertEqual(term["source_variants"],["あまき","雨木君"])
+        submit(dict(op="add",source="雨木君",target="Other"),error="CHECK_NEW_TERM")
+        item["replace_source_variants"]=True
+        item["term"]["source_variants"]=["雨木君"]
+        self.assertEqual(submit(item)["terms"][0]["source_variants"],["雨木君"])
+
+    def test_mapped_history_is_explicit_and_read_only(self):
+        import csv
+        import hashlib
+        import io
+        from core.workflow.tests import validate_schemas as schema
+        self.cli("batch init-novel","--source-lang","zh","--target-lang","vi")
+        profile=json.loads((self.nd/"NOVEL_PROFILE.json").read_bytes())
+        past=self.nd/"exports"/"prior"/"errata.txt"
+        past.parent.mkdir(exist_ok=True,parents=True)
+        data="Chương 1: Đầu\nBản cũ.\n".encode()
+        past.write_bytes(data)
+        fields=schema.CHAPTER_MAP_HEADER
+        def write_map(path,digest):
+            stream=io.StringIO(newline="")
+            writer=csv.DictWriter(stream,fieldnames=fields)
+            writer.writeheader()
+            writer.writerow(dict(canonical_chapter=1,physical_index=1,logical_index=1,publish_index=1,
+                            edition_id=profile["primary_edition_id"],title="Đầu",status="NORMAL",posted="true",
+                            posted_reader_relpath=path,chapter_byte_sha256=digest,notes=""))
+            (self.nd/"CHAPTER_MAP.csv").write_bytes(stream.getvalue().encode())
+        def query(*args):
+            return subprocess.run([sys.executable,"-B","untw.py","batch","--json","glossary-query",
+                "--novel",self.nd.name,"--history","--chapters","1","--query","Bản cũ",*args],
+                cwd=self.ws,capture_output=True,encoding="utf8")
+        rel=past.relative_to(self.nd).as_posix()
+        sha=hashlib.sha256(data).hexdigest()
+        write_map(rel,sha)
+        r=query()
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        self.assertEqual(json.loads(r.stdout)["scenes"]["passages"][0]["file"],rel)
+        self.assertNotEqual(query("--edition","other").returncode,0)
+        write_map(rel,"0"*64)
+        self.assertNotEqual(query().returncode,0)
+        write_map("../"+rel,sha)
+        self.assertNotEqual(query().returncode,0)
+        self.assertEqual(past.read_bytes(),data)
+        self.assertFalse(list((self.nd/"batches").glob("*/Reader_CURRENT.txt")))
+
+    def test_latest_across_projects_during_review(self):
+        from pathlib import Path
+        self.cli("batch init-novel","--source-lang","zh","--target-lang","vi","--w3-lane","agent_direct")
+        def run(group,action,*args,fail=False):
+            r = subprocess.run([sys.executable,"-B","untw.py",group,action,"--novel",self.nd.name,"--json",*args],
+                cwd=self.ws,capture_output=True,encoding="utf8")
+            if fail:
+                self.assertNotEqual(r.returncode,0)
+                return r.stdout+r.stderr
+            self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+            return json.loads(r.stdout)
+        readers=[]
+        for i in (1,2):
+            bd=self.nd/"batches"/f"C{i}_{i}"
+            bd.mkdir(parents=True,exist_ok=True)
+            (bd/"SOURCE_CLEAN.txt").write_bytes(f"第{i}章 船\n小舟。\n".encode())
+            reader=bd/"Reader_CURRENT.txt"
+            reader.write_bytes(f"Chương {i}: Sông\nThuyền nhỏ.\n".encode())
+            readers.append(reader)
+            self.assertEqual(run("batch","resume","--batch",bd.name)["chapters"],[i])
+        run("batch","begin-w4","--batch","C2_2")
+        draft=bd/"staging/W4.txt"
+        old=draft.read_bytes()
+        only=self.nd/"exports"/"second"
+        run("export","w5-export","--batch","C2_2","--reader-only","--out-dir",str(only))
+        exported=next(only.glob("*.txt"))
+        previous=exported.read_bytes()
+        self.assertIn("Chương 2",previous.decode())
+        self.assertNotIn("Chương 1",previous.decode())
+        result=run("patch","bulk-replace","--chapters","1-2","--find","Thuyền nhỏ","--replace","Con thuyền nhỏ")
+        self.assertEqual(result["affected_chapters"],[1,2])
+        self.assertEqual(draft.read_bytes(),old)
+        self.assertEqual(exported.read_bytes(),previous)
+        for reader in readers:
+            self.assertIn("Con thuyền nhỏ.",reader.read_text("utf8"))
+        self.assertIn("changed",run("batch","build-review-pkg","--batch","C2_2","--out-dir",str(draft.parent/"old"),fail=True))
+        dest=self.nd/"exports"/"test"
+        run("export","w5-export","--chapters","1-2","--reader-only","--out-dir",str(dest))
+        self.assertEqual(next(dest.glob("*.txt")).read_text("utf8").count("Con thuyền nhỏ."),2)
+
+    def test_noncontiguous_source_and_effective_names(self):
+        import hashlib
+        from pathlib import Path
+        from core.workflow.helpers.terms import project, set_use
+        def run(group,action,*args,**kw):
+            return self.cli(group+" "+action,*args,**kw)
+        run("batch","init-novel","--source-lang","zh","--target-lang","vi","--w3-lane","agent_direct")
+        self.bd = self.nd/"batches"/"C1_3"
+        run("batch","start","--range","1-3")
+        src = self.nd/"SOURCE"/"ORIGINAL"/"test.txt"
+        src.parent.mkdir(exist_ok=True,parents=True)
+        lines = [f"第{i}章 阿宁\n阿宁回家了。\n" for i in (1,2,3)]
+        src.write_bytes("".join(lines).encode())
+        state_before=(self.bd/"BATCH_STATE.json").read_bytes()
+        for excluded in ("4","1-3"):
+            run("batch","check-source","--source",src,"--build-map","--exclude-chapters",excluded,"--reason","Check bounds",error="INVALID" if excluded=="4" else "EMPTY_RANGE")
+            self.assertEqual((self.bd/"BATCH_STATE.json").read_bytes(),state_before)
+        run("batch","check-source","--source",src,"--build-map","--exclude-chapters","2","--reason","Read only 1 and 3")
+        clean = (self.bd/"SOURCE_CLEAN.txt").read_bytes()
+        state = json.loads((self.bd/"BATCH_STATE.json").read_bytes())
+        self.assertEqual(state["active_chapters"],[1,3])
+        self.assertEqual(clean,(lines[0]+lines[2]).encode())
+        self.assertEqual(state["source_clean_sha"],hashlib.sha256(clean).hexdigest())
+        run("patch","term","--add","--source","阿宁","--target","A Ninh Nhi","--alias","阿寧")
+        run("patch","term","--update","--source","阿宁","--alias","宁儿")
+        run("patch","term","--update","--source","阿宁","--target","Ninh mới","--from-chapter","3")
+        term=json.loads((self.nd/"MASTER_GLOSSARY.json").read_bytes())["terms"][0]
+        self.assertNotIn("senses",term)
+        self.assertEqual(term["source_variants"],["阿寧","宁儿"])
+        self.assertEqual(project([term],"base",[1])[0]["target"],"A Ninh Nhi")
+        self.assertEqual(project([term],"base",[3])[0]["target"],"Ninh mới")
+        self.assertEqual(project([term],"base",[1,3])[0]["decision_status"],"branch_c_watchlist")
+        retired = dict(term, decision_status="deprecated")
+        self.assertEqual(project([retired], "base", [1,3]), [])
+        self.assertEqual(project([retired], "base", [1,3], include_deprecated=True), [retired])
+        set_use(term,dict(target="Khác",from_chapter=4,through_chapter=5))
+        set_use(term,dict(target="Dị bản",from_chapter=4,edition_id="alt"))
+        self.assertEqual([project([term],"base",[i])[0]["target"] for i in (3,4,6)],["Ninh mới","Khác","Ninh mới"])
+        self.assertEqual(project([term],"alt",[4])[0]["target"],"Dị bản")
+        master = self.nd/"MASTER_GLOSSARY.json"
+        doc = json.loads(master.read_bytes())
+        doc["terms"][0].update(remark="Approved address in public",negative_guards=["Never use for a stranger"])
+        master.write_text(json.dumps(doc,ensure_ascii=False),encoding="utf8")
+        st=json.loads((self.bd/"BATCH_STATE.json").read_bytes())
+        st["w4_watchlist"]=[dict(term_source="阿宁",term_cn="阿宁",branch="C",expected_target="A Ninh Nhi",
+                                  ordinary_senses_note="Use only inside the family",condition="During the reunion",
+                                  witness="阿宁 về nhà")]
+        (self.bd/"BATCH_STATE.json").write_text(json.dumps(st,ensure_ascii=False),encoding="utf8")
+        run("batch","w3-next","--chapters","1","--chunk-id","first")
+        chunk=json.loads((self.bd/"BATCH_STATE.json").read_bytes())["w3_chunks"][-1]
+        data=(self.bd/chunk["output_relpath"]).with_name("input.md").read_text("utf8")
+        for cue in ("A Ninh Nhi","Approved address in public","Never use for a stranger",
+                    "Use only inside the family","During the reunion","阿宁 về nhà"):
+            self.assertIn(cue,data)
+        self.assertNotIn("Ninh mới",data)
+
+    def test_post_use_rendering_and_context(self):
+        from core.workflow.helpers import inline_notes as notes, terms, export
+        from core.workflow.helpers.batch import active_style_lines
+        self.assertEqual(notes._inline_md_to_xhtml("*word* & **name**"),"<em>word</em> &amp; <strong>name</strong>")
+        for text in ("*", "* * *", "3 * 4 * 5", chr(96)+"*word*"+chr(96)):
+            self.assertEqual(notes._inline_md_to_xhtml(text),text)
+        example = "[[note: nguyên văn 中文]] [[broken"
+        visible=notes.without_note_markup(example)
+        self.assertIn("中文",visible)
+        self.assertEqual(visible.index("[["),example.rindex("[["))
+        self.assertEqual(notes.without_note_markup("[[note: broken"),"[[note: broken")
+        style = chr(96)+"<!-- §1 -->"+chr(96)+" <!-- private -->"
+        rendered = "".join(active_style_lines(style))
+        self.assertIn("<!-- §1 -->",rendered)
+        self.assertNotIn("private",rendered)
+        term = dict(target="A Ninh",past_clues=["A","A Ninh Nhi"])
+        self.assertEqual(list(terms.old_names(term,"A Ninh")),[])
+        self.assertEqual(list(terms.old_names(term,"A Ninh Nhi")),["A Ninh Nhi"])
+        self.assertEqual(list(terms.old_names(term,"A Ninh và A")),["A"])
+        from types import SimpleNamespace
+        from core.workflow.adapters._base import term_matches_in_text
+        self.assertTrue(term_matches_in_text("高千穂小学校","高千穂《たかちほ》小学校"))
+        parts = [SimpleNamespace(raw_bytes=x,start_line=n) for x,n in [(b"A\n\n",1),(b"B\n",3),(b"C\n\n",1),(b"D",3)]]
+        self.assertEqual(export._stitch_reader_bytes(parts),b"A\n\nB\n\nC\n\nD")
+        parts[0].raw_bytes = b"A\n\r\n"
+        parts[2].raw_bytes = b"C\n\r\n"
+        self.assertEqual(export._stitch_reader_bytes(parts),b"A\n\r\nB\n\nC\n\r\nD")
+        parts[2].raw_bytes = b"C\n\n"
+        self.assertEqual(export._stitch_reader_bytes(parts[1:3],"compact"),b"B\nC\n\n")
+
+
+    def test_reassign_unfilled_part_keep_context_and_merge_bytes(self):
+        self.start("ja","en","第1章 星\n星が降る。\n駅に着いた。\n第2章 夜\n雨が降った。\n")
+        rows = []
+        for name, src, dst, guard in [("T1","明星","Myojo","The newspaper."),("T2","星川","Hoshikawa","The student.")]:
+            term = _sample_term(name,src,dst)
+            term.update(source_variants=["星"],decision_status="branch_c_watchlist",negative_guards=[guard])
+            rows.append(dict(target_file="MASTER_GLOSSARY.json",op="upsert",term=term))
+        delta = self.stage/"aliases.jsonl"
+        delta.write_bytes(c.dump_jsonl_bytes(rows))
+        self.cli("patch term","--add","--patch-file",delta)
+        decisions = self.stage/"w2_decisions.json"
+        decisions.write_bytes(c.dump_json_bytes(dict(w4_watchlist=[dict(term_source="星",condition="Check the speaker.")])))
+        def assign(key,num,*flags):
+            return Path(self.cli("batch w3-next","--chunk-id",key,"--chapters",num,*flags)["output"])
+        def fill(key,path,text):
+            path.write_bytes(text)
+            self.cli("batch w3-record","--chunk-id",key,"--output",path)
+        keep = dict(type="intentional_fragment",chapter_id=2,scope="line",
+                    coord_mode="absolute_line",anchor_ref="C2:L5",source_exact="Rain.",
+                    verdict_tag="KEEP_EXACT",reason="Abrupt end in the rain",provenance="test")
+        (self.nd/"NEGATIVE_KEEP.jsonl").write_bytes(c.dump_jsonl_bytes([keep]))
+        old = assign("a",1)
+        first = assign("a",1,"--lines",1,2,"--reissue")
+        self.assertTrue((old.parent/"input.md").is_file())
+        pack = (first.parent/"input.md").read_text(encoding="utf8")
+        for note in ["Myojo","Hoshikawa","Check the speaker."]:
+            self.assertIn(note,pack)
+        rest = assign("b",1,"--lines",3,3)
+        fill("a",first,b"Chapter 1: Stars\r\nThe stars fell.")
+        fill("b",rest,b"We reached the station.")
+        last = assign("c",2)
+        self.assertNotIn("Abrupt end in the rain",pack)
+        self.assertIn("Abrupt end in the rain",(last.parent/"input.md").read_text(encoding="utf8"))
+        fill("c",last,b"Chapter 2: Night\r\nRain.")
+        merged = self.cli("integrity merge-w3-direct")
+        self.assertIn("Check join",str(merged["check"]))
+        self.assertIn(first.read_bytes().replace(b"\r\n",b"\n"),Path(merged["output"]).read_bytes())
+        self.assertNotIn(b"\r",Path(merged["output"]).read_bytes())
+        self.cli("integrity intake-raw0","--raw0",merged["output"])
+        self.assertEqual(json.loads((self.bd/"BATCH_STATE.json").read_bytes())["stage"],"W4")
+        self.cli("batch begin-w4")
+        self.cli("batch slice-window","--chapters","1","--mode","w4-semantic","--out-dir",self.stage/"win")
+        self.assertIn("Check the speaker.",(self.stage/"win/window.json").read_text(encoding="utf8"))
+
+    def test_ja_en_conditional_term_and_feedback(self):
+        self.start("ja","en","第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。\n")
+        token = _sample_term("A1","星","Star")
+        token.update(decision_status="branch_c_watchlist",scope="global",negative_guards=["Keep stars in the sky literal."])
+        p = self.stage/"proposal.jsonl"
+        def save():
+            p.write_bytes(c.dump_jsonl_bytes([dict(target_file="MASTER_GLOSSARY.json",op="upsert",term=token)]))
+        save()
+        token["target"]="Hoshi"
+        save()
+        approved = self.stage/"approved.jsonl"
+        result = self.cli("batch reduce-staging","--stage","w2","--inputs",p,"--out",approved)
+        self.assertEqual(result["resolve_first"],[])
+        self.cli("patch term","--add","--patch-file",approved)
+        self.cli("batch switch-w3-lane","--lane","external_adapter","--adapter","tbl")
+        self.cli("integrity intake-raw0","--raw0",approved,"--delivery-id","wrong",error="MISSING_DELIVERY")
+        self.assertFalse((self.bd/"RAW0.txt").exists())
+        folder = self.delivery("tbl","--out-zip",self.bd/"deliveries/tbl.zip")
+        broken = self.stage/"broken.txt"
+        broken.write_bytes(bytes([255,254,0]))
+        self.cli("integrity intake-raw0","--delivery-id","tbl","--raw0",broken,error="UTF8_DECODE_ERROR")
+        self.assertNotIn("Hoshi",(folder/"BATCH_GLOSSARY.json").read_text(encoding="utf8"))
+        self.cli("batch switch-w3-lane","--lane","agent_direct")
+        self.delivery("direct")
+        texts = ["Chapter 1: Stars\nHoshi looked up at the sky from the station.\n",
+                 "Chapter 2: Evening\nThere were no stars in the sky. The station was quiet.\n"]
+        outputs=[]
+        for num,text in enumerate(texts,1):
+            part = self.cli("batch w3-next","--chunk-id","p"+str(num),"--chapters",num)
+            scene = Path(part["pack"]).read_text(encoding="utf8")
+            self.assertIn("Keep stars in the sky literal.",scene)
+            self.assertIn("Hoshi",scene)
+            output = Path(part["output"])
+            output.write_bytes(text.encode())
+            outputs.append(output)
+            extra = []
+            if num == 1:
+                provisional = self.stage/"terms.tsv"
+                provisional.write_bytes("駅\tstation\tlocation\n".encode())
+                extra = ["--newterms",provisional]
+            else:
+                self.assertIn("駅 → station",scene)
+            self.cli("batch w3-record","--chunk-id","p"+str(num),"--output",output,*extra)
+        part = self.cli("batch w3-next","--chunk-id","p1","--chapters","1","--reissue")
+        self.cli("batch w3-record","--chunk-id","p1","--output",outputs[0],error="WRONG_ASSIGNMENT")
+        Path(part["output"]).write_bytes(texts[0].replace("Stars","Star").encode())
+        self.cli("batch w3-record","--chunk-id","p1","--output",part["output"])
+        merged = self.cli("integrity merge-w3-direct")
+        self.assertIn(outputs[1].read_bytes(),Path(merged["output"]).read_bytes())
+        self.cli("integrity intake-raw0","--delivery-id","direct","--raw0",merged["output"])
+        raw = (self.bd/"RAW0.txt").read_bytes()
+        current = self.bd/"Reader_CURRENT.txt"
+        self.assertFalse(current.exists())
+        saved=self.stage/"W4.txt"
+        saved.write_bytes(b"manual")
+        self.cli("radar scan","--out",saved,error="OUTPUT_EXISTS")
+        self.assertEqual(saved.read_bytes(),b"manual")
+        saved.unlink()
+        self.cli("batch begin-w4")
+        draft = self.stage/"W4.txt"
+        draft.write_bytes(raw.replace(b"Evening",b"Night"))
+        self.cli("batch slice-window","--mode","w4-semantic","--chapters","1-2","--out-dir",self.stage/"scene")
+        self.assertIn("Hoshi",(self.stage/"scene/window.json").read_text(encoding="utf8"))
+        pkg = self.cli("batch build-review-pkg","--out-dir",self.stage/"read")
+        self.assertEqual(pkg["changes"],1)
+        self.assertIn("Night",(self.stage/"read/independent.json").read_text(encoding="utf8"))
+        self.cli("batch accept-w4","--accept",pkg["candidate_sha"])
+        self.assertFalse(draft.exists())
+        self.assertEqual(self.cli("radar sweep-family","--pattern","駅","--side","source")["scenes"]["occurrences"],2)
+        page=self.cli("batch glossary-query","--query","Hoshi","--limit",1)["scenes"]
+        self.assertEqual(page["next_offset"],1)
+        self.assertEqual(page["occurrences"],4)
+        self.assertEqual(self.cli("radar sweep-family","--pattern","station","--chapters","2")["hits"],1)
+        current.write_bytes(current.read_bytes().replace(b"looked",b"gazed"))
+        before=current.read_bytes()
+        delta=self.cli("patch bulk-replace","--chapters","2","--find","quiet","--replace","silent")
+        self.assertIn(b"silent",current.read_bytes())
+        self.assertEqual(current.read_bytes(),before.replace(b"quiet",b"silent"))
+        self.assertEqual((self.bd/"RAW0.txt").read_bytes(),raw)
+        self.cli("export w5-export","--reader-only","--chapters","1-2","--out-dir",self.bd/"exports/book")
+        self.cli("batch close")
+
+    def test_ko_zh_reopen_without_losing_feedback(self):
+        self.start("ko","zh","제1장 문\n그는 문을 열었다.\n제2장 바람\n바람이 차가웠다.\n")
+        # In-workspace Direct needs no external delivery.
+        part=self.cli("batch w3-next","--chunk-id","scene","--chapters","1-2")
+        Path(part["output"]).write_bytes("第1章 门\n他推开了门。\n第2章 风\n外面的风很冷。\n".encode())
+        self.cli("batch w3-record","--chunk-id","scene","--output",part["output"])
+        merged=self.cli("integrity merge-w3-direct")
+        self.cli("integrity intake-raw0","--raw0",merged["output"])
+        self.cli("batch begin-w4")
+        draft=self.stage/"W4.txt"
+        self.cli("batch accept-w4","--accept",c.sha256_file(draft))
+        current=self.bd/"Reader_CURRENT.txt"
+        (self.bd/"BATCH_STATE.json").unlink()
+        self.cli("batch begin-w4")
+        draft.write_bytes(draft.read_bytes().replace("推开".encode(),"打开".encode()))
+        saved=draft.read_bytes()
+        current.write_bytes(current.read_bytes().replace("外面的风".encode(),"风".encode()))
+        self.cli("batch accept-w4","--accept",c.sha256_file(draft),error="Reader or source changed")
+        reopened=self.cli("batch begin-w4","--reopen")
+        self.assertEqual((Path(reopened["earlier_draft"])/"W4.txt").read_bytes(),saved)
+        self.assertEqual(draft.read_bytes(),current.read_bytes())
+        draft.write_bytes("第1章 门\n他推开门。\n又关上门。\n第2章 风\n风很冷。\n".encode())
+        guard = dict(type="approved_fix",chapter_id=1,scope="line",coord_mode="absolute_line",
+                     anchor_ref="C1:L2",source_exact="门",verdict_tag="KEEP_EXACT",reason="specific door",
+                     provenance="test")
+        (self.nd/"NEGATIVE_KEEP.jsonl").write_bytes(c.dump_jsonl_bytes([guard]))
+        scene=self.cli("radar sweep-family","--pattern","门","--draft")["scenes"]
+        self.assertEqual([h["protected"] for h in scene["passages"]],[False,True,False])

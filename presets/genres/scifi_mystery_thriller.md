@@ -1,7 +1,7 @@
 # Genre Seed — Sci-Fi, Mystery, Forensic & Crime Thriller (`scifi_mystery_thriller`)
 
-> **Scope:** Language-neutral genre seed for detective/whodunit fiction, police procedural, forensic crime, legal/psychological thriller, hard & soft science fiction, cyberpunk, and space opera. Read once at `/new` (`Zero Live-Link`).
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Scope:** Language-neutral genre seed for detective/whodunit fiction, police procedural, forensic crime, legal/psychological thriller, hard & soft science fiction, cyberpunk, and space opera. Read once at `NEW` (`Zero Live-Link`).
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 

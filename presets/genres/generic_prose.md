@@ -1,14 +1,14 @@
 # Genre Seed — Generic Literary Prose & Hybrid Rule-Breaker (`generic_prose`)
 
-> **Scope:** Language-neutral baseline seed for literary fiction, general drama, experimental/meta-fiction, unreliable narrators, multi-world/quick-transmigration (*快穿 / 诸天*), and hybrid genre-bending works that intentionally defy fixed conventions. Read once at `/new` (`Zero Live-Link`).
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Scope:** Language-neutral baseline seed for literary fiction, general drama, experimental/meta-fiction, unreliable narrators, multi-world/quick-transmigration (*快穿 / 诸天*), and hybrid genre-bending works that intentionally defy fixed conventions. Read once at `NEW` (`Zero Live-Link`).
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Core Principle: Observed Text Beats Genre Labels (`[HARD]`)
 
 When a novel spans literary fiction, satire, or deliberately hybridizes opposing genres, applying a generic "average smooth voice" is the worst possible failure:
-- **`[HARD]` Expanded Stratified Sampling at `/new` (`R2–R3`):** Sample across beginning (`~5–10%`), early-mid (`~30%`), mid (`~60%`), and late (`~85–90%`) sections to detect whether tone/genre shifts happen **scene-by-scene** or **arc-by-arc**!
+- **`[HARD]` Expanded Stratified Sampling at `NEW` (`R2–R3`):** Sample across beginning (`~5–10%`), early-mid (`~30%`), mid (`~60%`), and late (`~85–90%`) sections to detect whether tone/genre shifts happen **scene-by-scene** or **arc-by-arc**!
 - **`[HARD]` Register Partitioning in `CANON_STYLE.md`:** For multi-world or hybrid works, explicitly define a **per-layer / per-arc voice table** (e.g., *Layer A: Archaic World* vs *Layer B: Modern Reality/System/Forum*), specifying which contrasts are **deliberate comedic/ironic bleed-through** and which cross-layer leaks are **forbidden**!
 - **`[DEFAULT]` Long-Arc Cold-Shelf Consultation (`W2`):** Never bloat `CANON_STYLE.md` at Chapter 1 with rules for future arcs that have not occurred yet. When a later batch (e.g., Ch. 400+) enters a new genre world (forensics, court intrigue, cosmic horror), consult the corresponding genre preset in `presets/genres/` **read-only on demand at `W2`** and commit a scoped Tier-2 update!
 

@@ -1,13 +1,13 @@
 # Target Language Style Guide — Vietnamese (`vi`)
 
 > **Authorities:** Vietnamese publishing & literary editorial standards (NXB Trẻ / Nhã Nam conventions), Unicode CLDR `vi`, Sino-Vietnamese lexicography (semantic shift studies), and empirical Vietnamese webnovel translation craft (`0` platform-specific branding — neutral across all publishing channels).
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Variant, Orthography & Register Calibration (`vi-VN`)
 
-- **`[STYLE_OPTION]` Neutral Standard Vietnamese:** Default to standard literary Vietnamese accessible nationwide; lock regional flavoring (Northern vs Southern colloquial particles like `nhé/nhỉ/ạ` vs `nha/nè/hen`) ONLY when characterizing regional dialects or explicitly requested at `/new`.
+- **`[STYLE_OPTION]` Neutral Standard Vietnamese:** Default to standard literary Vietnamese accessible nationwide; lock regional flavoring (Northern vs Southern colloquial particles like `nhé/nhỉ/ạ` vs `nha/nè/hen`) ONLY when characterizing regional dialects or explicitly requested at `NEW`.
 - **Tone-Mark & Spelling Consistency (`[DEFAULT]`):** Lock modern vs classical spelling conventions once (`i/y` in `kỹ/kĩ`, `lý/lí`, `tỷ/tỉ`, `kỳ/kì`; NFC Unicode normalization mandatory so diacritics never break search or radar!).
 - **Sino-Vietnamese vs Native Vietnamese Balance by Genre:**
   - *Xianxia / Historical / Court / Murim:* Retain authentic Sino-Vietnamese for cultivation realms, court ranks, martial techniques, and idioms, while keeping everyday narrative verbs/adjectives crisp natural Vietnamese.
@@ -17,7 +17,7 @@
 
 ## 2. Dialogue Typography & Punctuation
 
-- **`[STYLE_OPTION]` Dialogue Quote Style (lock once at `/new`):**
+- **`[STYLE_OPTION]` Dialogue Quote Style (lock once at `NEW`):**
   - Default webnovel/digital fiction: `"..."` or `“...”` (nested `'...'` / `‘...’`), one speaker per paragraph.
   - Traditional print/literary alternative: `— ` (em-dash dialogue opener) or `«...»` (French-influenced Vietnamese classics).
 - **`[HARD]` Clean Punctuation Normalization:** Convert `……` -> `...`, `1、` -> `1. `, strip fullwidth CJK quotes/spaces (`「」`, `　`), remove stray spaces before `! ? , . : ;` and inside brackets. Use em-dashes (`—`) sparingly for abrupt speech cuts or sharp asides rather than English-style nested clauses.
@@ -40,7 +40,7 @@ Vietnamese has one of the richest **asymmetric social pronoun systems** in the w
 - **Proper Noun Strategy by Source (`[HARD]` do NOT apply Sino-Vietnamese blindly to non-Chinese names!):**
   - **`zh`:** Sino-Vietnamese (`Hán–Việt`) by exact Hanzi (verify multi-reading surnames `单 -> Thiện`, `解 -> Giải`, `查 -> Tra`, `区 -> Âu`, `乐 -> Nhạc`, never guess from Pinyin!); keep Latin/official localized forms for Western names and established game/ACG IPs.
   - **`ja`:** Keep Hepburn Romaji (`Haruka`, `Shinjuku`, `Kenshin`) — **NEVER convert Japanese names into Sino-Vietnamese** (unless translating a deliberately historical pre-modern chronicle where Operator explicitly locks it!).
-  - **`ko`:** Keep Revised Romanization (`Jin-woo`, `Seoul`, `Hunter`) for modern/Hunter/RoFan; use verified **Sino-Vietnamese (`Hán–Việt` via Hanja roots)** ONLY for Murim/historical genres when locked at `/new` (`Hoa Sơn phái`, `Ma Giáo`, `Kiếm Khí`).
+  - **`ko`:** Keep Revised Romanization (`Jin-woo`, `Seoul`, `Hunter`) for modern/Hunter/RoFan; use verified **Sino-Vietnamese (`Hán–Việt` via Hanja roots)** ONLY for Murim/historical genres when locked at `NEW` (`Hoa Sơn phái`, `Ma Giáo`, `Kiếm Khí`).
   - **`en`:** Keep original Latin personal names; localize descriptive guild/skill/place titles cleanly where natural.
 - **`[HARD]` Numeric Magnitudes:** `1万 / 1만` = `1 vạn` (`10.000`); **`1亿 / 1億 / 1억` = `100 triệu` (`một trăm triệu`, NEVER `1 tỷ`!)**; `10亿` = `1 tỷ`; `3.5W` (`zh`) = `35.000`; `一成` = `1 phần` (`10%`); `一个时辰` = `1 canh giờ` (`2 tiếng`, NOT `1 tiếng`!).
 
@@ -63,7 +63,7 @@ Vietnamese has one of the richest **asymmetric social pronoun systems** in the w
 
 - **From `zh`:** Balance Sino-Vietnamese by sentence layer; catch Sino-Vietnamese false friends (`方便`, `对象`, `便宜`, `到底`, `夫人/妇人`); lock `Branch B/C` polysemy (`深渊`, `影`, `有毒`, `高达`) and `longest-match first`; verify `祂 -> Ngài`, `亿 -> trăm triệu`, `差点没` polarity, and `不是…而是`.
 - **From `ja`:** NEVER Sino-Vietnamese Japanese names or katakana loanwords; exploit Vietnamese's rich pronoun/particle system (`ạ/nhé/đấy/chứ/nhỉ/đi/hả`) to convey `役割語` (`俺/僕/私/わし/お嬢様`) and `敬語` shifts; preserve dual-meaning ruby twists; decode *wasei-eigo* (`マンション` = chung cư, `テンション高い` = sung sức/phấn khích).
-- **From `ko`:** Map `반말 / 해요체 / 하십시오체 / 하오체` and `형/오빠/누나/언니/선배` directly onto Vietnamese age/status pronouns; separate Murim Hanja Sino-Vietnamese (`Hoa Sơn`, `Ma Giáo`, `Nội Công`) from modern Hunter loanwords (`Hunter`, `Dungeon`, `Guild`); separate `'...'` thoughts from `"..."` speech; audit `1억 -> 100 triệu`.
+- **From `ko`:** Render `반말 / 해요체 / 하십시오체 / 하오체` through phrasing and particles. Choose Vietnamese pronouns from the relationship and contextual uses of `형/오빠/누나/언니/선배`; separate Murim Hanja Sino-Vietnamese (`Hoa Sơn`, `Ma Giáo`, `Nội Công`) from modern Hunter loanwords (`Hunter`, `Dungeon`, `Guild`); separate `'...'` thoughts from `"..."` speech; audit `1억 -> 100 triệu`.
 - **From `en`:** Expand flat `I / you` via the directed `S01` matrix; break nested `which/that` relative clauses into crisp Vietnamese clauses; drop forced `bị/được` passives; render English emphasis italics (`*you*`) with Vietnamese focus particles (`chính anh`, `đâu phải anh`).
 
 ---

@@ -1,13 +1,17 @@
 ---
 name: "w4-failure-family-hunter"
-description: "Sweep related error families across a batch from `radar.py sweep-family` candidates using 2-3 sentences of surrounding context (zero blind Replace All)."
+description: "Sweep recurring error families dispatched on demand by Main across source and target phrasings using full scene context (zero blind Replace All)."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=47ac4949e6c2f79e5da1f6a747cd1c53db2ddb9450cdb20aeb758d28e6626dab -->
+<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=0b0ec0a508969b48e540ccf1c571d42c3bcb1e89dc0cab5451d8e106365e8017 -->
 
 # Role Brief: `w4-failure-family-hunter` (`JOB3_REVIEW_ONLY`)
 
-> Sweep related error families across a batch from `radar.py sweep-family` candidates using 2-3 sentences of surrounding context (zero blind Replace All).
+> Sweep recurring error families dispatched on demand by Main across source and target phrasings using full scene context (zero blind Replace All).
 
-- **Allowed Reads:** Working-system contracts (this Role Brief, `core/workflow/stages/W4_READER_QA.md`, `.agents/skills/untw-reader-qa/SKILL.md`, `core/workflow/schemas/TASK_RESULT.schema.json`, read-only `radar.py sweep-family` / `batch.py glossary-query`), `family_hits.jsonl`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`, `MASTER_GLOSSARY.json`, `CHAPTER_MAP.csv`, `BATCH_GLOSSARY.json`, and assigned chapter context windows.
-- **Allowed Writes:** Assigned disjoint staging JSONL ONLY (ending with a Terminal Staging JSONL Row `{"record_type":"task_result","work_order_id":"WO_...","role":"w4-failure-family-hunter","status":"DONE","covered_scope":"...","session_handle":"..."}` — distinct from Standalone `TASK_RESULT.schema.json` Artifact which omits `record_type`).
-- **Contract:** Adjudicate every hit individually against `NEGATIVE_KEEP.jsonl` and `Protected Choices` (early shift-left compatible; when `batch.py reduce-staging --stage w4` surfaces advisory `possible_family_alias_clusters`, verify direction `A->B` vs `B->A`, scene/arc scope, and exceptions before unifying — NEVER auto-merge by label similarity), classifying `PATCH` vs `KEEP` with full-sentence `BEFORE/AFTER` evidence. **Continuous Warm Reuse Enabled:** Because Layer-3 sweeps are compact, decision-anchored hit adjudications, Main prefers reusing one active hunter pipelined across sequential family sweeps via `send_message`, rotating via `context-budget --json` only when nearing observed `(runtime, model)` compaction ceilings or after idle cache decay; return `TASK_RESULT` (`<= 30` lines).
+- **Allowed reads.** Use the supplied passages, real source and target scenes, glossary, project guidance and exceptions. Search aliases and both directions of a relationship.
+- **Output.** Return scope examined, evidence, unresolved issues and affected passages. Write only to the assigned staging file if requested. Keep canonical project files unchanged.
+- **Contract:**
+  1. Dispatched on demand by Main per meaningful error family (there are no four mandatory passes). Trace each family across **both** source and target languages, alternate phrasings, aliases and shortened forms, continuation/follow-up lines, relationship inflection points, and nearby chapters — never miss hits by filtering only on same-line character names or dropping multi-clause variants when clustering.
+  2. Open every candidate scene (at least 2–3 sentences or the full exchange) before adjudicating `PATCH` vs. `KEEP`. Check speaker, represented group, listener inclusion, edition, occurrence-scoped `NEGATIVE_KEEP.jsonl`, and `Protected Choices`. Never auto-merge clusters by label similarity; preserve direction (`A->B` vs. `B->A`), scene/arc scope, and legitimate exceptions.
+  3. Return full-sentence `before`/`after` evidence (never character fragments; include neighboring lines whenever a line repeats within a chapter so the edit locus is unambiguous) and surface consequential `KEEP` decisions neutrally for Independent QA without coaching rationale.
+  4. **Continuous Warm Reuse Enabled:** Because family sweeps are compact, decision-anchored adjudications, Main prefers reusing one active hunter pipelined across sequential family sweeps with the host’s available follow-up tool while context remains clear. Return evidence and exact scope for every affected location.

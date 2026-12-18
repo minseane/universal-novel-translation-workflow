@@ -1,7 +1,7 @@
 # Genre Seed — Fantasy, Xianxia, Xuanhuan, Wuxia & Murim (`fantasy_xianxia_xuanhuan`)
 
-> **Scope:** Language-neutral genre seed covering Eastern Cultivation (*Xianxia / Xuanhuan*), Martial Arts (*Wuxia / Murim*), and Western High/Progression Fantasy across any `Source × Target` language pair. Read once at `/new` (`Zero Live-Link`) and consultable on demand via Cold-Shelf Reference if a long novel enters a fantasy arc later.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Scope:** Language-neutral genre seed covering Eastern Cultivation (*Xianxia / Xuanhuan*), Martial Arts (*Wuxia / Murim*), and Western High/Progression Fantasy across any `Source × Target` language pair. Read once at `NEW` (`Zero Live-Link`) and consultable on demand via Cold-Shelf Reference if a long novel enters a fantasy arc later.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -11,8 +11,8 @@ Fantasy and cultivation novels fail primarily through **entity & tier drift acro
 - **`[HARD]` Lock the Power-Tier Ladder Verbatim From Source:** Record the exact novel's realm stages, sub-stages, mana/qi tiers, artifact grades, currencies, and sect ranks in `MASTER_GLOSSARY.json` during `W2`. **NEVER substitute a memorized cultivation ladder from another famous series!**
 - **`[HARD]` Longest-Match Compounds:** Sort glossary slices longest-match first so multi-word techniques, artifacts, and sect titles never get broken apart by shorter component entries (`Azure Lotus Sword Art` before `Azure Lotus`).
 - **`[STYLE_OPTION]` Naming & Transliteration Strategy (3D `Source × Target × Genre` Interaction):**
-  - **Sino-sphere & SE-Asian Targets (`vi`, `ko`, `ja`, `th`, `id`):** Decide explicitly at `/new` between classic cultural reading (`Hán–Việt`, Sino-Korean `음독`, Kanji+ruby, Teochew/Hokkien *silat*) vs modern phonetic Pinyin/RR — NEVER mix both inside the same novel!
-  - **Western & Cyrillic/Arabic/Indic Targets (`en`, `es`, `pt`, `fr`, `de`, `it`, `ru`, `ar`, `tr`, `hi`):** Decide once between **Pinyin/RR + Translated Titles** (`Golden Core Stage`, `Secte du Mont Hua`, `Стадия Золотого Ядра`, `स्वर्ण क्रोड`) vs **Full Romanization/Transcription** (`Jindan`, `Murim`). For Korean **Murim**, lock Korean RR (`Hwasan`, `Murim`) vs Chinese Pinyin (`Huashan`, `Wulin`) vs Translated (`Mount Hua`) ONCE at `/new`!
+  - **Sino-sphere & SE-Asian Targets (`vi`, `ko`, `ja`, `th`, `id`):** Decide explicitly at `NEW` between classic cultural reading (`Hán–Việt`, Sino-Korean `음독`, Kanji+ruby, Teochew/Hokkien *silat*) vs modern phonetic Pinyin/RR — NEVER mix both inside the same novel!
+  - **Western & Cyrillic/Arabic/Indic Targets (`en`, `es`, `pt`, `fr`, `de`, `it`, `ru`, `ar`, `tr`, `hi`):** Decide once between **Pinyin/RR + Translated Titles** (`Golden Core Stage`, `Secte du Mont Hua`, `Стадия Золотого Ядра`, `स्वर्ण क्रोड`) vs **Full Romanization/Transcription** (`Jindan`, `Murim`). For Korean **Murim**, lock Korean RR (`Hwasan`, `Murim`) vs Chinese Pinyin (`Huashan`, `Wulin`) vs Translated (`Mount Hua`) ONCE at `NEW`!
 
 ---
 

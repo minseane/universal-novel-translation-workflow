@@ -149,6 +149,8 @@
         "target_number_regex": { "type": "string", "minLength": 1 },
         "target_rtl": { "type": "boolean" },
         "target_word_spaced": { "type": "boolean" },
+        "proper_noun_strategy_by_source": { "type": "object" },
+        "magnitude_false_friends": { "type": "object" },
         "target_magnitude_false_friends": { "type": "object" },
         "target_cldr_delimiters": { "type": "object" },
         "profanity_policy": { "type": "object" },

@@ -23,7 +23,6 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,7 +51,6 @@ EXIT_IO = 6
 TIER2_FILES = (
     "MASTER_GLOSSARY.json",
     "NEGATIVE_KEEP.jsonl",
-    "ISSUES_AND_LESSONS.csv",
     "CHAPTER_MAP.csv",
     "CANON_STYLE.md",
     "DOMAIN_ERRORS_AND_LORE.md",
@@ -60,6 +58,7 @@ TIER2_FILES = (
 )
 
 CORE_TRACKED_ROOTS = (
+    "README.md", "START_HERE.md", "UPGRADE.md", "docs",
     "AGENTS.md",
     "CLAUDE.md",
     "untw.py",
@@ -209,7 +208,7 @@ def is_reparse_or_symlink(path: Path) -> bool:
         return True
     if os.name == "nt":
         attrs = ctypes.windll.kernel32.GetFileAttributesW(os.fspath(path))
-        if attrs != 0xFFFFFFFF and bool(attrs & 0x0400):
+        if attrs not in (-1, 0xFFFFFFFF) and bool(attrs & 0x0400):
             return True
     return False
 
@@ -269,7 +268,6 @@ def assert_safe_report_output(
     nd_real = Path(os.path.realpath(novel_dir))
     rel = resolved.relative_to(nd_real).as_posix()
     protected_names = set(TIER2_FILES) | {
-        "ACTIVE_BATCHES.json",
         NOVEL_LOCK_NAME,
         ".novel_commit.lock",
         ".novel.lock",
@@ -607,7 +605,8 @@ def atomic_replace(src_tmp: Path, dest: Path) -> None:
     raise UNTWError(EXIT_IO, "ATOMIC_REPLACE_ERROR", f"Failed replacing {dest} after retries: {last_exc}")
 
 
-def atomic_write_bytes(dest: Path, data: bytes, *, allowed_root: Path | None = None) -> str:
+def atomic_write_bytes(dest: Path, data: bytes, *, allowed_root: Path | None = None,
+                       expected_before: str | None = "unchecked") -> str:
     """Write bytes to same-dir .tmp + flush + fsync + atomic_replace + readback SHA-256."""
     if allowed_root is not None:
         dest = assert_no_junction_escape(dest, allowed_root)
@@ -621,7 +620,22 @@ def atomic_write_bytes(dest: Path, data: bytes, *, allowed_root: Path | None = N
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        atomic_replace(tmp, dest)
+        if expected_before != "unchecked":
+            if _wal_hash(allowed_root or dest.parent, dest) != expected_before:
+                raise UNTWError(EXIT_CONFLICT, "WAL_CONFLICT", f"Changed during write: {dest}")
+        if expected_before is None:
+            # Atomic publication without clobbering a file created by another writer.
+            try:
+                if os.name == "nt":
+                    os.rename(tmp, dest)
+                else:
+                    os.link(tmp, dest)
+                    tmp.unlink()
+                _fsync_dir(dest.parent)
+            except FileExistsError as exc:
+                raise UNTWError(EXIT_CONFLICT, "WAL_CONFLICT", f"Another writer created {dest}") from exc
+        else:
+            atomic_replace(tmp, dest)
     except Exception:
         with contextlib.suppress(OSError):
             if tmp.exists():
@@ -763,7 +777,7 @@ def _iter_intent_dirs(novel_dir: Path) -> list[Path]:
     nh = novel_dir / "history"
     if nh.is_dir():
         dirs.append(nh)
-    batches = novel_dir / "batches"
+    batches = assert_no_junction_escape(novel_dir / "batches", novel_dir)
     if batches.is_dir():
         for bdir in sorted(batches.iterdir()):
             bh = bdir / "history"
@@ -772,433 +786,197 @@ def _iter_intent_dirs(novel_dir: Path) -> list[Path]:
     return dirs
 
 
-def recover_pending_intents(novel_dir: Path) -> list[str]:
-    """Idempotently recover or roll back any incomplete WAL intents under .novel.lock.
+def _wal_require(ok: bool, detail: str, code: str = "WAL_CORRUPT_INTENT") -> None:
+    if not ok:
+        raise UNTWError(EXIT_CONFLICT, code, detail)
 
-    Enforces lexical containment + non-symlink checks on every intent and every target BEFORE reading/replacing.
-    """
-    recovered_ops: list[str] = []
-    for hdir in _iter_intent_dirs(novel_dir):
-        assert_no_junction_escape(hdir, novel_dir)
-        for intent_file in sorted(hdir.glob("intent_*.json")):
-            assert_no_junction_escape(intent_file, novel_dir)
-            if is_reparse_or_symlink(intent_file) or not intent_file.is_file():
-                raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Invalid intent file: {intent_file}")
-            intent = vs.strict_json_loads(read_utf8_strict(intent_file))
-            op_id = str(intent.get("op_id", ""))
-            status = str(intent.get("status", ""))
-            stage_dir = assert_no_junction_escape(hdir / f".intent_stage_{op_id}", novel_dir)
-            targets = intent.get("targets", [])
-            created_dirs = intent.get("created_dirs", [])
 
-            # Validate ALL target paths lexically before touching disk
-            resolved_targets: list[tuple[dict[str, Any], Path]] = []
-            for t in targets:
-                rel = str(t["relpath"])
-                dest = assert_no_junction_escape(novel_dir / rel, novel_dir)
-                if dest.exists() and (is_reparse_or_symlink(dest) or not dest.is_file()):
-                    raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"WAL target is not a regular file: {dest}")
-                resolved_targets.append((t, dest))
+def _wal_hash(root: Path, path: Path) -> str | None:
+    path = assert_no_junction_escape(path, root)
+    if not os.path.lexists(path):
+        return None
+    _wal_require(path.is_file() and unique_link(path), f"Not a unique regular file: {path}")
+    return sha256_file(path)
 
-            if status == "COMMITTED":
-                # Replay forward deterministically until every target matches after_sha256
-                for t, dest in resolved_targets:
-                    want_sha = str(t["after_sha256"])
-                    if dest.is_file() and sha256_file(dest) == want_sha:
-                        continue
-                    after_file = assert_no_junction_escape(stage_dir / str(t["stage_after_name"]), novel_dir)
-                    if not after_file.is_file():
-                        raise UNTWError(EXIT_IO, "WAL_STAGE_MISSING", f"Missing WAL payload {after_file} for op {op_id}")
-                    payload = read_bytes_strict(after_file)
-                    if sha256_bytes(payload) != want_sha:
-                        raise UNTWError(EXIT_IO, "WAL_STAGE_CORRUPT", f"Corrupt WAL payload {after_file}")
-                    atomic_write_bytes(dest, payload, allowed_root=novel_dir)
-                raw_deletes = intent.get("deletes") or []
-                if not isinstance(raw_deletes, list):
-                    raise UNTWError(EXIT_CONFLICT, "WAL_CORRUPT_INTENT", f"Invalid deletes[] in WAL intent {intent_file.name}.")
-                for drel in raw_deletes:
-                    if not isinstance(drel, str) or not drel:
-                        raise UNTWError(EXIT_CONFLICT, "WAL_CORRUPT_INTENT", f"Invalid delete entry in WAL intent {intent_file.name}.")
-                    del_p = assert_no_junction_escape(novel_dir / drel, novel_dir)
-                    if del_p.exists() or os.path.islink(del_p):
-                        if is_reparse_or_symlink(del_p) or not del_p.is_file():
-                            raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"WAL delete target is not a regular file: {del_p}")
-                        del_p.unlink()
-            elif status == "STAGING":
-                # Explicit pre-commit rollback: fail closed if metadata is missing/corrupt; never rmtree existing dirs
-                for t, dest in resolved_targets:
-                    existed_before = t.get("existed_before")
-                    if not isinstance(existed_before, bool):
-                        raise UNTWError(
-                            EXIT_CONFLICT,
-                            "WAL_CORRUPT_INTENT",
-                            f"Missing or non-boolean existed_before for WAL target {t.get('relpath')!r} in op {op_id}.",
-                        )
-                    if existed_before:
-                        before_name = t.get("stage_before_name")
-                        want_before = t.get("before_sha256")
-                        if not isinstance(before_name, str) or not before_name or not isinstance(want_before, str) or not re.fullmatch(r"[0-9a-f]{64}", want_before):
-                            raise UNTWError(
-                                EXIT_CONFLICT,
-                                "WAL_CORRUPT_INTENT",
-                                f"Missing or invalid before_sha256/stage_before_name for WAL target {t.get('relpath')!r} in op {op_id}.",
-                            )
-                        before_file = assert_no_junction_escape(stage_dir / before_name, novel_dir)
-                        if not before_file.is_file():
-                            raise UNTWError(EXIT_IO, "WAL_STAGE_MISSING", f"Missing WAL backup {before_file} for op {op_id}")
-                        before_payload = read_bytes_strict(before_file)
-                        if sha256_bytes(before_payload) != want_before:
-                            raise UNTWError(EXIT_IO, "WAL_STAGE_CORRUPT", f"Corrupt WAL backup {before_file}")
-                        atomic_write_bytes(dest, before_payload, allowed_root=novel_dir)
-                    elif dest.is_file():
-                        dest.unlink()
-                protected_dirs = {"", ".", "history", "SOURCE", "staging", "batches"}
-                for cdir_rel in reversed(created_dirs):
-                    norm_rel = str(cdir_rel).replace("\\", "/").strip("/")
-                    if norm_rel in protected_dirs:
-                        raise UNTWError(
-                            EXIT_CONFLICT,
-                            "WAL_CORRUPT_INTENT",
-                            f"Refusing to remove protected directory {cdir_rel!r} during WAL rollback.",
-                        )
-                    cdir = assert_no_junction_escape(novel_dir / norm_rel, novel_dir)
-                    if cdir.is_dir() and not is_reparse_or_symlink(cdir):
-                        with contextlib.suppress(OSError):
-                            cdir.rmdir()
-            else:
-                raise UNTWError(
-                    EXIT_CONFLICT,
-                    "WAL_CORRUPT_INTENT",
-                    f"Unsupported or missing WAL intent status {status!r} in {intent_file.name}; refusing destructive recovery.",
-                )
 
-            # Cleanup intent and staging directory cleanly
-            if intent_file.exists():
-                intent_file.unlink()
-                _fsync_dir(intent_file.parent)
-            if stage_dir.exists():
-                shutil.rmtree(stage_dir, ignore_errors=True)
-            recovered_ops.append(op_id)
+def _wal_path(root: Path, rel: str) -> Path:
+    _wal_require(isinstance(rel, str) and rel and Path(rel).as_posix() == rel
+                 and not Path(rel).anchor and ":" not in rel and "\\" not in rel
+                 and all(not x.endswith((" ", ".")) and not x.lower().startswith(
+                     ("intent_", ".intent_stage_")) for x in rel.split("/")), f"Invalid target: {rel!r}")
+    p = assert_no_junction_escape(root / rel, root)
+    _wal_require(all(not d.exists() or d.is_dir() for d in p.parents if d.is_relative_to(root)),
+                 f"Invalid parent of {rel}")
+    return p
 
-        # Clean up orphan .intent_stage_* directories left by crashes before commit point
-        for stage_entry in sorted(hdir.glob(".intent_stage_*")):
-            if not stage_entry.is_dir() or is_reparse_or_symlink(stage_entry):
-                continue
-            op_suffix = stage_entry.name[len(".intent_stage_"):]
-            if not (hdir / f"intent_{op_suffix}.json").exists():
-                assert_no_junction_escape(stage_entry, novel_dir)
-                shutil.rmtree(stage_entry, ignore_errors=True)
-    return recovered_ops
+
+def _wal_scope(root, created, names):
+    dirs = [_wal_path(root, d) for d in created]
+    _wal_require(all(d.parent == root / "batches" and (not d.exists() or d.is_dir()) for d in dirs),
+                 "Invalid batch directory in WAL")
+    seen = set()
+    for rel in names:
+        dest = _wal_path(root, rel)
+        key = unicodedata.normalize("NFC", dest.resolve().as_posix()).casefold()
+        _wal_require(key not in seen and not any(key.startswith(k+"/") or k.startswith(key+"/") for k in seen),
+                     f"Overlapping WAL targets: {rel}")
+        seen.add(key)
+    return dirs
+
+
+def _wal_plan(root: Path, journal: Path, doc: dict, *, fresh: bool = False):
+    """Validate every member, including payloads, before allowing the first change."""
+    op = doc["op_id"]
+    version, status = doc["schema_version"], doc["status"]
+    _wal_require(type(version) is int and (version, status) in {
+        (1, "COMMITTED"), (1, "STAGING"), (2, "COMMITTED_V2")
+    } and re.fullmatch(r"[A-Za-z0-9_-]+", op) and journal.name == f"intent_{op}.json",
+                 f"Unknown WAL identity or status: {journal}")
+    stage = assert_no_junction_escape(journal.parent / f".intent_stage_{op}", root)
+    targets, deletes, created = doc["targets"], doc.get("deletes", []), doc.get("created_dirs", [])
+    _wal_require(all(isinstance(x, list) for x in (targets, deletes, created)), "Invalid WAL lists")
+    backups = doc["delete_before"] if version == 2 else {}
+    if version == 2:
+        _wal_require(doc["novel"] == root.name and doc["history"] == journal.parent.relative_to(root).as_posix()
+                     and isinstance(backups, dict) and set(backups) == set(deletes), "WAL scope changed")
+    rollback = status == "STAGING"
+    dirs = _wal_scope(root, created, [t["relpath"] for t in targets] + deletes)
+    changes, payloads = [], {}
+
+    def payload(row, which):
+        name, digest = row["stage_"+which+"_name"], row[which+"_sha256"]
+        _wal_require(isinstance(name, str) and Path(name).name == name and
+                     re.fullmatch(r"[\w.-]+", name) and re.fullmatch("[0-9a-f]{64}", digest),
+                     "Malformed WAL payload reference")
+        src = stage / name
+        _wal_require(_wal_hash(root, src) == digest, f"Missing or changed backup: {src}", "WAL_STAGE_CORRUPT")
+        payloads[src] = digest
+        return digest, src
+
+    members = [(t["relpath"], t, False) for t in targets] + [(d, backups.get(d), True) for d in deletes]
+    for rel, row, removing in members:
+        dest = _wal_path(root, rel)
+        live = _wal_hash(root, dest)
+        if removing and version == 1:
+            _wal_require(not rollback and live is None, f"Legacy delete lacks before image: {rel}", "WAL_CONFLICT")
+            changes.append((dest, None, None, None))
+            continue
+        existed = row["existed_before"]
+        _wal_require(type(existed) is bool and (existed or row.get("before_sha256") is None),
+                     f"Invalid before state: {rel}")
+        old, saved = payload(row, "before") if existed else (None, None)
+        new, source = (None, None) if removing else payload(row, "after")
+        _wal_require(live == old or (not fresh and live == new and not (rollback and not existed)),
+                     f"Unrecognized edit at {rel}. Kept intent {op} and remaining files.", "WAL_CONFLICT")
+        changes.append((dest, live, old if rollback else new, saved if rollback else source))
+    return changes, payloads, dirs if rollback else [], stage
+
+
+def _finish_wal(root: Path, journal: Path, authorize=None) -> str:
+    digest = _wal_hash(root, journal)
+    try:
+        doc = vs.strict_json_loads(read_utf8_strict(journal))
+        changes, payloads, dirs, stage = _wal_plan(root, journal, doc)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise UNTWError(EXIT_CONFLICT, "WAL_CORRUPT_INTENT", f"Invalid intent {journal}: {exc}") from exc
+    if authorize is not None:
+        _wal_require(authorize(root, doc) is True, f"Recovery on hold: {journal}", "WAL_HOLD")
+    for idx, (dest, observed, want, src) in enumerate(changes):
+        _wal_require(_wal_hash(root, dest) == observed, f"Changed at step {idx+1}: {dest}", "WAL_CONFLICT")
+        if observed == want:
+            if os.environ.get("UNTW_TEST_CRASH_AFTER_TARGET_INDEX") == str(idx):
+                raise SystemExit(99)
+            continue
+        if want is None:
+            dest.unlink()
+            _fsync_dir(dest.parent)
+        else:
+            data = read_bytes_strict(assert_no_junction_escape(src, root))
+            _wal_require(sha256_bytes(data) == want, f"Payload changed: {src}")
+            atomic_write_bytes(dest, data, allowed_root=root, expected_before=observed)
+        if os.environ.get("UNTW_TEST_CRASH_AFTER_TARGET_INDEX") == str(idx):
+            raise SystemExit(99)
+    for dest, _, want, _ in changes:
+        _wal_require(_wal_hash(root, dest) == want, f"Readback failed: {dest}", "WAL_CONFLICT")
+    _wal_require(_wal_hash(root, journal) == digest, f"Intent changed: {journal}")
+    for d in reversed(dirs):
+        with contextlib.suppress(OSError):
+            d.rmdir()
+    journal.unlink()
+    _fsync_dir(journal.parent)
+    # Only remove verified payloads of this operation. Leave unrelated files intact.
+    for src, sha in payloads.items():
+        with contextlib.suppress(OSError):
+            if _wal_hash(root, src) == sha:
+                src.unlink()
+    with contextlib.suppress(OSError):
+        stage.rmdir()
+    return doc["op_id"]
+
+
+def _pending_wal(root: Path):
+    for hdir in _iter_intent_dirs(root):
+        yield from sorted(assert_no_junction_escape(hdir, root).glob("intent_*.json"))
+
+
+def recover_pending_intents(novel_dir: Path, *, authorize=None) -> list[str]:
+    """Caller holds the novel lock. Only the host can verify continued authority over the original transaction."""
+    root = assert_no_junction_escape(novel_dir.absolute(), novel_dir.absolute())
+    return [_finish_wal(root, p, authorize if authorize is not None else lambda *_: False) for p in _pending_wal(root)]
 
 
 def run_wal_transaction(
-    novel_dir: Path,
-    intent_dir: Path,
-    writes: list[tuple[Path, bytes]],
-    *,
-    op_name: str,
-    created_dirs: list[Path] | None = None,
-    deletes: list[Path] | None = None,
+    novel_dir: Path, intent_dir: Path, writes: list[tuple[Path, bytes]], *,
+    op_name: str, created_dirs: list[Path] | None = None, deletes: list[Path] | None = None,
+    create_only: bool = False, expected_before: dict[Path, str] | None = None,
 ) -> dict[str, Any]:
-    """Execute a multi-target WAL atomic transaction (caller MUST already hold .novel.lock).
-
-    Order (P0-2):
-    1. Lexical containment + regular-file verification on every target & delete.
-    2. Write before_*.bin and after_*.bin to .intent_stage_<op_id>/.
-    3. Atomically write intent_<op_id>.json (status="COMMITTED") — WAL commit point.
-    4. Sequentially atomic-replace targets (honoring UNTW_TEST_CRASH_AFTER_TARGET_INDEX for tests).
-    5. Remove validated post-commit delete targets.
-    6. Remove intent_<op_id>.json and .intent_stage_<op_id>/.
-    """
-    intent_dir = assert_no_junction_escape(intent_dir, novel_dir)
-    intent_dir.mkdir(parents=True, exist_ok=True)
-    op_id = f"{op_name}_{uuid.uuid4().hex[:12]}"
-    stage_dir = assert_no_junction_escape(intent_dir / f".intent_stage_{op_id}", novel_dir)
-    stage_dir.mkdir(parents=True, exist_ok=True)
-    intent_path = assert_no_junction_escape(intent_dir / f"intent_{op_id}.json", novel_dir)
-
-    novel_real = Path(os.path.realpath(novel_dir))
-    target_records: list[dict[str, Any]] = []
-    staged_writes: list[tuple[Path, bytes, str]] = []
-    staged_deletes: list[Path] = []
-    delete_rels: list[str] = []
-
-    try:
-        write_resolved: set[Path] = set()
-        for idx, (raw_dest, new_bytes) in enumerate(writes):
-            dest = assert_no_junction_escape(raw_dest, novel_dir)
-            if dest.exists() and (is_reparse_or_symlink(dest) or not dest.is_file()):
-                raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Target is not regular file: {dest}")
-            rel = dest.relative_to(novel_real).as_posix()
-            write_resolved.add(dest.resolve())
-            existed = dest.is_file()
-            before_sha: str | None = None
-            before_name = f"before_{idx}.bin"
-            after_name = f"after_{idx}.bin"
-            if existed:
-                bbytes = read_bytes_strict(dest)
-                before_sha = sha256_bytes(bbytes)
-                atomic_write_bytes(stage_dir / before_name, bbytes, allowed_root=novel_dir)
-            after_sha = sha256_bytes(new_bytes)
-            atomic_write_bytes(stage_dir / after_name, new_bytes, allowed_root=novel_dir)
-            target_records.append(
-                {
-                    "relpath": rel,
-                    "existed_before": existed,
-                    "before_sha256": before_sha,
-                    "after_sha256": after_sha,
-                    "stage_before_name": before_name,
-                    "stage_after_name": after_name,
-                }
-            )
-            staged_writes.append((dest, new_bytes, after_sha))
-
-        seen_del_resolved: set[Path] = set()
-        for raw_del in deletes or []:
-            del_p = assert_no_junction_escape(raw_del, novel_dir)
-            del_res = del_p.resolve()
-            if del_res in write_resolved or del_res in seen_del_resolved:
-                continue
-            if not (del_p.exists() or os.path.islink(del_p)):
-                continue
-            if is_reparse_or_symlink(del_p) or not del_p.is_file():
-                raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"WAL delete target is not regular file: {del_p}")
-            seen_del_resolved.add(del_res)
-            delete_rels.append(del_p.relative_to(novel_real).as_posix())
-            staged_deletes.append(del_p)
-
-        created_rels = [
-            assert_no_junction_escape(d, novel_dir).relative_to(novel_real).as_posix()
-            for d in (created_dirs or [])
-        ]
-        intent_doc = {
-            "schema_version": 1,
-            "op_id": op_id,
-            "op_name": op_name,
-            "status": "COMMITTED",
-            "created_at": utc_now_iso(),
-            "created_dirs": created_rels,
-            "targets": target_records,
-            "deletes": delete_rels,
-        }
-        # Commit Point
-        atomic_write_json(intent_path, intent_doc, allowed_root=novel_dir)
-
-        crash_idx_env = os.environ.get("UNTW_TEST_CRASH_AFTER_TARGET_INDEX", "").strip()
-        crash_idx = int(crash_idx_env) if crash_idx_env.isdigit() else None
-
-        for idx, (dest, new_bytes, _after_sha) in enumerate(staged_writes):
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_bytes(dest, new_bytes, allowed_root=novel_dir)
-            if crash_idx is not None and idx == crash_idx:
-                # Deterministic mid-WAL crash simulation for automated recovery tests
-                raise SystemExit(99)
-
-        for del_p in staged_deletes:
-            if del_p.is_file() and not is_reparse_or_symlink(del_p):
-                del_p.unlink()
-
-        if intent_path.exists():
-            intent_path.unlink()
-            _fsync_dir(intent_path.parent)
-        if stage_dir.exists():
-            shutil.rmtree(stage_dir, ignore_errors=True)
-        return {"op_id": op_id, "targets": target_records, "deletes": delete_rels}
-    except SystemExit:
-        raise
-    except Exception:
-        # Before commit point, clean up stage dir if intent was never committed
-        if not intent_path.exists() and stage_dir.exists():
-            shutil.rmtree(stage_dir, ignore_errors=True)
-        raise
-
-
-def assert_release_ready_binding(
-    novel_dir: Path,
-    bstate: dict[str, Any],
-    live_rdr_sha: str,
-    *,
-    caller: str,
-) -> None:
-    """Fail-closed Gate A51 + live authority + unconditional live Reader SHA parity check."""
-    if bstate.get("lifecycle_flags", {}).get("release_ready") is not True:
-        raise UNTWError(EXIT_GATE_BLOCKED, "A51_NOT_PASSED", f"Pass integrity.py check-a51 before {caller}.")
-    live_ver = get_live_authority_version(novel_dir)
-    if int(bstate.get("authority_version", 0)) != live_ver or int(bstate.get("last_diffed_authority_version", 0)) != live_ver:
-        raise UNTWError(
-            EXIT_GATE_BLOCKED,
-            "AUTHORITY_DIFF_STALE",
-            f"Authority version drifted since check-a51 (live={live_ver}); run diff-master and check-a51 before {caller}.",
-        )
-    pinned_rdr = bstate.get("reader_current_sha")
-    if not isinstance(pinned_rdr, str) or not pinned_rdr or pinned_rdr != live_rdr_sha:
-        raise UNTWError(
-            EXIT_CONFLICT,
-            "UNSYNCED_MANUAL_EDIT",
-            "Reader_CURRENT.txt SHA missing or differs from BATCH_STATE.json; run 'guarded_patch.py sync-manual-edit' (/save-edits) and check-a51 first.",
-        )
-
-
-def has_any_active_batches_workspace(workspace: Path) -> bool:
-    """Return True if ANY non-template novel under workspace/novels/ currently has an active batch."""
-    novels_root = workspace / "novels"
-    if not novels_root.is_dir() or is_reparse_or_symlink(novels_root):
-        return False
-    for child in sorted(novels_root.iterdir()):
-        if child.name in {"_template"} or child.name.startswith(".") or is_reparse_or_symlink(child) or not child.is_dir():
-            continue
-        ab_p = child / "ACTIVE_BATCHES.json"
-        if not ab_p.is_file() or is_reparse_or_symlink(ab_p):
-            continue
-        try:
-            ab = vs.strict_json_loads(read_utf8_strict(ab_p))
-            if isinstance(ab, dict) and any(
-                isinstance(x, dict) and x.get("status", "in_progress") == "in_progress"
-                for x in (ab.get("active_batches") or [])
-            ):
-                return True
-        except Exception:
-            # Conservative: unreadable ACTIVE_BATCHES.json treated as busy so reminder never interrupts recovery.
-            return True
-    return False
-
-
-def check_offline_update_reminder(
-    workspace: Path,
-    *,
-    seed_only: bool = False,
-    today_iso: str | None = None,
-    mark_checked: bool = False,
-) -> dict[str, Any]:
-    """Zero-network, workspace-locked offline update reminder stored in user_config/USER_PREFERENCES.json.
-
-    Under `user_config/.user_prefs.lock`, exactly one concurrent session across all novels can win
-    and receive `should_remind=True` per interval because `last_update_reminder_at` is atomically
-    stamped BEFORE returning.
-    """
-    from datetime import date as _date, datetime as _datetime, timezone as _timezone
-
-    if today_iso is not None:
-        today_d = _date.fromisoformat(today_iso)
-    else:
-        today_d = _datetime.now(_timezone.utc).date()
-    today_s = today_d.isoformat()
-
-    uc_dir = workspace / "user_config"
-    uc_dir.mkdir(parents=True, exist_ok=True)
-    lock_p = assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
-    pfile = assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
-
-    try:
-        with _os_lock.acquire_stable_lock(lock_p, op="update_reminder"):
-            if pfile.is_file():
-                prefs = load_json_validated(pfile, "USER_PREFERENCES", apply_defaults=True)
-            else:
-                prefs = vs.apply_legacy_defaults("USER_PREFERENCES", {"schema_version": 1})
-            enabled = bool(prefs.get("update_reminder_enabled", True))
-            interval_days = int(prefs.get("update_reminder_interval_days", 21))
-            last_raw = prefs.get("last_update_reminder_at")
-
-            if mark_checked:
-                prefs["last_update_reminder_at"] = today_s
-                atomic_write_json(pfile, prefs, allowed_root=workspace)
-                return {
-                    "should_remind": False,
-                    "reason": "marked_checked",
-                    "last_update_reminder_at": today_s,
-                    "interval_days": interval_days,
-                    "network_calls": 0,
-                }
-
-            if not last_raw:
-                prefs["last_update_reminder_at"] = today_s
-                atomic_write_json(pfile, prefs, allowed_root=workspace)
-                return {
-                    "should_remind": False,
-                    "reason": "seeded_first_run",
-                    "last_update_reminder_at": today_s,
-                    "interval_days": interval_days,
-                    "network_calls": 0,
-                }
-
-            if seed_only:
-                return {
-                    "should_remind": False,
-                    "reason": "seed_only",
-                    "last_update_reminder_at": last_raw,
-                    "interval_days": interval_days,
-                    "network_calls": 0,
-                }
-
-            if not enabled:
-                return {
-                    "should_remind": False,
-                    "reason": "disabled",
-                    "last_update_reminder_at": last_raw,
-                    "interval_days": interval_days,
-                    "network_calls": 0,
-                }
-
-            try:
-                last_d = _date.fromisoformat(str(last_raw))
-            except ValueError:
-                prefs["last_update_reminder_at"] = today_s
-                atomic_write_json(pfile, prefs, allowed_root=workspace)
-                return {
-                    "should_remind": False,
-                    "reason": "reset_invalid_date",
-                    "last_update_reminder_at": today_s,
-                    "interval_days": interval_days,
-                    "network_calls": 0,
-                }
-
-            elapsed = (today_d - last_d).days
-            if elapsed < interval_days:
-                return {
-                    "should_remind": False,
-                    "reason": "interval_not_elapsed",
-                    "elapsed_days": elapsed,
-                    "interval_days": interval_days,
-                    "last_update_reminder_at": last_raw,
-                    "network_calls": 0,
-                }
-
-            if has_any_active_batches_workspace(workspace):
-                return {
-                    "should_remind": False,
-                    "reason": "active_batch_in_progress",
-                    "elapsed_days": elapsed,
-                    "interval_days": interval_days,
-                    "last_update_reminder_at": last_raw,
-                    "network_calls": 0,
-                }
-
-            prefs["last_update_reminder_at"] = today_s
-            atomic_write_json(pfile, prefs, allowed_root=workspace)
-            lang = str(prefs.get("language", "en")).split("-", 1)[0].lower()
-            if lang == "vi":
-                msg = (
-                    f"Gợi ý nhỏ: Đã {elapsed} ngày kể từ lần kiểm tra bản mới gần nhất. "
-                    "Khi rảnh (không có đợt dịch đang dở), bạn có thể gõ `/upgrade` ở một khung chat mới để AI tự kiểm tra và cập nhật "
-                    "(hoặc nhắn nếu muốn tắt lời nhắc này)."
-                )
-            else:
-                msg = (
-                    f"Quick tip: It has been {elapsed} days since your last version check. "
-                    "When no batch is active, run `/upgrade` in a fresh chat to check for updates "
-                    "(or ask me to turn this reminder off)."
-                )
-            return {
-                "should_remind": True,
-                "reason": "due",
-                "elapsed_days": elapsed,
-                "interval_days": interval_days,
-                "last_update_reminder_at": today_s,
-                "message": msg,
-                "network_calls": 0,
-            }
-    except _os_lock.LockBusyError:
-        return {"should_remind": False, "reason": "lock_busy", "network_calls": 0}
+    """Stage a recoverable commit under the caller's lock. Publication is sequential."""
+    novel_dir = novel_dir.absolute()
+    root = novel_dir.resolve()
+    history = assert_no_junction_escape(intent_dir.absolute(), novel_dir)
+    _wal_require(history == root / "history" or
+                 (history.name == "history" and history.parent.parent == root / "batches"),
+                 f"Invalid intent directory: {history}")
+    op = uuid.uuid4().hex
+    stage = history / f".intent_stage_{op}"
+    journal = history / f"intent_{op}.json"
+    def relative(path):
+        return assert_no_junction_escape(path.absolute(), root).relative_to(root).as_posix()
+    targets, backups = [], {}
+    paths = [relative(p) for p in deletes or []]
+    doc = dict(schema_version=2, status="COMMITTED_V2", novel=root.name,
+               history=relative(history), op_id=op, op_name=op_name, created_at=utc_now_iso(),
+               created_dirs=[relative(d) for d in created_dirs or []], targets=targets,
+               deletes=paths, delete_before=backups)
+    members = [(relative(p), b) for p, b in writes] + [(r, None) for r in paths]
+    _wal_scope(root, doc["created_dirs"], [name for name, _ in members])
+    for rel, _ in members:
+        member = _wal_path(root,rel)
+        if os.path.lexists(member):
+            _wal_require(member.is_file() and unique_link(member),f"Not a unique regular file: {member}")
+    if create_only and any(os.path.lexists(root/rel) for rel, _ in members):
+        raise UNTWError(EXIT_CONFLICT, "OUTPUT_EXISTS", "Choose a new name for each output.")
+    stage.mkdir(parents=True, exist_ok=False)
+    for i, (rel, data) in enumerate(members):
+        dest = _wal_path(root, rel)
+        old = _wal_hash(root, dest)
+        _wal_require(not create_only or old is None, f"Output already exists: {rel}")
+        row = dict(existed_before=old is not None, before_sha256=old, stage_before_name=f"before_{i}.bin")
+        if old is not None:
+            atomic_write_bytes(stage / row["stage_before_name"], read_bytes_strict(dest), allowed_root=root)
+        if i < len(writes):
+            row.update(relpath=rel, after_sha256=sha256_bytes(data), stage_after_name=f"after_{i}.bin")
+            atomic_write_bytes(stage / row["stage_after_name"], data, allowed_root=root)
+            targets.append(row)
+        else:
+            backups[rel] = row
+    for path, digest in (expected_before or {}).items():
+        _wal_require(_wal_hash(root, path) == digest, "Input changed before commit.")
+    _wal_plan(root, journal, doc, fresh=True)
+    atomic_write_bytes(journal, (json.dumps(doc, ensure_ascii=False, indent=2)+"\n").encode(),
+                       allowed_root=root, expected_before=None)
+    _finish_wal(root, journal)
+    return dict(op_id=op, targets=targets, deletes=paths)
 
 
 def get_os_lock_dir(workspace: Path) -> Path:
@@ -1235,12 +1013,15 @@ def get_active_helpers_path(workspace: Path) -> Path:
 
 
 @contextlib.contextmanager
-def novel_commit_lock(novel_dir: Path, *, op: str = "novel_op", recover: bool = True) -> Iterator[list[str]]:
+def novel_commit_lock(novel_dir: Path, *, op: str = "novel_op", recover: bool = False, authorize_recovery=None) -> Iterator[list[str]]:
     """Acquire stable OS-local novel lock and optionally recover any pending WAL intents first."""
+    novel_dir = assert_no_junction_escape(novel_dir.absolute(), novel_dir.absolute())
     lock_path = get_novel_lock_path(novel_dir)
     try:
         with _os_lock.acquire_stable_lock(lock_path, op=op):
-            recovered = recover_pending_intents(novel_dir) if recover else []
+            if (not recover or authorize_recovery is None) and (pending := list(_pending_wal(novel_dir))):
+                raise UNTWError(EXIT_CONFLICT, "WAL_PENDING", f"Pending {', '.join(p.relative_to(novel_dir).as_posix() for p in pending)}. Check original permissions before recovery.")
+            recovered = recover_pending_intents(novel_dir, authorize=authorize_recovery) if recover else []
             yield recovered
     except _os_lock.LockBusyError as exc:
         raise UNTWError(EXIT_LOCK_BUSY, "LOCK_BUSY", str(exc)) from exc
@@ -1269,7 +1050,7 @@ def helper_lease(workspace: Path, *, op: str = "helper", role: str = "helper") -
                 raise UNTWError(
                     EXIT_LOCK_BUSY,
                     "TIER3_RECOVERY_PENDING",
-                    "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' first.",
+                    "Incomplete upgrade journal detected; run 'integrity.py upgrade-recover' first.",
                 )
             leases: list[dict[str, Any]] = []
             if leases_path.is_file():
@@ -1501,6 +1282,16 @@ class ChapterSpan:
     end_byte: int
     body_nonempty_lines: int
     start_line: int = 1
+    nonempty_before: int = 0
+
+    @property
+    def end_line(self):
+        return self.start_line + len(self.raw_bytes.splitlines()) - 1
+
+    @property
+    def body_text(self):
+        return self.normalized_text.partition("\n")[2]
+
 
 
 _UNI_DIGITS = r"0-9\uff10-\uff19\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u0e50-\u0e59"
@@ -1723,7 +1514,8 @@ def parse_chapters_from_bytes(
         line_dec = rline.decode(dec_enc, errors="strict")
         line_str = line_dec.rstrip("\r\n")
         stripped = line_str.lstrip("\ufeff").strip()
-        if stripped and not any(stripped.startswith(op) for op in dialogue_openers):
+        aozora_heading = stripped.endswith("」は中見出し］") and "［＃「" in stripped and "中見出し" in heading_regex
+        if stripped and (aozora_heading or not any(stripped.startswith(op) for op in dialogue_openers)):
             if heading_re.match(stripped) and not any(gr.search(stripped) for gr in guard_res):
                 h_meta = parse_heading_metadata(stripped)
                 if h_meta is not None and h_meta.get("kind") == "subchapter":
@@ -1737,7 +1529,7 @@ def parse_chapters_from_bytes(
         end_b = headings[h_idx + 1][0] if h_idx + 1 < len(headings) else len(raw_bytes)
         slice_bytes = raw_bytes[start_b:end_b]
         norm = slice_bytes.decode(dec_enc, errors="strict").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-        norm_lines = norm.splitlines()
+        norm_lines = norm.split("\n")
         body_nonempty = sum(1 for ln in norm_lines[1:] if ln.strip())
         ch_num = extract_chapter_number(heading_str, h_idx + 1, target_number_regex=target_number_regex)
         spans.append(
@@ -1756,95 +1548,12 @@ def parse_chapters_from_bytes(
     return spans
 
 
-def verify_republish_receipt_shared(
-    workspace: Path,
-    novel_dir: Path,
-    novel_id: str,
-    edition_id: str,
-    batch_id: str,
-    receipt_path_str: str,
-) -> tuple[dict[str, Any], dict[int, str], Path, str]:
-    """Shared strict verifier for --ceo-republish-receipt used by BOTH mark-posted AND export w5-export."""
-    rpath = check_input_path(receipt_path_str, workspace, novel_id=novel_id, allowed_root=novel_dir)
-    try:
-        doc = vs.strict_json_loads(read_utf8_strict(rpath))
-    except Exception as exc:
-        raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid JSON in republish receipt: {exc}") from exc
-    if not isinstance(doc, dict):
-        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt must be a JSON object.")
-    has_app = "approved" in doc
-    has_ceo = "ceo_approved" in doc
-    if (has_app and doc.get("approved") is not True) or (has_ceo and doc.get("ceo_approved") is not True) or not (has_app or has_ceo):
-        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt requires approved=true (or ceo_approved=true).")
-    if str(doc.get("novel_id", "")).casefold() != novel_id.casefold():
-        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt novel_id mismatch.")
-    if str(doc.get("edition_id", "")).casefold() != edition_id.casefold():
-        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt edition_id mismatch.")
-    if doc.get("batch_id") != batch_id:
-        raise UNTWError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt batch_id mismatch.")
-
-    chs = doc.get("chapters")
-    chapter_map: dict[int, str] = {}
-    if isinstance(chs, dict) and chs:
-        for k, v in chs.items():
-            if not str(k).isdigit() or int(k) < 1:
-                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid chapter key in republish receipt: {k!r}")
-            ch_num = int(k)
-            if isinstance(v, dict):
-                item_ed = v.get("edition_id")
-                if item_ed is not None and str(item_ed).casefold() != edition_id.casefold():
-                    continue
-                sha = v.get("expected_new_sha")
-            elif isinstance(v, str):
-                sha = v
-            else:
-                sha = None
-            if not isinstance(sha, str) or not vs.HEX64_RE.fullmatch(sha):
-                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid expected_new_sha for chapter {ch_num}")
-            if ch_num in chapter_map:
-                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Duplicate normalized chapter key in republish receipt: {ch_num} ({k!r})")
-            chapter_map[ch_num] = sha
-    elif isinstance(chs, list) and chs:
-        for item in chs:
-            if not isinstance(item, dict):
-                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", "Republish receipt chapters[] items must be objects.")
-            item_ed = item.get("edition_id")
-            if item_ed is not None and str(item_ed).casefold() != edition_id.casefold():
-                continue
-            ch_raw = item.get("canonical_chapter")
-            sha = item.get("expected_new_sha")
-            if not isinstance(ch_raw, int) or isinstance(ch_raw, bool) or ch_raw < 1:
-                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid canonical_chapter in receipt: {ch_raw!r}")
-            if not isinstance(sha, str) or not vs.HEX64_RE.fullmatch(sha):
-                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid expected_new_sha for chapter {ch_raw}")
-            if ch_raw in chapter_map:
-                raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Duplicate canonical_chapter in republish receipt: {ch_raw}")
-            chapter_map[ch_raw] = sha
-    else:
-        raise UNTWError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", "Republish receipt requires non-empty 'chapters' dict or list binding expected_new_sha.")
-
-    return doc, chapter_map, rpath, sha256_file(rpath)
-
-
-def require_verified_w2_delivery(bstate: dict[str, Any], batch_id: str) -> str:
-    """Fail closed unless batch has completed integrity.py verify-w2-delivery (batch_effective + delivery_id)."""
-    flags = bstate.get("lifecycle_flags") or {}
-    did = bstate.get("delivery_id")
-    if flags.get("batch_effective") is not True or not isinstance(did, str) or not did.strip():
-        raise UNTWError(
-            EXIT_GATE_BLOCKED,
-            "W2_DELIVERY_REQUIRED",
-            f"Batch {batch_id!r} requires a verified W2 delivery (integrity.py verify-w2-delivery) before entering W3.",
-        )
-    return did
-
-
 def posted_chapters_for_edition(cmap_rows: list[dict[str, str]], edition_id: str) -> dict[int, dict[str, str]]:
     """Return exact {canonical_chapter: row} map of POSTED chapters for edition_id (handles gapped histories & multi-edition)."""
     return {
         int(r["canonical_chapter"]): r
         for r in cmap_rows
-        if r.get("edition_id") == edition_id and r.get("posted", "").strip().lower() == "true"
+        if r.get("edition_id") == edition_id and already_posted(r)
     }
 
 
@@ -1917,63 +1626,184 @@ def format_csv_bytes(header: list[str], rows: list[dict[str, Any]]) -> bytes:
 
 
 def load_chapter_map(novel_dir: Path) -> list[dict[str, str]]:
-    text = read_utf8_strict(novel_dir / "CHAPTER_MAP.csv")
+    text = read_utf8_strict(assert_no_junction_escape(novel_dir.absolute() / "CHAPTER_MAP.csv", novel_dir))
     rows, errs = vs.validate_chapter_map_csv_text(text)
     if errs:
         raise UNTWError(EXIT_USAGE, "CHAPTER_MAP_INVALID", errs[0], {"errors": errs})
     return rows
 
 
-def load_issues_csv(novel_dir: Path) -> list[dict[str, str]]:
-    text = read_utf8_strict(novel_dir / "ISSUES_AND_LESSONS.csv")
-    rows, errs = vs.validate_issues_csv_text(text)
-    if errs:
-        raise UNTWError(EXIT_USAGE, "ISSUES_CSV_INVALID", errs[0], {"errors": errs})
-    return rows
 
 
-def get_live_authority_version(novel_dir: Path) -> int:
-    ver_file = novel_dir / "history" / "authority_version.json"
-    if not ver_file.is_file():
-        return 1
-    obj = vs.strict_json_loads(read_utf8_strict(ver_file))
-    return int(obj.get("authority_version", 1))
 
 
-def load_active_batches(novel_dir: Path) -> dict[str, Any]:
-    return load_json_validated(novel_dir / "ACTIVE_BATCHES.json", "ACTIVE_BATCHES", apply_defaults=False)
 
 
-def any_novel_has_active_batch(workspace: Path) -> list[str]:
-    """Return list of '<novel_id>/<batch_id>' currently in_progress across ALL novels/ (fail-closed if unreadable)."""
-    novels_root = workspace / "novels"
-    active: list[str] = []
-    if not novels_root.is_dir():
-        return active
-    for nd in sorted(novels_root.iterdir()):
-        if not nd.is_dir() or nd.name == "_template" or is_reparse_or_symlink(nd):
-            continue
-        ab_file = nd / "ACTIVE_BATCHES.json"
-        if not ab_file.is_file():
-            raise UNTWError(
-                EXIT_GATE_BLOCKED,
-                "ACTIVE_BATCHES_UNVERIFIABLE",
-                f"Novel directory {nd.name!r} is missing ACTIVE_BATCHES.json; cannot prove Tier-3 quiescence.",
-            )
-        ab = load_active_batches(nd)
-        for item in ab.get("active_batches", []):
-            if item.get("status") == "in_progress":
-                active.append(f"{nd.name}/{item.get('batch_id')}")
-    return active
+
+
+
+
+
+
+def scene_page(rows, args):
+    offset, limit = args.offset, args.limit
+    if offset < 0 or limit < 1:
+        raise UNTWError(EXIT_USAGE, "PAGE_RANGE", "Use --offset >= 0 and --limit >= 1")
+    page = rows[offset:offset+limit]
+    distinct = len({(r["file"],r["chapter_id"],r["line"]) for r in rows})
+    more = offset + len(page) < len(rows)
+    return dict(occurrences=len(rows), matching_lines=distinct, passages=page,
+                has_more=more, next_offset=offset+limit if more else None)
+
+
+def physical_lines(text, keepends=False):
+    """Reader coordinates follow CR/LF byte boundaries, even inside Unicode prose."""
+    return [line.decode() for line in text.encode().splitlines(keepends)]
+
+
+def draft_scope(bd, *, writing=False):
+    meta = assert_no_junction_escape(bd/"staging"/"W4.json", bd)
+    if not meta.exists() and not writing:
+        return None
+    info = read_json_file(meta)
+    chapters = info.get("chapters") if isinstance(info, dict) else None
+    if not isinstance(chapters, list) or not chapters or any(type(n) is not int for n in chapters):
+        raise UNTWError(EXIT_CONFLICT, "INVALID_W4_SCOPE", str(meta))
+    if writing and ("sha" in info or "source_sha" in info):
+        base = assert_no_junction_escape(bd/"Reader_CURRENT.txt", bd)
+        if not base.exists():
+            base = assert_no_junction_escape(bd/"RAW0.txt", bd)
+        source = assert_no_junction_escape(bd/"SOURCE_CLEAN.txt", bd)
+        if (base.name != info.get("base") or sha256_file(base) != info.get("sha")
+                or sha256_file(source) != info.get("source_sha")):
+            raise UNTWError(EXIT_CONFLICT, "W4_BASE_CHANGED", "Compare draft with current text before reopening W4")
+    return set(chapters)
+
+
+def scene_lookup(workspace, nd, bd, args, terms):
+    """Locate the actual occurrences on each side independently. Never infer alignment."""
+    profile = load_novel_profile(workspace, nd)
+    query = (args.query or "").strip()
+    if not query:
+        raise UNTWError(EXIT_USAGE,"QUERY_REQUIRED","Use --query with --batch")
+    matches = []
+    scope = draft_scope(bd) if args.draft else None
+    if getattr(args,"chapters",None):
+        selected=set(parse_chapter_selection(args.chapters))
+        scope = selected if scope is None else selected & scope
+    def sections():
+        if getattr(args,"history",False):
+            if bd or args.draft or not scope:
+                raise UNTWError(EXIT_USAGE,"HISTORY_SCOPE","Use --history --chapters RANGE --query TEXT without --batch or --draft")
+            edition = args.edition or profile["primary_edition_id"]
+            for num,(path,part) in sorted(historical_chapters(nd,profile,scope,edition).items()):
+                yield "history",path.relative_to(nd).as_posix(),{num:part}
+            return
+        for side, name in (("source","SOURCE_CLEAN.txt"),("reader","staging/W4.txt" if args.draft else "Reader_CURRENT.txt")):
+            file = assert_no_junction_escape(bd/name,nd)
+            if not file.is_file():
+                if args.draft and side=="reader":
+                    raise UNTWError(EXIT_CONFLICT,"NO_W4_DRAFT",str(file))
+                continue
+            if side=="reader" and not args.draft:
+                parts=reader_chapters(nd,profile,None,edition_id=args.edition,batch_id=bd.name)
+                yield side,name,{p.chapter_num:p for p in parts}
+            else:
+                yield side,name,indexed_chapters(read_bytes_strict(file),profile,side)
+    for side,name,parts in sections():
+        probes = {query}
+        for term in terms:
+            names = [s.strip() for value in [term["source"], *(term.get("source_variants") or [])]
+                     for s in value.split("|") if s.strip()]
+            if term.get("decision_status") == "deprecated" or query.casefold() not in {
+                    s.casefold() for s in [*names, term["target"], *(r["target"] for r in term.get("uses",[])), term.get("canonical_id") or ""]}:
+                continue
+            if side == "source":
+                probes.update(names)
+            else:
+                probes.add(term["target"])
+                probes.update(r["target"] for r in term.get("uses",[]))
+        pattern = re.compile("|".join(re.escape(s) for s in sorted(filter(None,probes),key=lambda s:(-len(s),s))),re.I)
+        for n,part in parts.items():
+            if scope is not None and n not in scope:
+                continue
+            lines = [b.decode("utf-8-sig") for b in part.raw_bytes.splitlines()]
+            for i,line in enumerate(lines):
+                for m in pattern.finditer(line):
+                    matches.append(dict(file=name, chapter_id=n,line=part.start_line+i,
+                        span=list(m.span()), text=m.group(), context=lines[max(0,i-1):i+2]))
+    return scene_page(matches,args)
+
+
+def display_passages(page):
+    print(f"{page['occurrences']} occurrences / {page['matching_lines']} lines")
+    for row in page["passages"]:
+        context = row["context"]
+        if isinstance(context,list):
+            context = "\n".join(context)
+        print(f"{row['file']} C{row['chapter_id']} L{row['line']} · {row['text']}\n{context}")
+        if row.get("protected"):
+            print("KEEP")
+        if row.get("parallel"):
+            print(("≈ " if not row.get("aligned") else "↔ ") + row["parallel"])
+    if page["has_more"]:
+        print(f"--offset {page['next_offset']}")
 
 
 def emit_result(payload: dict[str, Any], *, as_json: bool) -> None:
     if as_json:
         sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     else:
+        if "chunks" in payload and "stage" in payload:
+            chunks = payload["chunks"]
+            unfinished = [x for x in chunks if x.get("status")!="validated"]
+            stage = payload["stage"]
+            todo = ("Recover pending write" if payload.get("pending") else
+                    "Resume unfinished chunks" if unfinished and stage=="W3" else
+                    "Resume review" if "staging/W4.txt" in payload.get("existing",[]) else
+                    "Read current Reader" if "Reader_CURRENT.txt" in payload.get("existing",[]) else
+                    "Continue "+str(stage))
+            payload = dict(batch=payload["batch_id"], stage=stage, next_step=todo, pending=payload["pending"],
+                           chunks=unfinished, validated=len(chunks)-len(unfinished),edition=payload["edition"],
+                           existing=payload["existing"],notes=payload.get("notes"))
+        if "changed_count" in payload:
+            payload = {k:v for k,v in payload.items() if k!="terms"}
+        if "scenes" in payload:
+            display_passages(payload["scenes"])
+            if payload.get("outside_scope_total"):
+                print("Outside scope", payload["outside_scope_total"], "chapters", payload["outside_scope_chapters"])
+                for example in payload.get("outside_scope_examples", [])[:3]:
+                    print(f"C{example['chapter_id']} · {example.get('example') or example.get('context', '')}")
+                if len(payload.get("outside_scope_examples", [])) > 3:
+                    print("--json → outside_scope_examples")
+            if payload.get("out") or payload.get("out_path"):
+                print(payload.get("out") or payload.get("out_path"))
+            if "patterns_evaluated" in payload or "family_id" in payload:
+                return
+        if "scenes" in payload or ("terms" in payload and "total_matches" in payload):
+            entries = payload.get("terms",payload.get("results",[]))
+            print("Matches:",payload.get("total_matches",len(entries)))
+            for entry in entries:
+                term = entry.get("term",entry)
+                print(f"{term['source']} → {term['target']} · {term.get('remark','')}")
+            if payload.get("next_cursor"):
+                print("--cursor "+payload["next_cursor"])
+            return
         status = payload.get("status", "OK")
         msg = payload.get("message", "")
         sys.stdout.write(f"[{status}] {msg}\n" if msg else f"[{status}]\n")
+        for key in ("sha256","estimated_source_tokens","estimated_target_tokens","modes","recommendation","required_chapters","included_chapters","remaining_chapters","batch_id", "stage", "existing", "held", "pending", "pack", "prefix", "out",
+                    "out_path", "draft", "output", "raw0", "reader", "target_path", "candidate_sha",
+                    "affected_chapters", "delta_id", "warnings", "resolve_first"):
+            value = payload.get(key)
+            if value and not isinstance(value, bool):
+                print(key, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+        for chunk in payload.get("chunks") or []:
+            if isinstance(chunk, dict):
+                print(chunk.get("chunk_id"), chunk.get("status"), chunk.get("output_relpath", ""))
+        if payload.get("check_only") and payload.get("edits"):
+            for edit in payload["edits"]:
+                print(f"C{edit['chapter_id']} L{edit['before_line']}  {edit['before'].rstrip()} → {edit['after'].rstrip()}")
 
 
 _PLATFORM_FILTER_DISCLAIMER = (
@@ -2154,6 +1984,235 @@ def scan_explicit_profanity(text: str, policy: dict[str, Any]) -> list[dict[str,
     return hits
 
 
+def read_negative_keep(workspace: Path, novel_dir: Path) -> list[dict[str, Any]]:
+    path = assert_no_junction_escape(novel_dir / "NEGATIVE_KEEP.jsonl", novel_dir)
+    if not path.is_file():
+        return []
+    text = read_utf8_strict(path)
+    records: list[dict[str, Any]] = []
+    for idx, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            rec = vs.strict_json_loads(line)
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise UNTWError(EXIT_USAGE, "NEGATIVE_KEEP_JSON_ERROR", f"Invalid JSON at line {idx}: {exc}") from exc
+        if isinstance(rec,dict):
+            rec.pop("keep_id",None)
+            rec.pop("unchanged_verified",None)
+        errs = vs.validate_document("NEGATIVE_KEEP", rec)
+        if errs:
+            raise UNTWError(EXIT_USAGE, "INVALID_NEGATIVE_KEEP", f"Line {idx} invalid: {errs[0]}", {"errors": errs})
+        records.append(rec)
+    return records
+
+
+
+
+
+def indexed_chapters(data, profile, mode="reader", *, source=False):
+    from dataclasses import replace
+    if isinstance(data, Path):
+        data = read_bytes_strict(data)
+    src = source or mode == "source"
+    parts = parse_chapters_from_bytes(data, profile["chapter_heading_regex"] if src else get_target_heading_regex(profile),
+        false_heading_guards=profile.get("false_heading_guards",[]) if src else [],
+                                      dialogue_openers=get_dialogue_openers(profile) if src else ("“","「","『",chr(34)),
+        target_number_regex=None if src else get_target_number_regex(profile))
+    count = 0
+    for idx, part in enumerate(parts):
+        parts[idx] = replace(part, nonempty_before=count)
+        count += part.body_nonempty_lines + 1
+    ids = [s.chapter_num for s in parts]
+    if not ids or ids != sorted(set(ids)):
+        raise UNTWError(EXIT_CONFLICT, "CHAPTER_ORDER", f"Expected unique ascending {mode} headings, got {ids}")
+    prefix = data[:parts[0].start_byte].decode("utf-8-sig").strip()
+    if prefix:
+        # Keep a Chinese volume title with the opening scene. Never discard unassigned prose.
+        if not src or not re.fullmatch(r"第[一二三四五六七八九十百千零〇两\d]+卷(?:[ \t　:：]+[^\r\n]+)?", prefix):
+            raise UNTWError(EXIT_CONFLICT, "UNASSIGNED_TEXT", "Text before first chapter, check heading settings")
+        first = parts[0]
+        raw = data[:first.end_byte]
+        parts[0] = replace(first, start_line=1, start_byte=0, raw_bytes=raw, byte_sha256=sha256_bytes(raw),
+                           normalized_text=raw.decode("utf-8-sig").replace("\r\n","\n").replace("\r","\n"))
+    return {s.chapter_num: s for s in parts}
+
+
+def historical_chapters(nd, profile, chapters, edition):
+    """Read only explicitly mapped historical text. Never resolve CURRENT through this path."""
+    wanted = set(chapters)
+    if not wanted or edition not in {e["edition_id"] for e in profile["editions"]}:
+        raise UNTWError(EXIT_USAGE, "INVALID_HISTORY_SCOPE", str(edition))
+    groups = {}
+    assert_no_junction_escape(nd/"CHAPTER_MAP.csv", nd)
+    for row in load_chapter_map(nd):
+        if row["edition_id"] != edition or row.get("posted","").lower() != "true":
+            continue
+        num = int(row["canonical_chapter"])
+        if num not in wanted:
+            continue
+        raw = row.get("posted_reader_relpath","")
+        rel = Path(raw)
+        if (not rel.parts or rel.anchor or ":" in raw or ".." in rel.parts or
+                rel.parts[0] not in {"history","exports","batches"} or rel.suffix.lower() not in {".txt",".md"}):
+            raise UNTWError(EXIT_CONFLICT,"INVALID_HISTORY_PATH",raw)
+        path = assert_no_junction_escape(nd/rel,nd)
+        groups.setdefault(path,[]).append((num,row.get("chapter_byte_sha256")))
+    result = {}
+    for path,refs in groups.items():
+        parts = indexed_chapters(read_bytes_strict(path),profile)
+        for num,digest in refs:
+            if num in result or num not in parts or digest and digest.lower()!=sha256_bytes(parts[num].raw_bytes):
+                raise UNTWError(EXIT_CONFLICT,"HISTORY_MISMATCH",f"{path} C{num}")
+            result[num] = (path,parts[num])
+    if wanted-result.keys():
+        raise UNTWError(EXIT_CONFLICT,"HISTORY_MISSING",str(sorted(wanted-result.keys())))
+    return result
+
+
+def reader_chapters(novel_dir, profile, chapters, *, edition_id=None, batch_id=None, origins_out=None):
+    """Resolve only requested current chapters. An explicit batch disambiguates overlap."""
+    edition = edition_id or profile.get("primary_edition_id", "main")
+    wanted = None if chapters is None else list(chapters)
+    if wanted is None and not batch_id:
+        raise UNTWError(EXIT_USAGE, "MISSING_SELECTION", "Specify a batch or chapters")
+    if wanted is not None and (not wanted or len(set(wanted)) != len(wanted)):
+        raise UNTWError(EXIT_USAGE, "INVALID_SELECTION", str(wanted))
+    root = assert_no_junction_escape(novel_dir / "batches", novel_dir)
+    if batch_id:
+        candidates = [root / validate_safe_id(batch_id, "batch_id")]
+    else:
+        candidates = sorted(root.iterdir()) if root.is_dir() else []
+    found, origins = {}, {}
+    for folder in candidates:
+        path = assert_no_junction_escape(folder / "Reader_CURRENT.txt", novel_dir)
+        if not path.is_file():
+            continue
+        meta = assert_no_junction_escape(folder / "BATCH_STATE.json", novel_dir)
+        state = read_json_file(meta) if meta.exists() else {}
+        if state.get("edition_id", profile.get("primary_edition_id", "main")) != edition:
+            continue
+        if not state.get("edition_id") and len(profile.get("editions", [])) > 1:
+            raise UNTWError(EXIT_CONFLICT, "EDITION_UNCLEAR", str(folder))
+        if state.get("novel_id", novel_dir.name) != novel_dir.name or state.get("batch_id", folder.name) != folder.name:
+            raise UNTWError(EXIT_CONFLICT, "READER_WRONG_PROJECT", str(folder))
+        covered = state.get("active_chapters")
+        if wanted and covered and set(wanted).isdisjoint(covered):
+            continue
+        parts = indexed_chapters(read_bytes_strict(path), profile)
+        for number, part in parts.items():
+            if wanted is not None and number not in wanted:
+                continue
+            if state.get("reader_status") == "draft":
+                raise UNTWError(EXIT_CONFLICT, "READER_DRAFT", f"Confirm intended text for {folder.name} C{number}")
+            if number in found and (origins_out is not None or found[number].raw_bytes!=part.raw_bytes):
+                raise UNTWError(EXIT_CONFLICT, "READER_OVERLAP", f"C{number}: {origins[number]} / {path}")
+            found[number], origins[number] = part, path
+    missing = set(wanted or []) - found.keys()
+    if missing or not found:
+        raise UNTWError(EXIT_CONFLICT, "READER_MISSING", f"{edition}: {sorted(missing) or batch_id}")
+    if origins_out is not None:
+        origins_out.update(origins)
+    return [found[num] for num in (wanted or sorted(found))]
+
+
+def w4_target(batch_dir):
+    path = assert_no_junction_escape(batch_dir / "staging" / "W4.txt", batch_dir)
+    if not path.is_file():
+        raise UNTWError(EXIT_CONFLICT, "NO_W4_DRAFT", "Start W4 on the actual Reader or RAW0 first.")
+    return path
+
+
+def protected_spans(records, chapter, *, uncertain=False):
+    """Ambiguity can block removal, never silence a signal."""
+    lines = {chapter.start_line+i: b.decode("utf-8") for i,b in enumerate(chapter.raw_bytes.splitlines())}
+    spans = []
+    for rec in records:
+        scope = rec.get("scope", "line")
+        if rec.get("chapter_id") != chapter.chapter_num and scope not in {"global", "batch"}:
+            continue
+        text = rec["source_exact"]
+        hits = [n for n, s in lines.items() if text in s]
+        if scope != "line":
+            spans.extend((n, text) for n in hits)
+            continue
+        anchor = rec["anchor_ref"].strip()
+        combined = re.fullmatch(r"C(\d+):(.+)", anchor)
+        if combined:
+            if int(combined[1]) != chapter.chapter_num:
+                if uncertain:
+                    spans.extend((n, text) for n in hits)
+                continue
+            anchor = combined[2]
+        number = None
+        m = re.fullmatch(r"L?(\d+)", anchor)
+        par = re.fullmatch(r"P?(\d+)(?::(.*))?" if rec["coord_mode"] == "nonempty_index" else r"P(\d+)(?::(.*))?", anchor)
+        if m and rec["coord_mode"] == "absolute_line":
+            number = int(m[1])
+        elif par and rec["coord_mode"] in {"nonempty_index", "anchor_quote"}:
+            nonempty = [n for n, s in lines.items() if s.strip()]
+            pos = int(par[1]) - (0 if combined else chapter.nonempty_before)
+            if 1 <= pos <= len(nonempty):
+                number = nonempty[pos-1]
+            if par[2]:
+                hits = [n for n in hits if par[2] in lines[n]]
+        elif rec["coord_mode"] == "anchor_quote":
+            hits = [n for n in hits if anchor in lines[n]]
+        if number in hits:
+            spans.append((number, text))
+        elif len(hits) == 1 or uncertain:
+            spans.extend((n, text) for n in hits)
+    return spans
+
+
+
+def pending_intents(nd):
+    return list(_pending_wal(nd))
+
+
+def read_json_file(path):
+    return vs.strict_json_loads(read_utf8_strict(path))
+
+
+def dump_json_bytes(data):
+    return (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)+"\n").encode()
+
+
+def dump_jsonl_bytes(rows):
+    return b"".join((json.dumps(row, ensure_ascii=False, allow_nan=False)+"\n").encode() for row in rows)
+
+
+def load_novel_profile(workspace, nd):
+    return load_json_validated(assert_no_junction_escape(nd/"NOVEL_PROFILE.json",nd), "NOVEL_PROFILE")
+
+
+def load_batch_state(workspace, bd):
+    doc = read_json_file(assert_no_junction_escape(bd/"BATCH_STATE.json",bd))
+    doc = vs.apply_legacy_defaults("BATCH_STATE",doc)
+    if "reserved_range" in doc:
+        doc.setdefault("chapter_range",doc.pop("reserved_range"))
+    doc.pop("chapters_hold",None)
+    errors = vs.validate_document("BATCH_STATE",doc)
+    if errors:
+        raise UNTWError(EXIT_USAGE,"INVALID_BATCH_STATE",errors[0])
+    if doc["batch_id"] != bd.name or doc["novel_id"] != bd.parents[1].name:
+        raise UNTWError(EXIT_CONFLICT,"WRONG_BATCH",str(bd))
+    return doc
+
+
+def new_output(raw, root, workspace, *, novel_id=None, **kw):
+    p = check_input_path(raw, workspace, novel_id=novel_id, allowed_root=root)
+    if p.exists():
+        raise UNTWError(EXIT_CONFLICT,"OUTPUT_EXISTS",str(p))
+    return p
+
+
+def commit_files(nd, history, *, operation, targets, expected_before=None, batch_id=None, **kw):
+    writes = [(path, data) for path, data in targets if data is not None]
+    deletes = [path for path, data in targets if data is None]
+    return run_wal_transaction(nd, history, writes, op_name=operation, deletes=deletes, expected_before=expected_before, create_only=kw.get("create_only", False), created_dirs=kw.get('created_dirs'))
+
+
 def run_cli_main(dispatch_fn: Callable[[list[str] | None], tuple[int, dict[str, Any], bool]], argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     as_json = "--json" in (argv if argv is not None else sys.argv[1:])
@@ -2178,3 +2237,71 @@ def run_cli_main(dispatch_fn: Callable[[list[str] | None], tuple[int, dict[str, 
         if isinstance(exc.code, int):
             return exc.code
         return 1
+
+
+def already_posted(row):
+    return (str(row.get("posted", "")).strip().lower() == "true" or
+            row.get("status") == "ADOPTED_EXTERNAL_POSTED" and
+            bool(re.fullmatch(r"adopted_external:\s*\S.*", row.get("notes","").strip())))
+
+
+def updated_map(nd, changes):
+    """Keep legacy columns and posting evidence. Touch only supplied rows."""
+    import csv, io
+    path = assert_no_junction_escape(nd/"CHAPTER_MAP.csv",nd)
+    text = read_utf8_strict(path)
+    header = next(csv.reader(io.StringIO(text)))
+    rows = {(r["edition_id"],int(r["canonical_chapter"])):r for r in load_chapter_map(nd)}
+    for row in changes:
+        key = (row["edition_id"],int(row["canonical_chapter"]))
+        old = rows.get(key,{})
+        if old.get("status")=="ADOPTED_EXTERNAL_POSTED":
+            row["status"] = old["status"]
+        if not old and "posted" in header:
+            row.setdefault("posted", "false")
+        rows[key] = {**old, **row}
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(stream,header,lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows.values())
+    result = stream.getvalue()
+    errors = vs.validate_chapter_map_csv_text(result)[1]
+    if errors:
+        raise UNTWError(EXIT_CONFLICT,"INVALID_MAP",errors[0])
+    return path,result.encode()
+
+OS_IGNORED_FILES = {"desktop.ini"}
+
+
+def os_metadata(entry):
+    if entry.name.casefold() not in OS_IGNORED_FILES:
+        return False
+    import stat
+    st = entry.lstat()
+    return stat.S_ISREG(st.st_mode) and not getattr(st,"st_file_attributes",0) & 1024 and st.st_nlink==1
+
+
+def work_members(folder):
+    return (entry for entry in folder.iterdir() if not os_metadata(entry))
+
+
+def unique_link(path):
+    before = path.stat()
+    if before.st_nlink==1:
+        return True
+    after = path.stat()
+    return os.path.samestat(before,after) and after.st_nlink==1
+
+
+def lane_defaults(workspace, novel, lane, adapter, profile, fallback):
+    file = assert_no_junction_escape(workspace/"user_config"/"USER_PREFERENCES.json",workspace)
+    prefs = read_json_file(file) if file.is_file() else {}
+    specific = (prefs.get("novel_prefs") or {}).get(novel,{})
+    for choice in (profile,specific,prefs):
+        if lane or adapter:
+            break
+        lane = choice.get("default_w3_lane") or choice.get("w3_lane")
+        adapter = choice.get("default_w3_adapter") or choice.get("w3_adapter")
+    if not lane:
+        lane = ("agent_direct" if adapter=="agent_direct" else "external_adapter" if adapter else fallback)
+    return lane, adapter or ("agent_direct" if lane=="agent_direct" else "tbl")

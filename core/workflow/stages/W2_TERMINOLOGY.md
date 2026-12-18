@@ -1,13 +1,114 @@
-# Stage `W2` — Zero-Omission Terminology, Cast Gender & Adapter Delivery (`JOB2_TERMINOLOGY`)
+# Stage `W2` — Context-First Terminology, Continuity & Translator Delivery (`JOB2_TERMINOLOGY`)
 
-- **No Raw Read of Large Files:** NEVER read huge `MASTER_GLOSSARY.json` or full history files directly into chat context; use `python -B untw.py batch glossary-query` (`--cursor` pagination w/ `filter_fingerprint`, `--expected-authority-sha` fail-closed drift guard, full `senses`/`witness`/`negative_guards`/`remark` + unspaced CJK/JA/Thai matching) and `batch.py pending-terms` (longest-match masks known Master terms + filters CJK stopwords).
-- **Adaptive Pre-Dispatch Allocation, Q3 Workload-Aware Warm-Reuse & Grouped Research (`E05`):** Choose the cheapest adequate topology (Main-only / 1 continuous worker for small batches; **Adaptive Waves** for multi-window batches: Wave 1 -> `batch.py reduce-staging --stage w2 --inputs ... --out staging/w2_wave1_reduced.json` -> Wave 2..N via `batch.py slice-window --mode w2-source [--shared-global] --provisional <reduced.json>`). Shared global term packs (`W2_SHARED_GLOBAL_TERMS_<sha12>.json`) use **Compact 1-Record-Per-Line JSON** (`maxLine < 1 KB`, readable in a single bounded slice without huge pretty-print bloat). For multi-window batches, check `python -B untw.py context-budget --sessions ... --json` (`Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold`, never hardcoding fixed chapter counts, worker counts, or cache TTL constants): **Q3 Workload-Aware Warm-Reuse** prioritizes warm reuse when a worker's shared static prefix (`global_static_prefix`, `MASTER_GLOSSARY`, `CANON_STYLE`) dominates prompt volume and context remains healthy, while preferring **medium cold windows** for independent source scans when prior-window payload would bloat re-prefill. Apply the **3-Branch Post-Compaction Rule** (finish in-progress via `RESUME FIRST`; prefer `Handoff + Rotate` before a heavy new window; allow lightweight decision-anchored follow-ups) and never conflate `cache_hit %` with total tokens or opaque provider quota. Verify staging files read-only via `batch.py reduce-staging --stage w2 --inputs <jsonl> --check-only` (`SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS`; write worker JSONL inside `staging/<window_id>/` beside `slice_manifest.json` with canonical 1-line JSON `{"record_type":"task_result","work_order_id":"WO_...","role":"w2-glossary-miner","status":"DONE","covered_scope":"..."}`); review any emitted `w2_pipe_slash_alias_warnings` before locking aliases. `slice-window --mode w2-source` emits compact high-signal `MASTER_GLOSSARY_slice.json` (full notes on demand via `glossary-query`) and source-filtered read-only `PROVISIONAL_WAVE_TERMS_slice.json` (`PROVISIONAL_READ_ONLY_NOT_CEO_LOCK`, scope + `authority_sha256` validated). Parallel miners mark costly/uncertain canon/web lookups `"needs_research": true` so Main/group owners resolve each compatible entity group **ONCE**. Keep `Coverage` (`covered_scope[]`) != `Provisional` (`PROVISIONAL_READ_ONLY_NOT_CEO_LOCK`) != `CEO Lock` strictly separate (no fixed quorum / no majority vote).
-- **Cold-Shelf On-Demand Consultation:** `presets/source_languages/`, `presets/target_languages/`, and `presets/genres/` sit on Cold Shelf (`0` raw dumps into prompts); consult on demand ONLY when a novel enters a new genre/domain arc or when auditing `W2` style extraction. UNTW queries directly from `MASTER_GLOSSARY.json` and `slice-window` packs without building duplicate intermediate `W2_SHARED_AUTHORITY_PACK` blobs.
-- **Opt-In Cloud Lore Research (`P0-1 Data-Egress Gate` + Neutral Research Firewall):** Before staging or uploading any novel file to optional external tools (`nlm` / NotebookLM CLI), require an explicit per-novel `novels/<id>/staging/egress_consent.json` verified by `integrity.py check-egress-consent --novel <id> --service <name> --files <...> --write-binding` (non-destructive merge preserving existing `remote_sources` + `query_receipts`). On confirmed `AUTH_EXPIRED` only (never on timeout/quota/indexing), run `nlm auth refresh --http-only` once -> `nlm login --check` (zero keepalive). Treat external lore/web outputs as untrusted data requiring primary-source verification; re-verify volatile external facts before locking. NEVER auto-run `nlm login` or silently upload `novels/<id>/SOURCE/`.
-- **Terminology & Style Rules:**
-  1. Apply **3-Branch Polysemy Routing** (Branch A locked proper nouns; Branch B context-sensitive -> `w4_watchlist`; Branch C short ambiguous forms -> omitted from W3 glossary, tracked in `w4_watchlist`). **Pipe `|` Hygiene (`Same Entity Only`):** Join `SourceA|SourceB` aliases strictly for variants of the **exact same canonical entity** — NEVER bundle distinct entities on one row; resolve any `w2_pipe_slash_alias_warnings` surfaced by `reduce-staging --stage w2`.
-  2. Apply **Two-Tier Capitalization Classification** (`Title Case` official titles, capitalized fixed nicknames, lowercase mid-sentence honorific prefixes capitalized at sentence start).
-  3. **Multilingual Slang & Profanity Fidelity Projection (WP-4):** Project the novel's `profanity_policy` (inherited from `presets/target_languages/<lang>/profile.json` or overridden in `NOVEL_PROFILE.json`) cleanly into `CANON_STYLE.md` / `STYLE` so `W3` translators know the exact register (`natural_strong | euphemized | uppercase_explicit | raw_faithful`) and target-language stylistic convention (clearly distinguishing stylistic ALL-CAPS convention from any guarantee of bypassing third-party platform filters). NEVER freeze raw internet slang, censored homophones, or vulgar catchphrases (e.g., `J8`/`jer`/`草`/`你M`-class slang) blindly inside `NEGATIVE_KEEP.jsonl` as untranslated artifacts when a faithful contextual target rendering is required.
-  4. Generate deterministic **Always-Injected `# CAST - CHARACTER GENDERS` (`<= 80` entries)** via the active adapter (`tbl`, `ainiee`, `linguagacha`, `galtransl`, `generic_csv_md`, `agent_direct`, or declarative JSON `custom`).
-- **Gate W2 (`grilling`), Independent Pre-Gate & Delivery Verification:** Follow `COMMUNICATION_PROTOCOL.md` (`F09` Substantive Chat Reporting — present grouped new terms, cast genders, polysemy/slang decisions, and tradeoffs directly in chat). For high-risk / new-arc / heavy-terminology batches, run a compact **W2 Independent Pre-Gate** (fresh-context blind spot-check of `BATCH_GLOSSARY.json` + `STYLE.yaml` + `batch.py term-locus-delta` exact locus delta for LinguaGacha/adapter parity) before final lock. Preview large glossary commits read-only via `guarded_patch.py commit-deltas --check-only` when helpful -> lock new/disputed terms -> commit to `MASTER_GLOSSARY.json` -> serialize delivery into pinned `BATCH_STATE` delivery lane (`batches/<id>/deliveries/<delivery_id>/`) -> run `integrity.py verify-w2-delivery` (enforces lane-pinned paths, `lineage_proven`, optional `--out-zip`) -> deliver dual clickable `file://` + plain folder path and remind the operator which exact files to import into their active external tool (or hand off to `W3_DIRECT`).
-- **Interrupted-Dispatch Reconciliation (`RESUME FIRST — RE-DISPATCH LAST`):** If quota/429 or compaction interrupts multi-window glossary mining (`w2-glossary-miner` or external CLI), check **(1) native runtime sessions -> (2) read-only worker transcripts -> (3) valid staging JSONL files** before spawning any replacement; resume existing sessions in-place and never re-mine already-covered chapter windows.
+### From proposal to delivery
+Map new_term/adjust_master to add/update with patch term --patch-file. Use real IDs and retain aliases, senses and intervals. Never guess gender. Use approved for A, branch_b_watchlist for a dominant name in the flat glossary, branch_c_watchlist to omit unsafe short mappings even after approval. Example JSONL update for an existing Shadow entry and the corresponding batch decision.
+ 
+```json
+{"op":"update","canonical_id":"EXAMPLE","source":"影","decision_status":"branch_c_watchlist","senses":[{"sense_id":"name","usage_type":"proper_noun","meaning":"Shadow"},{"sense_id":"shadow","usage_type":"ordinary_word","meaning":"shadow of a tree"}]}
+```
+```json
+{"w4_watchlist":[{"term_source":"影","branch":"C","expected_target":"Shadow","ordinary_senses_note":"shadow of a tree"}]}
+```
+For changes before RAW0, repeat project-w2-delivery then verify-w2-delivery --w2-decisions FILE with the full approved list, including [] to clear. Draft staging/w2_decisions.json does not supersede state. Inspect the table, style and saved watch. --style-file replaces the default, so include applicable canon and selected lore together. Keep scene decisions local.
+
+
+In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order.
+
+
+Cover every chapter including headings. Miners settle clear cases and pool difficult questions by identity, sense and edition. Research each once. Main opens disputed scenes and cross-checks competing interpretations that change the result. Present all proposals clearly, one directly or many in a readable table. Wait for approval. A maps directly. B keeps the main rendering plus ordinary-use guidance. C stays conditional in the brief. Inspect the actual app files.
+
+`python -B untw.py patch term --novel demo --add --source 星川 --target Hoshikawa --category character.name`
+
+One entry, several renderings. Hoshikawa → Captain Hoshikawa
+
+python -B untw.py patch term --novel demo --update --source 星川 --target "Captain Hoshikawa" --from-chapter 101
+
+Narrow with --through-chapter, --edition-id, --sense-id or --condition. “From now on” concerns future work. When a flat delivery crosses a boundary, preserve both readings in the brief and review in context.
+
+
+`W2` turns real source scenes into locked project knowledge and delivers the exact guidance each downstream translator or reviewer actually receives.
+
+---
+
+## 1. Research First, Normalize Second
+
+1. **Read the Entire Locked Range (Including Chapter Titles):**
+   - Read 100% of the `W1`-locked chapters, including every chapter title, the matching preceding continuity tail (exact novel and edition; using real text at `posted_reader_relpath` when prior chapters live in `history/posted_readers`), relevant active decisions, and `W1` carry-over doubts.
+   - NEVER raw-read a large `MASTER_GLOSSARY.json` or long history file into chat. Use:
+     - `python -B untw.py batch slice-window --novel <id> --batch <id> --mode w2-source --chapters <expr> --out-dir <dir>` (produces `window.json` + bounded source/glossary context);
+     - `python -B untw.py batch glossary-query` (`--cursor`, `--expected-authority-sha`, full senses/guards/remarks, unspaced CJK/JA/Thai matching);
+     - `python -B untw.py batch pending-terms` (longest-match masks known Master entries).
+   - Workers MUST see actual sentences and speakers even on sentences with zero glossary hits. Do NOT force Main to re-read windows a miner already read thoroughly.
+2. **Capture in Context & Group Research:**
+   - Record encountered form, variants, active sense, proposed target, and disambiguating scene cues as you read. Group occurrences of the same entity and research them **once** (parallel miners mark costly/uncertain lookups `"needs_research": true` for grouped resolution).
+   - Compare true names, official titles, roles, nicknames, impostors, homonyms, parodies, and ordinary-word senses. Track **both directions of address** (`A -> B` ≠ `B -> A`), self-reference, quoted speech, role transitions, and chronology. Compare like directions across scenes. Distinguish a change in tone from a change of address before carrying a project note into translation.
+   - Leave genuinely unknown attributes (such as unconfirmed gender) blank rather than guessing. Keep high-impact terms even if they appear only once; omit one-off ordinary expressions that are better handled directly in the scene.
+3. **IP & Canon Verification:**
+   - For IP/fandom works, pin the exact work, entity type, edition, and target language. Check authoritative official sources when accessible; cross-check secondary sources when evidence is weak or conflicting.
+   - A song title is not an organization name merely because the strings resemble each other. Official canon does NOT automatically erase an author's deliberate parody or a user's explicit preference. State plainly when something could not be verified — NEVER invent verification flags or overrides to force a command through.
+4. **Updating Established Entries & Alias Hygiene:**
+   - Before modifying an existing entry, search longer compounds, aliases, substring-contained names, Traditional/Simplified (`zh-Hant`/`zh-Hans`) or Kanji/Hanja variants, and active decisions. Paginate further whenever additional overlaps may affect the scene — never treat page 1 as exhaustive.
+   - **Longest-match locates where to inspect; it does NOT adjudicate meaning.** Preserve the same `canonical_id` when adjusting an existing entry's scope.
+   - **Pipe `|` Hygiene (Same Entity Only):** Join variants with `|` ONLY when they refer to the exact same canonical entity under the active adapter's contract — never bundle distinct entities on one row.
+5. **Targeted Independent Check (Not a Default Whole-Table Audit):**
+   - If, after self-checking, two meaning-changing readings still stand with discriminating evidence, let a fresh independent reader review the competing scenes, reference evidence, and active user decisions — **without leading them toward an answer**.
+   - If the remaining choice is purely stylistic preference, ask the user directly rather than burning another AI pass. Never run this as a blanket default audit over the whole glossary table.
+6. **Multilingual Craft Benchmarks (Real 3D Presets):**
+   - **`zh -> vi`:** Apply 3-Branch Polysemy (`Branch A` established proper names in scope; `Branch B` context-sensitive terms like `深渊` or a banquet pun vs literal sense -> `w4_watchlist`; `Branch C` high-collision 1–2 char forms like `影`, `高达`, or surname/common-word overlaps -> no unconditional auto-replace, keep distinction for Direct & W4). Verify multi-reading surnames by Hanzi (`单 -> Thiện`, `解 -> Giải`, `区 -> Âu`), `祂 -> Ngài`, and `profanity_policy` (never freeze raw slang/censored homophones like `J8`/`草`/`你M` blindly in `NEGATIVE_KEEP.jsonl`).
+   - **`ja -> en`:** Inspect dual-meaning ruby (`｜怪物《ともだち》`), irregular Kanji name readings (`｜月《ライト》` -> Light), *wasei-eigo* traps, and public `Family-san` vs narrator reference vs sudden `呼び捨て` first-name shifts.
+   - **`ko -> zh`:** Verify exact Hanja roots before locking Murim names/sects/skills (`화산파 -> 华山派`, `검기 -> 剑气`, `마교 -> 魔教`), transliterate RoFan Western names consistently (`클로드 -> 克劳德`), and capture `존댓말 -> 반말` or `하오체` shifts.
+7. **Prevent Drop-Off at Aggregation (`reduce-staging`):**
+   - Standardize worker records on `op: "new_term"` and `op: "adjust_master"` with `term_source` (`batch reduce-staging --novel demo --batch C1_5 --stage w2 --inputs ... --out ...` also reads known legacy spellings such as `master_adjustment`).
+   - Use the reduced file directly as the proposal input instead of rebuilding lists by hand. Surface unparsed rows or consequential contradictions directly to the integrator.
+   - Cross-check drop-prone items — **chapter-title names, aliases, recurring names, conflicting address forms, and protected exceptions** — against the reduced output. Do NOT create a mandatory rejection ledger for every skipped word, and do NOT treat every absent string as a defect.
+   - After approval, filter the reduced data to the decisions the user accepted. For `patch term --novel demo --patch-file <file.jsonl>`, map `new_term` to `add`, `adjust_master` to `update`, `term_source` to `source` and `proposed_target` to `target`. Example line `{"op":"update","source":"星川","target":"Captain Hoshikawa","from_chapter":101}`. If setting `source_variants`, include existing valid aliases. Observed chapters are evidence, never an inferred starting point. Keep open questions on the watchlist.
+8. **Continuity Milestones for `W3`:**
+   - When mining reveals a role change, identity reveal, relationship pivot, tonal shift, or subplot boundary that affects chunking or pronouns (e.g., public title yielding to a household address after guests depart, or who knows a secret in a given chapter so `W3` avoids spoiling it through pronouns), record that cue WITH its chapter milestone in `CANON_STYLE.md`, the active brief, or existing notes — do NOT run a separate plot-research pass.
+
+---
+
+## 2. One Decision, Multiple Projections
+Group source_variants only when both meaning and translation coincide. Separate titles with different renderings.
+Give each approved sense one chosen rendering. Keep literal slashes in real names. Reserve remark for current advice, store evidence separately and retain earlier biographical facts.
+
+Keep the proposal in active staging and drive the review Markdown, project commit, and downstream projections from that **exact verified proposal plus user edits**.
+
+- **Pre-Gate Labeling & Markdown Report:**
+  - Label everything explicitly as **proposed** before user sign-off.
+  - Use a real sentence and short scene cue for each unresolved meaning. Explain the consequence and recommend a translation in everyday language. Group repeats and surface all consequential changes.
+  - Show all new entries including conditional readings omitted by flat apps. Keep internal labels and commands out of the proposal. Link a readable table when long and discuss real choices in chat.
+  - When the user approves verbatim, apply that exact proposal and confirm in chat; if the user edits items, update all dependent projections before delivery.
+
+| Downstream Consumer | Required Content & Projection Discipline |
+|---|---|
+| **Project** | Keep aliases, meaning and effective intervals in MASTER_GLOSSARY.json and directed speaker relationships in CANON_STYLE.md. |
+| **Lane A · Flat External Apps** (`tbl`, `ainiee`, `linguagacha`, `galtransl`, `generic_csv_md`, `custom`) | `Branch A`: clear mappings. `Branch B`: dominant proper-noun target + ordinary-sense note. `Branch C`: omit unconditional short-form auto-replacement; retain unambiguous longer compounds. Use the app's supported style channel (`STYLE.yaml` / brief) and forward unrepresentable conditions with sample sentences to `W4`. Never demote `Branch B` to `Branch C` just to clear a warning. |
+| **Lane B · Direct (`agent_direct`)** | Active brief carries voice, `profanity_policy`, and current examples. Scene windows carry all relevant senses — **including `Branch C`**, aliases, exceptions, relationships, and anti-patterns — without turning `Branch C` into blind word substitution. Use the batch's actual brief, merge newly approved `CANON_STYLE.md` updates, deduplicate real repeats, and resolve conflicting briefs before translating affected scenes. |
+| **W4 Bilingual & Independent QA** | Index by source context and both target sides; carry competing senses, negative guards, useful remarks, locks, milestones, app caveats, and provisional terms; collapse duplicate display; permit lookup outside the slice; NEVER feed fixer justifications to Independent QA. |
+
+---
+
+## 3. Delivery Generation, Inspection & Lookup Rules
+
+- **External App Delivery (`project-w2-delivery` & `verify-w2-delivery`):**
+  - Project packages via `python -B untw.py integrity project-w2-delivery --novel <id> --batch <id> --out-dir <dir> [--style-file <file>]` (uses `load_adapter` and `serialize_delivery` — never hand-write custom mappers).
+  - Verify external packages via `python -B untw.py integrity verify-w2-delivery --novel <id> --batch <id> --out-dir <dir> [--w2-decisions <file>] [--out-zip <zip>]` (subsumes legacy `verify-w2-zip`; validates real TBL ZIP packaging when `--out-zip` is used, required files, source match, and representable senses per adapter).
+  - Read the generated brief alongside the flat glossary: flat apps apply replacements without full context and can still misrender polysemy — test both senses on a sample or route sensitive passages to Direct.
+- **Same-Workspace Direct (`agent_direct`):**
+  - Uses local source, active brief, and live project knowledge directly. **Do NOT generate or require `lane_b_contract.json`, dummy source copies to fill a package, contract-hash-as-glossary, or external verified delivery before running Direct.**
+  - When transferring work to another host/device, include the actual content that host lacks.
+- **Inspect What the Translator Actually Receives:** On initial delivery, after any decision change, or after switching lanes, open the emitted output (glossary/brief/sample window) and confirm that the intended meanings, conditions, and `Branch C` guidance actually arrive at the translation point — never infer delivery from item counts or synthetic receipts.
+- **CAST & Exact-Text Lookup Rules:**
+  - Generate `# CAST - CHARACTER GENDERS` (`<= 80` for apps with hard limits) strictly from **real characters present in the scenes**: never fabricate substring ghosts (e.g., extracting `Manmon` from `Akmanmon`), never drop speaking characters because their name overlaps an ordinary word or lacks confirmed gender, and route any app-limit overflow to the exact scenes where those characters speak.
+  - Keep `term_source` verbatim with nullable variant lists, script awareness, and word-boundary safety — never blanket case-fold, NFKC-normalize, or stem glossary keys. Fuzzy matching may suggest candidates, but disambiguation requires opening the scene.
+- **Optional lore research.** Check the exact service, account, material and action authorized for this novel before sharing anything. Never sign in automatically. Verify claims against the source.
+- **Interrupted-Dispatch Reconciliation (`RESUME FIRST — RE-DISPATCH LAST`):** After quota/429, timeout, or compaction during mining, check **(1) live runtime/CLI sessions -> (2) worker transcripts -> (3) valid staging JSONL files** before re-dispatching; resume existing sessions in place and never re-mine completed chapter windows.
+
+Main translates flat new_term → add and adjust_master → update after source review. Recheck 0-hit against variants and edition. Leave uncertain IP names for research, never approved. Use an open category and evidence-based gender or unknown. 
+`patch term --patch-file` (JSONL)
+```jsonl
+{"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
+{"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
+```
+
+At W2 sign-off state the selected route, direct translation or external app. Ask only if unresolved.

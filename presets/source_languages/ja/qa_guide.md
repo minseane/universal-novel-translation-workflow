@@ -1,13 +1,13 @@
 # Source Language QA Guide — Japanese (`ja`)
 
 > **Scope:** Japanese Web Novels (WN) and Light Novels (LN) / published fiction from Shōsetsuka ni Narō (小説家になろう / Syosetu), Kakuyomu (カクヨム), Hameln (ハーメルン), Alphapolis, Pixiv, Aozora Bunko, and vertical-layout Japanese EPUBs.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Raw Platform Ecosystem & Real-World Structural Traps
 
-1. **Platform Fingerprints (`[HARD]` inspect during `/new` R1 probe):**
+1. **Platform Fingerprints (`[HARD]` inspect during `NEW` R1 probe):**
    - **Syosetu / Narou (小説家になろう) & Hameln (ハーメルン):**
      - Chapters (`部分` -> renamed `エピソード` in 2024 Syosetu UI) frequently carry separate author prefaces (`前書き` / `<div id="maegaki">`) and afterwords (`あとがき` / `<div id="atogaki">`), bookmark/rating pleas (`ブックマーク・評価よろしくお願いします`), and typo-report thank-yous (`誤字報告ありがとうございます`).
      - **Aozora Bunko markup leakage** from downloaders (`narou2az`, `hameln-downloader`): `［＃改ページ］`, `［＃ここから字下げ］`, `《《傍点》》` (emphasis dots). Strip layout tags cleanly while **preserving the emphasis intent** of `傍点` (e.g., italics or target emphasis) instead of silently dropping it!
@@ -53,7 +53,7 @@ Japanese encodes character age, gender, status, archetype, and relationship dist
 |---|---|---|---|
 | **First-person (`一人称`)** | `俺` (rough/confident male), `僕` (polite/youthful male or tomboy), `私` (neutral/formal), `あたし` (casual female), `わし` (elder/master), `余 / 朕` (sovereign/deity), `拙者 / 某` (samurai), `ボクっ娘` (girl using `僕`), calling oneself by own name (childish/cute) | Flattening all of them to identical plain `I` or `tôi` erases character archetype (`役割語`)! | Lock a **Character Voice Profile** in `CANON_STYLE.md`: carry tone through diction, rhythm, and target-appropriate pronouns (e.g., `vi`: `ta/lão phu/tại hạ/em/tôi`; `en`: cadence/contractions/formality; `ko`: `나/저/짐/이 몸`). |
 | **Second-person (`二人称`)** | `あなた` (wife->husband OR cold/distant stranger — **rarely friendly!**), `君` (superior->junior or romantic), `お前` (close friend OR hostile), `てめえ / 貴様` (hostile/archaic), `あんた` (blunt), using **Name + Honorific** instead of `you`! | AI translates `あなた` literally as warm *"you"* when it is actually icy distancing, OR drops a sudden shift from `Name-san` -> `given name without suffix` (`呼び捨て`)! | `[HARD]` Treat **name-calling shifts** (`苗字+さん` -> `下の名前` / `呼び捨て`) as major relationship plot beats! Never miss or blur them! |
-| **Honorific Suffixes** | `-san`, `-kun`, `-chan`, `-sama`, `-dono`, `-senpai`, `-sensei`, `-shi` | Mixing retained Japanese suffixes with localized equivalents inconsistently across chapters | `[STYLE_OPTION]` Lock ONE policy at `/new` (`retain_suffix` vs `localize` vs `adaptive_hybrid`) and enforce 100% across all batches! |
+| **Honorific Suffixes** | `-san`, `-kun`, `-chan`, `-sama`, `-dono`, `-senpai`, `-sensei`, `-shi` | Mixing retained Japanese suffixes with localized equivalents inconsistently across chapters | `[STYLE_OPTION]` Lock ONE policy at `NEW` (`retain_suffix` vs `localize` vs `adaptive_hybrid`) and enforce 100% across all batches! |
 | **Politeness (`敬語 / タメ口`)** | `丁寧語` (`です/ます`), `尊敬語` (exalting), `謙譲語` (humbling), `タメ口` (plain casual), `お嬢様言葉` (`〜ですわ`) | AI drops politeness drops (e.g., a polite servant suddenly slipping into `タメ口` in shock or rage!) | Track speech-level breaks (`敬語崩れ`) as emotional/plot markers in `W4`. |
 
 ---

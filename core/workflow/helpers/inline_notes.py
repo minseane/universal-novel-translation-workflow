@@ -23,7 +23,7 @@ CLOSE_MARKER = "]]"
 _HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _NON_WS_RE = re.compile(r"\S")
 _INLINE_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
-_INLINE_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)")
+_INLINE_ITALIC_RE = re.compile(r"(?<![\\*])\*(?![\s*])([^*\n]+?)(?<![\s\\])\*(?!\*)")
 
 
 class InlineNoteError(ValueError):
@@ -249,6 +249,25 @@ def strip_markup_outside_inline_notes(text: str, markup_re: re.Pattern[str]) -> 
     return "".join(parts)
 
 
+def without_note_markup(text: str, *, body=False) -> str:
+    """Hide only parsed markers. Preserve columns and line numbers."""
+    if OPEN_MARKER not in text:
+        return text
+    try:
+        spans = parse_inline_notes(text)
+    except InlineNoteError:
+        return text
+    chars = list(text)
+    for sp in spans:
+        ranges = [(sp.start, sp.end)] if body else [
+            (sp.start,sp.start+len(OPEN_MARKER)), (sp.end-len(CLOSE_MARKER),sp.end)]
+        for lo,hi in ranges:
+            for i in range(lo,hi):
+                if chars[i] not in "\r\n":
+                    chars[i] = " "
+    return "".join(chars)
+
+
 def mask_inline_notes_for_radar(
     text: str,
     *,
@@ -314,10 +333,12 @@ def render_notes_for_text(
 
 
 def _inline_md_to_xhtml(s: str) -> str:
-    esc = html.escape(s, quote=False)
-    esc = _INLINE_BOLD_RE.sub(r"<strong>\1</strong>", esc)
-    esc = _INLINE_ITALIC_RE.sub(r"<em>\1</em>", esc)
-    return esc
+    def render(part):
+        esc = html.escape(part, quote=False)
+        esc = _INLINE_BOLD_RE.sub(r"<strong>\1</strong>", esc)
+        return _INLINE_ITALIC_RE.sub(r"<em>\1</em>", esc)
+    parts = re.split(r"(\x60[^\x60\n]*\x60)",s)
+    return "".join(html.escape(t,quote=False) if i%2 else render(t) for i,t in enumerate(parts))
 
 
 def render_paragraph_for_epub_xhtml(

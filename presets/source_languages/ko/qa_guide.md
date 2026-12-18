@@ -1,13 +1,13 @@
 # Source Language QA Guide — Korean (`ko`)
 
 > **Scope:** Korean webnovels across Hunter/Gate/Dungeon, Regression/Possession (*회귀/빙의/환생*), Murim (*무협/무림*), Romance Fantasy (*로판 / 로맨스 판타지*), Modern Drama, and Academy/Tower fiction from Munpia, Naver Series, KakaoPage, Novelpia, Ridibooks, and Joara.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Raw Platform Ecosystem & Real-World Structural Traps
 
-1. **Platform Fingerprints (`[HARD]` inspect during `/new` R1 probe):**
+1. **Platform Fingerprints (`[HARD]` inspect during `NEW` R1 probe):**
    - **Munpia (문피아) & Novelpia (노벨피아):** Male-skewed fantasy, Murim, Hunter, Academy, Regression. Episodes frequently use bare numeric headers (`1화`, `124화. 제목`, `[124화]`), rapid-fire 1-sentence paragraph breaks for mobile reading rhythm, `작가의 말` author notes, and piracy deterrence footers (`무단전재 및 재배포 금지`).
    - **KakaoPage (카카오페이지) & Naver Series (네이버 시리즈) & Ridibooks (리디북스):** Romance Fantasy (*로판*), Drama, BL, and polished commercial webnovels. Watch `프롤로그` (Prologue), `에필로그` (Epilogue), `외전` (Side Story), `특별편` (Special Episode), and EPUB-embedded volume/part markers (`1부`, `제1장`).
    - **System Windows & Status Panels (`상태창` — `[HARD]`):** Korean Hunter/Tower/LitRPG novels rely heavily on stacked bracket channels: `[ ... ]` or `< ... >` for system notifications/constellation messages, `『 ... 』` or `【 ... 】` for unique skills/titles, `—` or `===` separators for stat blocks. NEVER let heading regex mistake `[알림]` or `[상태창]` for a bracketed chapter header `[1화]`!
@@ -52,7 +52,7 @@ Korean social hierarchy is grammatically mandatory on EVERY finite verb (`[HARD]
 
 - **Kinship & Social Titles (`오빠 / 형 / 언니 / 누나 / 선배 / 아저씨 / 아줌마 / -님 / -씨`):**
   - `오빠` (female -> older male), `형` (male -> older male), `언니` (female -> older female), `누나` (male -> older female) encode **BOTH speaker gender AND addressee gender AND relative age**!
-  - `[STYLE_OPTION]` Lock honorific strategy at `/new` (`localize` vs `retain_korean_titles` vs `hybrid` — e.g., keeping `Hyung/Oppa/Sunbae` or mapping directly to Vietnamese `anh/chị/tiền bối` where Vietnamese mirrors Korean almost 1:1!).
+  - `[STYLE_OPTION]` Lock honorific strategy at `NEW` (`localize` vs `retain_korean_titles` vs `hybrid` — e.g., keeping `Hyung/Oppa/Sunbae` or mapping directly to Vietnamese `anh/chị/tiền bối` where Vietnamese mirrors Korean almost 1:1!).
   - **`-님` (`nim`) & `-씨` (`ssi`):** `-님` shows high respect (Guildmaster-nim, Constellation-nim); `-씨` is polite-distant (NEVER translates as warm intimacy!).
 
 ---
@@ -65,7 +65,7 @@ Modern Korean is written almost entirely in **Hangul-only orthography (`한글�
    - Identical Hangul words mean completely different things depending on hidden Hanja:
      - `기` -> `氣` (qi/inner energy) vs `器` (vessel/weapon) vs `旗` (banner/flag) vs `技` (technique).
      - `검기` (`劍氣` sword qi) vs `검강` (`劍罡` sword aura) vs `내공` (`內功` internal energy) vs `진기` (`眞氣` true qi) vs `마교` (`魔教` Demonic Cult) vs `정파 / 사파` (`正派 / 邪派` Orthodox / Unorthodox factions) vs `화산파` (`華山派` Mount Hua Sect) vs `무림맹` (`武林盟` Murim Alliance).
-   - **`[STYLE_OPTION]` CRITICAL MURIM ROMANIZATION LOCK (per DBpia Murim research):** For non-CJK targets (`en`, `es`, `ru`, `id`, etc.), lock ONCE at `/new` whether Korean Murim names/sects use **Korean Revised Romanization** (`Murim`, `Hwasan`, `Cheongmyeong`, `Magyo`) OR **Chinese Pinyin** (`Wulin`, `Huashan`, `Qingming`) OR **Translated English** (`Mount Hua Sect`, `Demonic Cult`). For `vi` / `zh`, verify exact Hanja roots before converting to Sino-Vietnamese (`Hoa Sơn phái`, `Ma Giáo`, `Kiếm Khí`) or Chinese characters! **Mixing Korean RR and Pinyin inside the same novel is a severe consistency defect.**
+   - **`[STYLE_OPTION]` CRITICAL MURIM ROMANIZATION LOCK (per DBpia Murim research):** For non-CJK targets (`en`, `es`, `ru`, `id`, etc.), lock ONCE at `NEW` whether Korean Murim names/sects use **Korean Revised Romanization** (`Murim`, `Hwasan`, `Cheongmyeong`, `Magyo`) OR **Chinese Pinyin** (`Wulin`, `Huashan`, `Qingming`) OR **Translated English** (`Mount Hua Sect`, `Demonic Cult`). For `vi` / `zh`, verify exact Hanja roots before converting to Sino-Vietnamese (`Hoa Sơn phái`, `Ma Giáo`, `Kiếm Khí`) or Chinese characters! **Mixing Korean RR and Pinyin inside the same novel is a severe consistency defect.**
 2. **Hunter / Dungeon / Romance Fantasy (`헌터물 / 로판`) — Loanwords & Konglish:**
    - Modern Hunter/Gate novels use English loanwords in Hangul (`헌터` Hunter, `던전` Dungeon, `게이트` Gate, `각성자` Awakener, `길드` Guild, `레이드` Raid, `스킬` Skill, `마나` Mana, `랭커` Ranker) alongside native Sino-Korean terms (`마석` Mana Stone, `이능력` Ability, `성좌` Constellation, `회귀` Regression).
    - **Romance Fantasy (`로판`):** Western/European pseudo-historical names written in Hangul (`아르테미스`, `카르멘`, `클로드`, `공작` Duke, `후작` Marquess, `백작` Count, `자작` Viscount, `남작` Baron, `영애` Lady, `황태자` Crown Prince). Verify consistent Western spelling once at `W2` — never drift between `Claud`, `Claude`, and `Klaude`!
@@ -117,7 +117,7 @@ Modern Korean is written almost entirely in **Hangul-only orthography (`한글�
 - **3D Interactions (`ko × Target × Genre`):**
   - *`ko -> vi` / `ko -> zh`:* Vietnamese and Chinese unlock deep Sino-Korean (`음독` -> Hán–Việt / Hanzi) equivalence for **Murim**, whereas **Hunter/RoFan** must switch to modern loanwords / Western spellings! Vietnamese pronouns (`anh/chị/em/cậu/tôi/ta/ngươi/tiền bối/vãn bối`) map `반말/존댓말/하오체` + `형/오빠/누나/언니` with high precision.
   - *`ko -> ja`:* Near-isomorphic grammar (`SOV`, particles, speech levels), high speed — main traps are false-friend Sino words and over-literal `~의` chains.
-  - *`ko -> en/es/ru/fr/de/ar`:* Compensate for lost `반말/존댓말` via T–V pronouns (`tu/vous`, `ты/вы`, `du/Sie`, `tú/usted`) or English cadence/titles; lock **Kontsevich** (`ru`) or **Revised Romanization** (`en/es/fr/de`) for Korean names and decide **Murim RR vs Pinyin vs Translated** at `/new`.
+  - *`ko -> en/es/ru/fr/de/ar`:* Compensate for lost `반말/존댓말` via T–V pronouns (`tu/vous`, `ты/вы`, `du/Sie`, `tú/usted`) or English cadence/titles; lock **Kontsevich** (`ru`) or **Revised Romanization** (`en/es/fr/de`) for Korean names and decide **Murim RR vs Pinyin vs Translated** at `NEW`.
 - **W2–W4 Shift-Left Checklist:**
   - [ ] NFC-normalized Hangul; `0` piracy footers (`무단전재`) or `작가의 말` leaked if stripped; `[상태창]` not misparsed as chapters.
   - [ ] Spoken `"..."` vs internal thought `'...'` boundary preserved 100%.

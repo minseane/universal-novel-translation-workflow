@@ -1,13 +1,13 @@
 # Source Language QA Guide — English (`en`)
 
 > **Scope:** English-original webnovels, Progression Fantasy, LitRPG, Sci-Fi, Literary Fiction, and translated-to-English relay texts from RoyalRoad, ScribbleHub, Wattpad, SpaceBattles, Archive of Our Own (AO3), Kindle/EPUB, and direct author manuscripts.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Raw Platform Ecosystem & Real-World Structural Traps
 
-1. **Platform Fingerprints (`[HARD]` inspect during `/new` R1 probe):**
+1. **Platform Fingerprints (`[HARD]` inspect during `NEW` R1 probe):**
    - **RoyalRoad (RR) & ScribbleHub:**
      - Heavy use of **styled HTML `<table>` / `<div>` LitRPG blue-box stat sheets**! When converted naively to plain `.txt`, tables collapse into garbled single columns or lost stat labels (`HP` separated from `450/500`). Verify table extraction cleanly at `W1` (`convert-source`) into consistent Markdown tables or structured `[ ... ]` blocks.
      - **Author Notes (`A/N`, top-of-chapter / bottom-of-chapter boxes)** often contain Patreon advance-chapter promos, Discord invites, polls, or errata.
@@ -16,7 +16,7 @@
    - **Kindle / Commercial EPUBs & Wattpad:**
      - Non-body front/back matter (`Copyright`, `Dedication`, `Also by the Author`, `Table of Contents`, `Acknowledgments`, `About the Author`) must be separated cleanly from story chapters during `W1`.
      - Scene dividers (`<hr/>`, `* * *`, `~ ~ ~`, ornamental glyphs) mark crucial POV/time jumps; never collapse them into ordinary paragraph breaks.
-   - **Relay-Translation Warning (`[HARD]`):** If an English source is itself a fan-translation of a `zh`/`ja`/`ko` original, flag it at `/new` — avoid propagating relay distortions (e.g., an English relay mistranslating `一亿` as "1 billion") into a third language!
+   - **Relay-Translation Warning (`[HARD]`):** If an English source is itself a fan-translation of a `zh`/`ja`/`ko` original, flag it at `NEW` — avoid propagating relay distortions (e.g., an English relay mistranslating `一亿` as "1 billion") into a third language!
 
 ---
 
@@ -60,7 +60,7 @@
 ## 5. Proper Nouns, Fantasy Coinages & LitRPG Terminology
 
 - **Speaking Names / Descriptive Titles (`Shadowblade`, `Ironhold`, `The Unbroken`, `Ashborn`):**
-  - `[STYLE_OPTION]` Lock a clear policy at `/new` for each category in `MASTER_GLOSSARY.json`:
+  - `[STYLE_OPTION]` Lock a clear policy at `NEW` for each category in `MASTER_GLOSSARY.json`:
     - **Personal names** (`Arthur`, `Elena`, `Kaelen`): usually keep Latin (`vi`, `en`, `es`, `id`, `pt`, `fr`, `de`, `tr`, `it`) or standard phonetic transcription (`ja` katakana, `ko` Hangul, `zh` standard transliteration, `ru` Cyrillic, `ar`, `th`, `hi`).
     - **Descriptive epithets, guilds, skills, spells, dungeon names** (`[Shadow Step]`, `Order of the Pale Dawn`, `Mana Core`): usually translate meaningfully into target language so LitRPG mechanics stay readable, locking exact strings in `MASTER_GLOSSARY.json`!
 - **Acronyms & RPG Abbreviations:** `HP`, `MP`, `STR/AGI/INT/WIS/VIT`, `DPS`, `AoE`, `DoT`, `Cooldown`, `EXP/XP`, `Lv.`, `Boss`, `NPC` — decide per target preset whether to keep international RPG abbreviations or localize (`STR -> Sức mạnh / 力量 / Сила`) consistently across every stat table!

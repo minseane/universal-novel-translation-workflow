@@ -51,6 +51,35 @@ SAMPLE_CH1_HTML = """
 
 
 class TestInlineNotesAndHakoUNTW(unittest.TestCase):
+    def test_pacing_and_protected_chapter(self):
+        raw = mock.Mock()
+        raw.get.return_value.headers = {"X-RateLimit-Remaining": "2"}
+        raw.post.return_value.headers = {}
+        session = hako_pub._PoliteSession(raw, {"delay_min_sec": 2, "delay_max_sec": 2})
+        with mock.patch.object(hako_pub.time, "monotonic", return_value=1), mock.patch.object(hako_pub.time, "sleep") as sleep:
+            session.get("editor")
+            session.post("update")
+            session.get("readback")
+        self.assertEqual(len(sleep.call_args_list), 2)
+        self.assertGreater(sleep.call_args_list[0].args[0], 2)
+        self.assertEqual(sleep.call_args_list[1].args[0], 2)
+        raw.post.assert_called_once()
+        with self.assertRaises(hako_crawl.HakoCrawlError) as err:
+            hako_crawl.HakoCrawlerAdapter().parse_chapter_html('<div id="chapter-c-protected" data-s="x"><p>decoy</p></div>')
+        self.assertEqual(err.exception.code, "HAKO_PROTECTED_CHAPTER")
+        self.assertEqual(hako_pub._nfc("Ky\u0309"), "Kỷ")
+
+    def test_repeated_words_need_distinct_text_context(self):
+        text = '<p id="1">Rain</p><p id="2">Rain[note7]<img src="x"></p>'
+        replace = dict(old="Rain", new="Snow", right="[note7]")
+        out, spans = hako_pub._apply_literal_edits(text, [replace])
+        self.assertEqual(out, text.replace("Rain[note7]", "Snow[note7]"))
+        self.assertEqual(spans[0][0], text.rindex("Rain"))
+        for change in (["Rain", "Snow"], dict(replace, right=""), dict(replace, right="!"),
+                       dict(replace, old="note7", right="]"), dict(replace, new="<b>")):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub._apply_literal_edits(text, [change])
+
     def test_hako_chapter_selection(self):
         items = [{"chapter_num": n, "chapter_id": str(n + 90), "age_hours": 24}
                  for n in range(1, 5)]
@@ -183,7 +212,7 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
                 self.assertEqual(fields["chapters_file"]["buffer"], h.batch_txt([("A", "a"), ("B", "b")]))
                 for x, title in (("10", "A"), ("11", "B")):
                     chapters["3"].append(x)
-                    rows[x] = dict(chapter_id=x, title=title, complete="1", content=f"<p>{title.lower()}</p>")
+                    rows[x] = dict(chapter_id=x, title=title, complete="1", content=f'<p id="1">{title.lower()}</p>' if title == "A" else f"<p>{title.lower()}</p>")
                 return Obj(status=200, text=lambda: "")
             elif path == "chapter/destroy":
                 if fields["chapter_id"] == "8":
@@ -212,15 +241,13 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
                 job.update(kwargs)
                 (scope / "request.json").write_text(json.dumps(job), encoding="utf-8")
                 args = Obj(apply=False, reconcile=False, novel="demo", packet=job["run"])
-                integrity = Mock()
                 def call():
-                    return h._manage(request, scope, args, site, ledger, Mock(), integrity)
+                    return h._manage(request, scope, args, site, ledger, Mock())
                 count = request.post.call_count
                 preview = call()
                 self.assertEqual(count, request.post.call_count)
                 raw = (scope / "prepared.json").read_bytes()
                 self.assertNotIn(b"_token", raw)
-                integrity.verify_egress_consent_for_files.return_value = ({}, "", [("", raw, preview["sha256"])])
                 args.apply = True
                 if op == "move":
                     def lost_after_send(url, **kw):
@@ -391,10 +418,23 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
             self.assertEqual(persist.call_count, 1)
             self.assertEqual(ledger["chapters"]["42"]["sync_status"], "unknown_submit")
             self.assertNotIn("sync_status", ledger["chapters"]["43"])
+            request.reset_mock()
+            with patch.object(hako_pub, "_inventory", return_value=order), patch.object(
+                    hako_pub, "_editor", side_effect=[(first["before"], ""), (first["before"] if code == 429 else first["after"], "")]):
+                self.assertEqual(hako_pub._http_updates(request, packet, ledger, persist, False,
+                    reconcile=True)["status"], "UNKNOWN_SUBMIT")
+                self.assertEqual(ledger["chapters"]["42"]["sync_status"], "unknown_submit")
+                resolved = hako_pub._http_updates(request, packet, ledger, persist, False,
+                    reconcile=True, confirm_unapplied=hako_pub._digest(packet) if code == 429 else None)
+                self.assertEqual(resolved["status"], "RECONCILED")
+                self.assertEqual(resolved["remaining_ids"], ["43"])
+            request.post.assert_not_called()
+            self.assertEqual(ledger["chapters"]["42"]["sync_status"], "confirmed_unapplied" if code == 429 else "remote_verified")
         request = Mock()
         request.post.return_value = Mock(status=302, headers={"location": "/action/series/8/manage"})
         ledger = dict(base_url=site, series_id="8", book_id="9", chapters={x: dict(chapter_id=x) for x in order[1]})
-        with patch.object(hako_pub, "_inventory", return_value=order), patch.object(
+        with patch.object(hako_pub, "_read_order", return_value=order[1]), patch.object(
+                hako_pub, "_inventory", return_value=order), patch.object(
                 hako_pub, "_editor", side_effect=[(first["before"], "test"), (first["after"], "test"),
                                                   (packet["items"][1]["after"], "test")]):
             result = hako_pub._http_updates(request, packet, ledger, Mock(), True)
@@ -411,16 +451,26 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
         reads = [(x[key], "test") for x in (first, second) for key in ("before", "after")]
         ledger["chapters"] = {x: dict(chapter_id=x) for x in order[1]}
         request.reset_mock()
-        with patch.object(hako_pub, "_inventory", return_value=order) as full, patch.object(
+        with patch.object(hako_pub, "_read_order", return_value=order[1]) as volume, patch.object(
+                hako_pub, "_inventory", return_value=order) as full, patch.object(
                 hako_pub, "_editor", side_effect=reads) as editor:
             hako_pub._http_updates(request, packet, ledger, Mock(), True)
-            self.assertEqual((full.call_count, editor.call_count, request.post.call_count), (3, 4, 2))
+            self.assertEqual((full.call_count, volume.call_count, editor.call_count, request.post.call_count), (2, 1, 4, 2))
+        # Chapter 43 moved at the order check following the first readback.
+        request.reset_mock()
+        with patch.object(hako_pub, "_read_order", return_value=["42"]), patch.object(
+                hako_pub, "_inventory", return_value=order), patch.object(
+                hako_pub, "_editor", side_effect=reads):
+            with self.assertRaises(hako_pub.HakoPublishError) as moved:
+                hako_pub._http_updates(request, packet, ledger, Mock(), True)
+            self.assertEqual(moved.exception.code, "HAKO_ORDER_DRIFT")
+            self.assertEqual(request.post.call_count, 1)
         ledger["chapters"] = {x: dict(chapter_id=x) for x in order[1]}
         request.reset_mock()
         with patch.object(hako_pub, "_inventory", side_effect=[order, (["8", "9"], order[1])]), patch.object(
                 hako_pub, "_editor", side_effect=reads):
             with self.assertRaises(hako_pub.HakoPublishError):
-                hako_pub._http_updates(request, packet, ledger, Mock(), True)
+                hako_pub._http_updates(request, dict(packet, items=[first]), ledger, Mock(), True)
             self.assertEqual(request.post.call_count, 1)
             self.assertEqual(ledger["chapters"]["42"]["sync_status"], "unknown_submit")
         ledger["chapters"] = {x: dict(chapter_id=x) for x in order[1]}
@@ -439,7 +489,10 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
                 dest, novel_id="demo", batch_id="B", chapters=[dict(chapter_num=1, title="One", text="Body")],
                 out_dir=dest / "out", note_mode="keep")
             folder = dest / "out"
-            self.assertEqual(hako_pub.verify_bundle(folder, result["bundle_sha256"])["verified"], 1)
+            verified = hako_pub.verify_bundle(folder, result["bundle_sha256"])
+            self.assertEqual(verified["verified"], 1)
+            self.assertEqual(verified["status"], "BYTES_VERIFIED")
+            self.assertFalse(verified["reader_review_verified"])
             for file in ("ch_0001.txt", "export_manifest.json", "publish_bundle.json"):
                 path = folder / file
                 old = path.read_bytes()
@@ -447,6 +500,14 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
                 with self.assertRaises(hako_pub.HakoPublishError):
                     hako_pub.verify_bundle(folder, result["bundle_sha256"])
                 path.write_bytes(old)
+
+    def test_retry_after_stops_without_replay(self):
+        from types import SimpleNamespace
+        for value in ("30", "Fri, 21 Dec 2029 07:28:00 GMT", "unspecified"):
+            with self.assertRaises(hako_pub.HakoPublishError) as stopped:
+                hako_pub._checked_response(SimpleNamespace(status=429, headers={"retry-after": value}))
+            self.assertEqual(stopped.exception.code, "HAKO_RATE_LIMIT")
+            self.assertIn("unknown" if value == "unspecified" else "+00:00", str(stopped.exception))
 
     def test_stop_on_rate_limit_or_auth(self):
         for code in (401, 403, 404, 429, 302, 200):
@@ -465,18 +526,12 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
             hako_pub.reconcile_unknown_submit({"chapters": {"1": entry}}, toc)
             self.assertEqual(entry, {"title": "Same", "sync_status": "unknown_submit"})
 
-    def test_unmapped_and_consent_bytes(self):
-        from core.workflow.helpers import integrity
-        from unittest.mock import patch
+    def test_unmapped(self):
         import tempfile
         with tempfile.TemporaryDirectory() as temp:
             ws = Path(temp)
             nd = ws / "novels" / "demo"
             nd.mkdir(parents=True)
-            proof = ({}, "f"*64, [("a.txt", b"payload", "a"*64)])
-            with patch.object(integrity, "verify_egress_consent_for_files", return_value=proof):
-                info = hako_pub.check_hako_egress_consent(ws, novel_id="demo", target_files=[nd / "a.txt"])
-                self.assertEqual(info["verified_bytes_by_path"][(nd / "a.txt").resolve()], b"payload")
             plan = hako_pub.HakoPublisherAdapter().plan_sync(ws, novel_id="demo", chapters=[
                 {"chapter_num": 1, "title": "Test", "text": "Body"}])
             self.assertEqual(plan.operations[0]["action"], "UNMAPPED")

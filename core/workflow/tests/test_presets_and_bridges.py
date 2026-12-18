@@ -17,7 +17,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.workflow.helpers import _common as c
 from core.workflow.helpers import batch, radar
 from core.workflow.tests import validate_schemas as vs
 from tools import lint_harness, sync_agent_bridges
@@ -124,7 +123,7 @@ class TestPresetsAndBridges(unittest.TestCase):
             (".github/agents", ".agent.md"),
         ):
             files = sorted((REPO_ROOT / ade_dir).glob(f"*{ext}"))
-            self.assertEqual(len(files), 7, f"Expected 7 wrappers in {ade_dir}, got {len(files)}")
+            self.assertEqual(len(files), 6, f"Expected 6 wrappers in {ade_dir}, got {len(files)}")
             for fp in files:
                 txt = fp.read_text(encoding="utf-8")
                 self.assertIn("GENERATED FROM core/workflow/subagents/", txt)

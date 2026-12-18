@@ -19,23 +19,6 @@ from typing import Any
 
 SCHEMAS_DIR = Path(__file__).resolve().parents[1] / "schemas"
 
-ISSUES_CSV_HEADER = [
-    "issue_id",
-    "entry_type",
-    "stage",
-    "root_cause_type",
-    "owner_job",
-    "consumer",
-    "status",
-    "rule_or_guard_ref",
-    "summary",
-    "created_at",
-    "updated_at",
-]
-
-ISSUES_ENTRY_TYPES = frozenset({"DEFECT", "POSITIVE_PATTERN", "HYPOTHESIS", "ERRATA"})
-ISSUES_STATUSES = frozenset({"OPEN", "IN_PROGRESS", "HYPOTHESIS", "VERIFIED", "DEFERRED", "REJECTED", "CLOSED", "RETIRED", "ERRATA"})
-
 CHAPTER_MAP_HEADER = [
     "canonical_chapter",
     "physical_index",
@@ -49,6 +32,7 @@ CHAPTER_MAP_HEADER = [
     "posted_reader_relpath",
     "chapter_byte_sha256",
 ]
+CHAPTER_MAP_CURRENT = CHAPTER_MAP_HEADER[:8]
 
 SAFE_ID_RE = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?\Z")
 SAFE_EDITION_RE = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9_-])?\Z")
@@ -286,9 +270,6 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         out.setdefault("secondary_mixins", [])
         out.setdefault("w3_lane", "external_adapter")
         out.setdefault("w3_adapter", "tbl")
-        out.setdefault("qa_mode", "full_mode")
-        out.setdefault("review_scope", "all")
-        out.setdefault("post_w4_mode", "full_w5_w6")
         out.setdefault("source_hygiene_state", "UNPROBED")
         out.setdefault("ruby_policy", "keep_paren")
         out.setdefault("preserve_fullwidth_lenticular_brackets", False)
@@ -306,24 +287,12 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
             ec.setdefault("preset_snapshot_sha256", None)
             ec.setdefault("preset_release_version", None)
     elif kind == "BATCH_STATE":
-        out.setdefault("w3_lane", "external_adapter")
-        out.setdefault("w3_lane_generation", 1)
-        out.setdefault("w3_adapter", "tbl")
-        out.setdefault("raw0_origin", None)
-        out.setdefault("w3_translator_sessions", [])
-        out.setdefault("qa_mode", "full_mode")
-        out.setdefault("review_scope", "all")
-        out.setdefault("contamination_flag", "CLEAN")
-        out.setdefault("spot_checked", False)
-        out.setdefault("audited_chapters", [])
         out.setdefault("w3_chunks", [])
-        out.setdefault("delivery_dir_relpath", None)
-        out.setdefault("delivery_receipt_relpath", None)
-        out.setdefault("style_projection_filename", None)
-        out.setdefault("verified_title_only_chapters", [])
-        out.setdefault("verified_title_only_source_sha", None)
-        out.setdefault("early_close_reason", None)
+        out.setdefault("chapters", {})
+
     elif kind == "MASTER_GLOSSARY":
+        from core.workflow.helpers.terms import live_glossary
+        out = live_glossary(out)
         terms = out.get("terms")
         if isinstance(terms, list):
             for term in terms:
@@ -354,19 +323,14 @@ def validate_document(
     payload: Any,
     *,
     apply_defaults: bool = False,
-    workspace_root: Path | None = None,
-    artifact_verifier: Any = None,
-    verified_connector_receipts: dict[str, str] | None = None,
-    egress_approved_tools: set[str] | frozenset[str] = frozenset(),
-    egress_approved_refs: dict[str, set[str] | frozenset[str]] | None = None,
 ) -> list[str]:
     """Validate structured JSON document against schema AND cross-field invariants."""
     if not isinstance(payload, dict):
         return [f"{kind}: root payload must be a JSON object"]
     data = apply_legacy_defaults(kind, payload) if apply_defaults else payload
-    schema = load_schema(kind)
+    versioned = kind in {"WORKSPACE", "NOVEL_PROFILE"} and data.get("schema_version") == 2
+    schema = load_schema(kind + ".v2" if versioned else kind)
     errors = validate_against_schema(data, schema, "$")
-
     if kind == "NOVEL_PROFILE" and not errors:
         primary = data["primary_genre"]
         mixins = data["secondary_mixins"]
@@ -381,117 +345,23 @@ def validate_document(
             errors.append("$.editions: duplicate edition_id")
         if data["primary_edition_id"] not in edition_ids:
             errors.append("$.primary_edition_id: not present in editions[]")
-        if data["review_scope"] == "flagged_only" and data["qa_mode"] != "light_mode":
-            errors.append("$.review_scope: 'flagged_only' requires qa_mode == 'light_mode'")
 
     elif kind == "BATCH_STATE" and not errors:
-        rr = data["reserved_range"]
+        if ("w3_lane" in data)!=("w3_adapter" in data) or (data.get("w3_chunks") or data.get("delivery_id")) and not data.get("w3_lane"):
+            errors.append("Choose both lane and adapter for translation")
+        rr = data["chapter_range"]
         if rr["start"] > rr["end"]:
-            errors.append("$.reserved_range: start must be <= end")
-        if data["w3_lane"] == "agent_direct" and data["w3_adapter"] != "agent_direct":
+            errors.append("$.chapter_range: start must be <= end")
+        if data.get("w3_lane") == "agent_direct" and data.get("w3_adapter") != "agent_direct":
             errors.append("$.w3_adapter: must be 'agent_direct' when w3_lane == 'agent_direct'")
-        if data["w3_lane"] == "external_adapter" and data["w3_adapter"] == "agent_direct":
+        if data.get("w3_lane") == "external_adapter" and data.get("w3_adapter") == "agent_direct":
             errors.append("$.w3_adapter: cannot be 'agent_direct' when w3_lane == 'external_adapter'")
-        if data["spot_checked"]:
-            if not (data["qa_mode"] == "light_mode" and data["review_scope"] == "flagged_only"):
-                errors.append("$.spot_checked: valid ONLY when qa_mode == 'light_mode' and review_scope == 'flagged_only'")
-            if data["lifecycle_flags"]["semantic_verified"]:
-                errors.append("$.lifecycle_flags.semantic_verified: MUST be false when spot_checked is true")
-        any_spot_ch = False
-        for ch_key, ch_obj in data["chapters"].items():
-            if ch_obj["state"] == "spot_checked":
-                any_spot_ch = True
-                if not (data["qa_mode"] == "light_mode" and data["review_scope"] == "flagged_only"):
-                    errors.append(f"$.chapters.{ch_key}.state: 'spot_checked' invalid outside light_mode+flagged_only")
-        if any_spot_ch:
-            if not data["spot_checked"]:
-                errors.append("$.spot_checked: MUST be true when any chapter has state 'spot_checked'")
-            if data["lifecycle_flags"]["semantic_verified"]:
-                errors.append("$.lifecycle_flags.semantic_verified: MUST be false when any chapter has state 'spot_checked'")
-
-    elif kind == "ACTIVE_BATCHES" and not errors:
-        seen_dirs: set[str] = set()
-        ranges_by_ed: dict[str, list[tuple[int, int, str]]] = {}
-        for entry in data["active_batches"]:
-            rr = entry["reserved_range"]
-            if rr["start"] > rr["end"]:
-                errors.append(f"active_batches[{entry['batch_id']}]: start > end")
-            cdir = entry["canonical_dir"].replace("\\", "/").lower()
-            if cdir in seen_dirs:
-                errors.append(f"active_batches[{entry['batch_id']}]: duplicate canonical_dir {entry['canonical_dir']!r}")
-            seen_dirs.add(cdir)
-            if entry["status"] == "in_progress":
-                ed = entry["edition_id"]
-                for o_start, o_end, o_bid in ranges_by_ed.get(ed, []):
-                    if not (rr["end"] < o_start or rr["start"] > o_end):
-                        errors.append(
-                            f"active_batches[{entry['batch_id']}]: overlapping range with {o_bid} on edition {ed}"
-                        )
-                ranges_by_ed.setdefault(ed, []).append((rr["start"], rr["end"], entry["batch_id"]))
-
-    elif kind == "TASK_RESULT" and not errors:
-        if any(data.get(k) for k in ("selected_tools", "tool_omission_rationale", "tool_receipts")):
-            from core.workflow.helpers.tool_obligations import validate_tool_obligations  # noqa: PLC0415
-
-            t_res = validate_tool_obligations(
-                selected_tools=data.get("selected_tools") or (),
-                tool_omission_rationale=data.get("tool_omission_rationale") or (),
-                tool_receipts=data.get("tool_receipts") or (),
-                require_receipts=True,
-                workspace_root=workspace_root,
-                artifact_verifier=artifact_verifier,
-                verified_connector_receipts=verified_connector_receipts,
-                egress_approved_tools=egress_approved_tools,
-                egress_approved_refs=egress_approved_refs,
-            )
-            for err in t_res["errors"]:
-                errors.append(f"TASK_RESULT_TOOL_OBLIGATION:{err}")
-
-    elif kind == "EGRESS_CONSENT" and not errors:
-        for idx, item in enumerate(data["allowed_files"]):
-            rel = item["relpath"]
-            if (
-                rel.startswith(("/", "\\"))
-                or bool(re.match(r"^[A-Za-z]:", rel))
-                or Path(rel).is_absolute()
-                or ".." in Path(rel.replace("\\", "/")).parts
-            ):
-                errors.append(f"$.allowed_files[{idx}].relpath: traversal, drive-letter, or absolute path forbidden")
+        if any(not rr["start"] <= ch <= rr["end"] for ch in data["active_chapters"]):
+            errors.append("active chapter outside reserved range")
 
     return errors
 
 
-def validate_issues_csv_text(text: str) -> tuple[list[dict[str, str]], list[str]]:
-    """Validate 11-column ISSUES_AND_LESSONS.csv format and row semantics."""
-    errors: list[str] = []
-    reader = csv.reader(io.StringIO(text))
-    rows_raw = list(reader)
-    if not rows_raw:
-        return [], ["ISSUES_AND_LESSONS.csv: missing header row"]
-    header = rows_raw[0]
-    if header != ISSUES_CSV_HEADER:
-        return [], [f"ISSUES_AND_LESSONS.csv: expected 11-column header {ISSUES_CSV_HEADER}, got {header}"]
-    parsed: list[dict[str, str]] = []
-    seen_ids: set[str] = set()
-    for line_no, raw_row in enumerate(rows_raw[1:], start=2):
-        if not any(cell.strip() for cell in raw_row):
-            continue
-        if len(raw_row) != len(ISSUES_CSV_HEADER):
-            errors.append(f"line {line_no}: expected {len(ISSUES_CSV_HEADER)} columns, got {len(raw_row)}")
-            continue
-        row = dict(zip(ISSUES_CSV_HEADER, raw_row))
-        iid = row["issue_id"].strip()
-        if not iid:
-            errors.append(f"line {line_no}: empty issue_id")
-        elif iid in seen_ids:
-            errors.append(f"line {line_no}: duplicate issue_id {iid!r}")
-        seen_ids.add(iid)
-        if row["entry_type"] not in ISSUES_ENTRY_TYPES:
-            errors.append(f"line {line_no}: invalid entry_type {row['entry_type']!r}")
-        if row["status"] not in ISSUES_STATUSES:
-            errors.append(f"line {line_no}: invalid status {row['status']!r}")
-        parsed.append(row)
-    return parsed, errors
 
 
 def validate_chapter_map_csv_text(text: str) -> tuple[list[dict[str, str]], list[str]]:
@@ -500,17 +370,17 @@ def validate_chapter_map_csv_text(text: str) -> tuple[list[dict[str, str]], list
     rows_raw = list(reader)
     if not rows_raw:
         return [], ["CHAPTER_MAP.csv: missing header row"]
-    if rows_raw[0] != CHAPTER_MAP_HEADER:
+    if rows_raw[0] not in (CHAPTER_MAP_HEADER, CHAPTER_MAP_CURRENT):
         return [], [f"CHAPTER_MAP.csv: expected header {CHAPTER_MAP_HEADER}, got {rows_raw[0]}"]
     parsed: list[dict[str, str]] = []
     seen_keys: set[tuple[str, int]] = set()
     for line_no, raw_row in enumerate(rows_raw[1:], start=2):
         if not any(cell.strip() for cell in raw_row):
             continue
-        if len(raw_row) != len(CHAPTER_MAP_HEADER):
-            errors.append(f"line {line_no}: expected {len(CHAPTER_MAP_HEADER)} columns, got {len(raw_row)}")
+        if len(raw_row) != len(rows_raw[0]):
+            errors.append(f"line {line_no}: expected {len(rows_raw[0])} columns, got {len(raw_row)}")
             continue
-        row = dict(zip(CHAPTER_MAP_HEADER, raw_row))
+        row = dict(zip(rows_raw[0], raw_row))
         try:
             ch = int(row["canonical_chapter"])
             if ch < 1:
@@ -518,11 +388,17 @@ def validate_chapter_map_csv_text(text: str) -> tuple[list[dict[str, str]], list
         except ValueError:
             errors.append(f"line {line_no}: canonical_chapter must be positive integer")
             continue
+        if not re.fullmatch(r"[1-9][0-9]*",row["publish_index"]):
+            errors.append(f"line {line_no}: publish_index must be positive")
         key = (row["edition_id"], ch)
         if key in seen_keys:
             errors.append(f"line {line_no}: duplicate (edition_id, canonical_chapter)={key}")
         seen_keys.add(key)
-        posted_val = row["posted"].strip().lower()
+        if row["status"] == "ADOPTED_EXTERNAL_POSTED" and (
+                rows_raw[0] == CHAPTER_MAP_CURRENT or row.get("posted", "").lower() == "false"):
+            if not re.fullmatch(r"adopted_external:\s*\S.*", row["notes"].strip()):
+                errors.append(f"line {line_no}: missing external reference")
+        posted_val = row.get("posted", "false").strip().lower()
         row_status = row["status"].strip()
         if posted_val not in {"true", "false"}:
             errors.append(f"line {line_no}: posted must be true/false")

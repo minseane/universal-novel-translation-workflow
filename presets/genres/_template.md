@@ -1,6 +1,6 @@
 # Genre Seed — Template
 
-Copy this file to `user_config/presets/genres/<slug>.md` (personal reusable preset) or propose via Tier-3 human-reviewed PR to `presets/genres/<slug>.md`:
+Use these prompts to investigate real passages. Keep decisions and exceptions with the book. A change to a shared preset requires separate maintainer approval.
 
 - **Language-Neutral Mandate:** Keep all genre guidance 100% language-neutral across all UNTW source and target languages (put language-pair specifics under `target_languages/<dst>/style_guide.md#Source-Specific-Pitfalls`, never hardcode one target language here!).
 - **Required Craft Sections:**

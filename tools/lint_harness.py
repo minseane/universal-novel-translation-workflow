@@ -2,7 +2,7 @@
 """Zero-dependency Harness Integrity, License & Leak Sensor for UNTW (< 2s).
 
 Implements 5 deterministic sensors:
-  S01_INSTRUCTION_CAP        AGENTS.md <= 120L & < 24,000 B; thin bridges <= 20L
+  S01_ENTRYPOINT             UTF-8 entry point and thin bridges
   S02_BRIDGE_SYNC_0_SYMLINK  0 symlinks/junctions (3.11-safe), 0 case collisions, bridge parity
   S03_NO_SHADOWING           Exactly 6 untw-* skills at root .agents/skills/, 0 global shadowing
   S04_SURFACE_GUARD          harness_surfaces.json, THIRD_PARTY_NOTICES.json SPDX allowlist,
@@ -33,8 +33,6 @@ if str(REPO_ROOT) not in sys.path:
 
 from tools import sync_agent_bridges  # noqa: E402
 
-MAX_AGENTS_LINES = 120
-MAX_AGENTS_BYTES = 24_000
 MAX_BRIDGE_LINES = 20
 
 ALLOWED_ROOT_LICENSE_FILES = frozenset({"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md", "THIRD_PARTY_NOTICES.json"})
@@ -110,7 +108,7 @@ def is_reparse_or_symlink(path: Path) -> bool:
         return True
     if os.name == "nt":
         attrs = ctypes.windll.kernel32.GetFileAttributesW(os.fspath(path))
-        if attrs != 0xFFFFFFFF and bool(attrs & 0x0400):
+        if attrs not in (-1, 0xFFFFFFFF) and bool(attrs & 0x0400):
             return True
     return False
 
@@ -225,14 +223,11 @@ def run_lint(repo_root: Path, *, strict: bool, scan_archives: list[Path] | None 
     if strict:
         agents_md = repo_root / "AGENTS.md"
         if not agents_md.is_file():
-            errors.append("S01_INSTRUCTION_CAP: missing AGENTS.md")
+            errors.append("S01_ENTRYPOINT: missing AGENTS.md")
         else:
-            raw = agents_md.read_bytes()
-            lines = raw.decode("utf-8", errors="strict").splitlines()
-            if len(lines) > MAX_AGENTS_LINES:
-                errors.append(f"S01_INSTRUCTION_CAP: AGENTS.md has {len(lines)} lines (> {MAX_AGENTS_LINES})")
-            if len(raw) >= MAX_AGENTS_BYTES:
-                errors.append(f"S01_INSTRUCTION_CAP: AGENTS.md is {len(raw)} bytes (>= {MAX_AGENTS_BYTES})")
+            entry = agents_md.read_text(encoding="utf-8-sig").strip()
+            if not entry or entry.startswith("---") or "\ufffd" in entry:
+                errors.append("S01_ENTRYPOINT: expected readable AGENTS.md without frontmatter")
 
     # S02: 0 symlinks/junctions + 0 case-collisions on files AND directories + bridge sync
     seen_lower_paths: dict[str, str] = {}
@@ -268,6 +263,12 @@ def run_lint(repo_root: Path, *, strict: bool, scan_archives: list[Path] | None 
             sk_md = skills_dir / sk / "SKILL.md"
             if not sk_md.is_file() or sk_md.stat().st_size == 0:
                 errors.append(f"S03_NO_SHADOWING: skill {sk!r} is missing a non-empty SKILL.md")
+            else:
+                front = sk_md.read_text(encoding="utf-8-sig").split("---",2)
+                if (len(front)!=3 or front[0].strip() or not re.search(r"(?m)^name: +"+re.escape(sk)+r" *$",front[1])
+                    or not re.search(r"(?m)^description: +\S",front[1])
+                    or any(line.strip() and not re.match(r"^(?:[\w-]+:|#|\s)",line) for line in front[1].splitlines())):
+                    errors.append(f"Invalid skill frontmatter: {sk}")
         if strict and found_skills != EXPECTED_STRICT_SKILLS:
             errors.append(
                 f"S03_NO_SHADOWING: expected exactly {sorted(EXPECTED_STRICT_SKILLS)}, got {sorted(found_skills)}"

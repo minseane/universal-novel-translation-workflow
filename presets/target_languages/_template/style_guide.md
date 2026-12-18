@@ -1,6 +1,6 @@
 # Target Language Style Guide — Template
 
-Copy this folder to `user_config/presets/target_languages/<iso_code>/` (personal reusable preset) or propose via Tier-3 human-reviewed PR to `presets/target_languages/<iso_code>/`:
+Use these prompts to investigate real passages. Keep decisions and exceptions with the book. A change to a shared preset requires separate maintainer approval.
 
 - **Schema Compliance:** Validate `profile.json` against `PRESET_TARGET_LANGUAGE.schema.json`. Provide `>= 20` genuine high-frequency non-colliding `detection_markers.stopwords`, CLDR-aligned `punctuation_policy` (`allow_nbsp`, `allow_space_before_exclamation_question`, `soft_em_dash_warning`), `rtl`, `word_spaced`, `case_sensitive`, `inflected`, `chapter_heading_regex`, `chapter_number_regex`, and `magnitude_false_friends`.
 - **Required Craft Sections in `style_guide.md`:**

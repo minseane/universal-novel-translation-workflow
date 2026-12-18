@@ -1,7 +1,7 @@
 # Target Language Style Guide — German (`de`)
 
 > **Authorities:** *Duden — Die deutsche Rechtschreibung*, *Amtliches Regelwerk der deutschen Rechtschreibung* (Rat für deutsche Rechtschreibung), Unicode CLDR `de` (specifically UTS #35 note on `U+201C` as `<quotationEnd>`!), and German literary translation editorial standards.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 

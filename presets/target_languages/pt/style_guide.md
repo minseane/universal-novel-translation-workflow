@@ -1,13 +1,13 @@
 # Target Language Style Guide — Portuguese (`pt`)
 
 > **Authorities:** *Acordo Ortográfico da Língua Portuguesa* (1990), ABL (*Academia Brasileira de Letras*) / *Manual de Redação*, Brazilian & Lusophone literary translation norms (TradTerm USP / Aletria UFMG 2026), and Unicode CLDR `pt`/`pt-BR`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Regional Variant Lock (`pt-BR` vs `pt-PT` — `[HARD]` Critical Divergences!)
 
-Brazilian (`pt-BR` — dominant global webnovel market) and European Portuguese (`pt-PT`) diverge sharply in **syntax, pronoun placement, progressive verbs, lexicon, AND billion scale** — LOCK ONE at `/new` and never drift:
+Brazilian (`pt-BR` — dominant global webnovel market) and European Portuguese (`pt-PT`) diverge sharply in **syntax, pronoun placement, progressive verbs, lexicon, AND billion scale** — LOCK ONE at `NEW` and never drift:
 
 | Feature | `pt-BR` (Brazilian Portuguese) | `pt-PT` (European Portuguese) |
 |---|---|---|
@@ -22,9 +22,9 @@ Brazilian (`pt-BR` — dominant global webnovel market) and European Portuguese 
 ## 2. Dialogue Typography (`Travessão` `—` vs Quotes)
 
 - **`[STYLE_OPTION]` Standard Literary `Travessão` (`—`, U+2014):**
-  - Unlike Spanish RAE, Brazilian/Portuguese print typography typically places a **space after the opening travessão**: `— Não se mexa — sussurrou ele.` (or closed `—Não se mexa` in select editions — lock ONE spacing rule at `/new`!).
+  - Unlike Spanish RAE, Brazilian/Portuguese print typography typically places a **space after the opening travessão**: `— Não se mexa — sussurrou ele.` (or closed `—Não se mexa` in select editions — lock ONE spacing rule at `NEW`!).
   - Speech verb after interrupting travessão stays **lowercase** (`— Já vou — disse ela —, mas espere um pouco.`); non-speech action beat ends dialogue with a period and starts **uppercase** (`— Já vou. — Ela pegou a espada.`).
-  - Webnovel alternative: `"..."` (`“...”`) — acceptable if explicitly locked at `/new`.
+  - Webnovel alternative: `"..."` (`“...”`) — acceptable if explicitly locked at `NEW`.
   - Unspoken internal thoughts: *italics* or `“...”` (distinct from spoken `—`).
 - **Capitalization:** Lowercase months, days of the week, nationalities, and titles (`o imperador`, `o mestre Lin`, `capítulo 5`, `segunda-feira`, `janeiro`).
 

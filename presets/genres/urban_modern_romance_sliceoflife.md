@@ -1,7 +1,7 @@
 # Genre Seed — Urban, Modern, Romance & Slice of Life (`urban_modern_romance_sliceoflife`)
 
-> **Scope:** Language-neutral genre seed for contemporary urban fiction, romance (modern, campus, office, entertainment/showbiz, slow-burn, angst, enemies-to-lovers), cozy slice-of-life, and relationship-focused danmei / BL / GL / Romance Fantasy (*RoFan* when paired with `fantasy_xianxia_xuanhuan`). Read once at `/new` (`Zero Live-Link`).
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Scope:** Language-neutral genre seed for contemporary urban fiction, romance (modern, campus, office, entertainment/showbiz, slow-burn, angst, enemies-to-lovers), cozy slice-of-life, and relationship-focused danmei / BL / GL / Romance Fantasy (*RoFan* when paired with `fantasy_xianxia_xuanhuan`). Read once at `NEW` (`Zero Live-Link`).
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 

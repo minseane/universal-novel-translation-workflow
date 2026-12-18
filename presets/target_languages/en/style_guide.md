@@ -1,13 +1,13 @@
 # Target Language Style Guide — English (`en`)
 
 > **Authorities:** *Chicago Manual of Style* (18th ed. for `en-US` fiction), *New Hart's Rules* (for `en-GB`), Unicode CLDR `en` delimiters, and WMT/MQM literary AI-TL benchmarks.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Regional Variant Lock (`[STYLE_OPTION]`)
 
-Lock ONE English regional variant at `/new` (`en-US` default for global webnovels; `en-GB` for British-toned fantasy/mystery) and hold spelling, punctuation, and lexicon 100% consistent:
+Lock ONE English regional variant at `NEW` (`en-US` default for global webnovels; `en-GB` for British-toned fantasy/mystery) and hold spelling, punctuation, and lexicon 100% consistent:
 - **`en-US`:** Double quotes `"..."` with nested `'...'`; periods and commas go **inside** closing quotation marks (`"Wait," he said.`); closed em-dash (`word—word`); `-ize / -or / -er` (`realize`, `color`, `center`, `armor`, `gray`).
 - **`en-GB`:** Single quotes `'...'` (or `"..."` in webnovel convention) with logical punctuation (`'Wait', he said.` when quoting fragments); spaced en-dash (`word – word`) or closed em-dash; `-ise / -our / -re` (`realise`, `colour`, `centre`, `armour`, `grey`).
 
@@ -27,21 +27,21 @@ Lock ONE English regional variant at `/new` (`en-US` default for global webnovel
 ## 3. Pronouns, Honorifics & Register Without Grammatical T–V
 
 Because English lacks T–V pronouns (`tu/vous`) and rich kinship pronouns, **hierarchy and intimacy MUST be conveyed through diction, contractions, naming shifts, and honorific policy**:
-- **`[STYLE_OPTION]` Lock ONE Honorific Policy at `/new`:**
+- **`[STYLE_OPTION]` Lock ONE Honorific Policy at `NEW`:**
   1. `retain_suffix` (`-san`, `-kun`, `-chan`, `-sama`, `-senpai`, `Shixiong`, `Hyung`, `Oppa`) — preferred by ACG/LN/Murim fandoms when clearly documented.
   2. `localize` (`Senior Brother`, `Elder`, `Master`, `Sir`, `Miss`, natural first-name shift) — preferred for broad mainstream fiction.
   3. `adaptive_hybrid` (keep culturally iconic ranks like `Daoist`, `Senpai`, `Shifu`; localize everyday titles like `Mr./Chief/Captain`).
   - `[HARD]` **Never mix policies randomly** (e.g., `Senior Brother Lin` in Ch. 5 and `Lin-shixiong` in Ch. 12)!
 - **Compensating for Lost Register Shifts:** When source characters drop from formal (`您` / `敬語` / `존댓말`) to intimate or hostile (`你` / `タメ口` / `반말`), mark the event in English via sudden first-name use (`呼び捨て`), sharper contractions, clipped imperative verbs, or explicit tone cues already implied in source!
-- **Singular `they` & Divine `祂`:** Preserve deliberate gender ambiguity using singular `they` or descriptive epithets (`the cloaked figure`); render Chinese divine `祂` with elevated diction or capitalized `He/They` (locked at `/new`) when reverence is intended.
+- **Singular `they` & Divine `祂`:** Preserve deliberate gender ambiguity using singular `they` or descriptive epithets (`the cloaked figure`); render Chinese divine `祂` with elevated diction or capitalized `He/They` (locked at `NEW`) when reverence is intended.
 
 ---
 
 ## 4. Transliteration, Numerals & Units
 
-- **Proper Nouns by Source (`[STYLE_OPTION]` locked at `/new`):**
+- **Proper Nouns by Source (`[STYLE_OPTION]` locked at `NEW`):**
   - `zh`: Pinyin (`Lin Qing`, `Qi`, `Dao`) without tone marks in prose; translate descriptive titles/sects/techniques consistently (`Golden Core Stage`, `Azure Lotus Sword`). Never mix Wade-Giles (`Tao/Ch'i`) and Pinyin (`Dao/Qi`)!
-  - `ja`: Modified Hepburn (`Shinjuku`, `Kenshin`, `Ōsaka` or macron-free `Osaka` — lock macron policy once!). Order: `Family Given` vs `Given Family` locked once at `/new`.
+  - `ja`: Modified Hepburn (`Shinjuku`, `Kenshin`, `Ōsaka` or macron-free `Osaka` — lock macron policy once!). Order: `Family Given` vs `Given Family` locked once at `NEW`.
   - `ko`: Revised Romanization (`Park Jin-woo`, `Hwasan` / `Mount Hua`). In Murim, lock RR vs Pinyin vs Translated once!
 - **`[HARD]` Numbers & Magnitudes:**
   - `一万 / 1万 / 1만` = **`10,000`** (`ten thousand`); `一亿 / 1億 / 1억` = **`100,000,000`** (`100 million`, NEVER `1 billion`!); `十亿 / 10億 / 10억` = `1 billion`.

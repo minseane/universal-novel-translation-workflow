@@ -1,7 +1,7 @@
 # Target Language Style Guide — Indonesian (`id`)
 
 > **Authorities:** *Ejaan Yang Disempurnakan Edisi Kelima* (EYD V — Badan Pengembangan dan Pembinaan Bahasa, Kemendikbudristek), KBBI VI, Indonesian webnovel/cergam/silat publishing standards, and Unicode CLDR `id`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -29,8 +29,8 @@ Indonesian has sharp register layers AND a crucial **inclusive vs exclusive `we`
 |---|---|---|---|
 | **Neutral / Formal Modern** | `saya` | `Anda` / `Bapak` / `Ibu` / `Tuan` / `Nona` | Workplace, strangers, formal interviews. Never use `Anda` between close lovers or angry teens! |
 | **Everyday / Intimate / Literary** | `aku` | `kamu` / `kau` | Default for romance, youth, inner monologue, close peers. |
-| **Jakarta Urban / Casual Banter** | `gue / gua` | `lu / lo / elo` | `[STYLE_OPTION]` ONLY for casual modern urban / gaming / forum dialogue when locked at `/new`! Never leak into historical/fantasy! |
-| **Xianxia / Wuxia / Historical (`Silat / Kultivasi`)** | `aku / hamba / junior ini / tetua ini` | `kau / Tuan / Senior / Junior / Kakak Seperguruan / Guru / Tetua / Yang Mulia` | Rich Indonesian *cerita silat* tradition! Lock modern Pinyin-Indonesian (`Kakak Seperguruan`, `Sekte`, `Inti Emas`) vs classic Hokkien *silat* (`Suheng`, `Suhu`, `Kouw-nio`) ONCE at `/new`! |
+| **Jakarta Urban / Casual Banter** | `gue / gua` | `lu / lo / elo` | `[STYLE_OPTION]` ONLY for casual modern urban / gaming / forum dialogue when locked at `NEW`! Never leak into historical/fantasy! |
+| **Xianxia / Wuxia / Historical (`Silat / Kultivasi`)** | `aku / hamba / junior ini / tetua ini` | `kau / Tuan / Senior / Junior / Kakak Seperguruan / Guru / Tetua / Yang Mulia` | Rich Indonesian *cerita silat* tradition! Lock modern Pinyin-Indonesian (`Kakak Seperguruan`, `Sekte`, `Inti Emas`) vs classic Hokkien *silat* (`Suheng`, `Suhu`, `Kouw-nio`) ONCE at `NEW`! |
 | **Divine (`祂`) / Royalty** | `Beta / Hamba` | `Paduka / Yang Mulia / Dia` (`-Nya` capitalized for Deity) | Reserve capitalized `-Nya` strictly for divine entities (`祂`). |
 
 - **`[HARD]` `kita` (inclusive: speaker + listener) vs `kami` (exclusive: speaker's group WITHOUT listener):** English `"we"` / Chinese `"我们"` / Japanese `"俺たち"` hides this split! Choosing `kita` when excluding the enemy (`"Kami akan menghancurkan sektemu!"`) or `kami` when inviting an ally (`"Ayo kita pergi!"`) creates immediate semantic errors!

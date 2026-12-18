@@ -5,7 +5,7 @@ Playwright is strictly optional and lazy-imported ONLY during live browser execu
 - Verified P2a authenticated DOM selectors (PILOT_P2A_AUTHENTICATED_DOM_RECEIPT_2026-12-12.json).
 - Fail-closed on unverified live write-only operations without exact operation consent.
 - Zero passwords/cookies in repo or Google Drive; browser profile strictly OS-local.
-- Group D Data-Egress consent required before any live write.
+- Live writes require explicit user authority and --apply on the reviewed packet.
 - Zero orphan inline notes (reuses existing [note<id>] on unchanged/moved/edited notes).
 - Chapter selections use individual native requests. Consolidated text is a draft only.
 - Cloud -> PC publish_bundle.json fallback for Mobile-Only / Gemini Tasks users.
@@ -14,27 +14,54 @@ Playwright is strictly optional and lazy-imported ONLY during live browser execu
 from __future__ import annotations
 
 import argparse
+import math
+import random
+import time
+import unicodedata
+import difflib
 from html.parser import HTMLParser
 import hashlib
 import html
 import importlib.util
 import json
 import os
+import tempfile
+from contextlib import contextmanager, ExitStack
 import re
 import sys
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from core.workflow.crawlers.hako import ALLOWED_HAKO_HOSTS, DEFAULT_HAKO_MIRRORS, get_os_hako_profile_dir
 from core.workflow.helpers import _common as c
 from core.workflow.helpers import inline_notes
-from core.workflow.publishers.base import DeletePlan, NoteDiffPlan, PublisherAdapter, SyncPlan
+from core.workflow.publishers.base import (
+    DeletePlan,
+    NoteDiffPlan,
+    PublisherAdapter,
+    RemoteEditDelta,
+    RemoteEditHunk,
+    RemoteUndoPlan,
+    SyncPlan,
+)
+from core.workflow.tests import validate_schemas as vs
 
 _FORBIDDEN_SECRET_KEYS = frozenset(
     {"password", "passwd", "cookie", "cookies", "session_token", "csrf_token", "auth_token", "secret"}
 )
+_MIN_REMOTE_CONTEXT_CHARS = 40
+_MAX_REMOTE_CONTEXT_CHARS = 320
+_MIN_LOCAL_PROSE_CHARS = 6
+_PROTECTED_HTML_RE = re.compile(r"""<(?:[^>"']|"[^"]*"|'[^']*')*>|&[^;\s<]+;|\[note[^\]]*\]""", re.I)
+_HTML_TOKEN_RE = re.compile(
+    r"""<(?:[^>"']|"[^"]*"|'[^']*')*>|&[^;\s<]+;|\[note[^\]]*\]|\s+|[^\s<>&\[\]]+|[<>&\[\]]""",
+    re.I,
+)
+_TAG_ONLY_RE = re.compile(r"""<(?:[^>"']|"[^"]*"|'[^']*')*>""")
+_LEFT_BREAK_RE = re.compile(r"(?:</p>|<br\s*/?>|\r?\n|[.!?。！？]\s+)", re.I)
+_RIGHT_BREAK_RE = re.compile(r"(?:</p>|<br\s*/?>|\r?\n|[.!?。！？](?=\s|<|$))", re.I)
 
 HAKO_SELECTORS: dict[str, str] = {
     "edit_url_tpl": "{base_url}/action/chapter/{chapter_id}/edit",
@@ -108,8 +135,8 @@ def load_hako_config(workspace: Path) -> dict[str, Any]:
         "mirrors": list(DEFAULT_HAKO_MIRRORS),
         "browser_profile_dir": str(get_os_hako_profile_dir("untw")),
         "max_note_chars": None,
-        "delay_min_sec": 2.0,
-        "delay_max_sec": 4.0,
+        "delay_min_sec": 1.5,
+        "delay_max_sec": 2.0,
     }
     if not cfg_path.is_file():
         return default_cfg
@@ -139,33 +166,6 @@ def load_hako_config(workspace: Path) -> dict[str, Any]:
     return merged
 
 
-def check_hako_egress_consent(
-    workspace: Path,
-    *,
-    novel_id: str,
-    target_files: list[Path],
-) -> dict[str, Any]:
-    """Enforce real per-novel Group D Data-Egress consent via integrity.verify_egress_consent_for_files."""
-    from core.workflow.helpers import integrity as integ_mod  # noqa: PLC0415
-
-    novel_dir = c.get_novel_dir(workspace, novel_id)
-    receipt, consent_sha, verified = integ_mod.verify_egress_consent_for_files(
-        novel_dir,
-        novel_id,
-        "hako",
-        target_files,
-    )
-    return {
-        "consented": True,
-        "novel_id": novel_id,
-        "service": "hako",
-        "consent_sha256": consent_sha,
-        "verified_files": [rel for rel, _, _ in verified],
-        "verified_bytes_by_path": {(novel_dir / rel).resolve(): raw_b for rel, raw_b, _sha in verified},
-        "purpose": receipt.get("purpose"),
-    }
-
-
 def get_hako_ledger_path(novel_dir: Path) -> Path:
     return novel_dir / "publish" / "hako_ledger.json"
 
@@ -177,6 +177,7 @@ def load_hako_ledger(novel_dir: Path, *, novel_id: str, base_url: str = DEFAULT_
         if not isinstance(doc, dict):
             raise HakoPublishError(c.EXIT_CONFLICT, "INVALID_HAKO_LEDGER", f"Corrupt Hako ledger: {lp}")
         doc.setdefault("chapters", {})
+        doc.setdefault("remote_deltas", {})
         return doc
     return {
         "schema_version": 1,
@@ -186,13 +187,70 @@ def load_hako_ledger(novel_dir: Path, *, novel_id: str, base_url: str = DEFAULT_
         "section": "truyen",
         "book_id": None,
         "chapters": {},
+        "remote_deltas": {},
         "updated_at": c.utc_now_iso(),
     }
+
+
+def get_last_remote_delta(
+    ledger: dict[str, Any],
+    *,
+    chapter_id: str | None = None,
+    chapter_num: int | None = None,
+) -> dict[str, Any] | None:
+    """Return the latest recorded remote edit delta for a chapter_id or mapped chapter_num."""
+    cid = str(chapter_id).strip() if chapter_id is not None else ""
+    if not cid and chapter_num is not None:
+        entry = (ledger.get("chapters") or {}).get(str(chapter_num))
+        if isinstance(entry, dict) and entry.get("chapter_id"):
+            cid = str(entry["chapter_id"]).strip()
+    if not cid:
+        return None
+    raw = (ledger.get("remote_deltas") or {}).get(cid)
+    return json.loads(json.dumps(raw)) if isinstance(raw, dict) else None
+
+
+def prune_verified_full_text(ledger: dict[str, Any]) -> None:
+    """Remove temporary/legacy full-text copies from verified ledger entries and finished runs."""
+    for entry in (ledger.get("chapters") or {}).values():
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("sync_status") != "unknown_submit":
+            entry.pop("remote_before", None)
+            entry.pop("remote_backups", None)
+            entry.pop("pending_submit", None)
+    for run in (ledger.get("admin_runs") or {}).values():
+        if not isinstance(run, dict):
+            continue
+        if not run.get("pending"):
+            run["pending"] = None
+        closed = run.get("closed_unapplied")
+        if isinstance(closed, dict) and "before" in closed:
+            before_obj = closed.pop("before", None)
+            if before_obj is not None and "before_sha256" not in closed:
+                closed["before_sha256"] = _digest(before_obj)
+    for urun in (ledger.get("undo_runs") or {}).values():
+        if isinstance(urun, dict) and not urun.get("pending"):
+            urun["pending"] = None
+
+
+def _scrub_packet_file(path: Path, allowed_root: Path, scrubbed_doc: dict[str, Any]) -> None:
+    """Atomically replace a completed/closed packet file with a metadata-only receipt (zero full text)."""
+    if not path.is_file() or c.is_reparse_or_symlink(path):
+        return
+    try:
+        cur = json.loads(c.read_bytes_strict(path))
+        if isinstance(cur, dict) and cur.get("_scrubbed") is True:
+            return
+    except Exception:
+        pass
+    c.atomic_write_json(path, scrubbed_doc, allowed_root=allowed_root)
 
 
 def save_hako_ledger(novel_dir: Path, ledger: dict[str, Any]) -> str:
     lp = get_hako_ledger_path(novel_dir)
     lp.parent.mkdir(parents=True, exist_ok=True)
+    prune_verified_full_text(ledger)
     ledger["updated_at"] = c.utc_now_iso()
     return (c.atomic_write_json(lp, ledger, allowed_root=novel_dir), c.sha256_file(lp))[1]
 
@@ -525,13 +583,16 @@ def export_publish_bundle(
     workspace: Path,
     *,
     novel_id: str,
-    batch_id: str,
+    batch_id: str | None = None,
     chapters: list[dict[str, Any]],
     out_dir: Path,
     note_mode: str = "keep",
+    edition_id: str | None = None,
 ) -> dict[str, Any]:
     """Create a deterministic Cloud -> PC publish_bundle.json + chapter files (validate 100% before writing any file)."""
     prepared: list[tuple[str, bytes, str, dict[str, Any], dict[str, Any]]] = []
+    nums = [x.get("chapter_num") for x in chapters]
+    _require(nums and all(type(n) is int and n>0 for n in nums) and len(nums)==len(set(nums)), "HAKO_BUNDLE_SCOPE")
     for item in sorted(chapters, key=lambda x: int(x["chapter_num"])):
         ch_num = int(item["chapter_num"])
         title = str(item["title"])
@@ -561,7 +622,10 @@ def export_publish_bundle(
             )
         )
 
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if out_dir.exists():
+        _require(out_dir.is_dir() and not any(c.work_members(out_dir)), "HAKO_OUTPUT_EXISTS")
+    else:
+        out_dir.mkdir(parents=True, exist_ok=False)
     bundle_chapters: list[dict[str, Any]] = []
     manifest_chapters: list[dict[str, Any]] = []
     for fname, ch_bytes, _exp_sha, note_info, b_entry in prepared:
@@ -570,17 +634,19 @@ def export_publish_bundle(
         manifest_chapters.append(note_info)
         bundle_chapters.append(b_entry)
 
-    manifest_doc = {
+    manifest_doc: dict[str, Any] = {
         "schema_version": 1,
         "novel_id": novel_id,
         "batch_id": batch_id,
         "note_mode": note_mode,
-        "total_notes": sum(c["note_count"] for c in manifest_chapters),
+        "total_notes": sum(ch["note_count"] for ch in manifest_chapters),
         "chapters": manifest_chapters,
     }
+    if edition_id is not None:
+        manifest_doc["edition_id"] = edition_id
     manifest_sha = (c.atomic_write_json(out_dir / "export_manifest.json", manifest_doc, allowed_root=out_dir), c.sha256_file(out_dir / "export_manifest.json"))[1]
 
-    bundle_doc = {
+    bundle_doc: dict[str, Any] = {
         "schema_version": 1,
         "adapter": "hako",
         "novel_id": novel_id,
@@ -590,6 +656,8 @@ def export_publish_bundle(
         "export_manifest_sha256": manifest_sha,
         "chapters": bundle_chapters,
     }
+    if edition_id is not None:
+        bundle_doc["edition_id"] = edition_id
     bundle_sha = (c.atomic_write_json(out_dir / "publish_bundle.json", bundle_doc, allowed_root=out_dir), c.sha256_file(out_dir / "publish_bundle.json"))[1]
     return {
         "status": "OK",
@@ -613,7 +681,7 @@ class HakoPublisherAdapter(PublisherAdapter):
             "status": "OK",
             "adapter": "hako",
             "playwright_installed": pw_ok,
-            "egress_consent_contract": "novels/<novel_id>/staging/egress_consent.json (service=hako)",
+            "write_gate": "explicit --apply on the approved scope",
             "base_url": cfg["base_url"],
             "browser_profile_dir": cfg["browser_profile_dir"],
             "selectors_verified_p2a": len(HAKO_SELECTORS),
@@ -643,6 +711,9 @@ class HakoPublisherAdapter(PublisherAdapter):
             text = str(item["text"])
             ch_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
             existing = ledger_chapters.get(str(ch_num)) or {}
+            if existing.get("sync_status") == "deleted":
+                existing = {}
+            _require(existing.get("sync_status") != "pending_request", "HAKO_REQUEST_EXISTS")
             if existing.get("sync_status") == "unknown_submit":
                 raise HakoPublishError(
                     c.EXIT_CONFLICT,
@@ -703,49 +774,48 @@ class HakoPublisherAdapter(PublisherAdapter):
 def _load_chapters_from_reader(
     workspace: Path,
     novel_id: str,
-    batch_id: str,
+    batch_id: str | None,
     chapters_spec: str | None,
     *,
     reader_bytes_override: bytes | None = None,
+    edition_id: str | None = None,
 ) -> list[dict[str, Any]]:
     novel_dir = c.get_novel_dir(workspace, novel_id)
-    batch_dir = c.get_batch_dir(novel_dir, batch_id)
     profile = c.load_json_validated(novel_dir / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-    reader_bytes = (
-        reader_bytes_override
-        if reader_bytes_override is not None
-        else c.read_bytes_strict(batch_dir / "Reader_CURRENT.txt")
-    )
-    slices = c.parse_chapters_from_bytes(reader_bytes, c.get_target_heading_regex(profile),
-                                         dialogue_openers=c.get_dialogue_openers(profile),
-                                         target_number_regex=c.get_target_number_regex(profile))
-    wanted = set(c.parse_chapter_selection(chapters_spec)) if chapters_spec else None
+    wanted = c.parse_chapter_selection(chapters_spec) if chapters_spec else None
+    try:
+        if reader_bytes_override is not None:
+            indexed = c.indexed_chapters(reader_bytes_override, profile, mode="reader")
+            if wanted is not None:
+                missing = [n for n in wanted if n not in indexed]
+                if missing:
+                    raise HakoPublishError(
+                        c.EXIT_IO,
+                        "HAKO_MISSING_REQUESTED_CHAPTERS",
+                        f"Requested chapter(s) {missing} missing from Reader_CURRENT.txt.",
+                    )
+                spans = [indexed[n] for n in wanted]
+            else:
+                spans = list(indexed.values())
+        else:
+            spans = c.reader_chapters(novel_dir, profile, wanted, edition_id=edition_id, batch_id=batch_id)
+    except HakoPublishError:
+        raise
+    except c.UNTWError as exc:
+        raise HakoPublishError(exc.exit_code, exc.code, exc.message, exc.details) from exc
     out: list[dict[str, Any]] = []
-    found_nums: set[int] = set()
-    for sl in slices:
-        if wanted is not None and sl.chapter_num not in wanted:
-            continue
+    for sl in spans:
         txt = sl.raw_bytes.decode("utf-8", errors="strict")
-        lines = txt.splitlines()
-        title = lines[0].strip() if lines else f"Chương {sl.chapter_num}"
+        title = sl.heading_line or f"Chương {sl.chapter_num}"
         out.append({"chapter_num": sl.chapter_num, "title": title, "text": txt})
-        found_nums.add(sl.chapter_num)
-    if wanted is not None:
-        missing = sorted(wanted - found_nums)
-        if missing:
-            raise HakoPublishError(
-                c.EXIT_IO,
-                "HAKO_MISSING_REQUESTED_CHAPTERS",
-                f"Requested chapter(s) {missing} missing from Reader_CURRENT.txt.",
-            )
     if not out:
         raise HakoPublishError(c.EXIT_IO, "NO_MATCHING_CHAPTERS", "No matching chapters found in Reader_CURRENT.txt.")
     return out
 
 
-def _require(ok: Any, code: str) -> None:
+def _require(ok: Any, code: str, details=None) -> None:
     if not ok:
-        raise HakoPublishError(c.EXIT_CONFLICT, code, "Stopped. Verify scope and readback before any further submit.")
+        raise HakoPublishError(c.EXIT_CONFLICT, code, "Stopped. Verify scope and readback before any further submit.", details)
 
 
 def trial_reserve(folder: Path, step: str, digest: str, initial: dict[str, list[str]]) -> None:
@@ -828,6 +898,132 @@ def batch_txt(rows: list[tuple[str, str]]) -> bytes:
     return raw
 
 
+def _find_all_positions(haystack: str, needle: str) -> list[int]:
+    if not needle:
+        return []
+    out: list[int] = []
+    pos = 0
+    while True:
+        idx = haystack.find(needle, pos)
+        if idx < 0:
+            break
+        out.append(idx)
+        pos = idx + 1
+    return out
+
+
+def _plain_context_len(text: str) -> int:
+    plain = _TAG_ONLY_RE.sub("", text)
+    return sum(1 for ch in plain if not ch.isspace())
+
+
+def _local_left_anchor(lctx: str) -> str:
+    if not lctx:
+        return ""
+    last_start = 0
+    last_end = 0
+    found = False
+    for m in _LEFT_BREAK_RE.finditer(lctx):
+        last_start, last_end = m.start(), m.end()
+        found = True
+    if not found:
+        return lctx
+    tail = lctx[last_end:]
+    return tail if tail else lctx[last_start:]
+
+
+def _local_right_anchor(rctx: str) -> str:
+    if not rctx:
+        return ""
+    m = _RIGHT_BREAK_RE.search(rctx)
+    if m is None:
+        return rctx
+    return rctx[: m.end()]
+
+
+def _window_excerpt(text: str, start: int, end: int, pad: int = 60) -> str:
+    s = max(0, start - pad)
+    e = min(len(text), end + pad)
+    return text[s:e]
+
+
+def _checked_editor_content(before: str, proposed: str) -> str:
+    """A legacy full editor request may attach notes or edit text, never replace layout."""
+    _require(isinstance(proposed, str), "HAKO_EDIT_BASE")
+    notes = re.compile(r"\[note\d+\]")
+    if notes.sub("", before) != notes.sub("", proposed):
+        protected = _PROTECTED_HTML_RE
+        _require(protected.findall(before) == protected.findall(proposed), "HAKO_EDIT_LAYOUT")
+        old, new = protected.split(before), protected.split(proposed)
+        changes = [(a,b) for a,b in zip(old,new) if a != b]
+        _require(len(changes) == 1, "HAKO_USE_EDITS")
+        # Validate a legacy single correction on the same basis as explicit edits.
+        rendered, _ = _apply_literal_edits(before, changes)
+        _require(rendered == proposed, "HAKO_USE_EDITS")
+    return proposed
+
+
+def _apply_literal_edits(
+    source: str,
+    edits: list[Any],
+) -> tuple[str, list[tuple[int, int, str, str]]]:
+    """Apply unique, non-overlapping literal text edits strictly outside HTML tags, entities, and note anchors."""
+    _require("[[note" not in source.lower(), "HAKO_COMPLEX_NOTE")
+    _require(isinstance(edits, list), "HAKO_AMBIGUOUS_EDIT")
+    protected = list(_PROTECTED_HTML_RE.finditer(source))
+    spans: list[tuple[int, int, str, str]] = []
+    for pair in edits:
+        left = right = ""
+        if isinstance(pair, dict):
+            _require(set(pair) <= {"old", "new", "left", "right"}, "HAKO_AMBIGUOUS_EDIT")
+            left, right = pair.get("left", ""), pair.get("right", "")
+            _require(isinstance(left, str) and isinstance(right, str), "HAKO_AMBIGUOUS_EDIT")
+            old, new = pair.get("old"), pair.get("new")
+        else:
+            _require(isinstance(pair, (list, tuple)) and len(pair) == 2, "HAKO_AMBIGUOUS_EDIT")
+            old, new = pair
+        _require(isinstance(old, str) and isinstance(new, str), "HAKO_AMBIGUOUS_EDIT")
+        needle = left + old + right
+        start = source.find(needle)
+        _require(old and start >= 0 and source.find(needle, start + 1) < 0 and not re.search(r"[<>&\[\]]", new),
+                 "HAKO_AMBIGUOUS_EDIT")
+        start += len(left)
+        end = start + len(old)
+        _require(not any(m.start() < end and start < m.end() for m in protected), "HAKO_PROTECTED_HTML")
+        spans.append((start, end, old, new))
+    ordered = sorted(spans, key=lambda x: (x[0], x[1]))
+    for idx in range(1, len(ordered)):
+        _require(ordered[idx - 1][1] <= ordered[idx][0], "HAKO_OVERLAP")
+    updated = source
+    for start, end, _old, new in reversed(ordered):
+        updated = updated[:start] + new + updated[end:]
+    anchors = re.compile(r"\[note[^\]]*\]", re.I)
+    _require(anchors.findall(updated) == anchors.findall(source) and "[[note" not in updated.lower(),
+             "HAKO_NOTE_DRIFT")
+    _require(re.findall(r"<img\b[^>]*>", updated, re.I) == re.findall(r"<img\b[^>]*>", source, re.I),
+             "HAKO_PROTECTED_HTML")
+    return updated, ordered
+
+
+def verify_outside_spans_unchanged(
+    before_text: str,
+    after_text: str,
+    spans: list[tuple[int, int, str, str]],
+) -> None:
+    """Prove byte-for-byte that every character outside the edited spans is identical between before and after."""
+    pos_b = 0
+    pos_a = 0
+    for start, end, old, new in sorted(spans, key=lambda x: (x[0], x[1])):
+        _require(start >= pos_b and before_text[start:end] == old, "HAKO_OUTSIDE_SPAN_DRIFT")
+        unchanged = before_text[pos_b:start]
+        _require(after_text[pos_a : pos_a + len(unchanged)] == unchanged, "HAKO_OUTSIDE_SPAN_DRIFT")
+        pos_a += len(unchanged)
+        _require(after_text[pos_a : pos_a + len(new)] == new, "HAKO_OUTSIDE_SPAN_DRIFT")
+        pos_a += len(new)
+        pos_b = end
+    _require(after_text[pos_a:] == before_text[pos_b:], "HAKO_OUTSIDE_SPAN_DRIFT")
+
+
 def plan_http_update(item: dict[str, Any], current: dict[str, str]) -> str:
     """Bind a minimal literal text change to the exact editor HTML, never normalized text."""
     before, after = item["before"], item["after"]
@@ -835,30 +1031,468 @@ def plan_http_update(item: dict[str, Any], current: dict[str, str]) -> str:
     _require(set(before) == set(after) == fields and before["chapter_id"] == after["chapter_id"]
              and re.fullmatch("[1-9][0-9]*", before["chapter_id"]) and before["complete"] in ("0", "1")
              and before["complete"] == after["complete"] and item["reason"].strip(), "HAKO_SCOPE")
-    _require(before["title"] == after["title"] or (item["allow_title"] is True and after["title"].strip()),
+    _require(before["title"] == after["title"] or (item.get("allow_title") is True and after["title"].strip()),
              "HAKO_TITLE_MISMATCH")
-    source = before["content"]
-    # Preserve tags, entities and note anchors byte-for-byte. Apply all edits to the same snapshot.
-    protected = list(re.finditer(r"""<(?:[^>"']|"[^"]*"|'[^']*')*>|&[^;\s<]+;|\[note[^\]]*\]""", source, re.I))
-    _require("[[note" not in source.lower(), "HAKO_COMPLEX_NOTE")
-    spans = []
-    for old, new in item["edits"]:
-        start = source.find(old)
-        _require(old and start >= 0 and source.find(old, start + 1) < 0 and not re.search(r"[<>&\[\]]", new),
-                 "HAKO_AMBIGUOUS_EDIT")
-        end = start + len(old)
-        _require(not any(m.start() < end and start < m.end() for m in protected), "HAKO_PROTECTED_HTML")
-        spans.append((start, end, new))
-    pos = len(source)
-    for start, end, new in sorted(spans, reverse=True):
-        _require(end <= pos, "HAKO_OVERLAP")
-        source = source[:start] + new + source[end:]
-        pos = start
-    anchors = re.compile(r"\[note[^\]]*\]", re.I)
-    _require(anchors.findall(source) == anchors.findall(before["content"]) and "[[note" not in source.lower(),
-             "HAKO_NOTE_DRIFT")
+    source, ordered_spans = _apply_literal_edits(before["content"], item["edits"])
+    verify_outside_spans_unchanged(before["content"], source, ordered_spans)
     _require(after["content"] == source and current in (before, after), "HAKO_REMOTE_DRIFT")
     return "NOOP" if current == after else "UPDATE"
+
+
+def _diff_html_spans(before_text: str, after_text: str) -> list[tuple[int, int, str, str]]:
+    """Compute minimal HTML-token-aligned (start, end, old, new) spans on before_text -> after_text."""
+    if before_text == after_text:
+        return []
+    b_tokens = _HTML_TOKEN_RE.findall(before_text)
+    a_tokens = _HTML_TOKEN_RE.findall(after_text)
+    b_offsets = [0]
+    for tok in b_tokens:
+        b_offsets.append(b_offsets[-1] + len(tok))
+    a_offsets = [0]
+    for tok in a_tokens:
+        a_offsets.append(a_offsets[-1] + len(tok))
+    opcodes = difflib.SequenceMatcher(None, b_tokens, a_tokens, autojunk=False).get_opcodes()
+    raw_hunks: list[tuple[int, int, int, int]] = []
+    for tag, i1, i2, j1, j2 in opcodes:
+        if tag == "equal":
+            continue
+        if raw_hunks:
+            pi1, pi2, pj1, pj2 = raw_hunks[-1]
+            gap_b = before_text[b_offsets[pi2] : b_offsets[i1]]
+            gap_a = after_text[a_offsets[pj2] : a_offsets[j1]]
+            if gap_b == gap_a and len(gap_b) <= 4 and not _TAG_ONLY_RE.search(gap_b) and "[note" not in gap_b.lower():
+                raw_hunks[-1] = (pi1, i2, pj1, j2)
+                continue
+        raw_hunks.append((i1, i2, j1, j2))
+    spans: list[tuple[int, int, str, str]] = []
+    for i1, i2, j1, j2 in raw_hunks:
+        bs, be = b_offsets[i1], b_offsets[i2]
+        as_, ae = a_offsets[j1], a_offsets[j2]
+        old = before_text[bs:be]
+        new = after_text[as_:ae]
+        if old != new:
+            spans.append((bs, be, old, new))
+    return spans
+
+
+def _extract_hunks_from_spans(
+    before_text: str,
+    after_text: str,
+    spans: list[tuple[int, int, str, str]],
+) -> list[dict[str, Any]]:
+    ordered = sorted(spans, key=lambda x: (x[0], x[1]))
+    verify_outside_spans_unchanged(before_text, after_text, ordered)
+    hunks: list[dict[str, Any]] = []
+    for idx, (start, end, old, new) in enumerate(ordered):
+        if old == new:
+            continue
+        prev_end = ordered[idx - 1][1] if idx > 0 else 0
+        next_start = ordered[idx + 1][0] if idx + 1 < len(ordered) else len(before_text)
+        avail_left = before_text[prev_end:start]
+        avail_right = before_text[end:next_start]
+
+        win = _MIN_REMOTE_CONTEXT_CHARS
+        lctx = avail_left[-win:] if win < len(avail_left) else avail_left
+        rctx = avail_right[:win] if win < len(avail_right) else avail_right
+        while win < _MAX_REMOTE_CONTEXT_CHARS and (win < len(avail_left) or win < len(avail_right)):
+            before_probe = lctx + old + rctx
+            after_probe = lctx + new + rctx
+            if (
+                before_probe
+                and before_text.count(before_probe) == 1
+                and after_probe
+                and after_text.count(after_probe) == 1
+            ):
+                break
+            win = min(_MAX_REMOTE_CONTEXT_CHARS, win * 2)
+            lctx = avail_left[-win:] if win < len(avail_left) else avail_left
+            rctx = avail_right[:win] if win < len(avail_right) else avail_right
+
+        local_l = _local_left_anchor(lctx)
+        local_r = _local_right_anchor(rctx)
+        local_before = local_l + old + local_r
+        local_after = local_l + new + local_r
+        local_prose = _plain_context_len(local_l) + _plain_context_len(local_r)
+        local_unique = (
+            local_prose >= _MIN_LOCAL_PROSE_CHARS
+            and bool(local_before)
+            and bool(local_after)
+            and before_text.count(local_before) == 1
+            and after_text.count(local_after) == 1
+        )
+        hunks.append(
+            RemoteEditHunk(
+                before=old,
+                after=new,
+                before_context=lctx,
+                after_context=rctx,
+                local_left_len=len(local_l),
+                local_right_len=len(local_r),
+                local_context_unique=local_unique,
+            ).to_dict()
+        )
+    return hunks
+
+
+def build_remote_edit_delta(
+    *,
+    site: str,
+    series_id: str,
+    book_id: str,
+    chapter_id: str,
+    before_row: dict[str, str],
+    after_row: dict[str, str],
+    chapter_num: int | None = None,
+    category: str = "",
+    edits: list[Any] | None = None,
+    source_op: str = "sync",
+    run_id: str = "",
+    reason: str = "",
+    recorded_at: str = "",
+) -> RemoteEditDelta:
+    """Compute a minimal before/after delta strictly from actual remote editor HTML (never from Reader)."""
+    before_content = before_row["content"]
+    after_content = after_row["content"]
+    if edits is not None:
+        rendered, spans = _apply_literal_edits(before_content, edits)
+        _require(rendered == after_content, "HAKO_REMOTE_DRIFT")
+    else:
+        spans = _diff_html_spans(before_content, after_content)
+    hunks = _extract_hunks_from_spans(before_content, after_content, spans)
+    title_changed = before_row["title"] != after_row["title"]
+    complete_changed = before_row["complete"] != after_row["complete"]
+    return RemoteEditDelta(
+        adapter_name="hako",
+        site=site,
+        series_id=str(series_id),
+        book_id=str(book_id),
+        chapter_id=str(chapter_id),
+        chapter_num=chapter_num,
+        category=category,
+        source_op=source_op,
+        run_id=run_id,
+        reason=reason,
+        before_sha256=_digest(before_row),
+        after_sha256=_digest(after_row),
+        title_before=before_row["title"] if title_changed else None,
+        title_after=after_row["title"] if title_changed else None,
+        complete_before=before_row["complete"] if complete_changed else None,
+        complete_after=after_row["complete"] if complete_changed else None,
+        hunks=hunks,
+        recorded_at=recorded_at or c.utc_now_iso(),
+    )
+
+
+def verify_delta_on_row(
+    delta: RemoteEditDelta | dict[str, Any],
+    readback_row: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Verify every edited passage on readback_row and return compact excerpts (zero full text)."""
+    dd = delta.to_dict() if isinstance(delta, RemoteEditDelta) else delta
+    _require(str(readback_row.get("chapter_id")) == str(dd["chapter_id"]), "HAKO_READBACK_MISMATCH")
+    if dd.get("after_sha256"):
+        _require(_digest(readback_row) == dd["after_sha256"], "HAKO_READBACK_MISMATCH")
+    if dd.get("title_after") is not None:
+        _require(readback_row.get("title") == dd["title_after"], "HAKO_READBACK_MISMATCH")
+    if dd.get("complete_after") is not None:
+        _require(readback_row.get("complete") == dd["complete_after"], "HAKO_READBACK_MISMATCH")
+    content = readback_row["content"]
+    verified: list[dict[str, Any]] = []
+    for idx, h in enumerate(dd.get("hunks") or []):
+        lctx = str(h.get("before_context", ""))
+        rctx = str(h.get("after_context", ""))
+        new = str(h.get("after", ""))
+        probe = lctx + new + rctx
+        _require(bool(probe) and probe in content, "HAKO_READBACK_MISMATCH")
+        verified.append(
+            {
+                "hunk_index": idx,
+                "before": str(h.get("before", "")),
+                "after": new,
+                "excerpt": probe if len(probe) <= 200 else (lctx[-60:] + new + rctx[:60]),
+            }
+        )
+    return verified
+
+
+def _extract_modified_excerpts(live: str, h: dict[str, Any]) -> list[str]:
+    lctx = str(h.get("before_context", ""))
+    rctx = str(h.get("after_context", ""))
+    new = str(h.get("after", ""))
+    old = str(h.get("before", ""))
+    ll = int(h.get("local_left_len", 0))
+    rl = int(h.get("local_right_len", 0))
+    local_l = lctx[len(lctx) - ll :] if ll > 0 else ""
+    local_r = rctx[:rl] if rl > 0 else ""
+    probes: list[str] = []
+    for cand in (local_l, local_r, lctx[-24:], rctx[:24], new, old):
+        if cand and _plain_context_len(cand) >= 3 and cand not in probes:
+            probes.append(cand)
+    excerpts: list[str] = []
+    for probe in probes:
+        for pos in _find_all_positions(live, probe)[:3]:
+            ex = _window_excerpt(live, pos, pos + len(probe), pad=60)
+            if ex not in excerpts:
+                excerpts.append(ex)
+            if len(excerpts) >= 3:
+                return excerpts
+    return excerpts
+
+
+def plan_remote_undo(
+    delta: RemoteEditDelta | dict[str, Any],
+    live_row: dict[str, str],
+    *,
+    live_notes: dict[str, str] | None = None,
+    selected_hunk_indices: set[int] | list[int] | None = None,
+) -> RemoteUndoPlan:
+    """Plan surgical undo of the latest remote AI edit against live Hako content without overwriting notes or later edits."""
+    dd = delta.to_dict() if isinstance(delta, RemoteEditDelta) else delta
+    cid = str(dd["chapter_id"])
+    _require(str(live_row.get("chapter_id")) == cid, "HAKO_WRONG_ID")
+    live_sha = _digest(live_row)
+    live = live_row["content"]
+    hunks = list(dd.get("hunks") or [])
+    selected_set = set(selected_hunk_indices) if selected_hunk_indices is not None else None
+    if selected_set is not None:
+        _require(all(type(i) is int and 0 <= i < len(hunks) for i in selected_set), "HAKO_UNDO_SCOPE")
+
+    reversible: list[dict[str, Any]] = []
+    already_reverted: list[dict[str, Any]] = []
+    ambiguous: list[dict[str, Any]] = []
+    modified: list[dict[str, Any]] = []
+
+    for idx, h in enumerate(hunks):
+        old = str(h.get("before", ""))
+        new = str(h.get("after", ""))
+        lctx = str(h.get("before_context", ""))
+        rctx = str(h.get("after_context", ""))
+        ll = int(h.get("local_left_len", 0))
+        rl = int(h.get("local_right_len", 0))
+        local_ok = bool(h.get("local_context_unique", False))
+        local_l = lctx[len(lctx) - ll :] if ll > 0 else ""
+        local_r = rctx[:rl] if rl > 0 else ""
+
+        restored_note_ids = set(re.findall(r"\[note(\d+)\]", old)) - set(re.findall(r"\[note(\d+)\]", new))
+        if live_notes is not None and restored_note_ids - set(live_notes):
+            missing_nids = sorted(restored_note_ids - set(live_notes))
+            modified.append(
+                {
+                    "hunk_index": idx,
+                    "before": old,
+                    "after": new,
+                    "reason": "restored_note_deleted_on_remote",
+                    "missing_note_ids": missing_nids,
+                    "live_excerpts": _extract_modified_excerpts(live, h),
+                }
+            )
+            continue
+
+        full_after = lctx + new + rctx
+        full_hits = _find_all_positions(live, full_after) if full_after else []
+        match_mode = ""
+        matched_span: tuple[int, int] | None = None
+
+        if len(full_hits) == 1:
+            p = full_hits[0]
+            matched_span = (p + len(lctx), p + len(lctx) + len(new))
+            match_mode = "exact_context"
+        elif len(full_hits) > 1:
+            ambiguous.append(
+                {
+                    "hunk_index": idx,
+                    "before": old,
+                    "after": new,
+                    "reason": "duplicate_full_context",
+                    "match_count": len(full_hits),
+                    "live_excerpts": [_window_excerpt(live, p, p + len(full_after), pad=40) for p in full_hits[:5]],
+                }
+            )
+            continue
+        elif local_ok:
+            local_after = local_l + new + local_r
+            local_hits = _find_all_positions(live, local_after) if local_after else []
+            if len(local_hits) == 1:
+                p = local_hits[0]
+                matched_span = (p + len(local_l), p + len(local_l) + len(new))
+                match_mode = "local_context"
+            elif len(local_hits) > 1:
+                ambiguous.append(
+                    {
+                        "hunk_index": idx,
+                        "before": old,
+                        "after": new,
+                        "reason": "duplicate_local_context",
+                        "match_count": len(local_hits),
+                        "live_excerpts": [_window_excerpt(live, p, p + len(local_after), pad=40) for p in local_hits[:5]],
+                    }
+                )
+                continue
+
+        if matched_span is not None:
+            s_pos, e_pos = matched_span
+            reversible.append(
+                {
+                    "hunk_index": idx,
+                    "start": s_pos,
+                    "end": e_pos,
+                    "current": new,
+                    "restore": old,
+                    "match_mode": match_mode,
+                    "live_excerpt": _window_excerpt(live, s_pos, e_pos, pad=50),
+                }
+            )
+            continue
+
+        full_before = lctx + old + rctx
+        before_hits = _find_all_positions(live, full_before) if full_before else []
+        if len(before_hits) == 1:
+            already_reverted.append({"hunk_index": idx, "before": old, "after": new, "match_mode": "exact_context"})
+            continue
+        if local_ok:
+            local_before = local_l + old + local_r
+            lb_hits = _find_all_positions(live, local_before) if local_before else []
+            if len(lb_hits) == 1:
+                already_reverted.append({"hunk_index": idx, "before": old, "after": new, "match_mode": "local_context"})
+                continue
+
+        raw_new_hits = _find_all_positions(live, new) if new else []
+        if len(raw_new_hits) > 1:
+            ambiguous.append(
+                {
+                    "hunk_index": idx,
+                    "before": old,
+                    "after": new,
+                    "reason": "context_changed_and_multiple_matches",
+                    "match_count": len(raw_new_hits),
+                    "live_excerpts": [_window_excerpt(live, p, p + len(new), pad=60) for p in raw_new_hits[:5]],
+                }
+            )
+        else:
+            modified.append(
+                {
+                    "hunk_index": idx,
+                    "before": old,
+                    "after": new,
+                    "reason": "modified_since_ai_edit",
+                    "live_excerpts": _extract_modified_excerpts(live, h),
+                }
+            )
+
+    if len(reversible) > 1:
+        by_pos = sorted(reversible, key=lambda r: (r["start"], r["end"]))
+        overlap_indices: set[int] = set()
+        for k in range(1, len(by_pos)):
+            if by_pos[k - 1]["end"] > by_pos[k]["start"] or (
+                by_pos[k - 1]["start"] == by_pos[k]["start"] and by_pos[k - 1]["end"] == by_pos[k]["end"]
+            ):
+                overlap_indices.add(by_pos[k - 1]["hunk_index"])
+                overlap_indices.add(by_pos[k]["hunk_index"])
+        if overlap_indices:
+            kept: list[dict[str, Any]] = []
+            for r in reversible:
+                if r["hunk_index"] in overlap_indices:
+                    ambiguous.append(
+                        {
+                            "hunk_index": r["hunk_index"],
+                            "before": r["restore"],
+                            "after": r["current"],
+                            "reason": "overlapping_undo_spans",
+                            "match_count": 2,
+                            "live_excerpts": [r["live_excerpt"]],
+                        }
+                    )
+                else:
+                    kept.append(r)
+            reversible = kept
+
+    title_action: dict[str, Any] | None = None
+    if dd.get("title_before") is not None and dd.get("title_after") is not None and dd["title_before"] != dd["title_after"]:
+        if live_row["title"] == dd["title_after"]:
+            title_action = {"status": "reversible", "current": dd["title_after"], "restore": dd["title_before"]}
+        elif live_row["title"] == dd["title_before"]:
+            title_action = {"status": "already_reverted", "current": dd["title_before"]}
+        else:
+            title_action = {
+                "status": "modified",
+                "expected_after": dd["title_after"],
+                "restore": dd["title_before"],
+                "live_title": live_row["title"],
+            }
+
+    complete_action: dict[str, Any] | None = None
+    if dd.get("complete_before") is not None and dd.get("complete_after") is not None and dd["complete_before"] != dd["complete_after"]:
+        if live_row["complete"] == dd["complete_after"]:
+            complete_action = {"status": "reversible", "current": dd["complete_after"], "restore": dd["complete_before"]}
+        elif live_row["complete"] == dd["complete_before"]:
+            complete_action = {"status": "already_reverted", "current": dd["complete_before"]}
+        else:
+            complete_action = {
+                "status": "modified",
+                "expected_after": dd["complete_after"],
+                "restore": dd["complete_before"],
+                "live_complete": live_row["complete"],
+            }
+
+    active_reversible = reversible
+    if selected_set is not None:
+        rev_ids = {r["hunk_index"] for r in reversible}
+        _require(selected_set <= rev_ids, "HAKO_UNDO_HUNK_NOT_REVERSIBLE")
+        active_reversible = [r for r in reversible if r["hunk_index"] in selected_set]
+
+    has_conflicts = bool(
+        ambiguous
+        or modified
+        or (title_action and title_action["status"] == "modified")
+        or (complete_action and complete_action["status"] == "modified")
+    )
+    has_work = bool(
+        active_reversible
+        or (title_action and title_action["status"] == "reversible")
+        or (complete_action and complete_action["status"] == "reversible")
+    )
+
+    candidate_row: dict[str, str] | None = None
+    candidate_sha: str | None = None
+    if has_work:
+        new_content = live
+        apply_spans = [(r["start"], r["end"], r["current"], r["restore"]) for r in active_reversible]
+        for s_pos, e_pos, _cur, restore in sorted(apply_spans, key=lambda x: (x[0], x[1]), reverse=True):
+            new_content = new_content[:s_pos] + restore + new_content[e_pos:]
+        verify_outside_spans_unchanged(live, new_content, apply_spans)
+        if not any("<img" in (r["current"] + r["restore"]).lower() for r in active_reversible):
+            _require(re.findall(r"<img\b[^>]*>", live, re.I) == re.findall(r"<img\b[^>]*>", new_content, re.I),
+                     "HAKO_PROTECTED_HTML")
+        candidate_row = dict(live_row, content=new_content)
+        if title_action and title_action["status"] == "reversible":
+            candidate_row["title"] = title_action["restore"]
+        if complete_action and complete_action["status"] == "reversible":
+            candidate_row["complete"] = complete_action["restore"]
+        candidate_sha = _digest(candidate_row)
+
+    if not has_work:
+        status = "NEEDS_CONFIRMATION" if has_conflicts else "ALREADY_UNDONE"
+    elif has_conflicts:
+        status = "PARTIAL_NEEDS_CONFIRMATION"
+    else:
+        status = "READY"
+
+    return RemoteUndoPlan(
+        adapter_name="hako",
+        chapter_id=cid,
+        status=status,
+        live_sha256=live_sha,
+        delta_after_sha256=str(dd.get("after_sha256", "")),
+        preserved_intervening_edits=(live_sha != str(dd.get("after_sha256", ""))),
+        reversible_hunks=active_reversible,
+        already_reverted_hunks=already_reverted,
+        ambiguous_hunks=ambiguous,
+        modified_hunks=modified,
+        title_action=title_action,
+        complete_action=complete_action,
+        candidate_row=candidate_row,
+        candidate_sha256=candidate_sha,
+    )
 
 
 class _HakoForm(HTMLParser):
@@ -904,11 +1538,69 @@ class _HakoForm(HTMLParser):
         return values[0]
 
 
+class _PoliteSession:
+    """Pace every signed-in request, including readback and reconciliation. Never replay a POST."""
+    def __init__(self, request, cfg):
+        self.request = request
+        self.low, self.high = cfg["delay_min_sec"], cfg["delay_max_sec"]
+        _require(all(type(t) in (float, int) and 0 < t <= 3600 and math.isfinite(t)
+                     for t in (self.low, self.high)) and self.low <= self.high, "INVALID_HAKO_DELAY")
+        self.next_at = 0.0
+
+    def wait(self):
+        wait = self.next_at - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        self.next_at = 0.0
+
+    def _send(self, method, url, kwargs):
+        self.wait()
+        response = method(url, **kwargs)
+        headers = {k.lower(): str(v).strip() for k, v in response.headers.items()}
+        left = headers.get("x-ratelimit-remaining", "")
+        delay = random.uniform(self.low, self.high)
+        if left.isascii() and left.isdigit() and len(left) <= 9:
+            # No fixed bucket sizes. Leave room for other activity on the account.
+            remaining = int(left)
+            if remaining <= 5:
+                delay = max(delay, 61.0 / (remaining + 1))
+        self.next_at = time.monotonic() + delay
+        return response
+
+    def get(self, url, **kwargs):
+        return self._send(self.request.get, url, kwargs)
+
+    def post(self, url, **kwargs):
+        return self._send(self.request.post, url, kwargs)
+
+
+def _nfc(title):
+    return unicodedata.normalize("NFC", title) if isinstance(title, str) else title
+
+
+def _checked_response(response):
+    """A rate limit ends this run. Release the lock rather than sleeping through it."""
+    if response.status != 429:
+        return response
+    from email.utils import parsedate_to_datetime
+    value = response.headers.get("retry-after", response.headers.get("Retry-After", "")).strip()
+    try:
+        when = (datetime.now(timezone.utc) + timedelta(seconds=int(value))
+                if value.isascii() and value.isdigit() else parsedate_to_datetime(value))
+        if not when.tzinfo:
+            raise ValueError
+        retry = when.astimezone(timezone.utc).isoformat()
+    except (ValueError, TypeError, OverflowError):
+        retry = "unknown. Wait for the site before resuming"
+    raise HakoPublishError(c.EXIT_IO, "HAKO_RATE_LIMIT",
+                           "Retry-After: " + retry + ". Check pending changes before any new submission.")
+
+
 def _get(request, site, path):
     response = request.get(site + path, max_redirects=0, max_retries=0, timeout=15000)
-    if response.status == 429:
-        raise HakoPublishError(c.EXIT_IO, "HAKO_RATE_LIMIT", "Retry-After: " + response.headers.get("retry-after", "unknown"))
-    _require(response.status == 200 and response.url == site + path, "HAKO_HTTP_STOP")
+    _checked_response(response)
+    _require(response.status == 200 and response.url == site + path, "HAKO_HTTP_STOP",
+             details={"status":response.status,"url":site+urllib.parse.urlsplit(path).path})
     page = response.text()
     _require(not re.search(r"""<form\b[^>]*action=["'][^"']*/login["']""", page, re.I), "HAKO_AUTH")
     return page
@@ -923,14 +1615,14 @@ def _read_order(request, site, kind, ident, name, *, allow_empty=False):
     return ids
 
 
-def _inventory(request, site, series, book, category, owner):
+def _inventory(request, site, series, book, category, owner, *, allow_empty=False):
     _require(re.fullmatch("[1-9][0-9]*", series) and re.fullmatch("[1-9][0-9]*", book)
              and category in ("convert", "translation", "original") and owner in ("self", "shared"), "HAKO_SCOPE")
     listing = _get(request, site, f"/action/series/index?type={category}&of={owner}")
     _require(f"/action/series/{series}/manage" in listing, "HAKO_NOT_LISTED")
     books = _read_order(request, site, "series", series, "book")
     _require(book in books, "HAKO_WRONG_BOOK")
-    return books, _read_order(request, site, "book", book, "chapter")
+    return books, _read_order(request, site, "book", book, "chapter", allow_empty=allow_empty)
 
 
 def _editor(request, site, cid):
@@ -946,7 +1638,7 @@ def _digest(row):
     return hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
-def verify_bundle(folder: Path, digest: str) -> dict[str, Any]:
+def verify_bundle(folder: Path, digest: str, *, workspace=None) -> dict[str, Any]:
     """Verify an independently supplied digest before trusting any filenames."""
     def checked(name, expected):
         path = folder / name
@@ -956,18 +1648,31 @@ def verify_bundle(folder: Path, digest: str) -> dict[str, Any]:
         return data
     doc = json.loads(checked("publish_bundle.json", digest))
     manifest = json.loads(checked("export_manifest.json", doc["export_manifest_sha256"]))
-    _require(doc["adapter"] == "hako" and all(doc[k] == manifest[k] for k in ("novel_id", "batch_id", "note_mode"))
+    _require(doc["adapter"] == "hako" and doc.get("edition_id") == manifest.get("edition_id") and all(doc[k] == manifest[k] for k in ("novel_id", "batch_id", "note_mode"))
              and len(doc["chapters"]) == len(manifest["chapters"]) > 0, "HAKO_BUNDLE_SCOPE")
     seen = set()
-    for row in doc["chapters"]:
+    _require(manifest["total_notes"] == sum(row["note_count"] for row in doc["chapters"]), "HAKO_BUNDLE_SCOPE")
+    for row, notes in zip(doc["chapters"], manifest["chapters"]):
         num = row["chapter_num"]
+        _require((num, row["title"], row["note_count"]) == (notes["chapter"], notes["title"], notes["note_count"])
+                 and len(notes["notes"]) == row["note_count"], "HAKO_BUNDLE_SCOPE")
         _require(type(num) is int and num > 0 and num not in seen and row["file"] == f"ch_{num:04d}.txt", "HAKO_BUNDLE_PATH")
         checked(row["file"], row["sha256"])
         seen.add(num)
-    return {"status": "OK", "verified": len(seen), "bundle_sha256": digest}
+    return {
+        "status": "BYTES_VERIFIED",
+        "verified": len(seen),
+        "bundle_sha256": digest,
+        "reader_review_verified": False,
+        "remote_authorized": False,
+    }
 
 
-def _http_updates(request, packet, ledger, persist, apply):
+def _http_updates(request, packet, ledger, persist, apply, *, reconcile=False, authorize=None, confirm_unapplied=None):
+    _require(not (apply and reconcile), "HAKO_PACKET_SCOPE")
+    packet_sha = _digest(packet)
+    _require(not confirm_unapplied or (reconcile and confirm_unapplied == packet_sha), "HAKO_NO_MATCHING_INTENT")
+    _require(not any(packet.get(k) for k in ("review", "reader_sha256", "preview", "publish_bundle")), "HAKO_PACKET_SCOPE")
     site, series, book = (packet[k] for k in ("site", "series", "book"))
     items = packet["items"]
     _require(site == validate_hako_base_url(site) and site.startswith("https://") and items
@@ -980,8 +1685,10 @@ def _http_updates(request, packet, ledger, persist, apply):
     expiry = datetime.fromisoformat(packet["expires"])
     def valid():
         _require(expiry.tzinfo and datetime.now(timezone.utc) < expiry, "HAKO_EXPIRED")
-    valid()
-    _require(not any(x.get("pending") for x in ledger.get("admin_runs", {}).values()), "HAKO_UNKNOWN_SUBMIT")
+    if not reconcile:
+        valid()
+    _require(not any(x.get("pending") for x in ledger.get("admin_runs", {}).values())
+             and not any(x.get("pending") for x in ledger.get("undo_runs", {}).values()), "HAKO_UNKNOWN_SUBMIT")
     ledger_ids = [str(v["chapter_id"]) for v in ledger["chapters"].values() if v.get("chapter_id")]
     _require(len(ledger_ids) == len(set(ledger_ids)), "HAKO_DUPLICATE_LEDGER_ID")
     if apply:
@@ -989,7 +1696,8 @@ def _http_updates(request, packet, ledger, persist, apply):
     def membership():
         books, chapters = _inventory(request, site, series, book, packet["category"], "self")
         _require(_digest([books, chapters]) == packet["order_sha256"] and set(ids) <= set(chapters), "HAKO_ORDER_DRIFT")
-    membership()
+        return chapters
+    initial_chapters = membership()
     for item in items:
         entry = ledger["chapters"].get(str(item["chapter_num"]), {})
         _require(str(entry.get("chapter_id")) == item["before"]["chapter_id"] and
@@ -999,32 +1707,142 @@ def _http_updates(request, packet, ledger, persist, apply):
     for item in items:
         cid = item["before"]["chapter_id"]
         entry = ledger["chapters"][str(item["chapter_num"])]
+        if reconcile and entry.get("sync_status") != "unknown_submit":
+            continue
         current, token = _editor(request, site, cid)
+        if reconcile:
+            pending = entry.get("pending_submit") if isinstance(entry.get("pending_submit"), dict) else {}
+            exp_pkt = pending.get("packet_sha256") or entry.get("packet_sha256")
+            legacy_before = entry.get("remote_before")
+            exp_before_sha = pending.get("before_sha256") or (
+                _digest(legacy_before) if isinstance(legacy_before, dict) else None
+            )
+            exp_intended_sha = pending.get("intended_sha256") or entry.get("intended_sha256")
+            _require(
+                exp_pkt == packet_sha
+                and exp_before_sha == _digest(item["before"])
+                and exp_intended_sha == _digest(item["after"]),
+                "HAKO_NO_MATCHING_INTENT",
+            )
+            membership()
+            if current == item["after"]:
+                delta_dict = pending.get("delta")
+                if not isinstance(delta_dict, dict):
+                    delta_dict = build_remote_edit_delta(
+                        site=site,
+                        series_id=series,
+                        book_id=book,
+                        chapter_id=cid,
+                        chapter_num=item["chapter_num"],
+                        category=str(packet.get("category") or ""),
+                        before_row=item["before"],
+                        after_row=item["after"],
+                        edits=item["edits"],
+                        source_op="sync",
+                        run_id=str(packet.get("run") or ""),
+                        reason=item["reason"],
+                    ).to_dict()
+                verified_passages = verify_delta_on_row(delta_dict, current)
+                ledger.setdefault("remote_deltas", {})[cid] = delta_dict
+                entry.update(sync_status="remote_verified", remote_sha256=_digest(current), title=current["title"])
+                for stale_k in ("pending_submit", "remote_before", "remote_backups", "packet_sha256", "intended_sha256"):
+                    entry.pop(stale_k, None)
+                persist()
+                verdict = "AFTER_VERIFIED"
+                results.append({"chapter_id": cid, "action": verdict, "verified_passages": verified_passages})
+                continue
+            if current == item["before"] and confirm_unapplied:
+                entry.update(sync_status="confirmed_unapplied", remote_sha256=_digest(current))
+                for stale_k in ("pending_submit", "remote_before", "remote_backups", "packet_sha256", "intended_sha256"):
+                    entry.pop(stale_k, None)
+                persist()
+                verdict = "CONFIRMED_UNAPPLIED"
+                results.append({"chapter_id": cid, "action": verdict})
+                continue
+            verdict = "BEFORE_OBSERVED" if current == item["before"] else "UNKNOWN"
+            rec: dict[str, Any] = {"chapter_id": cid, "action": verdict}
+            if verdict == "UNKNOWN":
+                rec["intervening_drift"] = True
+                rec["live_sha256"] = _digest(current)
+            results.append(rec)
+            continue
         action = plan_http_update(item, current)
         after = item["after"]
+        verified_passages: list[dict[str, Any]] | None = None
         if apply and action == "UPDATE":
+            # The preceding verified write already checked the entire order.
+            # A run of NOOPs does not give us that fresh proof.
             if results and results[-1]["action"] == "NOOP":
                 membership()
                 current, token = _editor(request, site, cid)
                 _require(plan_http_update(item, current) == "UPDATE", "HAKO_REMOTE_DRIFT")
+            if isinstance(request, _PoliteSession):
+                request.wait()  # Recheck consent and expiry after any server-imposed delay.
+            if authorize:
+                authorize()
             valid()
-            entry.setdefault("remote_backups", {}).setdefault(_digest(current), current)
-            entry.update(sync_status="unknown_submit", remote_before=current, intended_sha256=_digest(after))
+            delta = build_remote_edit_delta(
+                site=site,
+                series_id=series,
+                book_id=book,
+                chapter_id=cid,
+                chapter_num=item["chapter_num"],
+                category=str(packet.get("category") or ""),
+                before_row=current,
+                after_row=after,
+                edits=item["edits"],
+                source_op="sync",
+                run_id=str(packet.get("run") or ""),
+                reason=item["reason"],
+            )
+            for stale_k in ("remote_before", "remote_backups"):
+                entry.pop(stale_k, None)
+            entry.update(
+                sync_status="unknown_submit",
+                intended_sha256=_digest(after),
+                packet_sha256=packet_sha,
+                pending_submit={
+                    "packet_sha256": packet_sha,
+                    "before_sha256": _digest(current),
+                    "intended_sha256": _digest(after),
+                    "delta": delta.to_dict(),
+                },
+            )
             persist()
             response = request.post(site + "/action/chapter/update", max_redirects=0, max_retries=0,
                                     timeout=15000, form={**after, "_token": token, "reason": item["reason"]})
-            if response.status == 429:
-                raise HakoPublishError(c.EXIT_IO, "HAKO_RATE_LIMIT", "Retry-After: " + response.headers.get("retry-after", "unknown"))
+            _checked_response(response)
             location = urllib.parse.urljoin(site, response.headers.get("location", ""))
             _require(response.status == 302 and location in (site + f"/action/series/{series}/manage",
                      site + f"/action/chapter/{cid}/edit"), "HAKO_UNKNOWN_SUBMIT")
             readback, _ = _editor(request, site, cid)
             _require(readback == after, "HAKO_READBACK_MISMATCH")
-            membership()
+            verified_passages = verify_delta_on_row(delta, readback)
+            # Full owner/series check at packet boundaries. Between writes, prove
+            # the complete chapter order of this volume before touching another ID.
+            if cid == ids[-1]:
+                membership()
+            else:
+                _require(_read_order(request, site, "book", book, "chapter") == initial_chapters,
+                         "HAKO_ORDER_DRIFT")
+            ledger.setdefault("remote_deltas", {})[cid] = delta.to_dict()
             entry.update(sync_status="remote_verified", remote_sha256=_digest(readback), title=after["title"])
+            for stale_k in ("pending_submit", "remote_before", "remote_backups", "packet_sha256", "intended_sha256"):
+                entry.pop(stale_k, None)
             persist()
             action = "UPDATED_READBACK_VERIFIED"
-        results.append({"chapter_id": cid, "action": action, "before": _digest(current), "after": _digest(after)})
+        item_res: dict[str, Any] = {"chapter_id": cid, "action": action, "before": _digest(current), "after": _digest(after)}
+        if verified_passages is not None:
+            item_res["verified_passages"] = verified_passages
+        results.append(item_res)
+    if reconcile:
+        _require(results, "HAKO_NO_MATCHING_INTENT")
+        pending_any = any(x["action"] in ("UNKNOWN", "BEFORE_OBSERVED") for x in results)
+        out = {"status": "UNKNOWN_SUBMIT" if pending_any else "RECONCILED", "results": results, "packet_sha256": packet_sha}
+        remaining = ids[ids.index(results[-1]["chapter_id"]) + 1:]
+        if remaining:
+            out["remaining_ids"] = remaining
+        return out
     if apply and results[-1]["action"] == "NOOP":
         membership()
     return {"status": "OK" if apply else "DRY_RUN", "results": results}
@@ -1063,7 +1881,7 @@ def _admin_snapshot(request, job):
             books[parent] = []
         else:
             books[parent].append(cid)
-    titles = [html.unescape(x) for x in re.findall(
+    titles = [_nfc(html.unescape(x)) for x in re.findall(
         r'<h3 class="font-bold text-lg text-gray-800 dark:text-gray-100">([^<]+)</h3>', page)]
     _require(len(books) == len(titles) and list(books) == _read_order(request, site, "series", sid, "book"),
              "HAKO_BOOK_DRIFT")
@@ -1085,6 +1903,14 @@ def _topic_requests(request, site, sid, target, marker):
     return found
 
 
+def _remaining(job, run):
+    if job["op"] != "delete" or "expected_order" not in job:
+        return job
+    _require(isinstance(job["expected_order"],list), "HAKO_ORDER_DRIFT")
+    done = {r["id"] for r in run["results"] if r["status"]=="DELETED" and r["id"] in job["ids"]}
+    return dict(job, expected_order=[x for x in job["expected_order"] if x not in done])
+
+
 def _admin_form(request, job, state, page, cid):
     """Build only the fields of a known form. The session token never enters the plan."""
     site, sid, op = job["site"], job["series"], job["op"]
@@ -1098,7 +1924,7 @@ def _admin_form(request, job, state, page, cid):
     if op == "create-book":
         path, action = f"/action/book/create/series={sid}", "/action/book/store"
         fields = dict(series_id=sid, title=job["title"], download="")
-        _require(job["title"] not in state["titles"].values(), "HAKO_DUPLICATE_BOOK")
+        _require(_nfc(job["title"]) not in map(_nfc, state["titles"].values()), "HAKO_DUPLICATE_BOOK")
     elif op == "rename-book":
         path, action = f"/action/book/{book}/edit", "/action/book/update"
         fields = dict(book_id=book, title=job["title"], download="")
@@ -1107,6 +1933,8 @@ def _admin_form(request, job, state, page, cid):
         path = "/action/chapter/" + ("batch-create" if batch else "create") + "/book=" + book
         action = "/action/chapter/" + ("batch-store" if batch else "store")
         fields = dict(book_id=book)
+        supplied = [r["chapter_num"] for r in (job["rows"] if batch else [job]) if "chapter_num" in r]
+        _require(all(type(num) is int and num>0 for num in supplied) and len(set(supplied))==len(supplied),"HAKO_SCOPE")
         if batch:
             upload = batch_txt([(r["title"], r["text"]) for r in job["rows"]])
         else:
@@ -1122,10 +1950,17 @@ def _admin_form(request, job, state, page, cid):
     elif op == "delete-book" or op == "delete":
         kind, target = ("book", book) if op == "delete-book" else ("chapter", cid)
         if kind == "book":
-            _require(not chapters[book] and job.get("title") == state["titles"][book], "HAKO_BOOK_NOT_EMPTY")
+            _require(not chapters[book] and _nfc(job.get("title")) == _nfc(state["titles"][book]), "HAKO_BOOK_NOT_EMPTY")
         else:
             _require(cid in chapters[book], "HAKO_WRONG_BOOK")
             before, _ = _admin_editor(request, site, cid)
+            expected_titles = job.get("expected_titles")
+            _require("expected_titles" not in job or isinstance(expected_titles,dict), "HAKO_SCOPE")
+            if isinstance(expected_titles, dict) and cid in expected_titles:
+                _require(before["row"]["title"].strip() == str(expected_titles[cid]).strip(), "HAKO_TITLE_MISMATCH")
+            expected_order = job.get("expected_order")
+            if expected_order is not None:
+                _require(chapters[book] == expected_order, "HAKO_ORDER_DRIFT")
         _require(not _topic_requests(request, site, sid, target, "t" if kind == "book" else "c"),
                  "HAKO_REQUEST_EXISTS")
         live = _read_order(request, site, "book", book, "chapter", allow_empty=True)
@@ -1134,6 +1969,7 @@ def _admin_form(request, job, state, page, cid):
         _require("openModal('" + site + path + "'" in page, "HAKO_DELETE_ROUTE")
         response = request.get(site + path, headers={"X-Requested-With": "XMLHttpRequest"},
                                max_redirects=0, max_retries=0, timeout=15000)
+        _checked_response(response)
         _require(response.status == 200 and response.url == site + path, "HAKO_DELETE_FORM")
         modal = response.text()
         _require(re.search(r"""name=["']delete_reason["']""", modal), "HAKO_DELETE_FORM")
@@ -1169,7 +2005,14 @@ def _admin_form(request, job, state, page, cid):
             _require(op == "edit", "HAKO_OPERATION")
             action = "/action/chapter/update"
             fields = dict(row, reason=job["reason"])
-            for key in ("title", "content", "complete"):
+            if "edits" in job:
+                _require("content" not in job, "HAKO_EDIT_BASE")
+                updated_content, ordered_spans = _apply_literal_edits(row["content"], job["edits"])
+                verify_outside_spans_unchanged(row["content"], updated_content, ordered_spans)
+                fields["content"] = updated_content
+            if "content" in job:
+                fields["content"] = _checked_editor_content(row["content"], job["content"])
+            for key in ("title", "complete"):
                 if key in job:
                     fields[key] = job[key]
             _require(fields["complete"] in ("0", "1") and fields["reason"].strip() and
@@ -1187,14 +2030,21 @@ def _admin_form(request, job, state, page, cid):
             if key in fields:
                 _require(form.one(key) == fields[key], "HAKO_WRONG_ID")
         if op == "rename-book":
-            _require(form.one("title") == state["titles"][book] and form.fields.get("download") == [""],
+            _require(_nfc(form.one("title")) == _nfc(state["titles"][book]) and form.fields.get("download") == [""],
                      "HAKO_BOOK_DRIFT")
         if op.startswith("order-"):
             _require(form.fields.get("order[]") == ids, "HAKO_ORDER_DRIFT")
         if op == "batch":
             _require(form.fields.get("chapters_file") == [""], "HAKO_BATCH_FIELD")
-    return dict(action=action, fields=fields, before=before,
-                batch_sha256=hashlib.sha256(upload).hexdigest() if upload else None), token, upload
+    plan_doc: dict[str, Any] = dict(
+        action=action,
+        fields=fields,
+        before=before,
+        batch_sha256=hashlib.sha256(upload).hexdigest() if upload else None,
+    )
+    if op == "edit" and before is not None and {k: fields[k] for k in before["row"]} == before["row"]:
+        plan_doc["noop"] = True
+    return plan_doc, token, upload
 
 
 def _submit_admin(request, job, plan, token, upload):
@@ -1213,8 +2063,7 @@ def _submit_admin(request, job, plan, token, upload):
     else:
         kwargs["form"] = data
     response = request.post(site + plan["action"], **kwargs)
-    if response.status == 429:
-        raise HakoPublishError(c.EXIT_IO, "HAKO_RATE_LIMIT", "Retry-After: " + response.headers.get("retry-after", "unknown"))
+    _checked_response(response)
     if note:
         _require(response.status == 200 and response.json().get("status") == "success", "HAKO_UNKNOWN_SUBMIT")
         return str(response.json().get("note_id", ""))
@@ -1226,6 +2075,18 @@ def _submit_admin(request, job, plan, token, upload):
     return urllib.parse.urlsplit(loc).path
 
 
+def _same_created_html(actual, expected):
+    """Ignore only a numeric paragraph id inserted by the editor."""
+    tags = iter(re.findall(r'<p(?=[ >])[^<>]*>',expected))
+    def restore(match):
+        original = next(tags,"")
+        tag = match.group()
+        if tag == original or re.search(r'\sid=',original):
+            return tag
+        return re.sub(r' id="[0-9]+"(?=[ >])', "", tag, count=1)
+    return re.sub(r'<p(?=[ >])[^<>]*>',restore,actual)==expected
+
+
 def _verify_admin(request, job, state, cid, plan, reply):
     site, op, sid = job["site"], job["op"], job["series"]
     book, fields, before = job.get("book"), plan["fields"], plan["before"]
@@ -1234,6 +2095,7 @@ def _verify_admin(request, job, state, cid, plan, reply):
     chapters, titles = expected["chapters"], expected["titles"]
     created = []
     status = "VERIFIED"
+    verified_passages: list[dict[str, Any]] | None = None
     if op in ("create-book", "create", "batch"):
         is_book = op == "create-book"
         rows = job["rows"] if op == "batch" else [fields]
@@ -1246,9 +2108,9 @@ def _verify_admin(request, job, state, cid, plan, reply):
         target.extend(created)
         if is_book:
             _require(reply in (f"/action/book/{created[0]}/edit", f"/action/book/{created[0]}/order"), "HAKO_CREATION_UNPROVEN")
-            chapters[created[0]], titles[created[0]] = [], fields["title"]
+            chapters[created[0]], titles[created[0]] = [], _nfc(fields["title"])
             form = _HakoForm(_get(request, site, f"/action/book/{created[0]}/edit"), site, "/action/book/update")
-            _require(form.one("book_id") == created[0] and form.one("title") == fields["title"], "HAKO_BOOK_DRIFT")
+            _require(form.one("book_id") == created[0] and _nfc(form.one("title")) == _nfc(fields["title"]), "HAKO_BOOK_DRIFT")
         else:
             match = re.fullmatch(r"/action/chapter/(\d+)/edit", reply)
             if match:
@@ -1256,20 +2118,23 @@ def _verify_admin(request, job, state, cid, plan, reply):
             else:
                 _require(reply == f"/action/series/{sid}/manage" or (op == "batch" and not reply),
                          "HAKO_CREATION_UNPROVEN")
+            verified = {}
             for ident, row in zip(created, rows):
                 observed, _ = _admin_editor(request, site, ident)
                 editor = observed["row"]
+                verified[str(ident)] = _digest(editor)
                 _require(not observed["notes"] and editor["title"] == row["title"]
                          and editor["complete"] == row.get("complete", "1"), "HAKO_CREATE_MISMATCH")
                 if op == "batch":
-                    parts = re.findall(r"<p>([^<>]*)</p>", editor["content"])
-                    _require(not re.sub(r"<p>[^<>]*</p>", "", editor["content"]).strip()
+                    paragraph = re.compile(r'<p(?:\s+id="\d+")?>([^<>]*)</p>')
+                    parts = paragraph.findall(editor["content"])
+                    _require(not paragraph.sub("", editor["content"]).strip()
                              and [html.unescape(p) for p in parts if p.strip()] ==
                              [line for line in row["text"].splitlines() if line.strip()], "HAKO_BATCH_MISMATCH")
                 else:
-                    _require(editor["content"] == row["content"], "HAKO_CREATE_MISMATCH")
+                    _require(_same_created_html(editor["content"], row["content"]), "HAKO_CREATE_MISMATCH")
     elif op == "rename-book":
-        titles[book] = fields["title"]
+        titles[book] = _nfc(fields["title"])
     elif op == "order-books":
         expected["books"] = fields["order[]"]
     elif op == "order-chapters":
@@ -1289,6 +2154,7 @@ def _verify_admin(request, job, state, cid, plan, reply):
                 chapters[book].remove(cid)
             _require(expected == current, "HAKO_DELETE_DRIFT")
             missing = request.get(site + f"/action/{kind}/{target}/edit", max_redirects=0, max_retries=0, timeout=15000)
+            _checked_response(missing)
             if missing.status != 404:
                 _require(missing.status == 302 and urllib.parse.urljoin(site, missing.headers.get("location", "")) ==
                          site + "/action/error" and re.search("Không tìm thấy " + ("tập" if is_book else "chương"),
@@ -1309,49 +2175,254 @@ def _verify_admin(request, job, state, cid, plan, reply):
                 _require(re.fullmatch("[1-9][0-9]*", nid) and nid not in wanted["notes"], "HAKO_NOTE_ID")
                 created = [nid]
             wanted["notes"][nid] = fields["content"]
-        _require(_admin_editor(request, site, cid)[0] == wanted, "HAKO_READBACK_MISMATCH")
+        observed_editor = _admin_editor(request, site, cid)[0]
+        _require(observed_editor == wanted, "HAKO_READBACK_MISMATCH")
+        if op == "edit":
+            edit_delta = build_remote_edit_delta(
+                site=site,
+                series_id=sid,
+                book_id=book,
+                chapter_id=cid,
+                category=str(job.get("category") or ""),
+                before_row=before["row"],
+                after_row=wanted["row"],
+                edits=job.get("edits"),
+                source_op="manage:edit",
+                run_id=str(job.get("run") or ""),
+                reason=fields["reason"],
+            )
+            verified_passages = verify_delta_on_row(edit_delta, observed_editor["row"])
+        else:
+            verified_passages = None
     _require(expected == current, "HAKO_ORDER_DRIFT")
     result = dict(status=status, id=cid or book, created=created)
+    if op in ("create","batch") and created and status=="VERIFIED":
+        result["verified"] = verified
     if status == "PENDING_REQUEST":
         result["comment_id"] = next(iter(hits))
+    if op == "edit" and verified_passages is not None:
+        result["verified_passages"] = verified_passages
     return current, page, result
 
 
-def _finish_admin(ledger, run, job, cid, state, result):
-    for entry in ledger["chapters"].values():
-        if not cid or str(entry.get("chapter_id")) != cid:
+def _finish_admin(ledger, run, job, cid, state, result, *, plan=None):
+    if job["op"] in ("create","batch") and result.get("status") == "VERIFIED":
+        mapping = ledger.setdefault("chapters", {})
+        used = {str(v.get("chapter_id")) for v in mapping.values()}
+        for ident, row in zip(result.get("created",[]), job["rows"] if job["op"]=="batch" else [job]):
+            num = row.get("chapter_num")
+            old = mapping.get(str(num), {})
+            if type(num) is not int or num <= 0 or str(ident) in used or (old and old.get("sync_status") != "deleted"):
+                continue
+            entry = dict(chapter_id=str(ident), book_id=str(job["book"]), title=row["title"],
+                         url=f'{job["site"]}/truyen/{job["series"]}/c{ident}', sync_status="remote_verified")
+            if str(ident) in result.get("verified",{}):
+                entry["remote_sha256"] = result["verified"][str(ident)]
+            mapping[str(num)] = entry
+            used.add(str(ident))
+        result.pop("verified",None)
+    deltas = ledger.setdefault("remote_deltas", {})
+    mapped_ch_num: int | None = None
+    for ch_key, entry in ledger["chapters"].items():
+        if not cid or not isinstance(entry, dict) or str(entry.get("chapter_id")) != cid:
             continue
+        if str(ch_key).isdigit():
+            mapped_ch_num = int(ch_key)
         if job["op"] == "move":
             entry["book_id"] = job["destination"]
-        elif job["op"] == "edit":
+        elif job["op"] == "edit" and result.get("status") != "NOOP":
             if "title" in job:
                 entry["title"] = job["title"]
+            elif plan is not None and "title" in plan.get("fields", {}):
+                entry["title"] = plan["fields"]["title"]
             entry.pop("content_sha256", None)
-            entry.pop("remote_sha256", None)
+            if plan is not None and plan.get("before") is not None:
+                after_row = {k: plan["fields"][k] for k in plan["before"]["row"]}
+                entry["remote_sha256"] = _digest(after_row)
+            else:
+                entry.pop("remote_sha256", None)
+            for stale_k in ("remote_before", "remote_backups", "pending_submit"):
+                entry.pop(stale_k, None)
         elif job["op"] == "delete" and result["status"] in ("DELETED", "PENDING_REQUEST"):
             entry["sync_status"] = result["status"].lower()
+            for stale_k in ("remote_before", "remote_backups", "pending_submit"):
+                entry.pop(stale_k, None)
+    if cid:
+        if job["op"] == "move" and isinstance(deltas.get(cid), dict):
+            deltas[cid]["book_id"] = job["destination"]
+        elif job["op"] == "delete" and result.get("status") == "DELETED":
+            deltas.pop(cid, None)
+        elif job["op"] == "edit" and result.get("status") != "NOOP" and plan is not None and plan.get("before") is not None:
+            before_row = plan["before"]["row"]
+            after_row = {k: plan["fields"][k] for k in before_row}
+            if after_row != before_row:
+                delta = build_remote_edit_delta(
+                    site=job["site"],
+                    series_id=job["series"],
+                    book_id=job["book"],
+                    chapter_id=cid,
+                    chapter_num=mapped_ch_num,
+                    category=str(job.get("category") or ""),
+                    before_row=before_row,
+                    after_row=after_row,
+                    edits=job.get("edits"),
+                    source_op="manage:edit",
+                    run_id=str(job.get("run") or ""),
+                    reason=plan["fields"]["reason"],
+                )
+                deltas[cid] = delta.to_dict()
     run["results"].append(result)
     run.update(state=state, pending=None)
 
 
-def _manage(request, scope, args, site, ledger, persist, integrity):
+def _scrub_manage_files(scope: Path, digest: str, job: dict[str, Any], results: list[dict[str, Any]], *, status: str) -> None:
+    safe_req = {k: v for k, v in job.items() if k not in ("content", "rows")}
+    if "rows" in job and isinstance(job["rows"], list):
+        safe_req["row_count"] = len(job["rows"])
+    if "content" in job:
+        safe_req["content_scrubbed"] = True
+    now_ts = c.utc_now_iso()
+    _scrub_packet_file(
+        scope / "prepared.json",
+        scope,
+        {
+            "_scrubbed": True,
+            "original_sha256": digest,
+            "status": status,
+            "request": safe_req,
+            "results": results,
+            "scrubbed_at": now_ts,
+        },
+    )
+    req_path = scope / "request.json"
+    if req_path.is_file() and not c.is_reparse_or_symlink(req_path):
+        _scrub_packet_file(
+            req_path,
+            scope,
+            {
+                "_scrubbed": True,
+                "status": status,
+                **safe_req,
+                "scrubbed_at": now_ts,
+            },
+        )
+
+
+def _scrub_sync_packet(path: Path, scope: Path, packet_sha: str, packet: dict[str, Any], *, status: str) -> None:
+    compact_items = [
+        {
+            "chapter_num": it["chapter_num"],
+            "chapter_id": it["before"]["chapter_id"],
+            "before_sha256": _digest(it["before"]),
+            "after_sha256": _digest(it["after"]),
+            "reason": it["reason"],
+        }
+        for it in (packet.get("items") or [])
+    ]
+    _scrub_packet_file(
+        path,
+        scope,
+        {
+            "_scrubbed": True,
+            "original_sha256": packet_sha,
+            "status": status,
+            "site": packet.get("site"),
+            "novel": packet.get("novel"),
+            "batch": packet.get("batch"),
+            "series": packet.get("series"),
+            "book": packet.get("book"),
+            "category": packet.get("category"),
+            "items": compact_items,
+            "scrubbed_at": c.utc_now_iso(),
+        },
+    )
+
+
+def _scrub_undo_file(path: Path, scope: Path, digest: str, prepared: dict[str, Any], *, status: str) -> None:
+    _scrub_packet_file(
+        path,
+        scope,
+        {
+            "_scrubbed": True,
+            "original_sha256": digest,
+            "status": status,
+            "run": prepared.get("run"),
+            "novel": prepared.get("novel"),
+            "site": prepared.get("site"),
+            "series": prepared.get("series"),
+            "book": prepared.get("book"),
+            "category": prepared.get("category"),
+            "chapter_id": prepared.get("chapter_id"),
+            "before_sha256": prepared.get("before_sha256"),
+            "after_sha256": prepared.get("after_sha256"),
+            "applied_hunk_indices": prepared.get("applied_hunk_indices"),
+            "scrubbed_at": c.utc_now_iso(),
+        },
+    )
+
+
+def _preview_site(job,site):
+    source = job.get("site")
+    _require(isinstance(source,str),"HAKO_LEDGER_SCOPE")
+    for origin in (site,source):
+        _require(origin.startswith("https://") and validate_hako_base_url(origin)==origin, "HAKO_LEDGER_SCOPE")
+    updated = dict(job,site=site)
+    for key in ("url","volume_url","chapter_url","series_url"):
+        if key in job:
+            uri = urllib.parse.urlsplit(job[key])
+            origin = f"{uri.scheme}://{uri.netloc}"
+            _require(origin.startswith("https://") and origin==validate_hako_base_url(origin) and
+                     re.match(r"/truyen/"+re.escape(job["series"])+r"(?=[-/]|$)",uri.path), "HAKO_LEDGER_SCOPE")
+            if key in ("url","chapter_url") and job.get("id"):
+                _require(re.search(r"/c"+re.escape(str(job["id"]))+r"(?=[-/]|$)",uri.path),"HAKO_LEDGER_SCOPE")
+            updated[key] = uri._replace(netloc=urllib.parse.urlsplit(site).netloc).geturl()
+    return updated
+
+
+def _manage(request, scope, args, site, ledger, persist):
     _require(not getattr(args, "confirm_unapplied", None) or args.reconcile, "HAKO_RECONCILE_ONLY")
     # Caller already checked the run against the resolved novel root. macOS aliases /var to /private/var.
     scope = scope.resolve()
     path = scope / "prepared.json"
     _require(path.resolve() == path.absolute(), "HAKO_PACKET_PATH")
     if args.apply:
-        _, _, files = integrity.verify_egress_consent_for_files(scope, args.novel, "hako", [path])
-        packet = json.loads(files[0][1])
+        if path.is_file() and args.packet in ledger.get("admin_runs", {}):
+            disk_raw = c.read_bytes_strict(path)
+            disk_doc = json.loads(disk_raw)
+            if isinstance(disk_doc, dict) and disk_doc.get("_scrubbed") is True:
+                existing_run = ledger["admin_runs"][args.packet]
+                _require("closed_unapplied" not in existing_run, "HAKO_SPENT")
+                dreq = disk_doc.get("request") or {}
+                _require(
+                    existing_run.get("completed") is True
+                    and not existing_run.get("pending")
+                    and disk_doc.get("original_sha256") == existing_run.get("sha256")
+                    and dreq.get("site") == site
+                    and dreq.get("novel") == args.novel
+                    and dreq.get("run") == args.packet,
+                    "HAKO_SPENT",
+                )
+                return dict(status="OK", operation=dreq["op"], results=existing_run["results"])
+        raw=c.read_bytes_strict(c.assert_no_junction_escape(path,scope))
+        packet=vs.strict_json_loads(raw.decode("utf8"))
+        _require(isinstance(packet, dict) and not packet.get("_scrubbed"), "HAKO_SPENT")
         job = packet["request"]
     elif args.reconcile:
-        raw = path.read_bytes()
+        raw = c.read_bytes_strict(path)
         packet = json.loads(raw)
+        _require(isinstance(packet, dict) and not packet.get("_scrubbed"), "HAKO_NO_MATCHING_INTENT")
         job = packet["request"]
     else:
         source = scope / "request.json"
         _require(source.resolve() == source.absolute(), "HAKO_PACKET_PATH")
-        job = json.loads(source.read_bytes())
+        job = json.loads(c.read_bytes_strict(source))
+        _require(isinstance(job, dict) and not job.get("_scrubbed"), "HAKO_SPENT")
+    _require(not any(job.get(k) for k in ("review", "reader_sha256", "preview", "publish_bundle")), "HAKO_PACKET_SCOPE")
+    if not args.apply and not args.reconcile and (job.get("site") != site or
+            any(k in job for k in ("url","volume_url","chapter_url","series_url"))):
+        _require(ledger.get("base_url")==site and str(ledger.get("series_id") or "")==job["series"], "HAKO_LEDGER_SCOPE")
+        _require(re.fullmatch("[1-9][0-9]*",job["series"]), "HAKO_SCOPE")  # _admin_snapshot verifies ownership before preview
+        job = _preview_site(job,site)
     _require(job["site"] == site and job["novel"] == args.novel and job["run"] == args.packet and
              ledger.get("novel_id") == args.novel and ledger.get("base_url") == site and
              str(ledger.get("series_id") or job["series"]) == job["series"], "HAKO_LEDGER_SCOPE")
@@ -1372,25 +2443,44 @@ def _manage(request, scope, args, site, ledger, persist, integrity):
         index = pending["index"]
         cid = targets[index]
         plan = packet["plans"][index]
+        exp_before_sha = pending.get("before_sha256")
+        if exp_before_sha is not None:
+            _require(plan.get("before") is not None and _digest(plan["before"]) == exp_before_sha,
+                     "HAKO_NO_MATCHING_INTENT")
         if getattr(args, "confirm_unapplied", None):
             _require(args.confirm_unapplied == run["sha256"], "HAKO_NO_MATCHING_INTENT")
             current, page = _admin_snapshot(request, job)
-            _require(current == run["state"] and _admin_form(request, job, current, page, cid)[0] == plan,
+            _require(current == run["state"] and _admin_form(request, _remaining(job,run), current, page, cid)[0] == plan,
                      "HAKO_REMOTE_DRIFT")
-            run.update(closed_unapplied=pending, pending=None)
+            closed_meta = {
+                "index": index,
+                "before_sha256": exp_before_sha if exp_before_sha is not None else (
+                    _digest(pending["before"]) if pending.get("before") is not None else None
+                ),
+                "closed_at": c.utc_now_iso(),
+            }
+            run.update(closed_unapplied=closed_meta, pending=None)
             persist()
+            _scrub_manage_files(scope, run["sha256"], job, run["results"], status="CLOSED_UNAPPLIED")
             return dict(status="CLOSED_UNAPPLIED", operation=op, results=run["results"])
         reply = pending.get("reply", "")
         if op in ("create", "batch", "create-book", "note-create"):
             _require("reply" in pending, "HAKO_CREATION_UNPROVEN")
         state, _, result = _verify_admin(request, job, run["state"], cid, plan, reply)
-        _finish_admin(ledger, run, job, cid, state, result)
-        persist()
+        _finish_admin(ledger, run, job, cid, state, result, plan=plan)
+        if len(run["results"]) == len(targets):
+            run.update(completed=True,state={"sha256":_digest(run["state"])})
+            persist()
+            _scrub_manage_files(scope, run["sha256"], job, run["results"], status="COMPLETED")
+        else:
+            persist()
         return dict(status="RECONCILED", operation=op, results=run["results"])
     state, page = _admin_snapshot(request, job)
     runs = ledger.setdefault("admin_runs", {})
-    _require(not any(x.get("pending") for x in runs.values()) and
-             not any(x.get("sync_status") == "unknown_submit" for x in ledger["chapters"].values()), "HAKO_UNKNOWN_SUBMIT")
+    _require(not any(x.get("pending") for x in runs.values())
+             and not any(x.get("pending") for x in ledger.get("undo_runs", {}).values())
+             and not any(x.get("sync_status") == "unknown_submit" for x in ledger["chapters"].values()),
+             "HAKO_UNKNOWN_SUBMIT")
     if not args.apply:
         _require(args.packet not in runs, "HAKO_SPENT")
         plans = [_admin_form(request, job, state, page, cid)[0] for cid in targets]
@@ -1401,9 +2491,19 @@ def _manage(request, scope, args, site, ledger, persist, integrity):
         else:
             with path.open("xb") as f:
                 f.write(raw)
-        return dict(status="DRY_RUN", operation=op, ids=targets, bytes=len(raw),
-                    sha256=hashlib.sha256(raw).hexdigest(), requests=len(plans))
-    digest = files[0][2]
+        req_count = sum(0 if p.get("noop") else 1 for p in plans)
+        preview_out: dict[str, Any] = dict(
+            status="DRY_RUN",
+            operation=op,
+            ids=targets,
+            bytes=len(raw),
+            sha256=hashlib.sha256(raw).hexdigest(),
+            requests=req_count,
+        )
+        if req_count == 0:
+            preview_out["noop"] = True
+        return preview_out
+    digest = c.sha256_bytes(raw)
     run = runs.setdefault(args.packet, dict(sha256=digest, results=[], state=packet["state"]))
     _require("closed_unapplied" not in run, "HAKO_SPENT")
     _require(run["sha256"] == digest and run["state"] == state and len(packet["plans"]) == len(targets),
@@ -1411,18 +2511,446 @@ def _manage(request, scope, args, site, ledger, persist, integrity):
     results = run["results"]
     for index in range(len(results), len(targets)):
         cid = targets[index]
-        plan, token, upload = _admin_form(request, job, state, page, cid)
+        plan, token, upload = _admin_form(request, _remaining(job,run), state, page, cid)
+        if not plan.get("noop") and isinstance(request, _PoliteSession):
+            request.wait()
         _require(plan == packet["plans"][index] and datetime.now(timezone.utc) < expires, "HAKO_REPLAN")
-        run["pending"] = {"index": index, "before": plan["before"]}
+        _require(c.sha256_file(c.assert_no_junction_escape(path,scope))==digest,"HAKO_PACKET_CHANGED")
+        if plan.get("noop"):
+            _finish_admin(ledger, run, job, cid, state, dict(status="NOOP", id=cid, created=[]), plan=plan)
+            persist()
+            continue
+        run["pending"] = {
+            "index": index,
+            "before_sha256": _digest(plan["before"]) if plan.get("before") is not None else None,
+        }
         ledger["series_id"] = job["series"]
         persist()
         reply = _submit_admin(request, job, plan, token, upload)
         run["pending"]["reply"] = reply
         persist()
         state, page, result = _verify_admin(request, job, state, cid, plan, reply)
-        _finish_admin(ledger, run, job, cid, state, result)
+        _finish_admin(ledger, run, job, cid, state, result, plan=plan)
         persist()
+    if len(results) == len(targets) and not run.get("pending"):
+        if not run.get("completed"):
+            run.update(completed=True,state={"sha256":_digest(run["state"])})
+            persist()
+        _scrub_manage_files(scope, digest, job, results, status="COMPLETED")
     return dict(status="OK", operation=op, results=results)
+
+
+def _run_sync_packet(request, scope, args, site, ledger, persist):
+    scope = scope.resolve()
+    path = scope / "update.json"
+    _require(path.resolve() == path.absolute() and path.is_file(), "HAKO_PACKET_PATH")
+    raw=c.read_bytes_strict(c.assert_no_junction_escape(path,scope))
+    packet = json.loads(raw)
+    _require(
+        isinstance(packet, dict) and not packet.get("_scrubbed"),
+        "HAKO_SPENT" if args.apply else "HAKO_NO_MATCHING_INTENT",
+    )
+    _require(packet["site"] == site and packet["novel"] == args.novel, "HAKO_PACKET_SCOPE")
+    req_batch = getattr(args, "batch", None)
+    if req_batch is not None or "batch" in packet:
+        _require(packet.get("batch") == req_batch, "HAKO_PACKET_SCOPE")
+
+    def authorize():
+        _require(c.read_bytes_strict(c.assert_no_junction_escape(path,scope))==raw,"HAKO_PACKET_CHANGED")
+
+    _require(ledger["novel_id"] == args.novel, "HAKO_LEDGER_SCOPE")
+    confirm_unapplied = getattr(args, "confirm_unapplied", None)
+    res = _http_updates(
+        request,
+        packet,
+        ledger,
+        persist,
+        args.apply,
+        reconcile=args.reconcile,
+        authorize=authorize,
+        confirm_unapplied=confirm_unapplied,
+    )
+    if args.apply and res.get("status") == "OK":
+        _scrub_sync_packet(path, scope, _digest(packet), packet, status="COMPLETED")
+    elif args.reconcile and res.get("status") == "RECONCILED" and not res.get("remaining_ids"):
+        all_done = bool(confirm_unapplied) or all(
+            (ledger.get("chapters") or {}).get(str(it["chapter_num"]), {}).get("remote_sha256") == _digest(it["after"])
+            for it in packet["items"]
+        )
+        if all_done:
+            _scrub_sync_packet(
+                path,
+                scope,
+                _digest(packet),
+                packet,
+                status="CLOSED_UNAPPLIED" if confirm_unapplied else "COMPLETED",
+            )
+    return res
+
+
+def _finish_undo(
+    ledger: dict[str, Any],
+    run: dict[str, Any],
+    prepared: dict[str, Any],
+    verified_row: dict[str, str],
+) -> None:
+    cid = str(prepared["chapter_id"])
+    verified_sha = _digest(verified_row)
+    for entry in (ledger.get("chapters") or {}).values():
+        if isinstance(entry, dict) and str(entry.get("chapter_id")) == cid:
+            entry["title"] = verified_row["title"]
+            entry["remote_sha256"] = verified_sha
+            entry["sync_status"] = "remote_verified"
+            for stale_k in ("content_sha256", "remote_before", "remote_backups", "pending_submit"):
+                entry.pop(stale_k, None)
+    deltas = ledger.setdefault("remote_deltas", {})
+    cur_delta = deltas.get(cid)
+    if isinstance(cur_delta, dict):
+        applied_set = set(prepared.get("applied_hunk_indices") or [])
+        rem_hunks = [h for idx, h in enumerate(cur_delta.get("hunks") or []) if idx not in applied_set]
+        rem_title_before = None if prepared.get("revert_title") else cur_delta.get("title_before")
+        rem_title_after = None if prepared.get("revert_title") else cur_delta.get("title_after")
+        rem_complete_before = None if prepared.get("revert_complete") else cur_delta.get("complete_before")
+        rem_complete_after = None if prepared.get("revert_complete") else cur_delta.get("complete_after")
+        if not rem_hunks and rem_title_before is None and rem_complete_before is None:
+            deltas.pop(cid, None)
+        else:
+            updated = dict(cur_delta)
+            updated["hunks"] = rem_hunks
+            updated["title_before"] = rem_title_before
+            updated["title_after"] = rem_title_after
+            updated["complete_before"] = rem_complete_before
+            updated["complete_after"] = rem_complete_after
+            deltas[cid] = updated
+    run["results"] = [
+        {"chapter_id": cid, "status": "UNDONE", "before": prepared["before_sha256"], "after": verified_sha}
+    ]
+    run.update(status="VERIFIED", completed=True, pending=None)
+
+
+def _http_undo(request, scope, args, site, ledger, persist):
+    _require(not getattr(args, "confirm_unapplied", None) or args.reconcile, "HAKO_RECONCILE_ONLY")
+    scope = scope.resolve()
+    path = scope / "undo_prepared.json"
+    _require(path.resolve() == path.absolute(), "HAKO_PACKET_PATH")
+    undo_runs = ledger.setdefault("undo_runs", {})
+
+    if args.reconcile:
+        raw = c.read_bytes_strict(path)
+        prepared = json.loads(raw)
+        _require(isinstance(prepared, dict) and not prepared.get("_scrubbed"), "HAKO_NO_MATCHING_INTENT")
+        run = undo_runs.get(args.packet)
+        _require(run and run.get("pending") and hashlib.sha256(raw).hexdigest() == run["sha256"],
+                 "HAKO_NO_MATCHING_INTENT")
+        _require(
+            prepared.get("purpose") == "undo"
+            and prepared.get("site") == site
+            and prepared.get("novel") == args.novel
+            and prepared.get("run") == args.packet
+            and ledger.get("novel_id") == args.novel
+            and ledger.get("base_url") == site
+            and str(ledger.get("series_id") or prepared["series"]) == prepared["series"],
+            "HAKO_LEDGER_SCOPE",
+        )
+        cid = str(prepared["chapter_id"])
+        books, chapters = _inventory(request, site, prepared["series"], prepared["book"], prepared["category"], "self")
+        _require(_digest([books, chapters]) == prepared["order_sha256"] and cid in chapters, "HAKO_ORDER_DRIFT")
+        observed, _ = _admin_editor(request, site, cid)
+        live_row = observed["row"]
+        confirm_unapplied = getattr(args, "confirm_unapplied", None)
+        if confirm_unapplied:
+            _require(confirm_unapplied == run["sha256"], "HAKO_NO_MATCHING_INTENT")
+            _require(live_row == prepared["before"], "HAKO_REMOTE_DRIFT")
+            run.update(
+                status="CLOSED_UNAPPLIED",
+                pending=None,
+                closed_unapplied={"before_sha256": prepared["before_sha256"], "closed_at": c.utc_now_iso()},
+            )
+            persist()
+            _scrub_undo_file(path, scope, run["sha256"], prepared, status="CLOSED_UNAPPLIED")
+            return {"status": "CLOSED_UNAPPLIED", "action": "CONFIRMED_UNAPPLIED", "operation": "undo", "chapter_id": cid}
+        if live_row == prepared["after"]:
+            _finish_undo(ledger, run, prepared, live_row)
+            persist()
+            _scrub_undo_file(path, scope, run["sha256"], prepared, status="COMPLETED")
+            return {
+                "status": "RECONCILED",
+                "action": "AFTER_VERIFIED",
+                "operation": "undo",
+                "chapter_id": cid,
+                "delta_remaining": cid in (ledger.get("remote_deltas") or {}),
+            }
+        verdict = "BEFORE_OBSERVED" if live_row == prepared["before"] else "UNKNOWN"
+        out_rec: dict[str, Any] = {
+            "status": "UNKNOWN_SUBMIT",
+            "action": verdict,
+            "operation": "undo",
+            "chapter_id": cid,
+            "packet_sha256": run["sha256"],
+        }
+        if verdict == "UNKNOWN":
+            out_rec["intervening_drift"] = True
+            out_rec["live_sha256"] = _digest(live_row)
+        return out_rec
+
+    if not args.apply:
+        _require(
+            not any(x.get("pending") for x in undo_runs.values())
+            and not any(x.get("pending") for x in ledger.get("admin_runs", {}).values())
+            and not any(v.get("sync_status") == "unknown_submit" for v in ledger["chapters"].values()),
+            "HAKO_UNKNOWN_SUBMIT",
+        )
+        _require(args.packet not in undo_runs, "HAKO_SPENT")
+        delta = get_last_remote_delta(
+            ledger,
+            chapter_id=getattr(args, "chapter_id", None),
+            chapter_num=getattr(args, "chapter_num", None),
+        )
+        _require(delta is not None, "HAKO_NO_REMOTE_DELTA")
+        cid = str(delta["chapter_id"])
+        series = str(delta["series_id"])
+        book = str(delta["book_id"])
+        category = str(getattr(args, "category", None) or delta.get("category") or "")
+        _require(
+            delta.get("site") == site
+            and ledger.get("novel_id") == args.novel
+            and ledger.get("base_url") == site
+            and str(ledger.get("series_id") or series) == series
+            and category in ("convert", "translation", "original"),
+            "HAKO_LEDGER_SCOPE",
+        )
+        selected_indices: list[int] | None = None
+        hunks_raw = getattr(args, "hunks", None)
+        if hunks_raw is not None and str(hunks_raw).strip():
+            parts = [p.strip() for p in str(hunks_raw).split(",") if p.strip()]
+            _require(parts and all(p.isdigit() for p in parts), "HAKO_UNDO_SCOPE")
+            selected_indices = [int(p) for p in parts]
+            _require(len(selected_indices) == len(set(selected_indices)), "HAKO_UNDO_SCOPE")
+        books, chapters = _inventory(request, site, series, book, category, "self")
+        _require(cid in chapters, "HAKO_WRONG_BOOK")
+        observed, _ = _admin_editor(request, site, cid)
+        plan = plan_remote_undo(
+            delta,
+            observed["row"],
+            live_notes=observed["notes"],
+            selected_hunk_indices=selected_indices,
+        )
+        if plan.status == "ALREADY_UNDONE":
+            return {
+                "status": "NOOP",
+                "undo_status": "ALREADY_UNDONE",
+                "operation": "undo",
+                "chapter_id": cid,
+                "plan": plan.to_dict(),
+            }
+        allow_partial = bool(getattr(args, "allow_partial", False))
+        if plan.status == "NEEDS_CONFIRMATION" or (plan.status == "PARTIAL_NEEDS_CONFIRMATION" and not allow_partial):
+            return {
+                "status": plan.status,
+                "operation": "undo",
+                "chapter_id": cid,
+                "plan": plan.to_dict(),
+            }
+        expires = getattr(args, "expires", None) or (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        exp_dt = datetime.fromisoformat(expires)
+        _require(exp_dt.tzinfo and datetime.now(timezone.utc) < exp_dt, "HAKO_EXPIRED")
+        reason = str(getattr(args, "reason", None) or "Undo AI remote edit").strip()
+        _require(bool(reason), "HAKO_SCOPE")
+        prepared = {
+            "schema_version": 1,
+            "purpose": "undo",
+            "run": args.packet,
+            "novel": args.novel,
+            "site": site,
+            "series": series,
+            "book": book,
+            "category": category,
+            "chapter_id": cid,
+            "chapter_num": delta.get("chapter_num"),
+            "reason": reason,
+            "expires": expires,
+            "order_sha256": _digest([books, chapters]),
+            "delta_sha256": _digest(delta),
+            "before_sha256": plan.live_sha256,
+            "after_sha256": plan.candidate_sha256,
+            "applied_hunk_indices": [r["hunk_index"] for r in plan.reversible_hunks],
+            "revert_title": bool(plan.title_action and plan.title_action["status"] == "reversible"),
+            "revert_complete": bool(plan.complete_action and plan.complete_action["status"] == "reversible"),
+            "preserved_intervening_edits": plan.preserved_intervening_edits,
+            "before": observed["row"],
+            "after": plan.candidate_row,
+        }
+        raw = json.dumps(prepared, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        if path.exists():
+            _require(path.read_bytes() == raw, "HAKO_NEW_RUN_REQUIRED")
+        else:
+            with path.open("xb") as f:
+                f.write(raw)
+        return {
+            "status": "DRY_RUN",
+            "undo_status": plan.status,
+            "operation": "undo",
+            "chapter_id": cid,
+            "bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "plan": plan.to_dict(),
+        }
+
+    # args.apply
+    if path.is_file() and args.packet in undo_runs:
+        disk_doc = json.loads(c.read_bytes_strict(path))
+        if isinstance(disk_doc, dict) and disk_doc.get("_scrubbed") is True:
+            existing_run = undo_runs[args.packet]
+            _require("closed_unapplied" not in existing_run, "HAKO_SPENT")
+            _require(
+                existing_run.get("completed") is True
+                and not existing_run.get("pending")
+                and disk_doc.get("original_sha256") == existing_run.get("sha256")
+                and disk_doc.get("site") == site
+                and disk_doc.get("novel") == args.novel
+                and disk_doc.get("run") == args.packet,
+                "HAKO_SPENT",
+            )
+            return {
+                "status": "OK",
+                "operation": "undo",
+                "chapter_id": existing_run.get("chapter_id"),
+                "results": existing_run.get("results", []),
+            }
+
+    raw=c.read_bytes_strict(c.assert_no_junction_escape(path,scope))
+    digest=c.sha256_bytes(raw)
+    prepared = json.loads(raw)
+    _require(isinstance(prepared, dict) and not prepared.get("_scrubbed"), "HAKO_SPENT")
+    _require(
+        prepared.get("purpose") == "undo"
+        and prepared.get("site") == site
+        and prepared.get("novel") == args.novel
+        and prepared.get("run") == args.packet,
+        "HAKO_PACKET_SCOPE",
+    )
+    _require(
+        ledger.get("novel_id") == args.novel
+        and ledger.get("base_url") == site
+        and str(ledger.get("series_id") or prepared["series"]) == prepared["series"],
+        "HAKO_LEDGER_SCOPE",
+    )
+    exp_dt = datetime.fromisoformat(prepared["expires"])
+    _require(exp_dt.tzinfo and datetime.now(timezone.utc) < exp_dt, "HAKO_EXPIRED")
+    _require(
+        not any(x.get("pending") for x in undo_runs.values())
+        and not any(x.get("pending") for x in ledger.get("admin_runs", {}).values())
+        and not any(v.get("sync_status") == "unknown_submit" for v in ledger["chapters"].values()),
+        "HAKO_UNKNOWN_SUBMIT",
+    )
+    existing_run = undo_runs.get(args.packet)
+    if existing_run is not None:
+        _require("closed_unapplied" not in existing_run, "HAKO_SPENT")
+        _require(existing_run.get("sha256") == digest, "HAKO_PACKET_CHANGED")
+        if existing_run.get("completed"):
+            return {
+                "status": "OK",
+                "operation": "undo",
+                "chapter_id": prepared["chapter_id"],
+                "results": existing_run.get("results", []),
+            }
+    cid = str(prepared["chapter_id"])
+    delta = (ledger.get("remote_deltas") or {}).get(cid)
+    _require(isinstance(delta, dict) and _digest(delta) == prepared["delta_sha256"], "HAKO_DELTA_DRIFT")
+    books, chapters = _inventory(request, site, prepared["series"], prepared["book"], prepared["category"], "self")
+    _require(_digest([books, chapters]) == prepared["order_sha256"] and cid in chapters, "HAKO_ORDER_DRIFT")
+    observed, token = _admin_editor(request, site, cid)
+    live_row = observed["row"]
+    if live_row == prepared["after"]:
+        _scrub_undo_file(path, scope, digest, prepared, status="NOOP")
+        return {"status": "OK", "action": "NOOP", "operation": "undo", "chapter_id": cid}
+    _require(live_row == prepared["before"] and _digest(live_row) == prepared["before_sha256"], "HAKO_REMOTE_DRIFT")
+    if isinstance(request, _PoliteSession):
+        request.wait()
+    _require(c.sha256_file(c.assert_no_junction_escape(path,scope))==digest,"HAKO_PACKET_CHANGED")
+    _require(datetime.now(timezone.utc) < exp_dt, "HAKO_EXPIRED")
+
+    run = undo_runs.setdefault(args.packet, {"sha256": digest, "chapter_id": cid, "results": []})
+    run["pending"] = {
+        "chapter_id": cid,
+        "before_sha256": prepared["before_sha256"],
+        "intended_sha256": prepared["after_sha256"],
+        "delta_sha256": prepared["delta_sha256"],
+        "applied_hunk_indices": list(prepared["applied_hunk_indices"]),
+    }
+    ledger["series_id"] = prepared["series"]
+    persist()
+
+    response = request.post(
+        site + "/action/chapter/update",
+        max_redirects=0,
+        max_retries=0,
+        timeout=15000,
+        form={**prepared["after"], "_token": token, "reason": prepared["reason"]},
+    )
+    _checked_response(response)
+    location = urllib.parse.urljoin(site, response.headers.get("location", ""))
+    _require(
+        response.status == 302
+        and location in (site + f"/action/series/{prepared['series']}/manage", site + f"/action/chapter/{cid}/edit"),
+        "HAKO_UNKNOWN_SUBMIT",
+    )
+    readback_obs, _ = _admin_editor(request, site, cid)
+    _require(readback_obs["row"] == prepared["after"] and readback_obs["notes"] == observed["notes"], "HAKO_READBACK_MISMATCH")
+    books2, chapters2 = _inventory(request, site, prepared["series"], prepared["book"], prepared["category"], "self")
+    _require(_digest([books2, chapters2]) == prepared["order_sha256"] and cid in chapters2, "HAKO_ORDER_DRIFT")
+
+    _finish_undo(ledger, run, prepared, readback_obs["row"])
+    persist()
+    _scrub_undo_file(path, scope, digest, prepared, status="COMPLETED")
+    return {
+        "status": "OK",
+        "operation": "undo",
+        "chapter_id": cid,
+        "action": "UNDONE_READBACK_VERIFIED",
+        "before": prepared["before_sha256"],
+        "after": prepared["after_sha256"],
+        "reverted_hunks": len(prepared["applied_hunk_indices"]),
+        "delta_remaining": cid in (ledger.get("remote_deltas") or {}),
+    }
+
+
+def _bundle_edition(workspace, nd, batch, edition):
+    profile = c.load_novel_profile(workspace, nd)
+    known = {e["edition_id"] for e in profile.get("editions",[])}
+    if not known and "editions" not in profile:
+        known = {profile.get("primary_edition_id","main")}
+    if batch:
+        _require(Path(batch).name == batch and batch not in (".",".."), "HAKO_BUNDLE_SCOPE")
+        path = c.assert_no_junction_escape(nd/"batches"/batch/"BATCH_STATE.json",nd)
+        selected = c.read_json_file(path).get("edition_id") if path.is_file() else None
+        _require(not selected or not edition or selected==edition, "HAKO_BUNDLE_SCOPE")
+        edition = selected or edition
+    if not edition:
+        _require(len(known)==1, "HAKO_EDITION_REQUIRED")
+        edition = next(iter(known))
+    _require(edition in known,"HAKO_BUNDLE_SCOPE")
+    return edition
+
+
+@contextmanager
+def _profile_lock(profile,args):
+    key = hashlib.sha256(os.path.normcase(os.path.realpath(profile)).encode()).hexdigest()
+    lock = Path(tempfile.gettempdir())/("hako_"+key+".lock")
+    meta = lock.with_name(lock.name+".meta.json")
+    op = f'{args.subcommand} {getattr(args,"novel",None) or getattr(args,"series","")}'
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(c._os_lock.acquire_stable_lock(lock,op=op,retries=1))
+        except c._os_lock.LockBusyError as exc:
+            
+            try:
+                op = json.loads(meta.read_bytes()).get("op","")
+            except (OSError,ValueError,AttributeError):
+                op = ""
+            raise HakoPublishError(4,"HAKO_BUSY",f"Browser profile in use. Last operation: {op}") from exc
+        
+        yield
 
 
 def _run_http(workspace, args):
@@ -1431,47 +2959,52 @@ def _run_http(workspace, args):
     profile = Path(cfg["browser_profile_dir"])
     _require(profile.is_dir() and site.startswith("https://"), "HAKO_PROFILE")
     require_playwright_or_fail()
-    with importlib.import_module("playwright.sync_api").sync_playwright() as pw:
+    with _profile_lock(profile,args), importlib.import_module("playwright.sync_api").sync_playwright() as pw:
         ctx = pw.chromium.launch_persistent_context(str(profile), headless=True)
         try:
+            session = _PoliteSession(ctx.request, cfg)
             if args.subcommand == "inspect":
-                books, ids = _inventory(ctx.request, site, args.series, args.book, args.category, args.owner)
+                books, ids = _inventory(session, site, args.series, args.book, args.category, args.owner, allow_empty=True)
                 rows = []
+                _require(len(args.id) == len(set(args.id)) and set(args.id) <= set(ids), "HAKO_WRONG_BOOK")
                 for cid in args.id:
-                    _require(cid in ids, "HAKO_WRONG_BOOK")
-                    row, _ = _editor(ctx.request, site, cid)
-                    rows.append({"id": cid, "sha256": _digest(row), "complete": row["complete"]})
+                    row, _ = _editor(session, site, cid)
+                    rows.append({"id": cid, "sha256": _digest(row), "complete": row["complete"], "title": row["title"]})
+                    if getattr(args, "with_content", False):
+                        rows[-1]["before"] = row
                 return {"status": "OK", "books": books, "ids": ids, "order_sha256": _digest([books, ids]), "editors": rows}
             nd = c.get_novel_dir(workspace, args.novel)
             if args.subcommand == "manage":
-                from core.workflow.helpers import integrity
                 _require(re.fullmatch("[A-Za-z0-9_-]+", args.packet), "HAKO_PACKET_SCOPE")
                 scope = nd / "staging" / args.packet
                 _require(scope.resolve() == nd.resolve() / "staging" / args.packet, "HAKO_PACKET_PATH")
                 with c.novel_commit_lock(nd, op="hako", recover=False):
                     admin = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
-                    return _manage(ctx.request, scope, args, site, admin,
-                                   lambda: save_hako_ledger(nd, admin), integrity)
-            _require(re.fullmatch("[A-Za-z0-9_-]+", args.packet) and not args.chapters and not args.allow_title_change,
-                     "HAKO_PACKET_SCOPE")
+                    return _manage(session, scope, args, site, admin, lambda: save_hako_ledger(nd, admin))
+            if args.subcommand == "undo":
+                _require(re.fullmatch("[A-Za-z0-9_-]+", args.packet), "HAKO_PACKET_SCOPE")
+                scope = nd / "staging" / args.packet
+                _require(scope.resolve() == nd.resolve() / "staging" / args.packet, "HAKO_PACKET_PATH")
+                if not (args.apply or args.reconcile):
+                    scope.mkdir(parents=True, exist_ok=True)
+                with c.novel_commit_lock(nd, op="hako", recover=False):
+                    ledger = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
+                    return _http_undo(session, scope, args, site, ledger, lambda: save_hako_ledger(nd, ledger))
+            _require(
+                re.fullmatch("[A-Za-z0-9_-]+", args.packet)
+                and not args.chapters
+                and not args.allow_title_change
+                and not getattr(args, "edition", None),
+                "HAKO_PACKET_SCOPE",
+            )
             scope = nd / "staging" / args.packet
             _require(scope.resolve() == nd.resolve() / "staging" / args.packet, "HAKO_PACKET_PATH")
-            path = scope / "update.json"
-            _require(path.resolve() == path.absolute() and path.is_file(), "HAKO_PACKET_PATH")
-            from core.workflow.helpers import integrity
-            if args.apply:
-                _, _, verified = integrity.verify_egress_consent_for_files(scope, args.novel, "hako", [path])
-                raw = verified[0][1]
-            else:
-                raw = path.read_bytes()
-            packet = json.loads(raw)
-            _require(packet["site"] == site and packet["novel"] == args.novel and packet["batch"] == args.batch,
-                     "HAKO_PACKET_SCOPE")
+
             def run():
                 ledger = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
-                _require(ledger["novel_id"] == args.novel, "HAKO_LEDGER_SCOPE")
-                return _http_updates(ctx.request, packet, ledger, lambda: save_hako_ledger(nd, ledger), args.apply)
-            if not args.apply:
+                return _run_sync_packet(session, scope, args, site, ledger, lambda: save_hako_ledger(nd, ledger))
+
+            if not (args.apply or args.reconcile):
                 return run()
             with c.novel_commit_lock(nd, op="hako", recover=False):
                 return run()
@@ -1495,11 +3028,15 @@ def build_parser() -> c.UNTWArgumentParser:
     inspect.add_argument("--category", choices=("convert", "translation", "original"), required=True)
     inspect.add_argument("--owner", choices=("self", "shared"), default="self")
     inspect.add_argument("--id", action="append", default=[])
+    inspect.add_argument("--with-content", action="store_true", help="Include private editor text for explicitly selected IDs only. Keep output local.")
     inspect.add_argument("--site")
     verify = sub.add_parser("verify-bundle")
     verify.add_argument("--folder", required=True, type=Path)
     verify.add_argument("--sha256", required=True)
     manage = sub.add_parser("manage", help="Preview or apply a private Hako chapter, book or note request")
+    manage.description = ("request.json: site, novel, series, book, run, expires, category, op. "
+                          "create: chapter_num/title/content. batch: rows of chapter_num/title/text. "
+                          "edit: id, before_sha256, reason and content/edits. delete: ids, expected_order and expected_titles. See CLI_INTERFACE.md.")
     manage.add_argument("--novel", required=True)
     manage.add_argument("--packet", required=True, help="Run folder containing request.json")
     manage.add_argument("--site")
@@ -1508,7 +3045,24 @@ def build_parser() -> c.UNTWArgumentParser:
     mode.add_argument("--reconcile", action="store_true", help="Verify an uncertain result without another POST")
     manage.add_argument("--confirm-unapplied", metavar="SHA256",
                         help="With --reconcile only, close a verified unchanged run after owner review")
-    for command in (inspect, verify, manage):
+    sp_undo = sub.add_parser("undo", help="Preview, apply, or reconcile surgical undo of the latest remote AI edit")
+    sp_undo.add_argument("--novel", required=True)
+    sp_undo.add_argument("--packet", required=True, help="Run folder under novel staging for undo_prepared.json")
+    sp_undo.add_argument("--id", dest="chapter_id", default=None, help="Remote Hako chapter ID to undo")
+    sp_undo.add_argument("--chapter", dest="chapter_num", type=int, default=None, help="Mapped chapter number to undo")
+    sp_undo.add_argument("--category", choices=("convert", "translation", "original"), default=None)
+    sp_undo.add_argument("--reason", default="Undo AI remote edit")
+    sp_undo.add_argument("--expires", default=None)
+    sp_undo.add_argument("--allow-partial", action="store_true",
+                         help="Allow previewing undo of only certainly-identifiable hunks when others changed")
+    sp_undo.add_argument("--hunks", default=None, help="Optional comma-separated 0-based reversible hunk indices")
+    sp_undo.add_argument("--site", default=None)
+    undo_mode = sp_undo.add_mutually_exclusive_group()
+    undo_mode.add_argument("--apply", action="store_true")
+    undo_mode.add_argument("--reconcile", action="store_true")
+    sp_undo.add_argument("--confirm-unapplied", metavar="SHA256", default=None)
+
+    for command in (inspect, verify, manage, sp_undo):
         command.add_argument("--workspace", default=argparse.SUPPRESS)
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
@@ -1516,25 +3070,31 @@ def build_parser() -> c.UNTWArgumentParser:
     sp_sync.add_argument("--workspace", default=argparse.SUPPRESS)
     sp_sync.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sp_sync.add_argument("--novel", required=True)
-    sp_sync.add_argument("--batch", required=True)
+    sp_sync.add_argument("--batch", default=None)
+    sp_sync.add_argument("--edition", default=None)
     sp_sync.add_argument("--chapters", default=None)
     sp_sync.add_argument("--allow-title-change", action="store_true")
     sp_sync.add_argument("--max-note-chars", type=int, default=None)
     sp_sync.add_argument("--site")
     sp_sync.add_argument("--packet", help="Approved operation directory under novel staging")
-    sp_sync.add_argument("--apply", action="store_true", help="Apply exact scoped HTTP update packet with Group D consent")
+    sp_sync.add_argument("--confirm-unapplied", metavar="SHA256", help="Close an unchanged update after owner review with --reconcile")
+    sync_mode = sp_sync.add_mutually_exclusive_group()
+    sync_mode.add_argument("--reconcile", action="store_true", help="Read back a pending update without submitting")
+    sync_mode.add_argument("--apply", action="store_true", help="Apply exact scoped HTTP update packet")
     sp_sync.add_argument("--canary-confirmed", action="store_true", help="Legacy flag only. Does not authorize writing.")
 
     sp_bun = sub.add_parser("export-bundle")
     sp_bun.add_argument("--workspace", default=argparse.SUPPRESS)
     sp_bun.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sp_bun.add_argument("--novel", required=True)
-    sp_bun.add_argument("--batch", required=True)
+    sp_bun.add_argument("--batch", default=None)
+    sp_bun.add_argument("--edition", default=None)
     sp_bun.add_argument("--chapters", default=None)
     sp_bun.add_argument("--out-dir", required=True)
     sp_bun.add_argument("--note-mode", choices=["keep", "endnotes", "strip"], default="keep")
 
     sp_del = sub.add_parser("plan-delete")
+    sp_del.add_argument("--site", help="HTTPS base matching this ledger")
     sp_del.add_argument("--workspace", default=argparse.SUPPRESS)
     sp_del.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sp_del.add_argument("--novel", required=True)
@@ -1564,9 +3124,11 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     as_json = bool(getattr(args, "json", False))
     adapter = HakoPublisherAdapter()
 
+    if args.subcommand == "sync" and args.reconcile and not args.packet:
+        raise HakoPublishError(c.EXIT_USAGE, "HAKO_PACKET_REQUIRED", "Select the original --packet to reconcile.")
     if args.subcommand == "verify-bundle":
-        return c.EXIT_OK, verify_bundle(args.folder, args.sha256), as_json
-    if args.subcommand in ("inspect", "manage") or (args.subcommand == "sync" and args.packet):
+        return c.EXIT_OK, verify_bundle(args.folder, args.sha256, workspace=workspace), as_json
+    if args.subcommand in ("inspect", "manage", "undo") or (args.subcommand == "sync" and args.packet):
         try:
             result = _run_http(workspace, args)
         except HakoPublishError:
@@ -1581,25 +3143,32 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     if args.subcommand == "export-bundle":
         novel_id = args.novel
         batch_id = args.batch
-        chapters = _load_chapters_from_reader(workspace, novel_id, batch_id, args.chapters)
-        out_dir = Path(args.out_dir).resolve()
-        _res = export_publish_bundle(
-            workspace,
-            novel_id=novel_id,
-            batch_id=batch_id,
-            chapters=chapters,
-            out_dir=out_dir,
-            note_mode=args.note_mode,
-        )
-        return c.EXIT_OK, _res, as_json
+        edition_id = getattr(args, "edition", None)
+        nd = c.get_novel_dir(workspace, novel_id)
+        with c.novel_commit_lock(nd, op="hako_bundle", recover=False):
+            edition_id = _bundle_edition(workspace,nd,batch_id,edition_id)
+            chapters = _load_chapters_from_reader(
+                workspace, novel_id, batch_id, args.chapters, edition_id=edition_id
+            )
+            result = export_publish_bundle(
+                workspace,
+                novel_id=novel_id,
+                batch_id=batch_id,
+                chapters=chapters,
+                out_dir=Path(args.out_dir).resolve(),
+                note_mode=args.note_mode,
+                edition_id=edition_id,
+            )
+        return c.EXIT_OK, result, as_json
 
     if args.subcommand == "plan-delete":
         novel_id = args.novel
         novel_dir = c.get_novel_dir(workspace, novel_id)
         cfg = load_hako_config(workspace)
-        ledger = load_hako_ledger(novel_dir, novel_id=novel_id, base_url=cfg["base_url"])
+        site = validate_hako_base_url(getattr(args,"site",None) or cfg["base_url"])
+        ledger = load_hako_ledger(novel_dir, novel_id=novel_id, base_url=site)
         chs = c.parse_chapter_selection(args.chapters)
-        _check_delete_scope(ledger, novel_id, cfg["base_url"])
+        _check_delete_scope(ledger, novel_id, site)
         targets = []
         for ch_num in chs:
             entry = (ledger.get("chapters") or {}).get(str(ch_num)) or {}
@@ -1608,7 +3177,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
                     "chapter_num": ch_num,
                     "chapter_id": entry.get("chapter_id") or "",
                     "title": entry.get("title") or f"Chương {ch_num}",
-                    "url": entry.get("url") or f"{cfg['base_url']}/truyen/0/c{entry.get('chapter_id') or 0}",
+                    "url": entry.get("url") or f"{site}/truyen/{ledger['series_id']}/c{entry.get('chapter_id') or 0}",
                     "published_at": entry.get("published_at"),
                 }
             )
@@ -1617,7 +3186,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             volume_total_chapters=args.volume_total_chapters,
             volume_url=args.volume_url,
             reason=args.reason,
-            base_url=cfg["base_url"],
+            base_url=site,
         )
         return c.EXIT_OK, {"status": "OK", "operation": "publish.hako.plan-delete", **plan.to_dict(),
                 "native": chapter_delete_preview(targets, plan, args.reason)}, as_json
@@ -1625,8 +3194,11 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     if args.subcommand == "sync":
         novel_id = args.novel
         batch_id = args.batch
+        edition_id = getattr(args, "edition", None)
         if not args.apply:
-            chapters = _load_chapters_from_reader(workspace, novel_id, batch_id, args.chapters)
+            chapters = _load_chapters_from_reader(
+                workspace, novel_id, batch_id, args.chapters, edition_id=edition_id
+            )
             plan = adapter.plan_sync(
                 workspace,
                 novel_id=novel_id,
@@ -1634,7 +3206,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
                 allow_title_change=bool(args.allow_title_change),
                 max_note_chars=args.max_note_chars,
             )
-            return c.EXIT_OK, {"status": "DRY_RUN", "operation": "publish.hako.sync", **plan.to_dict()}, as_json
+            return c.EXIT_OK, {"status": "DRY_RUN", "preview_only": True, "operation": "publish.hako.sync", **plan.to_dict()}, as_json
         _require(False, "HAKO_EXACT_PACKET_REQUIRED")
 
     raise HakoPublishError(c.EXIT_USAGE, "UNKNOWN_SUBCOMMAND", f"Unknown publish subcommand: {args.subcommand}")

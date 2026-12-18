@@ -1,13 +1,13 @@
 # Target Language Style Guide — Chinese (`zh`)
 
 > **Authorities:** GB/T 15834-2011 (PRC Punctuation Usage), Taiwan MOE Punctuation Standards (`重訂標點符號手冊`), AUSIT Chinese Community Translation Style Guide, and Unicode CLDR `zh`/`zh-Hant`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Script & Regional Variant Lock (`[STYLE_OPTION]`)
 
-Lock ONE Chinese script + regional lexical register at `/new` — **NEVER run naive character-only Traditional/Simplified conversion** because vocabulary and punctuation diverge sharply:
+Lock ONE Chinese script + regional lexical register at `NEW` — **NEVER run naive character-only Traditional/Simplified conversion** because vocabulary and punctuation diverge sharply:
 - **`zh-Hans` (Mainland Simplified):** Quotes `“...”` (nested `‘...’`), book titles `《...》`, regional lexicon (`软件`, `激光`, `视频`, `土豆`, `地铁`, `出租车`).
 - **`zh-Hant` (Taiwan / HK Traditional):** Quotes `「...」` (nested `『...』`), book titles `《...》`, regional lexicon (`軟體`, `雷射`, `影片`, `馬鈴薯`, `捷運`, `計程車`).
 - `[HARD]` Guard one-to-many character splits if adapting across scripts (`发 -> 發/髮`, `后 -> 後/后`, `干 -> 乾/幹/干`, `里 -> 裡/里`, `面 -> 麵/面`, `钟 -> 鐘/鍾`).

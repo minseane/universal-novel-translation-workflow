@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import difflib
 import json
-import os
 import re
 import sys
 import unicodedata
@@ -16,6 +15,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from core.workflow.helpers.terms import normalize_watch, review_terms, old_names
+from core.workflow.adapters._base import term_matches_in_text, _term_aliases
 from core.workflow.helpers import _common as c  # noqa: E402
 from core.workflow.tests import validate_schemas as vs  # noqa: E402
 
@@ -65,6 +66,8 @@ _LEGACY_MAGNITUDE_FALLBACK: dict[str, list[str]] = {
 }
 
 
+from core.workflow.helpers.terms import project, scoped_notes
+
 def _normalized_unicode_char_count(text: str) -> int:
     nfc = unicodedata.normalize("NFC", text)
     stripped = MARKUP_RE.sub("", nfc)
@@ -87,7 +90,7 @@ def _strip_exemptions_for_strays(text: str, master_terms: list[dict[str, Any]]) 
     for t in master_terms:
         if t.get("decision_status") == "deprecated":
             continue
-        for tok in [t.get("source", ""), t.get("target", "")] + list(t.get("source_variants", [])):
+        for tok in [t.get("target") or ""]:
             s = unicodedata.normalize("NFC", str(tok))
             if not s:
                 continue
@@ -122,6 +125,8 @@ def _check_yi_pair(src_span: str, dst_low: str, yi_ff: list[str], word_spaced: b
 
 def _find_lowercase_sentence_start(line: str) -> str | None:
     for m in _SENTENCE_BOUNDARY_RE.finditer(line):
+        if m.start() and (line[m.start()]=="…" or re.search(r"\b(?:Mr|Mrs|Ms|Dr|St|Prof)$",line[:m.start()])):
+            continue
         ch = m.group(1)
         if ch.islower() and ch.upper() != ch:
             return m.group(0)
@@ -163,7 +168,11 @@ def scan_chapter_pair(
     word_spaced = bool(eff.get("target_word_spaced", dst_script not in {"cjk_han", "japanese", "thai"}))
     min_ratio_chars = int(eff.get("min_ratio_chars", 80))
 
+    from core.workflow.adapters._base import reading_text
+    from core.workflow.helpers.inline_notes import without_note_markup
     src_nfc = unicodedata.normalize("NFC", source_text)
+    if src_base == "ja":
+        src_nfc = reading_text(src_nfc)
     rdr_nfc = unicodedata.normalize("NFC", reader_text)
     raw0_nfc = unicodedata.normalize("NFC", raw0_text) if raw0_text is not None else None
 
@@ -180,7 +189,7 @@ def scan_chapter_pair(
 
     # 1. Dynamic Unicode density_factor length ratio (NFC normalized, with min_ratio_chars floor)
     src_body = "\n".join(src_nfc.splitlines()[1:])
-    dst_body = "\n".join(rdr_nfc.splitlines()[1:])
+    dst_body = without_note_markup("\n".join(rdr_nfc.splitlines()[1:]))
     src_len = _normalized_unicode_char_count(src_body)
     dst_len = _normalized_unicode_char_count(dst_body)
     if src_len >= min_ratio_chars:
@@ -201,6 +210,15 @@ def scan_chapter_pair(
         _add("control_char", "blocking", "Unexpected ASCII control character in Reader text")
     for op, cl in _get_arinashi_pairs(punct, eff, dst_base, dst_body):
         c_op, c_cl = dst_body.count(op), dst_body.count(cl)
+        if op in {"“","«","„"} and c_op > c_cl:
+            # Continued speech may reopen at each paragraph without an intervening close.
+            open_speech = False
+            for para in dst_body.splitlines():
+                if open_speech and para.lstrip().startswith(op):
+                    c_op -= 1
+                for char in para:
+                    if char in (op,cl):
+                        open_speech = char == op
         if c_op != c_cl:
             _add("arinashi_pair_mismatch", "warning", f"Unbalanced {op}/{cl}: open={c_op}, close={c_cl}")
 
@@ -232,7 +250,7 @@ def scan_chapter_pair(
         _add("empty_parens_artifact", "warning", "Empty parentheses artifact '()'/'（）'/'[]' detected")
 
     if punct.get("soft_em_dash_warning", True):
-        src_dashes = src_body.count("——") + src_body.count("--")
+        src_dashes = len(re.findall(r"——?|--",src_body))
         dst_em = dst_body.count("—")
         if EM_DASH_NESTED_RE.search(dst_body) or EM_DASH_GLUED_RE.search(dst_body) or dst_em > src_dashes + 2:
             _add("em_dash_overuse", "info", f"Soft em-dash warning (count={dst_em}, src_double_dash={src_dashes})")
@@ -249,7 +267,8 @@ def scan_chapter_pair(
     # original-script glosses inside [[note: ...]], while NEVER exempting predominantly untranslated note bodies!)
     from core.workflow.helpers import inline_notes as _inotes  # noqa: PLC0415
 
-    src_script_re = HAN_RE if src_base == "zh" else (HANGUL_RE if src_base == "ko" else (KANA_RE if src_base == "ja" else HAN_RE))
+    japanese = KANA_RE if dst_base in {"zh","ko","ja"} else re.compile(f"(?:{KANA_RE.pattern}|{HAN_RE.pattern})")
+    src_script_re = {"zh": HAN_RE, "ko": HANGUL_RE, "ja": japanese}.get(src_base, HAN_RE)
     rdr_note_masked, note_syntax_errs = _inotes.mask_inline_notes_for_radar(rdr_nfc, source_script_re=src_script_re)
     for nerr in note_syntax_errs:
         _add("inline_note_syntax_error", "blocking", f"{nerr['code']}: {nerr['message']}")
@@ -263,9 +282,9 @@ def scan_chapter_pair(
         if leftover:
             _add("leftover_source_script", "blocking", f"Leftover Hangul characters: {leftover[:5]}")
     elif src_base == "ja" and dst_base != "ja":
-        leftover = KANA_RE.findall(exempt_dst)
+        leftover = japanese.findall(exempt_dst)
         if leftover:
-            _add("leftover_source_script", "blocking", f"Leftover Kana characters: {leftover[:5]}")
+            _add("leftover_source_script", "blocking", f"Leftover Japanese characters: {leftover[:5]}")
 
     # 6. Unicode Capitalization Check (strictly respects capitalization_policy.enabled & skips caseless scripts)
     cap_enabled = bool(cap_pol.get("enabled", dst_script not in _CASELESS_SCRIPTS)) and (dst_script not in _CASELESS_SCRIPTS)
@@ -384,18 +403,8 @@ def scan_chapter_pair(
     dst_body_folded = _fold_for_lang(dst_body, dst_lang)
     target_inflected = bool(eff.get("target_inflected", False))
     for term in master_terms:
-        if term.get("decision_status") == "approved" and term.get("target_lock") == "ceo_lock":
-            src_t = unicodedata.normalize("NFC", str(term.get("source", "")))
-            dst_t = unicodedata.normalize("NFC", str(term.get("target", "")))
-            if src_t and dst_t and src_t in src_body and _fold_for_lang(dst_t, dst_lang) not in dst_body_folded:
-                if target_inflected:
-                    _add(
-                        "locked_glossary_term_missing",
-                        "info",
-                        f"Locked term {src_t!r} -> {dst_t!r} exact lemma missing (inflected target language: verify declined/conjugated form)",
-                    )
-                else:
-                    _add("locked_glossary_term_missing", "warning", f"Locked term {src_t!r} -> {dst_t!r} missing in Reader chapter")
+        for old in old_names(term,dst_body):
+            _add("glossary_longest_match","info",f"Check earlier form {old!r} against {term['target']!r} in context")
         for dep in term.get("deprecated_targets", []) or []:
             stale_t = unicodedata.normalize("NFC", str(dep["stale_target"]))
             src_exact = unicodedata.normalize("NFC", str(dep["source_exact"]))
@@ -438,9 +447,10 @@ def scan_chapter_pair(
                     )
 
     # 9. W4 Watchlist triggers
-    for w in watchlist:
-        if unicodedata.normalize("NFC", str(w["term_source"])) in src_body:
-            _add("w4_watchlist_hit", "warning", f"Branch {w['branch']} term {w['term_source']!r} -> verify {w['expected_target']!r}")
+    for w in normalize_watch(watchlist):
+        key = w["term_source"]
+        if any(term_matches_in_text(v,src_nfc) for v in [key,*w.get("source_variants",[])] if v):
+            _add("w4_watchlist_hit", "warning", f"Branch {w.get('branch','?')} term {key!r} · verify {w.get('expected_target','')!r} in context")
 
     # 10. Intra-lingual RAW0 <-> Reader alignment safety check
     if raw0_nfc is not None:
@@ -453,7 +463,7 @@ def scan_chapter_pair(
 
     # 11. CAP-02 Advisory Parity Checks (longest-match, mixed-script, reverse leak, double-bracket, duplicate paragraph, zh OCR)
     # 11a. Longest-match active glossary coverage (suppress shorter substrings covered by a longer active source match)
-    active_alias_specs: list[tuple[str, str, str]] = []
+    active_alias_specs: list[tuple[str, str]] = []
     for term in master_terms:
         if not isinstance(term, dict) or term.get("decision_status", "approved") != "approved":
             continue
@@ -463,12 +473,12 @@ def scan_chapter_pair(
         for raw_al in [term.get("source", ""), *(term.get("source_variants") or [])]:
             al = unicodedata.normalize("NFC", str(raw_al or "").strip())
             if al:
-                active_alias_specs.append((al, dst_t, str(term.get("target_lock", "open"))))
+                active_alias_specs.append((al, dst_t))
     active_alias_specs.sort(key=lambda x: (-len(x[0]), x[0], x[1]))
     covered_spans: list[tuple[int, int]] = []
     seen_lm_missing: set[tuple[str, str]] = set()
-    for al, dst_t, tlock in active_alias_specs:
-        if al not in src_body:
+    for al, dst_t in active_alias_specs:
+        if not term_matches_in_text(al,src_body):
             continue
         pos = 0
         uncovered_hit = False
@@ -481,7 +491,7 @@ def scan_chapter_pair(
                 covered_spans.append((idx, end_idx))
                 uncovered_hit = True
             pos = idx + len(al)
-        if uncovered_hit and tlock != "ceo_lock" and _fold_for_lang(dst_t, dst_lang) not in dst_body_folded:
+        if uncovered_hit and not term_matches_in_text(_fold_for_lang(dst_t, dst_lang),dst_body_folded):
             key = (al, dst_t)
             if key not in seen_lm_missing:
                 seen_lm_missing.add(key)
@@ -493,6 +503,7 @@ def scan_chapter_pair(
 
     # 11b. Reverse glossary leak (target proper term appears in Reader while NO source variant appears in Source)
     seen_rev_leak: set[str] = set()
+    grounded_phrases = None
     for term in master_terms:
         if not isinstance(term, dict) or term.get("decision_status", "approved") in {"deprecated", "branch_c_watchlist"}:
             continue
@@ -500,14 +511,27 @@ def scan_chapter_pair(
         if len(dst_t) < 4:
             continue
         dst_f = _fold_for_lang(dst_t, dst_lang)
-        if dst_f in seen_rev_leak or dst_f not in dst_body_folded:
+        if dst_f in seen_rev_leak or not term_matches_in_text(dst_f,dst_body_folded):
             continue
         aliases = [
             unicodedata.normalize("NFC", str(x or "").strip())
             for x in [term.get("source", ""), *(term.get("source_variants") or [])]
         ]
         aliases = [a for a in aliases if a]
-        if aliases and not any(a in src_nfc for a in aliases):
+        if aliases and not any(term_matches_in_text(a,src_nfc) for a in aliases):
+            other_text = dst_body_folded
+            if grounded_phrases is None:
+                grounded_phrases = []
+                for longer in master_terms:
+                    phrase = _fold_for_lang(str(longer.get("target") or ""),dst_lang)
+                    if (phrase and phrase in dst_body_folded and longer.get("decision_status","approved")=="approved"
+                        and any(v and term_matches_in_text(v,src_nfc) for v in [longer.get("source"),*longer.get("source_variants",[])])):
+                        grounded_phrases.append(phrase)
+            for phrase in grounded_phrases:
+                if dst_f in phrase:
+                    other_text = other_text.replace(phrase," "*len(phrase))
+            if not term_matches_in_text(dst_f,other_text):
+                continue
             seen_rev_leak.add(dst_f)
             _add(
                 "reverse_glossary_leak",
@@ -518,12 +542,12 @@ def scan_chapter_pair(
     # 11c. Mixed source+target script inside the same paragraph (half-translated line advisory)
     src_script_rx = (
         HAN_RE if (src_base == "zh" and dst_base not in {"zh", "ja"})
-        else (KANA_RE if (src_base == "ja" and dst_base != "ja")
+        else (japanese if (src_base == "ja" and dst_base != "ja")
         else (HANGUL_RE if (src_base == "ko" and dst_base != "ko") else None))
     )
     if src_script_rx is not None:
-        for para in dst_paras:
-            ex_p = _strip_exemptions_for_strays(para, master_terms)
+        for para in exempt_dst.splitlines()[1:]:
+            ex_p = para
             if src_script_rx.search(ex_p) and sum(1 for ch in ex_p if ch.isalpha() and not src_script_rx.match(ch)) >= 4:
                 _add("mixed_source_target", "info", "Paragraph mixes untranslated source script with target text (advisory)", para)
                 break
@@ -567,52 +591,38 @@ def scan_chapter_pair(
 def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
-    out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd / "staging")
+    out_p = c.new_output(args.out,bd/"staging",workspace,novel_id=args.novel)
 
     profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-    bstate = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
+    bstate = c.load_batch_state(workspace,bd) if (bd/"BATCH_STATE.json").exists() else {}
     mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
 
     src_bytes = c.read_bytes_strict(bd / "SOURCE_CLEAN.txt")
-    rdr_bytes = c.read_bytes_strict(bd / "Reader_CURRENT.txt")
+    if getattr(args,"draft",False) and not (bd/"staging/W4.txt").is_file():
+        raise c.UNTWError(c.EXIT_CONFLICT,"DRAFT_MISSING","Begin W4 before scanning a draft")
+    reader = next((c.assert_no_junction_escape(bd/name,nd) for name in ("staging/W4.txt","Reader_CURRENT.txt","RAW0.txt") if (bd/name).is_file()),bd/"Reader_CURRENT.txt")
+    rdr_bytes = c.read_bytes_strict(reader)
     if not src_bytes.strip() or not rdr_bytes.strip():
         raise c.UNTWError(c.EXIT_IO, "EMPTY_RADAR_INPUT", "SOURCE_CLEAN.txt or Reader_CURRENT.txt is empty.")
     raw0_bytes = c.read_bytes_strict(bd / "RAW0.txt") if (bd / "RAW0.txt").is_file() else None
 
-    openers = c.get_dialogue_openers(profile)
-    tgt_re = c.get_target_heading_regex(profile)
-    tgt_num_re = c.get_target_number_regex(profile)
-    src_spans = {
-        s.chapter_num: s
-        for s in c.parse_chapters_from_bytes(
-            src_bytes,
-            profile["chapter_heading_regex"],
-            false_heading_guards=profile.get("false_heading_guards", []),
-            dialogue_openers=openers,
-        )
-    }
-    rdr_spans = {
-        s.chapter_num: s
-        for s in c.parse_chapters_from_bytes(
-            rdr_bytes, tgt_re, dialogue_openers=openers, target_number_regex=tgt_num_re
-        )
-    }
-    r0_spans = (
-        {
-            s.chapter_num: s
-            for s in c.parse_chapters_from_bytes(
-                raw0_bytes, tgt_re, dialogue_openers=openers, target_number_regex=tgt_num_re
-            )
-        }
-        if raw0_bytes
-        else {}
-    )
-
+    src_spans=c.indexed_chapters(src_bytes,profile,"source")
+    rdr_spans=c.indexed_chapters(rdr_bytes,profile)
+    r0_spans=c.indexed_chapters(raw0_bytes,profile) if raw0_bytes else {}
+    bstate.setdefault("active_chapters",sorted(src_spans.keys()|rdr_spans.keys()))
+    scope = c.draft_scope(bd)
+    if scope is not None:
+        bstate["active_chapters"] = sorted(scope)
+    if "w4_watchlist" not in bstate:
+        from core.workflow.helpers.batch import _watch
+        bstate["w4_watchlist"] = _watch(bd)
+    keep_records=scoped_notes(c.read_negative_keep(workspace,nd),bstate)
     all_findings: list[dict[str, Any]] = []
     for ch in bstate["active_chapters"]:
         if ch not in src_spans or ch not in rdr_spans:
             all_findings.append({"chapter_id": ch, "check": "chapter_missing", "severity": "blocking", "detail": f"Chapter {ch} missing in source or reader", "snippet": ""})
             continue
+        start=len(all_findings)
         all_findings.extend(
             scan_chapter_pair(
                 chapter_id=ch,
@@ -620,43 +630,34 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
                 reader_text=rdr_spans[ch].normalized_text,
                 raw0_text=r0_spans[ch].normalized_text if ch in r0_spans else None,
                 profile=profile,
-                master_terms=mg.get("terms", []),
+                master_terms=list(review_terms(mg.get("terms", []),bstate.get("edition_id"),ch)),
                 watchlist=bstate.get("w4_watchlist", []),
                 workspace=workspace,
             )
         )
 
-    prov_p = out_p.with_name(out_p.name + ".provenance.json")
-    c.assert_no_junction_escape(prov_p, bd / "staging")
-    if prov_p.is_file():
-        prov_p.unlink()
+        # Chapter-level counts cannot establish alignment. Keep findings visible
+        # and identify only the exact protected passages for the person checking.
+        protected=c.protected_spans(keep_records,rdr_spans[ch])
+        if protected:
+            for finding in all_findings[start:]:
+                if finding["check"] in {"locked_glossary_term_missing","glossary_longest_match","reverse_glossary_leak","w4_watchlist_hit","deprecated_target_resurfaced"}:
+                    finding["check_exceptions"]=[dict(line=n,text=value) for n,value in protected]
+    for finding in all_findings:
+        detail=finding.get("detail")
+        if isinstance(detail,dict) and detail.get("reader_context_sentences")==finding.get("context_sentences"):
+            detail.pop("reader_context_sentences",None)
     out_lines = [json.dumps(f, ensure_ascii=False) for f in all_findings]
-    out_sha = c.atomic_write_bytes(out_p, ("\n".join(out_lines) + ("\n" if out_lines else "")).encode("utf-8"), allowed_root=nd)
-    prov_doc = {
-        "schema_version": 1,
-        "novel_id": args.novel,
-        "batch_id": args.batch,
-        "radar_file": out_p.name,
-        "radar_sha256": out_sha,
-        "reader_sha256": c.sha256_bytes(rdr_bytes),
-        "source_sha256": c.sha256_bytes(src_bytes),
-        "generated_at": c.utc_now_iso(),
-    }
-    prov_sha = c.atomic_write_bytes(
-        prov_p,
-        (json.dumps(prov_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-        allowed_root=nd,
-    )
+    out_sha = c.atomic_write_bytes(out_p, ("\n".join(out_lines) + ("\n" if out_lines else "")).encode("utf-8"), expected_before=None, allowed_root=bd/"staging")
     blocking = sum(1 for f in all_findings if f["severity"] == "blocking")
     return {
         "status": "OK",
         "chapters_scanned": len(bstate["active_chapters"]),
+        "reader":str(reader),
         "total_findings": len(all_findings),
         "blocking_findings": blocking,
         "out_path": str(out_p),
         "out_sha256": out_sha,
-        "provenance_out": str(prov_p),
-        "provenance_sha256": prov_sha,
     }
 
 
@@ -700,14 +701,15 @@ def _compile_sweep_patterns(pat_obj: dict[str, Any], pat_path: Path) -> tuple[st
 def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
     bd = c.get_batch_dir(nd, args.batch)
-    out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd / "staging")
-    pat_p = c.check_input_path(
-        args.pattern_file,
-        workspace,
-        novel_id=args.novel,
-        allowed_roots=(nd, workspace / "user_config", _REPO_ROOT / "presets"),
-    )
-    pat_obj = vs.strict_json_loads(c.read_utf8_strict(pat_p))
+    out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd/"staging") if args.out else None
+    if args.pattern_file:
+        pat_p = c.check_input_path(args.pattern_file,workspace,novel_id=args.novel,
+                    allowed_roots=(nd, workspace/"user_config", _REPO_ROOT/"presets"))
+        pat_obj = c.read_json_file(pat_p)
+    else:
+        pat_p = Path("inline")
+        values = [pat if args.regex else re.escape(pat) for pat in args.pattern]
+        pat_obj = dict(source_patterns=values,direction="target_to_source_reverse") if args.side=="source" else dict(patterns=values)
     if not isinstance(pat_obj, dict):
         raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", "Pattern file must contain a JSON object.")
     family_id, patterns, src_patterns, pat_direction = _compile_sweep_patterns(pat_obj, pat_p)
@@ -716,25 +718,18 @@ def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
         raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_DIRECTION", f"Unsupported sweep direction: {direction!r}")
 
     profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-    openers = c.get_dialogue_openers(profile)
-    rdr_spans = c.parse_chapters_from_bytes(
-        c.read_bytes_strict(bd / "Reader_CURRENT.txt"),
-        c.get_target_heading_regex(profile),
-        dialogue_openers=openers,
-        target_number_regex=c.get_target_number_regex(profile),
-    )
-    src_spans: dict[int, c.ChapterSpan] = {}
-    src_clean_p = bd / "SOURCE_CLEAN.txt"
+    if not patterns and not src_patterns:
+        raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", "Provide at least one pattern")
+    if not patterns:
+        direction="target_to_source_reverse"
+    reader=c.assert_no_junction_escape(bd/("staging/W4.txt" if args.draft else "Reader_CURRENT.txt"),bd)
+    if args.draft and not reader.is_file():
+        raise c.UNTWError(c.EXIT_CONFLICT,"NO_W4_DRAFT",str(reader))
+    rdr_spans=list(c.indexed_chapters(reader,profile).values()) if reader.is_file() or patterns else []
+    src_spans = {}
+    src_clean_p = c.assert_no_junction_escape(bd/"SOURCE_CLEAN.txt",bd)
     if src_clean_p.is_file():
-        src_spans = {
-            s.chapter_num: s
-            for s in c.parse_chapters_from_bytes(
-                c.read_bytes_strict(src_clean_p),
-                profile["chapter_heading_regex"],
-                false_heading_guards=profile.get("false_heading_guards", []),
-                dialogue_openers=openers,
-            )
-        }
+        src_spans = c.indexed_chapters(src_clean_p,profile,"source")
     elif direction == "target_to_source_reverse":
         raise c.UNTWError(
             c.EXIT_GATE_BLOCKED,
@@ -758,7 +753,7 @@ def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
     def _aligned_ctx(src_sp: c.ChapterSpan | None, cur_nonempty: int, rdr_ne_count: int, line_idx: int) -> tuple[str, bool]:
         if src_sp is None:
             return "", False
-        s_lines = src_sp.normalized_text.splitlines()
+        s_lines = c.physical_lines(src_sp.normalized_text)
         s_ne = [sln.strip() for sln in s_lines if sln.strip()]
         if s_ne and len(s_ne) == rdr_ne_count and cur_nonempty >= 1:
             return s_ne[cur_nonempty - 1], True
@@ -773,10 +768,10 @@ def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
         rdr_by_ch = {s.chapter_num: s for s in rdr_spans}
         for ch_num in sorted(src_spans):
             s_sp = src_spans[ch_num]
-            s_lines = s_sp.normalized_text.splitlines()
+            s_lines = c.physical_lines(s_sp.normalized_text)
             s_ne_map, s_ne_lines = _nonempty_map(s_lines)
             r_sp = rdr_by_ch.get(ch_num)
-            r_lines = r_sp.normalized_text.splitlines() if r_sp else []
+            r_lines = c.physical_lines(r_sp.normalized_text) if r_sp else []
             r_ne = [rln.strip() for rln in r_lines if rln.strip()]
             for idx, ln in enumerate(s_lines):
                 cur_ne = s_ne_map[idx]
@@ -815,7 +810,7 @@ def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
                         )
     else:
         for sp in rdr_spans:
-            lines = sp.normalized_text.splitlines()
+            lines = c.physical_lines(sp.normalized_text)
             ne_map, ne_lines = _nonempty_map(lines)
             src_sp = src_spans.get(sp.chapter_num)
             for idx, ln in enumerate(lines):
@@ -849,245 +844,46 @@ def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
                                 ]
                         hits.append(hit)
 
-    c.atomic_write_bytes(out_p, ("\n".join(json.dumps(h, ensure_ascii=False) for h in hits) + ("\n" if hits else "")).encode("utf-8"), allowed_root=nd)
-    return {"status": "OK", "family_id": family_id, "direction": direction, "hits": len(hits), "out_path": str(out_p)}
-
-
-def cmd_sweep_posted(args: Any, workspace: Path) -> dict[str, Any]:
-    """Read-only Scope-2 sweep across latest POSTED reader files from CHAPTER_MAP.csv (0 writes to posted files)."""
-    nd = c.get_novel_dir(workspace, args.novel)
-    profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-    edition_id = str(getattr(args, "edition", None) or profile["primary_edition_id"]).strip()
-    c.validate_safe_id(edition_id, "edition_id", max_len=40)
-
-    pat_p = c.check_input_path(
-        args.pattern_file,
-        workspace,
-        novel_id=args.novel,
-        allowed_roots=(nd, workspace / "user_config", _REPO_ROOT / "presets"),
-    )
-    pat_obj = vs.strict_json_loads(c.read_utf8_strict(pat_p))
-    if not isinstance(pat_obj, dict):
-        raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", "Pattern file must contain a JSON object.")
-    family_id, patterns, _src_patterns, _pat_direction = _compile_sweep_patterns(pat_obj, pat_p)
-    if not patterns:
-        raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", "sweep-posted requires non-empty patterns[] in pattern file.")
-
-    wanted_chs: set[int] | None = None
-    if getattr(args, "chapters", None):
-        wanted_chs = set(c.parse_chapter_selection(args.chapters))
-
-    cmap = c.load_chapter_map(nd)
-    posted_rows = c.posted_chapters_for_edition(cmap, edition_id)
-    openers = c.get_dialogue_openers(profile)
-    heading_re = c.get_target_heading_regex(profile)
-    num_re = c.get_target_number_regex(profile)
-
-    # Deduplicate file reads by normalized posted_reader_relpath
-    file_to_chapters: dict[str, list[int]] = {}
-    unreadable_chapters: list[dict[str, Any]] = []
-    for ch in sorted(posted_rows):
-        if wanted_chs is not None and ch not in wanted_chs:
-            continue
-        rel = str(posted_rows[ch].get("posted_reader_relpath") or "").strip()
-        if not rel:
-            unreadable_chapters.append({"chapter_id": ch, "reason": "no_posted_reader_relpath"})
-            continue
-        file_to_chapters.setdefault(rel, []).append(ch)
-
-    hits: list[dict[str, Any]] = []
-    scanned_chapters: list[int] = []
-    scanned_files: list[str] = []
-    for rel, ch_list in sorted(file_to_chapters.items()):
-        try:
-            fp = c.assert_no_junction_escape(nd / rel, nd)
-        except c.UNTWError:
-            for ch in ch_list:
-                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "path_containment_violation"})
-            continue
-        if not fp.is_file():
-            for ch in ch_list:
-                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "file_missing"})
-            continue
-        scanned_files.append(rel)
-        spans = {
-            s.chapter_num: s
-            for s in c.parse_chapters_from_bytes(
-                c.read_bytes_strict(fp),
-                heading_re,
-                dialogue_openers=openers,
-                target_number_regex=num_re,
-                false_heading_guards=profile.get("false_heading_guards"),
-            )
-        }
-        for ch in ch_list:
-            sp = spans.get(ch)
-            if sp is None:
-                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "chapter_missing_in_file"})
-                continue
-            expected_sha = str(posted_rows[ch].get("chapter_byte_sha256") or "").strip().lower()
-            if expected_sha and sp.byte_sha256 != expected_sha:
-                unreadable_chapters.append(
-                    {
-                        "chapter_id": ch,
-                        "file": rel,
-                        "reason": "sha_drift",
-                        "expected_sha256": expected_sha,
-                        "live_sha256": sp.byte_sha256,
-                    }
-                )
-                continue
-            scanned_chapters.append(ch)
-            lines = sp.normalized_text.splitlines()
-            for idx, ln in enumerate(lines):
-                ctx = "\n".join(lines[max(0, idx - 1) : min(len(lines), idx + 2)])
-                for pid, pat in patterns:
-                    for m in pat.finditer(ln):
-                        if m.start() == m.end():
-                            raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Zero-width match forbidden ({pid!r})")
-                        hits.append(
-                            {
-                                "hit_id": f"posted_sweep_{len(hits) + 1:04d}",
-                                "advisory": True,
-                                "read_only": True,
-                                "edition_id": edition_id,
-                                "family_id": family_id,
-                                "pattern_id": pid,
-                                "chapter_id": ch,
-                                "file": rel,
-                                "line": idx + 1,
-                                "abs_line": sp.start_line + idx,
-                                "matched_text": m.group(0),
-                                "match_pattern": pat.pattern,
-                                "before": ln,
-                                "context": ctx,
-                            }
-                        )
-
-    out_path_str: str | None = None
-    if getattr(args, "out", None):
-        st_root = nd / "staging"
-        st_root.mkdir(parents=True, exist_ok=True)
-        out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=st_root)
-        # Protect every posted_reader_relpath registered in CHAPTER_MAP.csv from ever being overwritten by a report
-        out_resolved = Path(os.path.realpath(out_p))
-        for r in cmap:
-            prel = str(r.get("posted_reader_relpath") or "").strip()
-            if prel:
-                try:
-                    p_abs = Path(os.path.realpath(nd / prel))
-                except OSError:
-                    continue
-                if p_abs == out_resolved:
-                    raise c.UNTWError(
-                        c.EXIT_CONFLICT,
-                        "FORBIDDEN_OUTPUT_PATH",
-                        f"Refusing to overwrite POSTED snapshot referenced by CHAPTER_MAP.csv: {prel!r}",
-                    )
-        report_bytes = ("\n".join(json.dumps(h, ensure_ascii=False) for h in hits) + ("\n" if hits else "")).encode("utf-8")
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        # Exclusive atomic creation (O_CREAT|O_EXCL via staged hardlink) prevents racing overwrites of any existing file/snapshot
-        tmp_rep = out_p.parent / f".{out_p.name}.stage.{os.getpid()}.{c.sha256_bytes(report_bytes)[:8]}"
-        try:
-            c.atomic_write_bytes(tmp_rep, report_bytes, allowed_root=nd)
-            try:
-                os.link(tmp_rep, out_p)
-            except FileExistsError as exc:
-                raise c.UNTWError(
-                    c.EXIT_CONFLICT,
-                    "OUTPUT_ALREADY_EXISTS",
-                    f"Refusing to overwrite existing file at sweep-posted --out: {out_p}",
-                ) from exc
-        finally:
-            try:
-                if tmp_rep.exists():
-                    tmp_rep.unlink()
-            except OSError:
-                pass
-        out_path_str = str(out_p)
-
-    return {
-        "status": "OK",
-        "read_only": True,
-        "advisory_only": True,
-        "novel_id": args.novel,
-        "edition_id": edition_id,
-        "family_id": family_id,
-        "scanned_files": scanned_files,
-        "scanned_chapters": sorted(scanned_chapters),
-        "unreadable_or_unlinked_chapters": unreadable_chapters,
-        "total_hits": len(hits),
-        "out_path": out_path_str,
-        "hits": hits if out_path_str is None else hits[:50],
-    }
-
-
-def compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Lossless worker-facing W4 radar view: versioned envelope avoids any key collision with original records."""
-    out: list[dict[str, Any]] = []
-    for rec in records:
-        if "_radar_compact_v" in rec or "_wrapped" in rec:
-            out.append({"_radar_compact_v": 1, "_wrapped": True, "record": dict(rec)})
-            continue
-        cr = dict(rec)
-        det = cr.get("detail")
-        if (
-            isinstance(det, dict)
-            and "context_sentences" in cr
-            and "reader_context_sentences" in det
-            and det.get("reader_context_sentences") == cr.get("context_sentences")
-        ):
-            d2 = dict(det)
-            d2.pop("reader_context_sentences", None)
-            cr["detail"] = d2
-            cr["_radar_compact_v"] = 1
-        out.append(cr)
-    return out
-
-
-def expand_compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Exact 100% lossless roundtrip restoration for compact worker-facing W4 radar view."""
-    out: list[dict[str, Any]] = []
-    for rec in records:
-        if rec.get("_radar_compact_v") == 1 and rec.get("_wrapped") is True and isinstance(rec.get("record"), dict):
-            out.append(dict(rec["record"]))
-            continue
-        rr = dict(rec)
-        if rr.pop("_radar_compact_v", None) == 1:
-            det = rr.get("detail")
-            if isinstance(det, dict) and "context_sentences" in rr:
-                d2 = dict(det)
-                d2["reader_context_sentences"] = rr["context_sentences"]
-                rr["detail"] = d2
-        out.append(rr)
-    return out
-
-
-def cmd_compact_view(args: Any, workspace: Path) -> dict[str, Any]:
-    nd = c.get_novel_dir(workspace, args.novel)
-    bd = c.get_batch_dir(nd, args.batch)
-    in_p = c.check_input_path(args.input, workspace, novel_id=args.novel, allowed_root=nd)
-    out_p = c.check_input_path(args.out, workspace, novel_id=args.novel, allowed_root=bd / "staging")
-    out_p = c.assert_safe_report_output(out_p, nd, forbidden_paths=(in_p,))
-    raw_bytes = c.read_bytes_strict(in_p)
-    records = [vs.strict_json_loads(ln) for ln in raw_bytes.decode("utf-8").splitlines() if ln.strip()]
-    if getattr(args, "chapters", None):
-        ch_set = set(c.parse_chapter_selection(args.chapters))
-        records = [r for r in records if r.get("chapter_id") in ch_set]
-    compact = compact_radar_records(records)
-    comp_bytes = "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in compact).encode("utf-8")
-    out_sha = c.atomic_write_bytes(out_p, comp_bytes, allowed_root=nd)
-    return {
-        "status": "OK",
-        "operation": "radar.compact-view",
-        "novel_id": args.novel,
-        "batch_id": args.batch,
-        "record_count": len(compact),
-        "input_bytes": len(raw_bytes),
-        "output_bytes": len(comp_bytes),
-        "out": str(out_p),
-        "out_sha256": out_sha,
-    }
+    scope = c.draft_scope(bd) if args.draft else None
+    outside = []
+    outside_examples = {}
+    if args.chapters or scope is not None:
+        requested=set(c.parse_chapter_selection(args.chapters)) if args.chapters else scope
+        if scope is not None and not requested <= scope:
+            raise c.UNTWError(c.EXIT_CONFLICT, "CHAPTER_OUT_OF_W4_SCOPE", str(sorted(requested-scope)))
+        available=set(src_spans) if scan_source_reverse else {s.chapter_num for s in rdr_spans}
+        if requested-available:
+            raise c.UNTWError(c.EXIT_CONFLICT,"CHAPTER_MISSING",str(sorted(requested-available)))
+        for hit in hits:
+            if hit["chapter_id"] not in requested:
+                outside.append(hit["chapter_id"])
+                outside_examples.setdefault(hit["chapter_id"], dict(chapter_id=hit["chapter_id"],
+                    line=hit["abs_line"], text=hit["matched_text"], context=hit["context"]))
+        hits=[h for h in hits if h["chapter_id"] in requested]
+    if not scan_source_reverse:
+        guards=c.read_negative_keep(workspace,nd)
+        loci={sp.chapter_num:c.protected_spans(guards,sp) for sp in rdr_spans}
+        lines={sp.chapter_num:c.physical_lines(sp.normalized_text) for sp in rdr_spans}
+        for hit in hits:
+            ch=hit["chapter_id"]
+            text=lines[ch][hit["line_index"]-1]
+            i,j=hit["span"]
+            hit["protected"]=any(n==hit["abs_line"] and text.count(value)==1
+                and 0<=text.find(value)<=i and j<=text.find(value)+len(value) for n,value in loci[ch])
+    file = "SOURCE_CLEAN.txt" if scan_source_reverse else reader.relative_to(bd).as_posix()
+    scenes = c.scene_page([dict(file=file,chapter_id=h["chapter_id"],line=h["abs_line"],
+                   span=h["span"],text=h["matched_text"],context=h["context"],protected=h.get("protected",False),
+                   parallel=h.get("target_context" if scan_source_reverse else "source_context"),aligned=h["source_context_aligned"]) for h in hits],args)
+    if out_p:
+        if out_p.exists():
+            raise c.UNTWError(c.EXIT_CONFLICT,"OUTPUT_ALREADY_EXISTS",str(out_p))
+        data=c.dump_jsonl_bytes(hits)
+        c.atomic_write_bytes(out_p,data,expected_before=None,allowed_root=bd/"staging")
+        if out_p.read_bytes()!=data:
+            raise c.UNTWError(c.EXIT_IO,"READBACK_SHA_MISMATCH",str(out_p))
+    return dict(status="OK",family_id=family_id,direction=direction,hits=len(hits),scenes=scenes,
+                outside_scope_total=len(outside), outside_scope_chapters=sorted(set(outside)), outside_scope_examples=list(outside_examples.values()),
+                out_path=str(out_p) if out_p else None)
 
 
 def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
@@ -1099,58 +895,31 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_sc = sub.add_parser("scan")
     p_sc.add_argument("--novel", required=True)
     p_sc.add_argument("--batch", required=True)
-    p_sc.add_argument("--out", required=True)
+    p_sc.add_argument("--out", required=True, help="Write JSON Lines (.jsonl)")
+    p_sc.add_argument("--draft",action="store_true",help="Require the active W4 draft")
 
     p_sw = sub.add_parser("sweep-family")
     p_sw.add_argument("--novel", required=True)
-    p_sw.add_argument("--batch", default=None)
-    p_sw.add_argument("--pattern-file", required=True)
-    p_sw.add_argument("--out", default=None)
+    p_sw.add_argument("--batch", required=True)
+    select = p_sw.add_mutually_exclusive_group(required=True)
+    select.add_argument("--pattern-file")
+    select.add_argument("--pattern", action="append", help="Repeat for each literal or expression")
+    p_sw.add_argument("--regex", action="store_true")
+    p_sw.add_argument("--side", choices=("source","reader"),default="reader")
+    p_sw.add_argument("--limit", type=int, default=10)
+    p_sw.add_argument("--offset", type=int, default=0)
+    p_sw.add_argument("--out")
+    p_sw.add_argument("--draft",action="store_true")
     p_sw.add_argument("--direction", choices=("target", "target_to_source_reverse"), default=None)
-    p_sw.add_argument("--posted-history", action="store_true", help="Read-only scan across POSTED chapters from CHAPTER_MAP.csv")
-    p_sw.add_argument("--edition", default=None)
     p_sw.add_argument("--chapters", default=None)
-
-    p_sp = sub.add_parser("sweep-posted")
-    p_sp.add_argument("--novel", required=True)
-    p_sp.add_argument("--pattern-file", required=True)
-    p_sp.add_argument("--edition", default=None)
-    p_sp.add_argument("--chapters", default=None)
-    p_sp.add_argument("--out", default=None)
-
-    p_cv = sub.add_parser("compact-view")
-    p_cv.add_argument("--novel", required=True)
-    p_cv.add_argument("--batch", required=True)
-    p_cv.add_argument("--in", dest="input", required=True)
-    p_cv.add_argument("--out", required=True)
-    p_cv.add_argument("--chapters", default=None)
 
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)
     with c.helper_lease(workspace, op=f"radar:{args.subcmd}"):
         if args.subcmd == "scan":
             res = cmd_scan(args, workspace)
-        elif args.subcmd == "sweep-posted":
-            res = cmd_sweep_posted(args, workspace)
-        elif args.subcmd == "sweep-family" and bool(getattr(args, "posted_history", False)):
-            if args.batch and args.out:
-                batch_res = cmd_sweep_family(args, workspace)
-                # Run Scope-2 historical POSTED sweep read-only without clobbering the batch sweep --out file
-                saved_out = args.out
-                args.out = None
-                try:
-                    hist_res = cmd_sweep_posted(args, workspace)
-                finally:
-                    args.out = saved_out
-                res = {**batch_res, "posted_history": hist_res}
-            else:
-                res = cmd_sweep_posted(args, workspace)
         elif args.subcmd == "sweep-family":
-            if not args.batch or not args.out:
-                raise c.UNTWError(c.EXIT_USAGE, "CLI_USAGE_ERROR", "sweep-family requires --batch and --out unless --posted-history is set.")
             res = cmd_sweep_family(args, workspace)
-        elif args.subcmd == "compact-view":
-            res = cmd_compact_view(args, workspace)
         else:
             raise c.UNTWError(c.EXIT_USAGE, "UNKNOWN_SUBCOMMAND", f"Unknown subcommand {args.subcmd}")
     return c.EXIT_OK, res, bool(args.json)

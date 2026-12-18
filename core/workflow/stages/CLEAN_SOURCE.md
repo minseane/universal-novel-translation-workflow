@@ -1,11 +1,13 @@
-# Stage `/clean-source` — Two-Phase Core Source Hygiene Engine
+# Stage `clean-source` — Standalone Two-Phase Source Hygiene Entry
 
-Runs as an independent pre-W1 hygiene pass over raw source files without invoking LLMs to rewrite original prose.
+`clean-source` invokes UNTW's deterministic, non-LLM two-phase source hygiene pass independently before `W1` (or on demand when onboarding a noisy raw file). All full source-integrity rules, profile-aware guards, boundary inspection craft, and witness policies live in [W1_SOURCE.md](W1_SOURCE.md) — follow that contract as the single source of truth.
 
-## Mandatory Two-Phase Flow (`--dry-run` -> User Confirm -> `--apply`)
-1. **Phase 1 (`--dry-run`):** Run `python -B untw.py batch --json clean-source --novel <id> --source <file> --dry-run`.
-   - Uses frozen `NOVEL_PROFILE.json#effective_config.hygiene_patterns` (never live-linked to upstream presets).
-   - Runs statistical line-frequency watermark detection, duplicate-chapter hash detection, `starts_with_heading` guard protecting 2-in-1 chapters (`二合一`), and `per_chapter_retention_check` (`> 3%` non-whitelist drop halts fail-closed with exit `3`).
-2. **Phase 2 (`--apply --plan-sha <64-hex>`):** Pass the exact `plan_sha256` from the approved `--dry-run` preview (`removed_preview`, `source_sha256`) to write cleaned output strictly under `novels/<id>/SOURCE/CORRECTED/`. Watermark detection counts and strips boundary lines (`[:3]`/`[-5:]`) only — interior prose lines are preserved.
-   - **Immutable Originals:** `SOURCE/ORIGINAL/` and `SOURCE/WITNESSES/` are NEVER modified.
-   - **Incremental Re-Clean Guard:** Refuses to clean or renumber chapters `<= max_posted_ch` (exit `5`).
+## Standalone Two-Phase Invocation (`--dry-run` -> User Confirm -> `--apply`)
+1. **Preview (`--dry-run`):** `python -B untw.py batch --json clean-source --novel <id> --source <file> --dry-run`
+   - Evaluates raw pre-normalization lines against frozen `NOVEL_PROFILE.json#effective_config.hygiene_patterns`, shows exact proposed removals/changes, guards 2-in-1 chapters (`二合一`), preserves intentional blank lines, ruby, and profile punctuation, and halts fail-closed if non-whitelist retention drops `> 3%`.
+2. **Apply (`--apply --plan-sha <64-hex>`):** Pass the approved `plan_sha256` from `--dry-run` to write cleaned output strictly under `novels/<id>/SOURCE/CORRECTED/`.
+
+## Invariants
+- `SOURCE/ORIGINAL/` and `SOURCE/WITNESSES/` are strictly immutable.
+- Compare editions and keep cleanup scoped to the requested interval; inspect both sides of any suspicious heading or boundary (never strip lines by frequency alone).
+- Preserve deliberate locks; historical publication alone grants no authority to alter a source file.

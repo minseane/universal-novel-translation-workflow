@@ -1,7 +1,7 @@
 # Target Language Style Guide — Turkish (`tr`)
 
 > **Authorities:** Türk Dil Kurumu (*TDK Yazım Kılavuzu* — *Kesme İşareti*, *Büyük Harfler*, *Bağlaç olan de/da/ki*), Boğaziçi University EAMT 2023 (*English–Turkish Literary MT*), Göksel & Kerslake (*Turkish: A Comprehensive Grammar*), and Unicode CLDR `tr`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -19,7 +19,7 @@ Turkish has four unique mechanical traps that break naive string matching and st
    - Meaning "also/too" (`de / da`, NEVER `te/ta`!): **SEPARATE word** (`O da geldi.`, `Ben de bilmiyorum.`).
    - Locative "in/at/on" (`-de/-da/-te/-ta`): **ATTACHED suffix** (`Evde kaldı.`, `Savaşta öldü.`).
    - Interrogative particle **`mi / mı / mu / mü`**: ALWAYS **SEPARATE word** (`Geldin mi?`, `Doğru mu?`), even though it harmonizes with the preceding vowel!
-4. **Dialogue Typography:** `"..."` (`“...”`) OR Turkish *uzun çizgi* (`— `) at line start (lock ONE at `/new`); internal thoughts in *italics* or `'...'`.
+4. **Dialogue Typography:** `"..."` (`“...”`) OR Turkish *uzun çizgi* (`— `) at line start (lock ONE at `NEW`); internal thoughts in *italics* or `'...'`.
 
 ---
 

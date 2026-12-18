@@ -1,7 +1,7 @@
 # Target Language Style Guide — Hindi (`hi`)
 
 > **Authorities:** Central Hindi Directorate (केंद्रीय हिंदी निदेशालय — *देवनागरी लिपि तथा हिंदी वर्तनी का मानकीकरण*), Microsoft Hindi Localization Style Guide, Pratilipi & Indian literary publishing norms, and Unicode CLDR `hi`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 

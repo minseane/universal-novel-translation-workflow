@@ -1,109 +1,91 @@
-# Start Here — UNTW Operator Guide
+# Translate a book with UNTW
 
-> 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly or download and drop into your AI editor chat for a fast visual walkthrough.
+[Quick Start in English](docs/QUICK_START_EN.pdf) · [Tiếng Việt](docs/QUICK_START_VI.pdf) · [Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md)
 
-Welcome to **Universal Novel Translation Workflow (`UNTW`)**. You never need to memorize CLI flags — talk to your AI assistant in your own language and let UNTW's zero-dependency Python helpers guard your files behind the scenes.
+## Start with a scene
 
----
+Open the folder containing `untw.py` in an AI app that can read files and run Python (`3.11`–`3.15`, standard library only). For phone-only use, follow Variant B in [Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md). On the first task, the assistant verifies what your host can actually run (files, Python commands, subagents, lookup) without bypassing OS or editor confirmations.
 
-## 1. Quick Verification (30 Seconds)
+During `NEW`, the assistant runs up to two focused discovery turns (routine clarifications do not count as extra turns), confirms the proposed setup **once before initializing**, creates the project once, verifies it once, and shows the next step. Try a request adapted to your book and language pair:
 
-Need the visual overview first? Open the Quick Start PDF ([English](docs/QUICK_START_EN.pdf) · [Tiếng Việt](docs/QUICK_START_VI.pdf)). Make sure Python `3.11–3.15` is installed, then run:
+> **NEW (zh → vi)** Lantern Ferry, Chinese to Vietnamese. I translated through chapter 700. Here is the last scene and a newer edition. Find where the story continues. Keep directed pronouns accurate (`chúng ta` vs `chúng tôi` by listener inclusion, `祂` as `Ngài`, sect seniority `师兄/师姐`), keep `一亿` as `100 triệu`, and separate proper-noun titles from ordinary verb uses before translating the batch.
 
-```bash
-python -B untw.py --help
-python -B untw.py diagnose --json
-python -B tools/lint_harness.py --strict
-python -B tools/sync_agent_bridges.py --check
-```
+> **NEW (ja → en)** Japanese Light Novel to English, chapters 11–15. Attached: raw source, glossary, and chapter 10’s ending. Keep dual-meaning ruby/gikun intact (`｜怪物《ともだち》` — kanji “monster” vs reading “friend”), track bare `「...」` speaker chains, preserve sudden `敬語` drops, and flag the moment she shifts from surname-plus-honorific to given name (`呼び捨て`).
 
-All four commands require **zero pip packages** and work identically on Windows, macOS, and Linux. Always run from a full UNTW workspace (`git clone` or extracted Release `source.zip`); if you optionally install the Python package locally (`pip install --no-deps .`), pass `UNTW_ROOT=<workspace>` or `--workspace <workspace>`.
+> **NEW (ko → zh)** Korean Murim/Hunter novel to Traditional Chinese. Separate spoken `"..."` dialogue from silent `'...'` thoughts, treat `[시스템 알림]` status boxes as UI channels rather than chapter headings, distinguish archaic `하오체` martial speech from modern Hunter chat, and verify Hanja roots (`화산파` → `華山派`, `검기` → `劍氣`) before locking names.
 
-> **If something goes wrong at any stage (`/new` -> `W6`):** Run `python -B untw.py diagnose --json` first (100% read-only — zero file writes or locks). If Python itself (`3.11–3.15`) is missing or `untw.py` cannot start (Class 0 bootstrap issue), check `python --version`, confirm you are inside the UNTW folder containing `core/WORKSPACE.json`, and follow [UPGRADE.md](UPGRADE.md) or [core/workflow/COMMUNICATION_PROTOCOL.md](core/workflow/COMMUNICATION_PROTOCOL.md) — your `novels/` and `user_config/` folders stay untouched.
+For a new book, include the source file, language pair, genre, and any voice preferences; UNTW seeds from its [3D Preset Library](presets/README.md) (`4` source languages × `16` target languages × `7` genres plus on-demand [Rare Cases](presets/RARE_CASE_INDEX.md)) while keeping your book’s choices isolated. For a book already in UNTW, give its folder and where to resume. To split or convert a file only, ask for just that task and specify what to preserve.
 
----
+If setup stalls, ask your assistant to check Python `3.11`–`3.15` and run `python -B untw.py diagnose --json` (read-only) in the extracted folder.
 
-## 2. Starting a Novel (`/new`)
+## Work through the next chapters
 
-### Minimal Input Example
-Type `/new` in chat. Your assistant asks for just 4 fields:
-1. Novel title / short ID (e.g. `starlight_chronicle`)
-2. Source & target languages (e.g. `ja -> en`, `zh -> vi`, `ko -> en`, `en -> vi`)
-3. Primary genre (plus up to 2 optional secondary mixins)
-4. Path to your source file (`.txt`, `.md`, `.epub`, or `.docx`)
+Each stage has a clear completion point and stopping rule so you stay in control without unnecessary gates:
 
-### Rich Input Example
-You can also paste everything in one message — including an existing glossary, preferred pronoun pairs, or a second witness edition:
-> `/new "Chronicles of Dawn" (zh -> vi, fantasy_xianxia_xuanhuan + scifi_mystery_thriller), source at ./novels/dawn/SOURCE/ORIGINAL/raw.txt, Lane A TBL, EPUB + Markdown export.`
+| Stage & command | What must finish | Stopping point & how work continues | Example request |
+| --- | --- | --- | --- |
+| **Setup · `NEW`** | Up to two discovery turns, one initialization, one setup verification. | **Confirm setup once before initialization.** Follow-up Q&A does not count as an extra discovery turn. Reports results and the next path. | “Adopt this book from chapter 701, compare the newer edition, and show the proposed profile before creating files.” |
+| **Source · `W1`** | Identify the edition, inspect and clean source, split/build the chapter map, and verify the real chapter range. | **Always report and wait for W1 sign-off**, even on clean source. If W1 and W2 were requested together, continue straight into W2 in the same session after sign-off. | “Match chapter 701 to the end of 700. Keep author notes, flag suspected ads, and check for skipped or duplicated headings.” |
+| **Voice & terms · `W2`** | Read 100% of the range, research and self-check terminology, resolve well-grounded items, and present real choices with a recommended default. | **Wait for W2 sign-off**, then apply decisions and emit the exact W3 inputs. | “Compare names with my glossary. Keep Captain on duty and May at home. Flag edition differences and ambiguous compounds.” |
+| **Translate · `W3` (External app)** | Deliver the external app pack, wait for the returned draft, run technical validation, and bind immutable `RAW0`. | Wait for the actual returned draft before continuing. Never claim an external app imported or translated chapters when only the pack was created. | “Prepare the W3 input pack for my translation app, then validate and lock `RAW0` once I return the draft.” |
+| **Translate · `W3` (Direct)** | One translator drafts a **5-chapter sample** from the start of scope (or the full batch if shorter). | **Wait for sample feedback/sign-off** on each batch unless you explicitly ask to translate straight through (`--direct`). Revise the sample, pass updated guidance forward, and translate the rest continuously. | “Draft the first 5 chapters directly and keep the sentences short as the river rises. Wait for my notes before continuing.” |
+| **Bilingual review · `W4`** | Open a **fresh session after W3**. Proactively review 100% of `SOURCE` ↔ target (target-reader readability is built into this pass; no separate blind-reader pass), patch the W4 draft, and run **Independent QA Option A** on the real baseline-to-candidate diff plus consequential `KEEP`s. | **Always report and wait for W4 sign-off**, even when zero disputes remain. Sign-off commits the verified draft to `CURRENT`. Feedback raised during W4 is resolved right inside W4. | “Check who returns the lantern to whom, keep good lines intact, and run independent QA on all actual changes and risky keeps.” |
+| **Revise & export · `W5`** | Apply targeted edits on live current text and/or export or prepare publishing. Use a dedicated session for full multi-turn work. | Execute only the requested scope, even months after a batch closed. Never expand chapter scope or remote permissions automatically. | “I edited the ending in this copy. Fix the same address slip across chapters 701–710 and export only 701 and 703. Keep 702 on hold.” |
+| **Learn · `W6`** | Use a dedicated session for full learning; apply small lessons in place. | Not required after every export. Updates only authorized project files and reports verified effect plus limits. | “Remember the sisters’ on-duty names for this book, keep the flashback exception, and check the next delivery brief.” |
 
-### Two-Stop Onboarding Rhythm
-- **Stop 1:** Reviews encoding/EOL/PUA probe results (or existing files during **Project Adoption**, explicitly distinguishing unpublished translated drafts from truly `POSTED` chapters rather than locking all old translations automatically), selects from `4` source + `16` target + `7` genre 3D presets (or custom presets in `user_config/presets/`), chooses W3 lane (`Lane A` external tool vs `Lane B` `agent_direct`), QA mode (`full_mode` vs `light_mode`), export format (including `every_n_chapters` custom splits), and confirms your novel stays **Local-First by default** (`Data-Egress Gate`).
-- **Stop 2:** Confirms the generated `novels/<id>/` folder (1-time frozen preset seed + preset snapshot for safe future `/upgrade` refreshes, `MASTER_GLOSSARY.json` clean or populated via `new-adoption`), gives plain-language external tool tips, and hands off to `/clean-source` or `/w1`.
+**Purpose determines the stage.** If you message during a W4 review of chapters 601–700 (“Why does chapter 623 use inclusive *we* with an outsider?”), the assistant evaluates that scene, sweeps the same root cause across the active scope, and finishes W4—no session switch, extra turn, or extra gate required. If you return a month later to fix that line and re-export chapters 620–630, the assistant handles it directly in W5 with the same scene-first editing method and your exact requested scope.
 
----
+**Live edits and older copies stay usable.** In W5, existing manual edits are treated as live input: the assistant checks meaning against `SOURCE`, honors active instructions, settled choices, occurrence exceptions, and before-text checks, and corrects real errors within scope without policing who edited a line. Archived delivered copies (such as referenced posted chapters) and standalone Reader files you hand over are handled directly while preserving the original—without forcing re-import, re-approving W4, or hunting for old pass stamps. An unapproved draft is never promoted to signed-off `CURRENT` on its own.
 
-## 3. Choosing Your W3 Translation Lane
+Open every delivered file and verify chapter headings, first and last lines, notes, and omissions. Exporting a local file never posts to a website.
 
-| Lane | Best For | Supported Formats |
-|---|---|---|
-| **Lane A (`external_adapter`)** | Large books (`500–5,000+` chapters) using dedicated translators + API keys | `tbl` (3-file bundle), `ainiee` (4 JSON tables), `linguagacha` (flat JSON + `text_preserve`), `galtransl` (TSV `GPT字典.txt`), `generic_csv_md`, or pure declarative JSON `custom` (`user_config/adapters/*.json`) |
-| **Lane B (`agent_direct`)** | Pilots, short/medium batches, or ADE subscriptions without external apps | Built-in `w3-chunk-translator` supporting `sequential`, `parallel_frozen`, and `continuous_work_order` (`w3-record` / `--shared-global` / `validate-w3-chunk --check-only`), `prev_scene_v2` bundles, `w3-next --reclaim` resume, and mandatory fresh-context `W4` review (`build-review-pkg`) |
+## Pause, resume, or switch devices
 
-Switch lanes anytime per batch by saying *"Run this batch with Lane B direct translation"* or *"Switch this batch to AiNiee"*.
+> Pause Lantern Ferry. Tell me what was saved, which chapter was reviewed last, and what still needs my decision.
 
----
+In the next chat, name the book folder and the next task. `batch resume` is read-only and reports exact state before any write; after an interruption, the assistant reconciles existing sessions, read-only transcripts, and on-disk files (**RESUME FIRST — RE-DISPATCH LAST**) instead of repeating finished slices. If a write was interrupted with a pending WAL intent, keep both copies and compare them before running explicit recovery (`batch recover`).
 
-## 4. On-Demand Utilities (`0` Overhead Until Called)
+For **Gemini Tasks**, use the shared instructions plus **Variant A** (PC Hybrid) or **Variant B** (phone-only) in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). You do **not** need to pre-split source files into 100-chapter / 8 MB chunks just to use Google Drive; only prepare smaller chapter slices on PC if your phone cannot open a very large file. Temporary sandbox drafts can disappear—authorize an interim save separately if needed. At session end, review the verified files, exact destination, and replacements before confirming Drive upload; approving wording alone does not authorize uploading. Work sequentially on the same book between PC and Cloud, and replace the entire saved Skill once per account after upgrading.
 
-1. **Lock Your Manual Edits — `/save-edits`** *(or "Save the edits I just made to Reader_CURRENT.txt")*
-   - Runs `python -B untw.py patch sync-manual-edit --novel <novel_id> --batch <batch_id>`.
-   - Protects every manually edited sentence with **`E_reverts_fix`** (`actor: "user_manual_edit"`) so AI reviewers never overwrite your phrasing, while blocking accidental edits to `POSTED` chapters.
-   - At the start of `/w5`, if UNTW detects unsynced disk changes, it asks one quick question before exporting.
-2. **Two-Scope Surgical Errata for `POSTED` Chapters, Intentional `bulk-replace` & Hybrid / Mobile-Only**
-   - **Scope 1 (in-scope / authorized chapters):** Automatically backs up the pre-edit snapshot under `history/posted_readers/`, applies atomic WAL patches (`apply-reader`, `sync-manual-edit`, or Python `bulk-replace`) with `--ceo-override --reason "..."` (or `--ceo-override-posted --reason "..."`), and supports discrete `--chapters 102,107,144` plus `--publish-only` scoped export (no duplicate `FULL_Reader.txt`).
-   - **Scope 2 (older published chapters outside the current batch):** Always scans read-only first (`python -B untw.py radar sweep-posted --novel <id> --term "..."`) and asks explicit user confirmation before expanding edits.
-   - **Mobile-Only / Hybrid, Complete System Bootstrap & Antigravity Remote Control:** Run zero-PC on phone + Google Drive + Gemini Tasks (**Variant B** in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md)), sync your existing PC folder via Drive Desktop (**Variant A: PC Hybrid**; optional sharing: share the same folder with Editor access and create the Skill on each additional Google account), or control your running Antigravity PC remotely in 3 steps (Settings -> Remote Control -> `https://antigravity.google.com` -> Remote tab). In Gemini Tasks (both PC Hybrid & Mobile-Only, Main & subagents), AI **hydrates the entire canonical lightweight working system** at session start (bounded parallel downloads, 0-byte file materialization when Drive size is 0, exact relative paths, verified `diagnose OK`) plus the active novel's complete lightweight authority files, then fetches heavy `novels/` source/history data selectively (`PINNED_PRIMARY` uses pinned canonical corrected source without eager `ORIGINAL`/`WITNESSES`, reuses valid sandbox files in-session, and excludes other novels, `.git/`, caches, `_drive_superseded/`, `_gemini_tasks/`, and unrelated history/exports; Gemini Tasks builds and reuses `_gemini_tasks/CORE_HYDRATION.zip` with 2-point live `SYSTEM_VERSIONS.json` checks against mixed-generation drift). *Runtime note:* Gemini Tasks sandbox may enforce `POLICY_DECISION_DENY` on direct Hako network calls (do not bypass; run Hako crawl/publish on PC or use `publish_bundle.json` Cloud -> PC handoff). Upgrade in place anytime with `python -B untw.py upgrade --zip <release.zip>`.
-
----
-
-<a id="hako"></a>
-
+## Posting copies
 ### Optional Hako publishing
 
 > “Preview chapters 21–24 for volume 2. Keep the note in chapter 22 at the same phrase. Wait before posting.”
 
-Name the novel and the change. The assistant prepares the files, checks the volume and chapter IDs and shows the proposed changes. Keep chapters that require rich formatting or anchored notes out of a plain-text batch.
+Name the novel and the change. The assistant checks the live destination, volume, and chapter IDs, prepares the request, and shows the proposed changes before any remote write. Keep chapters that require rich formatting or anchored notes out of a plain-text batch.
 
 | Goal | What the assistant does |
 | --- | --- |
-| Retrieve authorized text | Preview the table of contents, select volumes, a range or individual chapters, resume or update a saved download, and rebuild TXT, Markdown or EPUB 3 offline. |
-| Preserve notes | Place `[[note: explanation]]` after the phrase. Keep notes inline, collect endnotes or omit notes from the export on request. EPUB 3 supports linked footnotes. |
-| Publish and revise | Create one chapter or upload a batch of 1–20 plain-text chapters up to 5 MB. Update existing chapters by ID, move or reorder chapters, and create, edit, reposition or remove notes. |
-| Manage volumes and deletions | Create, rename and reorder volumes. Delete only empty volumes. Send one deletion request per chapter ID and distinguish a pending moderator request from a confirmed deletion. Never remove comments automatically. |
+| Retrieve authorized text | Preview the table of contents, select volumes, a range, or individual chapters, resume or update a saved download, and rebuild TXT, Markdown, or EPUB 3 offline. |
+| Preserve notes | Place `[[note: explanation]]` after the phrase. Keep notes inline, collect endnotes, or omit notes from the export on request. EPUB 3 supports linked footnotes. |
+| Publish and revise | Create one chapter or upload a batch of 1–20 plain-text chapters up to 5 MB. Update existing chapters by ID, move or reorder chapters, and create, edit, reposition, or remove notes. |
+| Manage volumes and deletions | Create, rename, and reorder volumes. Delete only empty volumes. Send one deletion request per chapter ID and distinguish a pending moderator request from a confirmed deletion. Never remove comments automatically. |
 
-**Mobile-Only** users can prepare exports and post manually in a browser. With **Hybrid**, hand the bundle to the PC and verify its SHA-256 before use. **On PC**, authenticated actions require Playwright and a local browser profile outside synced folders. Keep passwords and cookies out of chat.
+**Mobile-Only** users prepare readable exports and post manually in a browser. With **Hybrid**, hand the bundle to the PC and verify its SHA-256 separately before use. **On PC**, authenticated actions require Playwright and a local browser profile outside synced folders. Keep passwords and cookies out of packets, chat, and Drive.
 
-Review the target and changes before submission. If the outcome is unclear, the assistant stops to reconcile it without retrying. Exporting a file leaves publication status unchanged.
+Review the target and proposed changes before submission. After each submission, the assistant re-reads the live server state; if the outcome is uncertain or drifted, it stops to reconcile without blindly retrying. Exporting a file leaves publication status unchanged.
 
 <details>
-<summary>Preview commands for operators</summary>
+<summary>Operator CLI quick reference (W1–W6, recovery, and Hako)</summary>
 
-Check `publish --help` first. If `manage` is unavailable, stop after export. For novel `N` and a fresh run ID `RUN`, the assistant prepares `novels/<novel_id>/staging/RUN/request.json` and runs `python -B untw.py publish manage --novel N --packet RUN` to produce `prepared.json`. Add `--apply` only with consent covering the exact data and operation. For updates to multiple mapped IDs, use a separate `update.json` packet with `publish sync --novel N --batch B --packet RUN`.
+All novel commands accept `--novel <id>` (and `--batch <id>` where batch-scoped). Run `python -B untw.py <group> --help` for full options.
+
+- **Diagnostics & recovery:** `python -B untw.py diagnose --json` (read-only) · `python -B untw.py batch resume --novel N --batch B` (read-only) · `python -B untw.py batch recover --novel N --intent <filename>`
+- **W1 Source:** `python -B untw.py batch start --novel N --range <R>` · `python -B untw.py batch check-source --novel N --batch B --build-map [--exclude-chapters <list> --reason "..."]`
+- **W2.** Open a source window, compare candidate names against the project with `batch glossary-query`, then apply approved terms and inspect the W3 delivery.
+- **W3 Translation:** `python -B untw.py batch w3-next --novel N --batch B --chunk-id <ID> --chapters <spec> [--lines START END] [--sample-guidance <F>] [--direct] [--reissue]` (emits `input.md`, brief, and separate output path) · `python -B untw.py integrity validate-w3-chunk --novel N --batch B --chunk-id <ID> --output <F> [--newterms <TSV>]` · `python -B untw.py batch w3-record --novel N --batch B --chunk-id <ID> --output <F> [--newterms <TSV>]` · `python -B untw.py integrity merge-w3-direct --novel N --batch B` · `python -B untw.py integrity intake-raw0 --novel N --batch B --raw0 <F>`
+- **W4 Review & sign-off:** `python -B untw.py batch begin-w4 --novel N --batch B [--chapters <spec>] [--reopen]` (creates `staging/W4.txt` and `W4.json`) · `python -B untw.py batch slice-window --novel N --batch B --mode w4-semantic --chapters <spec> --out-dir <DIR>` · `python -B untw.py patch apply-reader --novel N --batch B --draft --patch-file <F>` · `python -B untw.py batch build-review-pkg --novel N --batch B --out-dir <DIR> [--keep <F>]` (`{chapter_id, line}, include text when reusing a selection` array; emits `independent.json`) · `python -B untw.py batch accept-w4 --novel N --batch B --accept <draft_sha256>` (writes `CURRENT` after sign-off) · `python -B untw.py batch close --novel N --batch B [--completed preparation|draft|reader]`
+- **W5 and W6.** Use `patch apply-reader` for accepted prose and `export w5-export` for the requested output. Carry a recurring lesson into project knowledge only where it changes a future decision.
+- **Optional Hako publishing:** Check `python -B untw.py publish --help` and `publish doctor` first. If `manage` is unavailable, stop after export. For novel `N` and a fresh run ID `RUN`, prepare `novels/<novel_id>/staging/RUN/request.json` and preview via `python -B untw.py publish manage --novel N --packet RUN` (`prepared.json`). Pass `--apply` only after explicit approval covering the exact operation and bytes. For mapped multi-chapter updates, use a separate `update.json` with `python -B untw.py publish sync --novel N --batch B --packet RUN`.
 
 </details>
 
 ---
 
-## 5. Operator Preferences, Offline Update Reminder & Optional Tools
+## Keep your book settings
 
-- **Operator Preferences & Offline Update Reminder:** Communication stays clear, human-first, and complete by default (no `/level` tiering). Preferences (`language_proficiency`, `session_habit`, default lane/QA, `tool_decisions`) live in git-ignored `user_config/USER_PREFERENCES.json` and never weaken safety invariants. UNTW also includes a 100% offline (zero network calls) 21-day update reminder checked only between batches (start of `/w1` or after closing `/w5`/`/w6`, never during `/new` or `/w2–/w4`), which resets automatically after `/upgrade` and can be disabled anytime (`prefs-set --update-reminder off`).
-- **Rare-Case Cold-Shelf:** For unusual source/formatting situations (mixed-language quotes, stat tables, split scenes, verse, non-standard numbering), your assistant consults [presets/RARE_CASE_INDEX.md](presets/RARE_CASE_INDEX.md) on demand without cluttering normal batches.
-- **PDF & Rich Format Inputs:** UNTW's stdlib core handles `.txt`, `.md`, `.epub`, and `.docx` natively (`batch.py convert-source --preview-scope`). For `.pdf` manuscripts, install an optional external `markitdown-mcp` server in your ADE to convert PDF -> Markdown before `/new`.
-- **Large Lore / Wiki Query (Optional `nlm` CLI behind `Data-Egress Gate`):** Private novels stay **Local-First by default**. UNTW never auto-runs `nlm login` or uploads files silently. To opt in for a specific novel, create and approve `novels/<id>/staging/egress_consent.json` verified by `python -B untw.py integrity check-egress-consent --novel <id> --service <service_name> --files <relpath>`.
-- **Clean-Front Independent Review (`W4` & `W6`):** Gate reports (`batch.py render-gate-report`) keep human-readable Markdown clean (`100%` of finding IDs and full original/revised wording preserved; technical verification manifests stored separately in JSON). Independent QA uses **1 focused, independent reviewer** (`ON` by default in `full_mode`, optional `OFF` toggle for fast runs, forced `OFF` in `light_mode`) with honest verification labels (`INDEPENDENT_VERIFIED`, `FULL_SEMANTIC_MAIN_ONLY`, `SPOT_CHECKED`) and a strict objective-defect firewall. You can also save per-novel or workspace defaults (`batch.py prefs-set --scope workspace|novel`) and review policy-driven multilingual slang/profanity advisories before exporting.
+You can ask for shorter replies, a different review preference, or scoped conventions for a specific arc anytime. All book data (`novels/<novel_id>/`) and personal preferences (`user_config/`) stay separate from UNTW Core. When you are ready to update UNTW, ask `upgrade` to preview the release files against your installation and verify your backup first. See [Upgrading](UPGRADE.md) before switching versions.
 
----
-
-## 6. Output Ownership
+## Output Ownership
 
 UNTW claims no copyright or copyleft over user source texts, glossaries, style guides, or translated outputs solely because they were generated or processed with UNTW. All rights and obligations in the underlying source works, third-party materials, and any output containing substantial portions of UNTW program code remain governed by their respective terms.

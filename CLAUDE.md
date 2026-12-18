@@ -1,9 +1,12 @@
 # Claude Code Bridge — UNTW
 
-Read `AGENTS.md` and `.agents/rules/untw-safety-invariants.md` in full before executing any workflow command (`/new`, `/clean-source`, `/w1`..`/w6`, `/save-edits`, `/upgrade`).
+Read `AGENTS.md` and `.agents/rules/untw-safety-invariants.md` in full before executing any workflow command (`NEW`, `clean-source`, `W1`..`W6`, `upgrade`).
 
 - Canonical rules & command map: `@AGENTS.md`
 - Safety invariants: `@.agents/rules/untw-safety-invariants.md`
 - Skills: `.agents/skills/untw-*/SKILL.md`
-- Generated Claude subagents: `.claude/agents/*.md` (synchronized via `python -B tools/sync_agent_bridges.py --check`)
-- Interrupted-dispatch rule: **RESUME FIRST — RE-DISPATCH LAST** (`runtime sessions -> read-only transcripts -> disk receipts`; never restart resumable sessions or assume peer QA covered an interrupted stream).
+- Generated Claude subagents: `.claude/agents/*.md` (verify via `python -B tools/sync_agent_bridges.py --check`)
+- CLI & recovery: `python -B untw.py --help` · read-only `diagnose --json` and `batch resume` · explicit WAL recovery `batch recover --novel <id> --intent <filename>` · release upgrades via `integrity upgrade-zip` / `upgrade-recover` (no retired `system-recover` or update-reminder gates).
+- Host permissions: verify real file, shell, subagent, and lookup access on the first task; never infer usability from listed tool names or bypass host confirmations.
+- Ownership & QA: one integrator owns canonical writes; W4 runs in a fresh session with bilingual review + integrated target-only w4-native spot check + real baseline-to-candidate Independent QA Option A (separate `w4-blind-reader` retired; never label self-review as independent).
+- Interrupted-dispatch rule: **RESUME FIRST — RE-DISPATCH LAST** (`runtime sessions -> read-only transcripts -> disk state & receipts`; never restart resumable sessions or assume peer QA covered an interrupted slice).

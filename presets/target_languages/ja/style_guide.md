@@ -1,7 +1,7 @@
 # Target Language Style Guide — Japanese (`ja`)
 
 > **Authorities:** Japanese literary publishing standards (JIS X 4051 / Bunka-cho & commercial LN/bunko typesetting norms), Unicode CLDR `ja`, and ANLP 2026 (`C9-23.pdf`) / WMT literary Japanese evaluation research.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -13,8 +13,8 @@
   - Unspoken internal thought/asides: unquoted narration, `（...）`, or `『...』` locked consistently.
   - Ellipsis & Dash: Always **two characters (`……` and `――`)**, never a single `…` or `―`!
   - Fullwidth exclamation/question marks (`！`, `？`): Follow with a **fullwidth space (`　`)** when continuing within the same sentence (`「嘘だろ！？　本当か？」`), except directly before a closing bracket (`「本当か？」`).
-- **Paragraph Indentation (`[STYLE_OPTION]`):** Traditional print uses a leading fullwidth space (`　`) on narrative paragraphs (NOT on lines beginning with `「` or `『`); modern webnovels often omit leading spaces — lock once at `/new`.
-- **Narration Style Lock (`常体` vs `敬体`):** Lock plain literary **`だ・である` (`常体`)** (95%+ of novels) vs polite **`です・ます` (`敬体`)** (certain first-person cozy/epistolary voices) once at `/new` and NEVER mix them accidentally in narration!
+- **Paragraph Indentation (`[STYLE_OPTION]`):** Traditional print uses a leading fullwidth space (`　`) on narrative paragraphs (NOT on lines beginning with `「` or `『`); modern webnovels often omit leading spaces — lock once at `NEW`.
+- **Narration Style Lock (`常体` vs `敬体`):** Lock plain literary **`だ・である` (`常体`)** (95%+ of novels) vs polite **`です・ます` (`敬体`)** (certain first-person cozy/epistolary voices) once at `NEW` and NEVER mix them accidentally in narration!
 
 ---
 
@@ -34,7 +34,7 @@ Japanese readers expect **sharp, distinct character voices** encoded through fir
 
 ## 3. Proper Nouns, Kanji/Katakana & Genre Conventions
 
-- **Proper Nouns by Source (`[STYLE_OPTION]` lock at `/new`):**
+- **Proper Nouns by Source (`[STYLE_OPTION]` lock at `NEW`):**
   - **`zh`:** Keep authentic Kanji for Chinese historical/xianxia names (`李白`, `青蓮剣`), converting Simplified Chinese characters cleanly to standard Japanese Jōyō/Jinmeiyō Kanji where appropriate (`剣` not `剑`, `竜/龍` not `龙`, `戦` not `战`, `広` not `广`, `図` not `图`, `霊` not `灵`, `気` not `气`) — **NEVER leave raw Simplified Chinese glyphs (`这`, `们`, `剑`, `灵`) inside Japanese prose (`[HARD]`)!** Supply Katakana Pinyin or Onyomi ruby on first appearance per genre convention.
   - **`ko`:** Transliterate Korean personal names into standard Katakana (`キム・ソジン`, `パク・ジヌ`); in Murim, lock Katakana vs Kanji+ruby once.
   - **`en`:** Transliterate Western names into natural Katakana (`アーサー`, `エレナ`, `アリス`), using middle dot `・` between given and family names (`アーサー・ペンドラゴン`).

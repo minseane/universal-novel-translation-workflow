@@ -1,7 +1,7 @@
 # Target Language Style Guide — Arabic (`ar`)
 
 > **Authorities:** *Library of Arabic Literature Handbook for Editor–Translators* (v5, 2024), Modern Standard Arabic (*Al-Fuṣḥā / الفصحى*) literary publishing norms, W3C EPUB 3 RTL specification (`dir="rtl"` & `page-progression-direction="rtl"`), Unicode CLDR `ar`, and Arabic literary AI-TL comparative studies (FLS / JLT 2025).
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -11,7 +11,7 @@
   - Use clean, vivid literary **Modern Standard Arabic (`الفصحى`)** across narration and dialogue so readers across the entire Arab world enjoy a unified literary voice. **NEVER mix regional colloquial dialects** (Egyptian, Levantine, Gulf `العامية`) into MSA prose unless the Operator explicitly locks a dialect choice (`[STYLE_OPTION]`).
 - **`[HARD]` Arabic Punctuation Marks (NEVER Mix Latin `,` `;` `?`!):**
   - Use **Arabic comma `،` (U+060C)**, **Arabic semicolon `؛` (U+061B)**, and **Arabic question mark `؟` (U+061F)** — NEVER leave Latin `,`, `;`, or `?` inside Arabic sentences!
-  - Dialogue quotes: guillemets `«...»` or `"..."` (or `— ` dash dialogue in Arabic print novels — lock ONE at `/new`).
+  - Dialogue quotes: guillemets `«...»` or `"..."` (or `— ` dash dialogue in Arabic print novels — lock ONE at `NEW`).
   - **No space before `،` `؛` `؟` `!` `.` `:`**; space AFTER them (`قال: «هل أنت متأكد؟»`).
 - **`[HARD]` RTL & BiDi Integrity (EPUB 3 & Mixed Latin/Numbers):**
   - `rtl: true` mandates `dir="rtl"` on `<html>` (`chXXXX.xhtml`, `nav.xhtml`) and `page-progression-direction="rtl"` on `<spine>` in EPUB 3 exports.

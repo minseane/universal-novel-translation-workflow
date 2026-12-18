@@ -8,10 +8,16 @@ from typing import Any
 
 from core.workflow.adapters._base import (
     BaseAdapter,
+    _term_aliases,
     active_projected_terms,
-    always_inject_cast_gender_block,
+    build_cast_block,
     build_target_language_guidance,
+    contextual_notes,
+    scene_readable_terms,
+    verify_cast_block,
+    verify_context,
     verify_projected_glossary_semantics,
+    verify_target_language_guidance,
 )
 from core.workflow.tests.validate_schemas import strict_json_loads
 
@@ -37,7 +43,16 @@ class AiNieeAdapter(BaseAdapter):
         dest_src = out_dir / "SOURCE_CLEAN.txt"
         dest_src.write_bytes(src_bytes)
 
-        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
+        raw_terms = master_glossary.get("terms") or []
+        terms = active_projected_terms(raw_terms, source_text=src_text, include_branch_c=False)
+        readable_terms = scene_readable_terms(raw_terms, source_text=src_text)
+        notes = list(contextual_notes(readable_terms))
+        clean_style = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+        context_block = (
+            "Use the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
+            if notes
+            else ""
+        )
         prompt_dict: list[dict[str, str]] = []
         exclusion_list: list[dict[str, str]] = []
         seen_exclusions: set[str] = set()
@@ -52,10 +67,9 @@ class AiNieeAdapter(BaseAdapter):
             neg_guards = [str(ng).strip() for ng in (t.get("negative_guards") or []) if isinstance(ng, str) and ng.strip()]
             if neg_guards:
                 info_bits.append(f"do_not_force={'; '.join(neg_guards)}")
-                guard_notes.append(f"- `{t['source']}` → `{t['target']}`: do not force on {', '.join(f'`{g}`' for g in neg_guards)}")
             info = ", ".join(b for b in info_bits if b)
             target_str = str(t["target"])
-            for s in dict.fromkeys(str(x) for x in [t["source"], *(t.get("source_variants") or [])] if x):
+            for s in _term_aliases(t):
                 prompt_dict.append({"src": s, "dst": target_str, "info": info})
                 # NEW-01: exclusion_list.json preserves raw tokens verbatim; include ONLY source == target retention tokens.
                 if s == target_str and s not in seen_exclusions:
@@ -71,6 +85,11 @@ class AiNieeAdapter(BaseAdapter):
                         }
                     )
 
+        for t in readable_terms:
+            neg_guards = [str(ng).strip() for ng in (t.get("negative_guards") or []) if isinstance(ng, str) and ng.strip()]
+            if neg_guards:
+                guard_notes.append(f"- `{t['source']}` → `{t['target']}`: do not force on {', '.join(f'`{g}`' for g in neg_guards)}")
+
         files = {
             "prompt_dictionary": out_dir / "prompt_dictionary.json",
             "exclusion_list": out_dir / "exclusion_list.json",
@@ -85,7 +104,7 @@ class AiNieeAdapter(BaseAdapter):
         ):
             files[key].write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
+        cast_block = build_cast_block(raw_terms, source_text=src_text)
         target_guidance = build_target_language_guidance(novel_profile)
         guard_block = ""
         if guard_notes:
@@ -95,7 +114,8 @@ class AiNieeAdapter(BaseAdapter):
             )
         parts = [
             f"# AiNiee Translator Brief ({novel_profile['novel_id']} / {batch_id})",
-            style_text.strip(),
+            clean_style,
+            context_block,
             target_guidance,
             guard_block,
             cast_block.strip(),
@@ -156,6 +176,10 @@ class AiNieeAdapter(BaseAdapter):
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
         projected_pairs = [(row["src"], row["dst"]) for row in parsed_tables.get("prompt_dictionary.json", [])]
+        brief_path = delivery_dir / "TRANSLATOR_BRIEF.md"
+        errors.extend(verify_context(brief_path, master_glossary, src_text))
+        errors.extend(verify_target_language_guidance(brief_path, novel_profile))
+        errors.extend(verify_cast_block(brief_path, master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(
                 projected_pairs=projected_pairs,
@@ -176,15 +200,14 @@ class AiNieeAdapter(BaseAdapter):
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
             tgt = str(t.get("target", ""))
-            is_lock = t.get("target_lock") == "ceo_lock"
-            if is_lock and tgt:
+            is_active = t.get("decision_status","approved") in {"approved","branch_b_watchlist"}
+            if is_active and tgt:
                 locked_targets.add(tgt)
-            for s in [t.get("source", ""), *(t.get("source_variants") or [])]:
-                if isinstance(s, str) and s:
-                    if s == tgt:
-                        retention_tokens.add(s)
-                    if is_lock:
-                        locked_sources.add(s)
+            for s in _term_aliases(t):
+                if s == tgt:
+                    retention_tokens.add(s)
+                if is_active:
+                    locked_sources.add(s)
             for dep in t.get("deprecated_targets") or []:
                 if isinstance(dep, dict):
                     st = str(dep.get("stale_target") or "").strip()
@@ -202,7 +225,7 @@ class AiNieeAdapter(BaseAdapter):
             mutated_lock = next((lt for lt in sorted(locked_targets) if st_p and st_p in lt and lt.replace(st_p, rp_p) != lt), None)
             if mutated_lock is not None:
                 errors.append(
-                    f"AiNiee post_translation.json[{idx}] ({st_p!r} -> {rp_p!r}) would mutate ceo_lock target {mutated_lock!r}"
+                    f"AiNiee post_translation.json[{idx}] ({st_p!r} -> {rp_p!r}) would mutate current target {mutated_lock!r}"
                 )
             elif (st_p, rp_p) not in approved_post:
                 errors.append(
@@ -213,7 +236,7 @@ class AiNieeAdapter(BaseAdapter):
             mutated_src = next((ls for ls in sorted(locked_sources) if pre_s and pre_s in ls and ls.replace(pre_s, pre_d) != ls), None)
             if mutated_src is not None:
                 errors.append(
-                    f"AiNiee pre_translation.json[{idx}] ({pre_s!r} -> {pre_d!r}) would mutate ceo_lock source {mutated_src!r}"
+                    f"AiNiee pre_translation.json[{idx}] ({pre_s!r} -> {pre_d!r}) would mutate current source {mutated_src!r}"
                 )
         return errors
 

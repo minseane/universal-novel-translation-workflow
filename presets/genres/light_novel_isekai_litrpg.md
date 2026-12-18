@@ -1,7 +1,7 @@
 # Genre Seed — Light Novel, Isekai, LitRPG, Hunter & System (`light_novel_isekai_litrpg`)
 
-> **Scope:** Language-neutral genre seed for Japanese Light Novels, Isekai, LitRPG / GameLit, Korean Hunter/Gate/Tower/Regression fiction, Chinese System / VRMMO / Esports / Fanfic / Fourth-Calamity (*Đệ Tứ Thiên Tai*), and Livestream/Forum-integrated fantasy. Read once at `/new` (`Zero Live-Link`).
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Scope:** Language-neutral genre seed for Japanese Light Novels, Isekai, LitRPG / GameLit, Korean Hunter/Gate/Tower/Regression fiction, Chinese System / VRMMO / Esports / Fanfic / Fourth-Calamity (*Đệ Tứ Thiên Tai*), and Livestream/Forum-integrated fantasy. Read once at `NEW` (`Zero Live-Link`).
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -21,7 +21,7 @@ Modern game/system novels weave **distinct text channels** inside the same chapt
 ## 2. Terminology, RPG Stats & IP Canon Discipline
 
 - **`[STYLE_OPTION]` RPG Abbreviation & Loanword Lock (3D `Source × Target × Genre`):**
-  - Lock ONCE at `/new` whether universal gaming tags (`HP`, `MP`, `EXP`, `STR/AGI/INT`, `DPS`, `AoE`, `Cooldown/CD`, `Boss`, `NPC`, `Guild`, `Hunter`, `Dungeon`, `Gacha`, `SSR`, tier/upgrade ratios) stay international or localize into the target language (`Sức mạnh`, `力量`, `Сила`, `هجوم`).
+  - Lock ONCE at `NEW` whether universal gaming tags (`HP`, `MP`, `EXP`, `STR/AGI/INT`, `DPS`, `AoE`, `Cooldown/CD`, `Boss`, `NPC`, `Guild`, `Hunter`, `Dungeon`, `Gacha`, `SSR`, tier/upgrade ratios) stay international or localize into the target language (`Sức mạnh`, `力量`, `Сила`, `هجوم`).
 - **`[HARD]` Stat-Table & Numeric Continuity:** Never "rebalance" author stats, drop a zero, or corrupt `万/億/억/W` game-economy figures! Verify every column alignment when extracting HTML `<table>` blocks from web/EPUB sources.
 - **`[HARD]` Canon IP vs Parody / Nickname Layers:** For fanfiction or ACG crossovers, verify official target-language localized IP names at `W2`, while **preserving affectionate community nicknames and intentional copyright-dodging parodies** rather than overwriting them with stiff official titles!
 
@@ -31,7 +31,7 @@ Modern game/system novels weave **distinct text channels** inside the same chapt
 
 - **`[DEFAULT]` Light-Novel / Mobile Webnovel Rhythm:** Respect short 1-line comedic beats, rapid-fire banter (`ボケ/ツッコミ`), and solo cliffhanger lines (`[Level Up!]`, `He died.`). Do NOT fuse crisp dialogue exchanges into heavy literary blocks!
 - **`[HARD]` Dual-Layer Ruby & Meta-Linguistic Wordplay (`ja` / `zh` / `ko`):** Watch for kanji+furigana skill names (`｜絶望の一撃《ラスト・ホープ》` — literal meaning vs chanted attack name!) and embedded pop-culture/song/anime allusions. Consult `ruby_policy` so the hidden layer is never silently deleted.
-- **`[STYLE_OPTION]` Honorific Policy:** Lock `retain_suffix` (`-san/-senpai/-nim`) vs `localize` vs `adaptive_hybrid` once at `/new` and enforce 100% across all chapters.
+- **`[STYLE_OPTION]` Honorific Policy:** Lock `retain_suffix` (`-san/-senpai/-nim`) vs `localize` vs `adaptive_hybrid` once at `NEW` and enforce 100% across all chapters.
 
 ---
 

@@ -1,7 +1,7 @@
 # Genre Seed — Historical, Military, Court Intrigue & Tech-Uplift (`historical_military`)
 
-> **Scope:** Language-neutral genre seed for historical fiction (authentic or alternate-history), military campaigns, court politics, palace/noble-household intrigue (*cung đấu / trạch đấu*), historical slice-of-life/farming (*điền văn*), and historical technology-uplift (*industrial/sci-tech transmigration*). Read once at `/new` (`Zero Live-Link`).
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Scope:** Language-neutral genre seed for historical fiction (authentic or alternate-history), military campaigns, court politics, palace/noble-household intrigue (*cung đấu / trạch đấu*), historical slice-of-life/farming (*điền văn*), and historical technology-uplift (*industrial/sci-tech transmigration*). Read once at `NEW` (`Zero Live-Link`).
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 

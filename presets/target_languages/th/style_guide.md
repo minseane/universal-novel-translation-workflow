@@ -1,7 +1,7 @@
 # Target Language Style Guide — Thai (`th`)
 
 > **Authorities:** Royal Society of Thailand (*ราชบัณฑิตยสภา*) transliteration & spacing guidelines (`การเว้นวรรค`), ReadAWrite / Dek-D / Thai commercial webnovel & xianxia publishing standards, Thai stylometric LLM studies (JSEL 2025), and Unicode CLDR `th`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -35,8 +35,8 @@ Thai rivals Vietnamese and Japanese in **social-hierarchy pronoun richness** —
 
 ## 3. Proper Nouns & Thai Exact Alignment with `万` (`หมื่น`) (`[HARD]`)
 
-- **Proper Nouns by Source (`[STYLE_OPTION]` lock at `/new`):**
-  - **`zh`:** Modern Thai webnovel standard uses **Thai-adapted Pinyin** (`หลินชิง`, `เซียวเหยียน`, `ฉินเฟิง`), whereas classic Thai *กำลังภายใน* (wuxia) uses **Teochew (`แต้จิ๋ว`)** conventions (`เล้งฮู้ชง`, `จอมยุทธ์`, `สำนักหัวซาน`). **Lock ONE policy at `/new`** — NEVER mix Pinyin and Teochew for the same character or sect!
+- **Proper Nouns by Source (`[STYLE_OPTION]` lock at `NEW`):**
+  - **`zh`:** Modern Thai webnovel standard uses **Thai-adapted Pinyin** (`หลินชิง`, `เซียวเหยียน`, `ฉินเฟิง`), whereas classic Thai *กำลังภายใน* (wuxia) uses **Teochew (`แต้จิ๋ว`)** conventions (`เล้งฮู้ชง`, `จอมยุทธ์`, `สำนักหัวซาน`). **Lock ONE policy at `NEW`** — NEVER mix Pinyin and Teochew for the same character or sect!
   - **`ja` / `ko` / `en`:** Follow Royal Society of Thailand phonetic transcription (`ฮารุกะ`, `ชินจูกุ`, `คิมซอจิน`, `อาร์เธอร์`), locking exact Thai spelling of every name in `MASTER_GLOSSARY.json` (Thai vowel length `ะ/า`, `ิ/ี` and tone marks easily drift if unguided!).
 - **`[HARD]` Thai Numeric Magnitudes — Natural `หมื่น / แสน` Match + `亿` Trap:**
   - Thai has native exact words for **`10,000` = `หมื่น`** (1:1 match with `万 / 만`!) and **`100,000` = `แสน`**! Use them naturally (`สามหมื่น` = `三万`, `สามแสน` = `三十万`).

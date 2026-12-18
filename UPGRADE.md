@@ -1,98 +1,95 @@
-# Upgrading UNTW Safely (`/upgrade`)
+# Upgrading UNTW Safely (`upgrade`)
 
-UNTW separates **upstream workflow code** from your **private user data** so upgrades never overwrite your stories or personal settings.
+Pause any active writes, save a verified backup, and note the last release you can reopen cleanly. Ask:
+
+> `upgrade` — fetch or inspect the official UNTW release ZIP, preview the proposed changes, and keep my books, glossaries, and local choices untouched.
+
+After upgrading, reopen the launcher (`python -B untw.py --version` and `python -B untw.py diagnose --json`) and inspect a recent passage and paused batch state. If anything differs unexpectedly, stop and compare against your backup before restoring.
+
+For **Gemini Tasks**, updating the Drive folder does **not** update a saved Skill automatically. After the Core upgrade commits, replace the entire saved Skill once per Google account using the [shared instructions and Variant A or B](docs/GEMINI_TASK_USER_SKILL.md), and confirm any Drive upload separately. If a host restricts editing saved Skills automatically, the assistant reports the exact manual step for the account owner.
+
+## Official Release Source & Public Boundary
+
+- **Official release channel:** [UNTW Public Releases](https://github.com/minseane/universal-novel-translation-workflow/releases/latest) (product `universal-novel-translation-workflow` in `pyproject.toml`). Never pull an arbitrary unverified `HEAD` commit as a release upgrade, and never hardcode a single release number as permanent.
+- **How `upgrade` works:** The assistant identifies the installed product (`UNTW`), fetches the matching official release ZIP (or accepts a verified ZIP you supply if network access is unavailable, stating the exact obstacle), and checks archive root, product name, version, required files, SHA-256 integrity, and managed allowlist scope using the built-in release upgrade commands (`untw.py upgrade` / `integrity upgrade-zip` / `integrity upgrade-recover`)—never a separate standalone updater app.
+- Local changes to books, custom presets and user preferences stay local. Apply shared code updates from a verified matching release while writers are paused.
 
 ## Protected User Data (NEVER Overwritten by Upgrades)
-- `novels/<your_novel_id>/` (all sources, glossaries, style guides, batches, and exports; git-ignored except `novels/_template/`)
-- `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, custom user presets under `user_config/presets/`, custom JSON adapters; git-ignored except `user_config/.gitkeep`)
+
+- `novels/<your_novel_id>/` (all sources, glossaries, style guides, batches, drafts, archived posted copies, and exports; git-ignored except `novels/_template/`)
+- `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, custom presets under `user_config/presets/`, custom JSON adapters; git-ignored except `user_config/.gitkeep`)
 
 ## Upstream Managed Allowlist
-Both Git and Release ZIP upgrades cover the exact same tracked upstream paths:
+
+Both Git and Release ZIP upgrades cover the exact same tracked distribution paths:
+
 - `.gitignore`, `.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `untw.py`, `harness_surfaces.json`, `pyproject.toml`, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.json`, `THIRD_PARTY_LICENSES.md`, `README.md`, `START_HERE.md`, `UPGRADE.md`, `CONTRIBUTING.md`, `CHANGELOG.md`
 - `.agents/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.github/`, `assets/`, `core/`, `docs/`, `presets/`, `tools/`, `novels/_template/`
 - `user_config/.gitkeep` (placeholder only; never touches any other file inside `user_config/`)
 
+Managed distribution files—including user guides such as `START_HERE.md`, `UPGRADE.md`, and `docs/GEMINI_TASK_USER_SKILL.md`—are compared against the release manifest (`SYSTEM_VERSIONS.json` / `RELEASE_MANIFEST.json`) so local customizations are detected and preserved instead of silently overwritten.
+
 ---
 
-## Upgrading from `v1.4.x` to `v1.5.0`
-- **Zero forced migration:** All existing `v1.4.x` / `v1.3.x` / `v1.2.x` novels, glossaries, historical QA ledgers/manifests (preserved read-only), paused batches, and `QUICK_START_*.pdf` guides continue working with zero schema breaks.
-- **What's new in `v1.5.0` (Adaptive Harness, Direct CEO Intent, Hybrid Runtime, Inline Notes, Hako Extension & Single Independent QA `ON/OFF`):**
-  - **Single Independent QA (`ON/OFF`) & `Q2` Firewall (`batch.py`, `integrity.py`, `export.py`):** Standardized on Single Independent QA (`ON/OFF`; legacy multi-tier review dispatch retired on new `build-review-pkg` with read-only historical compat preserved), added `--independent-qa on|off|auto` (`light_mode` forces `OFF` with fail-closed `LIGHT_MODE_INDEPENDENT_QA_CONFLICT`), honest `verification_level` (`INDEPENDENT_VERIFIED | FULL_SEMANTIC_MAIN_ONLY | SPOT_CHECKED`), anti-waiver `UNRESOLVED_INDEPENDENT_QA_FAIL` + `W3_CONTAMINATED_REQUIRES_FRESH_W4`, and `Q2` `single_qa_adjudication_receipt` firewall hard-banning `OBJECTIVE_DEFECT` overrides (`ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN`).
-  - **True Multilingual Slang & Profanity Fidelity (`presets/target_languages/*/profile.json`, `_common.py`, `radar.py`, `export.py`, `W2`/`W3`/`W4`/`W5`/`W6`):** Populated script-aware `profanity_policy` (`word_boundary` vs `substring_with_exclusions`) across all 16 target language presets (with `platform_filter_disclaimer` separating stylistic ALL-CAPS from platform filter guarantees), wired non-blocking `explicit_profanity` radar advisories and `explicit_profanity_hits` pre-export warnings with an active Main consumer in `W5_CORRECTION_EXPORT.md`.
-  - **Pipeline Efficiency, Scoped Preferences & Volume Stats (`batch.py`, `guarded_patch.py`, `integrity.py`, `validate_schemas.py`):** Fixed `F01` radar unverified-anchor certification, added Compact 1-Record-Per-Line JSON (`W2_SHARED_GLOBAL_TERMS` & `shared_authority_compact.json`), `reduce-staging --stage w4-qa` + `line_anchor` W5 preservation, `commit-deltas --check-only` (`0` disk writes), `allow_paragraph_split` validation, W2 pipe/slash alias sentinel, W3 `< 1%` FP structural advisories, 1-line schema example hints, `batch.py close` `w6_signals_summary`, honest source `volume_stats` (`probe-source` / `check-source`), scoped `prefs-set --scope workspace|novel`, and `F09` substantive chat reporting.
+## Compatibility with Existing Books & Earlier Versions
 
-## Upgrading from `v1.4.0` to `v1.4.1`
-- **Zero forced migration:** All existing `v1.4.0` / `v1.3.x` / `v1.2.x` novels, glossaries, paused batches, and `QUICK_START_*.pdf` guides continue working with zero schema breaks.
-- **What's new in `v1.4.1` (Two-Way Context/Cache Orchestration, Historical Compaction Observability, Opt-In `radar_window_index.json` & Read-Only `reduce-staging --check-only`):**
-  - **Streaming Compaction Observability (`context_budget.py`):** Preserves 100% legacy field semantics while adding bounded streaming compaction scan (`--max-scan-bytes`, default `32 MiB`), 4-way state separation (`compactions_observed` / `historical_compaction_detected`, `latest_compaction_*` / `pre_compaction_peak_tokens`, live `idle_seconds` / `projected_total_tokens` / `payload_to_context_ratio`, `compaction_scan_scope: FULL_FILE | BOUNDED_TAIL` + `PARTIAL_SCAN_EARLIER_COMPACTION_UNKNOWN`), and strict `(runtime, model)` grouping in `observed_compaction_ceilings_by_model`.
-  - **Opt-In Window Radar Index (`batch.py slice-window --mode w4-semantic --radar <file>`):** Supports contiguous and non-contiguous `--chapters`, emits schema-resilient `radar_window_index.json` (`INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE`, `radar_source_sha256`, deduped `watchlist_notes`, safe `reader_slice_line` `int | null` across all `coord_mode`s), preserves canonical `radar.jsonl` & `radar.py compact-view`, and hard-blocks `--radar` on `w4-blind-reader` (`BLIND_CONTEXT_CONTAMINATED`).
-  - **Read-Only Staging Validator (`batch.py reduce-staging --stage w2|w4 --check-only`):** Reuses existing parser/pin/scope/`TASK_RESULT` validation plus fail-closed `tool_obligations` verification with `0` disk writes (`--out` optional and never written), emitting `verification_level: "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS"`.
-  - **Two-Way Context/Cache Orchestration & 5-ADE Bridges (`AGENTS.md`, stages, subagents, skills, bridges):** Adds 4-action dispatch (`Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold`), pipelined scheduling, 3-Branch Post-Compaction Rule, distinct-metrics discipline, continuous warm reuse for `W4 L3` (`w4-failure-family-hunter`), and W2 `|` same-entity-only pipe hygiene synced across all 5 ADE bridges.
+- **Zero forced migration:** Existing books, glossaries, style guides, chapter maps, paused batches, older Reader copies, archived `history/posted_readers` references, and `QUICK_START_*.pdf` guides remain readable in place.
+- **Paused batches vs. live writes:** An in-progress batch that is **cleanly paused** (no active writing process, no live helper locks, no half-written files, and zero unresolved WAL intents) does **not** need to be force-closed or artificially approved before upgrading. Resolve any pending WAL intent first (`python -B untw.py batch resume` to inspect read-only, then `python -B untw.py batch recover --novel <id> --intent <filename>` if needed). Never fake-approve work merely to clear an upgrade gate.
+- **Streamlined runtime:** Legacy certification ledgers, session-slot checks, offline update reminders, and Tier-3 self-promotion commands are retired; older project history stays readable without re-running completed batches. For full version-by-version release notes, see [CHANGELOG.md](CHANGELOG.md).
 
-## Upgrading from `v1.3.0` to `v1.4.0`
-- **Zero forced migration:** All existing `v1.3.x` / `v1.2.x` novels, glossaries (`first_use` preserved 100%), paused batches, and legacy `review_pkg_manifest.json` files continue working cleanly.
-- **What's new in `v1.4.0` (P0–P5 Pre-W4 Upgrade, Adaptive `QA2` v2, `context-budget`, Tool Obligations & Surgical Utility Cleanup):**
-  - **One-Call `context-budget` & Selection-to-Execution Tool Obligations (`context_budget.py`, `tool_obligations.py`, `untw.py`, `batch.py`, `integrity.py`):** Added read-only `python -B untw.py context-budget` (Main + subagent multi-session inspection in 1 call, clamped tail-read window, honest `effective_cap: null` / `OBSERVED_PROXY`); wired `tool_obligations` into `TASK_RESULT` validation, `reduce-staging` preservation, and `prefs-set --tool-decision` (normalized durable refusals + `--external-ai-preference` + `F12-02` explicit empty `--external-ai-tools` clear + `F12-03` zero-write `prefs-get`); hardened `check-egress-consent --write-binding` with non-destructive same-scope merges and fail-closed `EGRESS_BINDING_SCOPE_CONFLICT`; added `context_budget` + `tool_obligations` import checks to `untw.py diagnose`.
-  - **Adaptive Risk-Ranked `QA2` v2, Lossless `radar compact-view` & Exact `term-locus-delta` (`batch.py`, `integrity.py`, `radar.py`):** Upgraded `build-review-pkg --review-topology redteam` with risk-ranked `qa2_waves` (+ optional negative-space sample) and v2 `dual_review_scope` requiring explicit Phase 2a `INDEPENDENT` receipts on both `PASS` and `KEEP` (`100%` legacy compat preserved); added lossless `radar.py compact-view`, $O(N+M)$ `batch.py term-locus-delta`, and non-destructive `w3-next --attach-session` requiring `--chunk` or `--work-order-id`.
-  - **Strict Target-Only `w4-blind-reader` & 5-ADE Bridge Parity:** Aligned `w4-blind-reader.md`, `W4_READER_QA.md`, and all 5 generated ADE bridges to strict target-only `reader_blind_slice.txt` (matching `batch.py slice-window --mode w4-blind-reader`, zero `CANON_STYLE.md` / `NEGATIVE_KEEP.jsonl`).
-  - **Surgical Removal of `/wiki` & `/compare` (`export.py`, `batch.py`, `assets/untw-workflow-hero.svg`, docs):** Removed retired `glossary-export` (`/wiki`) and `diff-view` (`/compare`) while preserving 100% of `first_use`, `MASTER_GLOSSARY.json`, `/save-edits`, and surgical `POSTED` errata.
-  - **Complete Bilingual User Guides (PDF):** Refreshed and expanded complete English (`docs/QUICK_START_EN.pdf`) and Vietnamese (`docs/QUICK_START_VI.pdf`) user guides.
+---
 
-## Upgrading from `v1.2.1` to `v1.3.0`
-- **Zero forced migration:** All existing `v1.2.x` novels, verified `W2` deliveries (`agent_direct` or external adapters), and paused batches continue cleanly.
-- **Local Owner vs Upstream Maintainer & Runtime Quiescence:** As the **local installation owner**, you own `novels/` and `user_config/` and may run read-only diagnostics (`python -B untw.py diagnose --json`), WAL recovery (`batch resume`), or rollback anytime without waiting for upstream developers. Runtime `/w6` `integrity.py system-apply` always requires `ACTIVE_BATCHES == []` across all novels so agents cannot hot-swap `.py` files mid-batch. For backward-compatible upstream/owner Git upgrades (zero schema breaks, verified via isolated tests), pulling at a clean stage boundary is safe strictly when `0` helper leases and `0` pending WAL intents exist.
-- **Proportional Verification:** UNTW's full test suite (`unittest discover -s core/workflow/tests -t .`) runs in `~7–10s`, so keep full discovery enabled for upgrades, `/w6` `system-apply`, and release checks; for routine incident checks without Core edits, run `python -B untw.py diagnose --json` (read-only) before choosing a recovery command. If Python `3.11–3.15` or helper imports fail (Class 0 bootstrap), verify `python --version` and restore tracked Core via Git or clean sibling ZIP extract while keeping `novels/` and `user_config/` intact.
+## Path A — Git Checkout
 
-## Path A — Git Checkout Upgrade (Recommended)
-
-1. Verify all active batches are closed or saved cleanly, and check `git status`:
-   ```bash
-   git status --short
-   ```
-   If tracked upstream files have local edits, stash or move personal rules into `user_config/LOCAL_RULES.md` first.
-2. Pull the latest release tag (recommended for deterministic pinning) or fast-forward `main`:
-   ```bash
-   git fetch --tags origin
-   # Pin to an audited release tag:
-   git checkout v<target_version>
-   # Or track main directly:
-   git pull --ff-only origin main
-   ```
-3. Verify harness integrity, tests, and reset the offline update reminder cycle after pulling:
-   ```bash
+1. Save a verified copy of the entire installation, including untracked and ignored files. Review `git status --short`, `git diff`, and `git ls-files -- novels/ user_config/`. Keep private books, credentials, and personal settings outside the tracked distribution. Resolve any unfinished writes with the original version first.
+2. Compare the chosen verified release tag or revision against your current copy. Keep the original checkout intact and test the new revision in a separate clean checkout. Contact a remote only with permission. Follow **B2** to verify copies of your own books and settings, and review local customizations individually. Never point two writers at the same book.
+3. Verify the updated checkout before switching:
+   ```text
    python -B untw.py --version
    python -B untw.py diagnose --json
    python -B tools/lint_harness.py --strict
    python -B tools/sync_agent_bridges.py --check
    python -B -W error::DeprecationWarning -m unittest discover -s core/workflow/tests -t . -v
-   python -B untw.py batch prefs-set --mark-update-checked --json
    ```
-   *(To disable or customize the zero-network 21-day reminder anytime, run `python -B untw.py batch prefs-set --update-reminder off --json` or `--update-reminder-days <N>`.)*
 
 ## Path B — Release ZIP Upgrade (No Git — PC & Mobile-Only Google Drive)
 
-### B1. Recommended: Crash-Safe In-Place Zero-Novel-Copy Upgrade (`untw.py upgrade --zip`)
-Works identically on **PC (no Git)** and **Mobile-Only / Hybrid (Google Drive + Gemini Tasks)** without copying your `novels/` directory:
-1. Download the official UNTW Release `.zip` from GitHub Releases (on Mobile-Only, upload it to your Drive folder).
-2. Preview changes read-only (`0` disk writes):
-   ```bash
-   python -B untw.py upgrade --zip <path/to/UNTW_release.zip> --check-only --json
+### B1. Preview, Apply, and Recover an In-Place ZIP Upgrade
+
+Keep a verified backup of the installation and its books. Stop all writers and resolve any pending WAL intents first—never mark unfinished work approved just to upgrade. Verify the official release ZIP (`ZIP`) against the publisher’s trusted release metadata before running.
+
+1. **Preview managed changes (read-only):**
+   ```text
+   python -B untw.py upgrade --workspace "<TARGET>" --zip "<ZIP>" --check-only --json
    ```
-3. Apply the crash-safe journaled in-place upgrade (verifies `SYSTEM_VERSIONS.json`, checks active batches / live helper leases / pending WAL intents, backs up replaced/removed managed files + `SYSTEM_VERSIONS.json`, writes `.tier3_swap_journal.json` before the first live write so any crash recovers via `python -B untw.py integrity system-recover --patch-id <id>`, updates the entire Upstream Managed Allowlist incl. `docs/*`, `assets/*`, `tools/*`, and 5 ADE bridges, and copies **`0` bytes** of `novels/<your_novel_id>/` or `user_config/`):
-   ```bash
-   python -B untw.py upgrade --zip <path/to/UNTW_release.zip> --json
+   Review every addition, replacement, proposed removal, and local conflict.
+   - If a managed file was edited or removed locally, UNTW preserves the local work and reports the conflict rather than overwriting it.
+   - For older installations whose manifest lacked prior hashes for newly tracked docs, you may optionally pass `--base-dir "<PRIOR_CLEAN>"` when a matching prior release copy is available—keeping permanent `CLEAN`/`OLD` folders or downloading two ZIPs is **not** required by default. If provenance remains unclear, keep your local customization and inspect the un-updated file manually.
+   - If essential Core files are missing or damaged, do not perform a partial install—use **B2** to extract a clean sibling folder beside the existing workspace.
+2. **Apply only after approving the preview:**
+   ```text
+   python -B untw.py integrity --workspace "<TARGET>" upgrade-zip --zip "<ZIP>" --json
    ```
-4. Verify with `python -B untw.py diagnose --json`, `lint --strict`, `bridges --check`, and `batch prefs-set --mark-update-checked --json`.
+   *(Or run `python -B untw.py upgrade --workspace "<TARGET>" --zip "<ZIP>" --json` where routed by the launcher. Include `--allow-retire` only when you explicitly approve removing the listed obsolete distribution files that have no local edits. Every replaced or retired file is backed up before swap; `novels/<your_novel_id>/` and `user_config/` are never copied or overwritten.)*
+3. **Refresh hydration cache (when used with Gemini Tasks):**
+   Once the Core upgrade commits cleanly, refresh `_gemini_tasks/CORE_HYDRATION.zip` from the verified updated distribution using the built-in tool. If cache refresh fails, keep the committed Core upgrade intact, note that the cache is stale, and work from the verified clean workspace until the cache is rebuilt. Never split a separate release archive just to exclude tests.
+4. **Recover an interrupted upgrade:**
+   If a power loss or crash interrupts the swap mid-flight, keep both copies and the pending upgrade journal, then run recovery from a verified launcher:
+   ```text
+   python -B untw.py integrity --workspace "<TARGET>" upgrade-recover --json
+   ```
+   *(Pass the pending upgrade/journal ID if prompted by `diagnose --json`.)* Stop on any unexpected file state. Once recovery completes or the journal closes, rolling back further requires your verified pre-upgrade backup compared carefully against any later edits.
+5. **Reopen and verify:**
+   Run `python -B untw.py --version` and `python -B untw.py diagnose --workspace "<TARGET>" --json`, reopen your active book, glossary, Reader, and paused work, and confirm the before/after versions plus any remaining conflicts before resuming translation.
 
 ### B2. Clean Sibling-Folder Fallback (Class 0 Bootstrap)
-1. If Python cannot start `untw.py upgrade --zip`, extract the new release ZIP into a fresh sibling folder (e.g., `UNTW_vNext/`).
-2. Copy ONLY your protected `novels/<your_novel_id>/` directories and `user_config/` files into the fresh folder.
-3. Verify with Step 3 of Path A before retiring the old folder.
 
-## Controlled Preset Refresh (Opt-In for Existing Novels)
+1. If Python cannot launch `untw.py` (or essential Core files are missing), extract the verified official release ZIP into a fresh sibling folder (for example, `UNTW_vNext/`).
+2. Copy **only** your protected `novels/<your_novel_id>/` directories and `user_config/` files into the fresh folder.
+3. Verify the fresh folder with Step 3 of Path A (`--version`, `diagnose --json`, `lint --strict`, `bridges --check`, tests) and reopen a recent chapter before retiring the old folder.
 
-Existing seeded novels keep their frozen `NOVEL_PROFILE.json#effective_config` across upgrades (`zero live-link`). New preset improvements automatically apply to future `/new` projects without breaking ongoing novels.
+## Keeping Settings for Existing Books
 
-To apply updated style/preset improvements selectively to future batches of an existing novel:
-1. If migrating a pre-`v1.1.0` novel, seed its baseline snapshot first: `python -B untw.py batch init-preset-snapshot --novel <id>`
-2. Refresh future-only `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, and `NOVEL_PROFILE.json#effective_config` atomically via `guarded_patch.py commit-deltas --novel <id> --deltas <file> --stage-context preset-refresh` (rollback-safe; never touches locked `CHAPTER_MAP`, `MASTER_GLOSSARY`, or `NEGATIVE_KEEP`).
+Existing seeded novels keep their frozen `NOVEL_PROFILE.json#effective_config` across upgrades (zero live-link). New preset improvements apply automatically to future `NEW` projects without silently altering ongoing books.
+
+Preserve historical snapshots and existing book choices. If you want to adopt a newer convention from an updated preset, compare its effect on a real passage and an exception first, then apply only the selected project change with its explicit scope. Keep older releases and active chapter text intact.

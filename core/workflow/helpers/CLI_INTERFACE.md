@@ -1,21 +1,26 @@
 # UNTW CLI Interface & Exit-Code Contract (`v1.5.0`)
 
+batch probe-source --source FILE --novel ID --chapters 1,3 checks the profile before batch creation. check-source writes only with --build-map. radar sweep-family --side reader supports --regex --limit --offset. W5 --use-publish-index applies confirmed local display labels. Remote publish undo requires separate authority. Prefer UTF-8 --patch-file in PowerShell 5.1.
+
+
+In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order.
+
+
 All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–3.15 stdlib only** (`0` third-party runtime dependencies). Internal workspace/novel/receipt paths enforce fail-closed containment (`check_input_path`), rejecting traversal (`..`), symlinks, UNC escapes, NTFS ADS, and cross-novel writes while allowing explicitly authorized user-external inputs (`allow_external=True` for external source files, custom templates, adoption scan folders, and W5 export targets).
 
 ## Root Launcher (`untw.py`)
 `python -B untw.py <group> [args...]` (or installed wheel entrypoint `UNTW_ROOT=/path/to/workspace untw <group> [args...]`)
-- Groups: `batch`, `integrity`, `patch`, `export`, `radar`, `diagnose`, `context-budget`, `lint`, `bridges`, `--version`, `--help`.
-- `diagnose` (`python -B untw.py diagnose [--novel <id>] [--workspace <path>] [--json]`): 100% read-only health check (`0` writes/locks) verifying Python `3.11–3.15`, `core/WORKSPACE.json`, all 7 helper imports (`batch`, `integrity`, `patch`, `export`, `radar`, `context_budget`, `tool_obligations`), `SYSTEM_VERSIONS.json`, pending Tier-3 swap journals, `ACTIVE_BATCHES.json` schema, and `intent_*.json` WAL intents.
-- `context-budget` (`python -B untw.py context-budget [--session-id <id> | --sessions <ids> | --log-file <path>] [--effective-cap <int>] [--next-units <int>] [--unit-tokens <int>] [--tail-bytes <int>] [--max-tail-bytes <int>] [--max-scan-bytes <int>] [--json]`): 100% read-only occupancy & workload estimator (`0` writes, `0` network, bounded tail read clamped at `max_tail_bytes`, streaming bounded compaction scan up to `32 MiB`, 4-way state separation with `compactions_observed` / `pre_compaction_peak_tokens` / `idle_seconds` / `projected_total_tokens` / `compaction_scan_scope: FULL_FILE|BOUNDED_TAIL`, strict `(runtime, model)` `observed_compaction_ceilings_by_model`, honest `effective_cap: null` / `OBSERVED_PROXY`) supporting Main + subagents in one call.
+- Groups: `batch`, `integrity`, `patch`, `export`, `radar`, `diagnose`, `lint`, `bridges`, `--version`, `--help`.
+- `python -B untw.py diagnose --json` inspects the workspace without changing project data.
 - Validates `UNTW_ROOT` (or explicit `--workspace`/`--root`) and `core/WORKSPACE.json` schema fail-closed (`exit 2`, `SITE_PACKAGES_WORKSPACE_FORBIDDEN` / `INVALID_WORKSPACE`), pins the workspace root on `sys.path[0]`, sets `GIT_TERMINAL_PROMPT=0`, and warns softly on Windows when workspace path length exceeds `120` chars.
 - **Wheel vs Workspace Contract:** Installing a locally built wheel exposes the `untw` CLI entrypoint and `core`/`tools` Python modules; `untw --help`, `untw --version`, and subcommand `--help` work anywhere, while operational commands require `UNTW_ROOT` or `--workspace` (`--root` for `lint`/`bridges`) pointing to a full workspace (`git clone` or extracted `source.zip`) and refuse to run inside Python `site-packages/`.
 
 ## Standard Exit Codes
 - `0` — `OK / NOOP`
 - `2` — `USAGE / SCHEMA_ERROR`
-- `3` — `GATE_BLOCKED` (`EGRESS_CONSENT_REQUIRED`, `PUA_OBFUSCATION_DETECTED`, `RETENTION_DROP_EXCEEDED`, `BODY_MISSING_GATE`, `TITLE_ONLY_GATE`, `DUPLICATE_CHAPTER_HEADING`, `A51` unmet, `QUEUED_FOR_HUMAN_REVIEW`, `ROLLOVER_NOT_ROLLBACKABLE`, `HEADING_CORRUPTION_BLOCKED`)
-- `4` — `LOCK_BUSY` (non-blocking OS-local novel/system lock contention or Tier-3 recovery pending)
-- `5` — `CONFLICT_OR_GUARD_VIOLATION` (`EXISTING_NOVEL_DISPATCH`, `E_REVERTS_FIX`, `NEGATIVE_KEEP_VIOLATION`, `CEO_LOCK_VIOLATION`, `AMBIGUOUS_HUNK_LOCUS`, `HUNK_LOCUS_MISMATCH`, `CROSS_SESSION_PENDING_CONFLICT`, `MISSING_PRESET_SNAPSHOT_BASELINE`, `POSTED_*`, `STALE_ATTEMPT_REJECTED`, `NEWTERMS_CONFLICT`, `FROZEN_EXPORT_IMMUTABLE`, `UNSYNCED_MANUAL_EDIT`, `PATH_CONTAINMENT_VIOLATION`, `CROSS_NOVEL_PATH_FORBIDDEN`)
+- `3` — `GATE_BLOCKED` (e.g. missing chapter body or unknown source encoding)
+- `4` — `LOCK_BUSY` (non-blocking OS-local novel/system lock contention or upgrade recovery pending)
+- `5` — `CONFLICT_OR_GUARD_VIOLATION` (e.g. changed text, ambiguous edits or protected spans)
 - `6` — `IO_OR_ENCODING_ERROR`
 
 ---
@@ -24,79 +29,69 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 
 | Subcommand | Key Flags | Behavior |
 |---|---|---|
-| `init-novel` | `--novel --title --source-lang --target-lang --primary-genre --secondary-mixin --source-encoding --w3-lane --w3-adapter --qa-mode --review-scope --publish-format --reader-format --source-input-format --custom-template-path --post-w4-mode --author-note-policy --ruby-policy --check-only --register-local` | Step 0 triage (`EXISTING_NOVEL_DISPATCH`), 1-time frozen `effective_config` seed into `NOVEL_PROFILE.json`, `staging/seeded_preset_snapshot/`, `MASTER_GLOSSARY.terms=[]`. |
-| `init-preset-snapshot` | `--novel [--source-lang --target-lang --primary-genre --secondary-mixin]` | Seeds `staging/seeded_preset_snapshot/` baseline for legacy pre-`v1.1.0` novels before `preset-refresh`. |
-| `preset-list` | `[--kind source_language\|target_language\|genre\|all]` | Lists available user overrides (`user_config/presets/`) and tracked `presets/` (`4` source, `16` target, `7` genre); fails closed (`exit 2`, `MISSING_PRESETS_DIR` / `EMPTY_PRESETS_DIR`) if tracked presets are missing or empty. |
-| `preset-scaffold` | `--kind <source_language\|target_language\|genre> --slug <id> --scope user [--from <base_slug> --display-name <label>]` | Scaffolds custom user presets strictly into `user_config/presets/` (never mutates tracked `presets/`). |
+| `init-novel` | `--novel --title --source-lang --target-lang --primary-genre --secondary-mixin --source-encoding --w3-lane --w3-adapter --publish-format --reader-format --source-input-format --custom-template-path --author-note-policy --ruby-policy --check-only --register-local [--pin-primary-source --primary-source-file <path>]` | Step 0 triage (`EXISTING_NOVEL_DISPATCH`), 1-time frozen `effective_config` seed into `NOVEL_PROFILE.json`, `MASTER_GLOSSARY.terms=[]`. Pinning copies the original into SOURCE/ORIGINAL and verifies SHA-256. Check-only leaves the workspace unchanged. |
+| `preset-list` | `[--kind source_language\|target_language\|genre\|all]` | List the available distribution presets. Preserve earlier project decisions when selecting guidance. |
 | `scan-adoption-inputs` | `--paths <file_or_dir ...>` | Pruned traversal detecting existing source, translation, and arbitrary `.json`/`.xml`/`.csv`/`.tsv` glossary/continuity files (`XXE`-safe, emitting `mapping_targets` strictly into `MASTER_GLOSSARY.json`, `CANON_STYLE.md`, and `DOMAIN_ERRORS_AND_LORE.md`), explicitly distinguishing unpublished translated drafts (`translated_draft_candidate`) from published chapters (`posted_chapters_candidate`). |
-| `prefs-get` / `prefs-set` | `--language --session-habit --lang-prof --host-environment --external-ai-assist --external-ai-tools --tool-decision <tool=allow\|global_never\|project_only[:scope]\|defer> --onboarding-env-captured --update-reminder <on\|off> --update-reminder-days <N> --mark-update-checked --scope <workspace\|novel> [--novel <id>] --default-independent-qa <on\|off> --no-ask-lane <on\|off> --no-ask-qa <on\|off>` | Reads/updates `user_config/USER_PREFERENCES.json` (workspace or scoped `novel_prefs.<novel_id>`) under workspace lock without bumping `authority_version` (`prefs-get` creates zero dirs; legacy loader filters retired `/level` keys while keeping raw validation strict; empty `--external-ai-tools` clears list; `--tool-decision` deduplicates normalized tool aliases; `--mark-update-checked` resets the offline update reminder cycle after `/upgrade`). |
-| `term-locus-delta` | `--novel --batch --old-patterns <p...> --candidate-patterns <p...> [--max-evidence <n>]` | Exact `(chapter, line, start_col, end_col)` equivalence & $O(N+M)$ line-indexed overlap comparison on `SOURCE_CLEAN.txt` (`safe_exact_equivalence`) for W2 alias/LinguaGacha audits. |
-| `check-update-reminder` | `[--today <YYYY-MM-DD>]` | Zero-network workspace-locked check returning `should_remind` (`true` at most once per `update_reminder_interval_days` when no batch is `in_progress`, immediately advancing `last_update_reminder_at` under lock). |
+| `term-locus-delta` | `--novel --batch --old-pattern <p...> --candidate-pattern <p...> [--max-evidence <n>]` | Exact `(chapter, line, start_col, end_col)` equivalence & $O(N+M)$ line-indexed overlap comparison on `SOURCE_CLEAN.txt` (`safe_exact_equivalence`) for W2 alias/LinguaGacha audits. |
 | `probe-source` | `--source [--novel --source-lang --source-encoding --known-sha]` | Fallback decode, PUA ratio check, BOM/EOL report, SHA-gated `NEW\|RESUME\|DELIVER_ONLY`, stratified sampling checkpoint, plus honest `volume_stats` & `chapter_char_stats` (never conflating Han chars with words/tokens). |
 | `convert-source` | `--input --out [--format --source-lang --source-encoding --ruby-policy --preview-scope --preview-limit]` | Dirty EPUB/DOCX/MD/TXT -> UTF-8 LF TXT; OPF spine + fallback, `<hr>`->`***`, `tategaki` strip, Ruby policies, LitRPG `<table>`, PUA hard stop (exit `3`). |
-| `split-source` | `--source [--novel --source-lang --source-encoding] (--range <expr> --out <file> \| --out-dir <dir> [--chapters-per-part 100] [--max-part-mb 8.0]) [--check-only]` | Offline deterministic source splitter reusing `ChapterSpan` (0 batches opened, 0 authority writes, keeps `SOURCE/ORIGINAL/` immutable, preserves encoding/BOM/ordinal identity): extracts exact range before `check-source` OR splits into `100`-chapter / `8 MB` parts + `source_parts_manifest.json` with freshness `--check-only`/`NOOP`. |
-| `clean-source` | `--novel --source [--source-encoding --out --dry-run --apply --allow-above-posted-only]` | 2-phase hygiene using `effective_config.hygiene_patterns`, 2-in-1 guard, `>3%` retention red stop, `<= max_posted_ch` guard. |
+| `split-source` | `--source [--novel --source-lang --source-encoding] (--range <expr> --out <file> \| --out-dir <dir> [--chapters-per-part 100] [--max-part-mb 8.0]) [--check-only]` | Offline deterministic source splitter reusing `ChapterSpan` (0 batches opened, 0 authority writes, keeps `SOURCE/ORIGINAL/` immutable, preserves encoding/BOM/ordinal identity): extracts exact range before `check-source` OR splits into `100`-chapter / `8 MB` parts + `source_parts_manifest.json` with freshness `--check-only`/`NOOP`. Whole-book parts keep text before the first heading. A chapter range excludes it even when all numbers are selected. Check `excluded_preamble_bytes` and account for requested front matter separately through delivery. |
+| `clean-source` | `--novel --source [--source-encoding --out --dry-run --apply ]` | 2-phase hygiene using `effective_config.hygiene_patterns`, 2-in-1 guard, `>3%` retention red stop, `<= max_posted_ch` guard. |
 | `glossary-query` | `--novel [--query --text-file --category --scope <all\|global\|contextual> --limit --cursor --expected-authority-sha]` | Fail-closed paginated query (`total_matches`, `has_more`, `truncated`, `next_cursor` w/ `filter_fingerprint`, full `senses`/`witness`/`negative_guards`/`remark` without loading full JSON). |
-| `estimate` | `--novel --source` | 0-token pre-flight char/token estimator for `full_mode`, `light_mode`, `flagged_only`, and `agent_direct`. |
+| `estimate` | `--novel --source` | Estimate workload before selecting scenes. |
 | `parse-range` | `--expr` | Canonicalizes range expression -> `C<start>_<end>`. |
-| `start` | `--novel --range --session [--edition --allow-unresolved-source --reason <str> --w3-lane --w3-adapter --qa-mode --review-scope --independent-qa <on\|off\|auto>]` | Bridge Guard (`--allow-unresolved-source --reason`; legacy `--bridge-receipt` kept compatible), inclusive range & dir lock in `ACTIVE_BATCHES.json`, WAL-atomic `BATCH_STATE.json` + `authority_snapshot_at_start.json`; resolves `independent_qa_enabled` (default `true` in `full_mode`, forced `false` in `light_mode` with fail-closed `LIGHT_MODE_INDEPENDENT_QA_CONFLICT` if `--independent-qa on`). |
-| `switch-w3-lane` | `--novel --batch --lane <external_adapter|agent_direct> [--adapter <name>]` | Switches active batch W3 lane cleanly before `raw0_sha != None`. |
-| `resume` | `--novel --batch --session [--from-session --ceo-force-session-takeover]` | Verifies/rotates session ownership, truncates partial crash line in `QA_LEDGER.jsonl`, preserves sticky `CONTAMINATED`, returns `RESUME_FIRST_REDISPATCH_LAST` reconciliation (`w3_chunks` validate-first/resumable handles + `qa_ledger_streams_by_mode`). |
-| `close` | `--novel --batch --session [--slot-generation --force-abandon --early-close-reason --ceo-force-session-takeover]` | Requires `A51` (plus unresolved/early-close guard) unless `--force-abandon`, releases slot in `ACTIVE_BATCHES.json`, and emits non-blocking `w6_signals_summary` (`F06`) summarizing pending W6 feedback/newterms/open issues. |
-| `check-source` | `--novel --batch --source [--source-encoding --build-map --ceo-exclude-receipt --title-only-evidence-receipt]` | Lossless decode, `DUPLICATE_CHAPTER_HEADING` + `EXTRA_CHAPTERS_OUTSIDE_RANGE` + multilingual VIP stub + `TITLE_ONLY`/`BODY_MISSING` gates, honest `volume_stats` & `chapter_char_stats`, stages `chapter_map_delta.jsonl`, binds `SOURCE_CLEAN.txt`. |
 | `pending-terms` | `--novel --batch --source-clean --out` | Extracts recurring unknown term candidates into batch staging (masks known `MASTER_GLOSSARY.json` terms longest-match first to eliminate ghost sub-fragments and filters Simplified/Traditional CJK stopwords). |
-| `w3-plan` | `--novel --batch [--chunk-size --target-chars --max-chapter-chars --mode sequential\|wave]` | Creates density-aware Lane B chunk schedule in `BATCH_STATE.w3_chunks` + `W3_MANIFEST.json`. |
-| `w3-next` | `--novel --batch [--chunk --mode <sequential\|wave\|continuous_work_order> --max-chunks <N> --work-order-id <id> --session-ref --attach-session --reclaim --force-reclaim]` | Claims next chunk (or bounded contiguous Work Order with shared static prefix in `continuous_work_order`), supports non-destructive `--attach-session --session-ref <ref>` requiring `--chunk` or `--work-order-id` (`MISSING_ATTACH_SELECTOR` otherwise) without bumping `attempt_id`, or reclaims stalled chunk incrementing `attempt_id` (fails closed `CHUNK_OUTPUT_EXISTS_VALIDATE_FIRST` / `CHUNK_HAS_RESUMABLE_SESSION` unless `--force-reclaim`). |
-| `w3-record` | `--novel --batch --chunk --lane-generation <int> --attempt-id <int> --status <validated\|failed> [--output-sha --task-result]` | Records attempt-scoped Lane B chunk status under `.novel.lock`, rejecting stale attempts (`STALE_ATTEMPT_REJECTED`) and verifying `continuity_pin` freshness. |
-| `slice-window` | `--novel --batch --mode <w2-source\|w3-direct\|w4-semantic\|w4-blind-reader> --out-dir [--chapters \| --chunk] [--shared-global] [--provisional <json>] [--wave-hints <json>] [--radar <radar_jsonl>]` | Builds deterministic sliced context packs (supporting contiguous & non-contiguous `--chapters`): `w2-source` (compact `MASTER_GLOSSARY_slice.json`, optional `--shared-global` compact SHA-scoped `W2_SHARED_GLOBAL_TERMS_<sha12>.json`, optional source-filtered `--provisional` `PROVISIONAL_WAVE_TERMS_slice.json` validated fail-closed on scope + `authority_sha256`); `w3-direct` (6-layer KV-cache `prev_scene_v2` bundle deduplicating `CANON_STYLE`/`target_guidance`/`cast_block`, optional `--shared-global` static prefix, relevant-filtered `provisional_newterms` keeping 100% SHA pins); `w4-semantic` (Poka-Yoke `raw0_identical_to_reader` dedup omitting `raw0_slice.txt` when identical to `Reader_CURRENT` + optional non-blind `--wave-hints` `WAVE_DIAGNOSIS_HINTS.json` + optional `--radar <radar_jsonl>` emitting schema-resilient `radar_window_index.json` `INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE` with `radar_source_sha256`, deduped `watchlist_notes`, and safe `reader_slice_line` `int\|null` across all `coord_mode`s); `w4-blind-reader` (strictly `reader_blind_slice.txt` ONLY, fail-closed `BLIND_CONTEXT_CONTAMINATED` if `--provisional`/`--wave-hints`/`--radar` supplied). |
-| `reduce-staging` | `--novel --batch --stage <w2\|w4\|w4-qa> --inputs <jsonl ...> [--out <staging_json>] [--check-only]` | Deterministic zero-token staging reducer strictly inside batch `staging/`: preserves 100% of `covered_scope`, `task_results`, `chapter_done`, `radar_keep`, competing proposals, distinct loci, and advisory-only `possible_family_alias_clusters` (`advisory_only_never_auto_merge: true`), emits W2 `w2_pipe_slash_alias_warnings`, validates `TASK_RESULT` `tool_obligations` fail-closed, and emits `provisional_handoff` (`w2`), non-blind `wave_hints_handoff` (`w4`), or normalized QA verdicts with required `session_id` and `line_anchor >= 1` (`w4-qa`; fails closed `INVALID_TASK_RESULT` on missing `role`/`status` and `INVALID_RECORD_TYPE` on conflicting `type`+`record_type` or `record_type: "semantic_reviewed"`). With `--check-only`, runs 100% read-only (`0` disk writes; `--out` optional and never written) returning `verification_level: "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS"` + `input_sha256s`. |
-| `build-review-pkg` | `--novel --batch --items <path> --out-dir <dir> [--max-concurrent 1] [--wave-max-items <n>] [--wave-max-bytes <n>] [--authority-scope scene\|chapter] [--review-topology auto\|single\|serial]` | Builds blind-safe single-reviewer W4 QA review packages (`F08`: QA2 retired — `--review-topology redteam\|disjoint`, `--expected-reviewers 2`, or `--max-concurrent >= 2` fail closed `QA2_RETIRED`; `independent_qa_enabled == false` fails closed `INDEPENDENT_QA_DISABLED`), lossless `scene`-scoped compact authority serialized as **Compact 1-Record-Per-Line JSON** (with `ceo_lock` chapter SOURCE safety net and auto-fallback to `chapter`), lossless `raw0` deduplication, and shared authority SHA pinning. |
-| `diff-master` | `--novel --batch` | Selective `stale` invalidation across `(reviewed_authority_version, live_authority_version]`, resetting reviewed/reconciliation flags cleanly. |
-| `mark-reviewed` | `--novel --batch --chapters --input-sha [--authority-version --spot-checked --audited]` | Records chapter verification (`--spot-checked` valid ONLY in `light_mode + flagged_only`). |
-| `mark-hold` / `unhold` | `--novel --batch --chapters --ceo-hold-receipt \| --ceo-unhold-receipt` | Moves chapters to/from `hold` (`unhold` transitions back to stale review before release). |
-| `render-gate-report` | `--novel --batch --input --out-md --out-manifest` | Generates 2-tier clean-front Markdown (`0` raw SHAs/bytes, `100%` ID & verbatim `before`/`after`/`reason`) + clickable link to machine JSON manifest. |
-| `mark-posted` | `--novel --batch [--range \| --chapters] --reader [--ceo-override --reason <str>] [--ceo-override-posted --reason <str>]` | WAL-atomic `CHAPTER_MAP.csv` + `BATCH_STATE.json` `POSTED` byte-span SHA lock supporting contiguous `--range` or discrete `--chapters` (e.g. `102,107,144`) and unified `--ceo-override --reason "..."` (legacy `--ceo-override-posted`/`--ceo-republish-receipt` kept compatible). |
+| `start` | `--novel --range [--edition --w3-lane --w3-adapter]` | Open a batch for this edition. For commands in this section that work on an existing batch, add `--novel N --batch B`. |
+| `resume` | --novel ID --batch BID | Inspect real files, pending writes and chunks without recovering anything. |
+| `recover` | `--novel --intent` | Recover only the named interrupted write after checking scope and authority. |
+| `check-source` | `--source [--source-encoding --build-map --title-only --exclude-chapters --reason]` | Check the active range and heading order. Inspect the staged chapter map and commit the approved rows with W1. |
+| `slice-window` | `--mode w2-source` or `w4-semantic`, `--chapters --out-dir [--radar]` | Provide source, local context, exceptions and optional clues for the requested scenes. |
+| `reduce-staging` | `--stage --inputs [--out --check-only]` | Combine submitted items and surface conflicts. JSON Lines (.jsonl). |
+| `switch-w3-lane` | `--lane agent_direct` or `--lane external_adapter --adapter NAME` | Keep previous work. Check which chapters are still due and prepare the right delivery. |
+| `w3-next` | `--chunk-id --chapters [--lines FIRST LAST] [--check-only] [--sample-guidance FILE] [--reissue]` | Read the shared brief and the scene. Use the accepted sample and corrections for later chapters. Only use `--direct` when asked to skip the sample. A reissue creates a fresh output path. Once the earlier worker has stopped, an unfilled assignment can be narrowed and its remainder assigned under a new ID. Preserve the scope if a translation already exists. |
+| `w3-record` | `--chunk-id --output [--newterms TSV]` | Record the translation at the assigned path after checking it against the source. TSV rows contain source, target and category. |
+| `begin-w4` | `[--chapters] [--reopen]` | Work on staging/W4.txt from CURRENT or the first RAW0. Compare any intervening edits before reopening. The earlier draft is retained separately. |
+| `build-review-pkg` | `[--keep JSON] [--chapters EXPR] --out-dir` | Supply consequential KEEP items with chapter_id and line (optional text for comparison). Give the independent reviewer independent.json and access to both texts. Read independent.json and check affected scenes again after feedback. |
+| `accept-w4` | `--accept SHA256` | Only after the reader accepts the full reviewed result. Use the digest of that exact draft. A changed draft or base requires another look. |
+| `close` | `[--completed preparation/draft/reader]` | Close the completed scope. Export or publication is a separate request. |
 
-## 2. `integrity` (`core/workflow/helpers/integrity.py`)
+## 2. `integrity`
 
-| Subcommand | Key Flags | Behavior |
+| Subcommand | Key flags | Behavior |
 |---|---|---|
 | `sha256` | `--file [--expect]` | Computes/verifies file SHA-256 (exit `6` on mismatch). |
-| `core-hydration-zip` | `--action <build\|extract\|check-live-manifest> [--zip <path>] [--target-dir <dir>] [--live-system-versions <path>]` | Gemini Tasks derived Core hydration cache (`_gemini_tasks/CORE_HYDRATION.zip`, full static operational set incl. 9 `.github/` bridges, 0 PC-only impact): `build` packs verified tracked + static operational files; `extract` enforces Point-1 live `SYSTEM_VERSIONS.json` SHA/size parity + path/symlink safety; `check-live-manifest` enforces Point-2 anti-mixed-generation check before writes/refreshes. |
-| `bridge-guard` | `--novel [--edition --allow-unresolved-source --reason <str>]` | Blocks `UNRESOLVED` source authority without `--allow-unresolved-source --reason` (legacy `--bridge-receipt` compatible; exit `3`). |
-| `check-egress-consent` | `--novel --service --files ... [--stage-chunks-dir --clean-stage --write-binding --notebook-id]` | `P0-1` Data-Egress Gate verifying `staging/egress_consent.json` approval, scope, SHA-256, and containment. `--write-binding` merges non-destructively on matching `(novel_id, service)` preserving `remote_sources`, `query_receipts`, `archived_bindings`, and extension keys, failing closed with `EGRESS_BINDING_SCOPE_CONFLICT` (exit `5`) on cross-scope overwrites. |
-| `verify-w2-delivery` | `--novel --batch --out-dir --delivery-receipt --w2-decisions [--out-zip]` | Validates delivery via active adapter, pinned `BATCH_STATE` delivery lane, `lineage_proven`, `master_sha256`, `ceo_lock`, and `w4_watchlist`. |
-| `validate-w3-chunk` | `--novel --batch --chunk [--attempt-id --lane-generation --check-only --verbose]` | Rejects stale attempts or lane generations (exit `5`), runs 8-script + cross-Latin target scorer + per-chapter `NEGATIVE_KEEP` CJK allowlist + `verified_title_only_chapters` + `< 1%` FP advisories (`W3_ODD_DOUBLE_QUOTE_ADVISORY`, `W3_TRAILING_BRACKET_TRUNCATION_ADVISORY`, `W3_LARGE_PARAGRAPH_DELTA_ADVISORY`); `--check-only` runs read-only without `.novel.lock` or state mutation (safe for workers). |
-| `merge-w3-direct` | `--novel --batch` | Single-integrator deterministic merge + `newterms_*.tsv` conflict gate (exit `5`) + deterministic `recurring_or_conflicting_newterms` summary for early W4 triage. |
-| `intake-raw0` | `--novel --batch --raw0 --delivery-id` | 2-Stage Language Verifier (8-script + `MASTER_GLOSSARY` + `[...]` exemption, Kanji-in-`ja`), pinned delivery parity, WAL bind. |
-| `check-a51` | `--novel --batch` | Enforces fail-closed `RAW0.txt`/`SOURCE_CLEAN.txt`/pinned `delivery_receipt` SHA parity, honest `verification_level` (`INDEPENDENT_VERIFIED \| FULL_SEMANTIC_MAIN_ONLY \| SPOT_CHECKED`), anti-waiver `UNRESOLVED_INDEPENDENT_QA_FAIL`, `W3_CONTAMINATED_REQUIRES_FRESH_W4`, `Q2 = A` `single_qa_adjudication_receipt` firewall (hard-banning `OBJECTIVE_DEFECT` via `ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN` while preserving original QA `FAIL` verbatim), read-only legacy QA2 compat, `Fix-Loop Cap = 2`, sticky `CONTAMINATED`, and `0 PENDING` W4 queues. |
-| `system-stage` / `system-apply` / `system-recover` | `--proposal` / `--patch-id --qa-receipt [--human-review-receipt]` | `P0-3` Tier-3 quiescence across all novels + `harness_surfaces.json` + temp-staging dry-run under lock; `LOCKED` blocked, `.py`/`presets/**` require `--human-review-receipt`. |
+| `core-hydration-zip` | `--action <build\|extract\|check-live-manifest> [--zip <path>] [--target-dir <dir>] [--live-system-versions <path>]` | Build only from verified tracked files and their manifest. Use a new workspace ZIP path or refresh the default cache. Extract into a clean empty directory using an independently trusted manifest. Supply `core/WORKSPACE.json` separately. Recheck runtime bytes before writing. For stale, incomplete or interrupted copies, start again in a fresh folder. |
+| `project-w2-delivery` | `--novel --batch --out-dir [--adapter --adapter-config --style-file]` | Use a new folder under deliveries. Choose the adapter for the selected app, or agent_direct for the brief. |
+| `verify-w2-delivery` | `--novel --batch --out-dir [--w2-decisions] [--zip ZIP]` | Compare actual files. For external apps, use `--out-zip NEW` instead of --zip to package them. A valid ZIP does not establish app import. |
+| `validate-w3-chunk` | `--novel --batch --chunk-id --output [--newterms]` | Check the assigned translation without recording it. |
+| `merge-w3-direct` | `--novel --batch` | Join verified translations in source order. Inspect seams, conflicts and new terms before intake. |
+| `intake-raw0` | `--novel --batch --raw0 [--delivery-id] [--origin]` | Supply the verified delivery ID for app output. Direct checks the exact merged file. Check order, body, language and delivery. Preserve RAW0 and leave CURRENT untouched. |
+| `upgrade-zip` / `upgrade-recover` | `--zip [--base-dir --check-only --allow-retire]` / `--patch-id` | Follow UPGRADE.md. Inspect the pending journal before recovery. |
 
-## 3. `patch` (`core/workflow/helpers/guarded_patch.py`)
+## 3. `patch`
 
-| Subcommand | Key Flags | Behavior |
-|---|---|---|
-| `apply-reader` | `--novel --batch --patch-file [--ceo-lock-receipt --ceo-override-posted --reason <str> --override-protected-provenance]` | WAL-atomic Reader patch enforcing `expected_before_sha`, `UNSYNCED_MANUAL_EDIT` drift guard, locus disambiguation (`AMBIGUOUS_HUNK_LOCUS`), `HEADING_CORRUPTION_BLOCKED`, 4-scope `NEGATIVE_KEEP`, prospective `ceo_lock` count check, `POSTED` (auto-backing up snapshot to `history/posted_readers/` and atomically updating `CHAPTER_MAP.csv` when `--ceo-override-posted --reason "..."`), and `E_reverts_fix`. |
-| `sync-manual-edit` | `--novel --batch [--baseline]` | `/save-edits`: records manual edits under `user_manual_edit` (`E_reverts_fix`), blocks `POSTED`/heading changes, leaves `NEGATIVE_KEEP` untouched. |
-| `commit-deltas` | `--novel --deltas [--batch --stage-context w1\|w2\|w4\|w6\|new-adoption\|preset-refresh --adoption-receipt --gate1-approved --no-promotion --ceo-override-posted --check-only]` | 7-file Tier-2 WAL commit enforcing W4 Gate-1 / post-close W6 / Project Adoption / Preset Refresh boundaries, `ceo_lock` downgrade block, `ALIAS_COLLISION`, unique `keep_id`, and Controlled Self-Pruning. `--check-only` runs 100% real validation dry-run with `0` disk writes and `0` locks/leases. |
-| `rollback` | `--novel --delta-id [--batch --ceo-override-posted]` | Key-level inverse rollback respecting `POSTED`, `ROLLOVER_NOT_ROLLBACKABLE`, and `seeded_preset_snapshot/`. |
-| `compact-history` | `--novel [--keep-recent --prune-closed-staging --prune-old-exports --apply]` | Strips old snapshots + WAL-atomic `> 100` rollover for 11-col `ISSUES_AND_LESSONS.csv` and Union-Find `WORKFLOW_FEEDBACK_QUEUE.jsonl`. |
+`term` · --novel ID (--add | --update) --source TEXT --target TEXT. --canonical-id selects a homonym. --stdin accepts a UTF-8 object or array. --patch-file accepts JSON or JSONL. Use --alias for an alternate spelling and --category for classification.
 
-## 4. `export` (`core/workflow/helpers/export.py`)
+One entry, several renderings. Hoshikawa → Captain Hoshikawa
 
-| Subcommand | Key Flags | Behavior |
-|---|---|---|
-| `w5-export` | `--novel --batch [--publish-range \| --chapters] [--publish-only] --out-dir [--out-zip --publish-format --reader-format --custom-template --maintenance-tier --ceo-override-posted --reason <str> --ceo-republish-receipt]` | Multi-format (`plain_txt`, `markdown`, validated RTL/LTR EPUB 3, declarative JSON `custom` supporting `split_mode: "every_n_chapters"` and strict `{chapter}`/`{title}` `string.Formatter`), supports discrete `--chapters` and `--publish-only`, excludes `chapters_hold` from `FULL_Reader` AFTER full `POSTED` byte-SHA verification (`excluded_hold_chapters`), honest `verification_level`, and non-blocking multilingual `explicit_profanity_hits` pre-export advisory + `platform_filter_disclaimer` + `main_consumer_action`. |
-| `freeze-exports` | `--novel --batch [--reason]` | Freezes verified prior exports (`FROZEN_EXPORT_IMMUTABLE`). |
+python -B untw.py patch term --novel demo --update --source 星川 --target "Captain Hoshikawa" --from-chapter 101
+
+Narrow with --through-chapter, --edition-id, --sense-id or --condition. “From now on” concerns future work. When a flat delivery crosses a boundary, preserve both readings in the brief and review in context.
+
+`apply-reader` · --novel ID --chapter N --before TEXT --after TEXT. Add --previous or --next for repeated lines. Use --batch ID --draft for W4. --stdin or --patch-file accepts {"chapter_id":1,"before":"…","after":"…"} or an array of original-coordinate edits. Use line (physical, from 1) for repeated text, LF for multiple lines and delete_line for full line deletion. A detached --reader needs a new --out.
+
+`bulk-replace` · --novel ID --chapters RANGE --find TEXT --replace TEXT. Use --check-only for a broad preview, then examine ambiguous matches before writing. --rules-file matches the original line from left to right. A whole phrase takes priority over its components. Resolve partial overlaps or conflicting edits to the same text before writing. No chaining. Preview a separate pass for deliberate follow-up edits. Reader edits preserve other chapters and exports.
+
+## 4. `export`
+
+Use `w5-export` with `--novel --out-dir` and a single `--batch`, cross-batch `--chapters 2,5-7`, or a standalone `--reader-file`. Use a fresh output path. Choose `--reader-only` or `--publish-only` for just one output. Check the actual chapters, notes, formatting and any optional `--out-zip` before handing over the files. `--note-mode` supports keep, endnotes and strip. For a custom publish format provide `--custom-template`. Local output is separate from posting.
 
 ## 5. `radar` (`core/workflow/helpers/radar.py`)
 
 | Subcommand | Key Flags | Behavior |
 |---|---|---|
-| `scan` | `--novel --batch --out` | Dynamic Unicode `density_factor`, `>20x` runaway, `arinashi`, NFC punctuation/brackets/ellipsis/empty-parens/em-dash, `mid_sentence_prefix_regex`, count-aware CJK `亿/億` magnitude + `colloquial_shorthand=True` for prose CJK numerals (`三百五 -> 350`), `longest_match`, `mixed_script`, `reverse_glossary_leak`, `double_bracket`, `duplicate_paragraph >= 60`, optional zh OCR noise, policy-driven multilingual `explicit_profanity` advisory, `deprecated_targets[]` + `SOURCE_EXPLICIT_EXCEPTION`, `MANUAL_ALIGN_REQUIRED`. |
-| `sweep-family` | `--novel --batch --pattern-file --out [--direction <target\|target_to_source_reverse>] [--posted-history]` | Multi-match zero-width-guarded Layer-3 family sweep emitting `abs_line`, `nonempty_idx`, `span`, and aligned source/target context (`--posted-history` appends read-only historical `POSTED` hits via `CHAPTER_MAP.csv`). |
-| `sweep-posted` | `--novel (--term <str> \| --pattern-file <json>) [--edition <id>] [--chapters <expr>] [--out <file>]` | Read-only Scope-2 historical errata scanner across `POSTED` snapshots registered in `CHAPTER_MAP.csv`, reporting matched chapters & 2–3 sentences of context before expanding Scope-2 fixes. |
-| `compact-view` | `--novel --batch --in <radar.jsonl> --out <staging/compact.jsonl> [--chapters <expr>] [--expand]` | Lossless worker-facing `radar.jsonl` compactor/expander (`_radar_compact_v: 1` envelope with `_wrapped` key-collision protection and in-place overwrite guard), eliminating duplicate `detail.reader_context_sentences == context_sentences` while preserving 100% bit-for-bit roundtrip and keeping canonical `radar.jsonl` untouched. |
+| `scan` | `--novel --batch --out [--draft]` | Dynamic Unicode `density_factor`, `>20x` runaway, `arinashi`, NFC punctuation/brackets/ellipsis/empty-parens/em-dash, `mid_sentence_prefix_regex`, count-aware CJK `亿/億` magnitude + `colloquial_shorthand=True` for prose CJK numerals (`三百五 -> 350`), `longest_match`, `mixed_script`, `reverse_glossary_leak`, `double_bracket`, `duplicate_paragraph >= 60`, optional zh OCR noise, policy-driven multilingual `explicit_profanity` advisory, `deprecated_targets[]` + `SOURCE_EXPLICIT_EXCEPTION`, `MANUAL_ALIGN_REQUIRED`. JSON Lines (.jsonl). |
+| `sweep-family` | `--novel <id> --batch <id> (--pattern TEXT or --pattern-file JSON) [--out NEW] [--direction <target or target_to_source_reverse>]` | Find related passages in the selected batch. Inspect each in context. Existing results are preserved. |
 
 ## 6. `lint` (`tools/lint_harness.py`)
 
@@ -109,9 +104,7 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 | Invocation | Key Flags | Behavior |
 |---|---|---|
 | `python -B untw.py bridges` / `python -B tools/sync_agent_bridges.py` | `--check`, `--apply` *(mutually exclusive, required)*, `--root <dir>`, `--skip-root-bridges` | Checks (`--check`, exit `0` PASS / `1` FAIL) or regenerates (`--apply`) deterministic subagent wrappers for all 5 ADE targets (`.claude/agents`, `.codex/agents/*.toml`, `.opencode/agents`, `.cursor/agents`, `.github/agents`), validates `.codex/agents/*.toml` lossless syntax via stdlib `tomllib`, preserves user-authored agent files, and enforces `<= 20` lines on thin root bridges (`CLAUDE.md`, `.cursor/rules/untw-core.mdc`, `.github/copilot-instructions.md`). |
-| `python -B untw.py upgrade` | `--zip <path>`, `[--check-only]`, `[--json]` | Crash-safe journaled in-place Core upgrade from an official Release ZIP (checks live helpers/active batches/WAL, backs up Upstream Managed Allowlist, recoverable via `integrity.py system-recover`; 0 novel files touched). |
-| `python -B untw.py patch bulk-replace` / `commit-deltas` | `bulk-replace --novel --batch --find --replace [--chapters --reason]`; `commit-deltas [--expected-authority-version N --delta-id ID --stage-context maintenance]` | Fast deterministic multi-chapter find/replace with backup/rollback; P0 CAS + idempotent NOOP replay + direct maintenance commits. Unified `--ceo-override --reason` replaces legacy receipt JSON boilerplate across helpers. |
-| `python -B untw.py export w5-export` | `--note-mode keep\|endnotes\|strip`, `--publish-only --chapters <sel>` | Universal `[[note: ...]]` rendering (EPUB 3 footnotes incl. RTL, `export_manifest.json` sidecar) and surgical `--publish-only --chapters` scoped A51 export. |
+| `python -B untw.py upgrade` | `--workspace OLD --zip ZIP [--base-dir CLEAN] [--check-only] [--allow-retire] [--json]` | Use the verified new launcher. Preview first. Preserve local conflicts and get explicit permission for retirements. See UPGRADE.md, B1. |
 | `python -B untw.py crawl` / `publish` | `crawl doctor\|[--source hako] ...`; `publish [--target hako] doctor\|sync\|export-bundle\|plan-delete ...` | Optional pluggable crawler & publisher adapters (stdlib Core, lazy optional `.[hako]` Playwright, zero-orphan note diff, Smart Delete Router, Cloud -> PC `publish_bundle.json`). |
 
 ### Hako HTTP
@@ -119,9 +112,13 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 Use the same commands for natural-language requests. Start with read-only inspection. Keep W5 and W6 independent of publishing.
 
 - `inspect --site https://docln.sbs --category convert --series SERIES --book BOOK --id ID --json` reads the signed-in owner's order and editor hashes. Repeat `--id` for a bounded selection. Categories are `convert`, `translation` and `original`. Shared listings are read-only. Use the existing OS-local profile. Stop on login, access denial or rate limiting.
-- `verify-bundle --folder DIR --sha256 DIGEST` checks the trusted bundle digest, manifest and every listed chapter before use.
+- Use crawl for accessible public HTML. Stop on protected content. For an authorized series, inspect --id ID --with-content returns editors[].before for small selections. Keep private text local. Stay on the same site for writes. Requests honor delay_min_sec, delay_max_sec and remaining capacity. On 429 respect Retry-After and reconcile uncertain writes before continuing. Do not parallelize retries. If reconciliation returns remaining_ids, only the pending item was reconciled. Keep the packet and review outstanding IDs before resuming within consent. Do not resubmit closed items.
+- In sync or manage edit, a repeated phrase can use {"old":"Rain","new":"Snow","right":"[note7]"} in edits. Copy immediate left or right context from the editor. Only old changes. If still ambiguous extend the context. Preserve the original HTML.
+- `verify-bundle --folder DIR --sha256 DIGEST` checks an independently trusted digest, manifest and all chapters. `BYTES_VERIFIED` covers file integrity only. Before using a Reader bundle, compare its chapters and notes with the current Reader and the requested scope and note mode. A preview, bundle or its digest never authorizes a remote change. Keep independent editorial requests separate.
 - `sync --novel N --batch B` previews Reader changes. UNMAPPED requires verified adoption. A TOC title, a missing chapter and a seed never grant create or retry rights. Native TXT batch is create-only.
-- `sync --novel N --batch B --site SITE --packet RUN` previews scoped HTTP updates against a mapped ledger. Add `--apply` only with separate Group D approval. The legacy canary switch cannot authorize writes. Keep a private folder under `novels/<novel_id>/staging/RUN/` with `update.json` and its own `staging/egress_consent.json` covering the exact update bytes for service hako. Never reuse another run's consent.
+- Use a private update.json in novels/N/staging/RUN. Preview with `sync --novel N --batch B --site SITE --packet RUN`. Add `--apply` only with authority for those exact changes.
+- To undo the last AI edit on the site, preview `publish undo --novel N --packet RUN --site SITE --id ID` with a fresh run. Compare the remote changes and notes. Review any partial selection separately before applying. Never upload a local Reader to reverse a remote edit.
+- On timeout, rate limiting or uncertain submission, respect Retry-After and use the same `sync --packet` command with `--reconcile` instead of `--apply`. It reads back without posting. BEFORE_OBSERVED alone cannot establish failure. After the owner independently confirms no change, add `--confirm-unapplied SHA256` using packet_sha256 from that reconciliation. Leave ambiguous results pending. Never resend the batch automatically.
 - The packet contains novel, batch, site, series and book IDs as strings, category, owner self, purpose update, timezone-aware expires, order_sha256 from inspection and ordered items. Each item has integer chapter_num, before and after (chapter_id, title, complete, content as exact editor strings), reason, allow_title and edits as unique literal [old, new] text pairs. Preserve markup and completion. An unknown submit blocks the next write. Inspect by ID and compare the saved before and intended hashes before resolving it. Never replay on a title match.
 - `plan-delete --novel N --chapters 101-102 --reason N/a` previews both mapped IDs in one selection. Read `native.serial_forms` for the individual operations and `native.expected_topic_comments` for the estimate. Older chapters normally generate one request each. A consolidated draft is for review only. A volume targets its entire membership. Removing a comment does not verify cancellation by moderators.
 ### Native administration on PC
@@ -134,7 +131,7 @@ Example request for a move after confirming the IDs in the owner's listing
 {"run":"move_one","novel":"demo","site":"https://docln.sbs","series":"12","category":"convert","book":"34","op":"move","id":"56","destination":"78","expires":"2030-01-01T10:00:00+07:00"}
 ```
 
-Use the real expiry for the current operation. Each request needs run, novel, site, series, category, op, expires and the current book ID except where indicated. All IDs are decimal strings. Previews read official forms and save a private `prepared.json` with the approved baseline, editor backup where applicable and exact fields. Use a fresh run name if changing the plan. Use the standard Group D receipt in `RUN/staging/egress_consent.json` for service `hako`, novel_id N and allowed_files entry with relpath `prepared.json` and the preview SHA-256. No cookies or tokens belong in these files. The publisher only sends business fields to Hako.
+Use the real expiry for the current operation. Each request needs run, novel, site, series, category, op, expires and the current book ID except where indicated. All IDs are decimal strings. Previews read official forms and save a private `prepared.json` with the approved baseline, editor backup where applicable and exact fields. Use a fresh run name if changing the plan. Check the packet again if the selection changes. No cookies or tokens belong in these files. The publisher only sends business fields to Hako.
 
 | op | Additional input and behavior |
 |---|---|
@@ -143,9 +140,52 @@ Use the real expiry for the current operation. Each request needs run, novel, si
 | create | title, content as editor HTML, complete as "0" or "1" (default "1"). |
 | batch | rows of title and plain text in the text field. 1–20 chapters, at most 5,000,000 UTF-8 bytes. No note anchors or HTML. Creation only. |
 | move | id of the chapter and destination book ID. Move appends. Use order-chapters for a specific position. |
-| edit | id, reason, before_sha256 from inspect and intended title, content or complete. Use the exact editor HTML, preserve images and reuse [noteID] to move a note. Remove its anchor before deleting a note. Use sync for literal selective text changes. |
+| edit | id, reason, before_sha256 from inspect and the requested changes. For prose use `edits` with unique literal `[old, new]` pairs. Keep tags, entities and note anchors intact. To attach or detach a note separately, use the current editor HTML in `content`. Remove its anchor before deleting a note. Supply `title` or `complete` only if requested. |
 | note-create / note-edit / note-delete | id of the chapter. Set content for creation and editing. For editing or deletion, supply note_id. Use the returned new ID to attach the note with edit. |
 | delete | ids is a nonempty list in the current book. Optional reason defaults to N/a. One form per chapter. PENDING_REQUEST refers to a new matching comment in topic 1610. Do not auto-post or remove comments. |
 | delete-book | Exact title, empty membership verified independently, optional reason. Never use for selected chapters. |
 
 Keep the run folder and private ledger together. A completed run returns its receipts without resubmitting. If the outcome is unknown, run the same command with `--reconcile` instead of `--apply`. It reads the server and closes the outstanding entry only on an exact match. If creation evidence is missing, keep it unresolved for manual review. Only if the owner confirms that nothing was submitted, use `--reconcile --confirm-unapplied SHA256` with the original packet digest. This checks that the whole plan and baseline are unchanged, closes the run locally and forbids replay. Never infer creation from a title.
+
+
+
+## Finding the actual passages
+
+Add `--batch C1_10 --query Hoshi` to `batch glossary-query` to locate source names, aliases and translations. Use `--draft` to inspect the W4 draft. Check the surrounding dialogue before deciding which occurrences correspond.
+
+Use `radar sweep-family --novel demo --batch C1_10 --pattern Hoshi --pattern Star` to compare literal spellings on screen. Use `--side source` for the original or `--regex` for expressions. The result distinguishes occurrences from lines. Continue with `--limit 10 --offset 10` or save all matches to a fresh file with `--out`.
+
+## Examples
+
+- `python -B untw.py batch init-novel --novel demo --source-lang ja --target-lang en`
+- `python -B untw.py batch check-source --novel demo --batch C1_2 --source novels/demo/SOURCE/ORIGINAL/book.txt --build-map`
+- `python -B untw.py patch term --novel demo --add --source 星川 --target Hoshikawa --category character.name`
+- `python -B untw.py batch w3-next --novel demo --batch C1_2 --chunk-id a --chapters 1`
+- `python -B untw.py batch build-review-pkg --novel demo --batch C1_2 --out-dir novels/demo/batches/C1_2/staging/review1`
+- `python -B untw.py patch apply-reader --novel demo --chapter 1 --before "He nodded." --after "He shook his head."`
+- `python -B untw.py batch glossary-query --novel demo --chapters 1 --query 星川`
+- `python -B untw.py batch start --novel demo --range 1-2`
+- `python -B untw.py batch resume --novel demo --batch C1_2`
+- `python -B untw.py batch begin-w4 --novel demo --batch C1_2`
+- `python -B untw.py export w5-export --novel demo --chapters 1-2 --reader-only --out-dir novels/demo/exports/book`
+
+Look up a historical passage recorded in the chapter map. It never replaces the current Reader.
+
+`python -B untw.py batch glossary-query --novel demo --history --chapters 1-3 --query Rin`
+
+Main translates flat new_term → add and adjust_master → update after source review. Recheck 0-hit against variants and edition. Leave uncertain IP names for research, never approved. Use an open category and evidence-based gender or unknown. 
+`patch term --patch-file` (JSONL)
+```jsonl
+{"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
+{"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
+```
+
+W4 · batch slice-window --mode w4-native · independent --full-scenes for complete text.
+W5 · export w5-export requires --out-dir under exports/.
+Hako · publish manage · request.json — combine one operation below with site, novel, series, book, category, run and expires (timezone included). Preview before approval. Keep the approved host. On HAKO_BUSY resume after the other operation finishes.
+```jsonl
+{"op":"create","chapter_num":1,"title":"C1","content":"<p>Rain.</p>"}
+{"op":"batch","rows":[{"chapter_num":2,"title":"C2","text":"Wind."}]}
+{"op":"edit","id":"71","before_sha256":"<editor digest>","reason":"Typo","content":"<p>Rain.</p>"}
+{"op":"delete","ids":["71","72"],"expected_order":["71","72","73"],"expected_titles":{"71":"C1","72":"C2"},"reason":"Duplicates"}
+```

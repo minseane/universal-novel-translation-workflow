@@ -1,13 +1,13 @@
 # Target Language Style Guide — Spanish (`es`)
 
 > **Authorities:** Real Academia Española (RAE) *Ortografía de la lengua española* & *Diccionario panhispánico de dudas* (2nd ed.), American Translators Association (ATA) Spanish Style Guide, and Unicode CLDR `es`/`es-419`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Regional Variant Lock (`es-419` vs `es-ES` — `[STYLE_OPTION]`)
 
-Lock ONE Spanish regional variant at `/new` — mixing Iberian and Latin American forms within the same novel immediately jars native readers:
+Lock ONE Spanish regional variant at `NEW` — mixing Iberian and Latin American forms within the same novel immediately jars native readers:
 - **`es-419` (Neutral Latin American Spanish — widest global webnovel audience):** Plural 2nd person **`ustedes`** (both formal & informal), `tú` (neutral LatAm; avoid `vos` unless locking `es-AR` Rioplatense specifically), lexicon (`celular`, `computadora`, `auto`, `agarrar`, `piso`, `enojado`). Quotation preference for nested quotes often favors `“...”` (or `«...»`).
 - **`es-ES` (Peninsular / Castilian Spanish):** Plural informal **`vosotros`** (`vosotros sabéis`, `vuestro`) vs formal `ustedes`, lexicon (`móvil`, `ordenador`, `coche`, `coger` — **NOTE:** avoid `coger` in `es-419` due to vulgar slang meaning!), `enfadado`. Primary print quotes: angular `«...»`.
 

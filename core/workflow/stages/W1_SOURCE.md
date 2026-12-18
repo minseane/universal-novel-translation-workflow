@@ -1,9 +1,75 @@
-# Stage `W1` — Source Integrity, Chapter Map & Batch Lock (`JOB1_SOURCE`)
+# Stage `W1` — Source Integrity, Hygiene, Chapter Map & Batch Lock (`JOB1_SOURCE`)
 
-- **Redirect Unconfigured Novels:** If `novels/<id>/NOVEL_PROFILE.json` does not exist, pause lightly and route to `/new`.
-- **Supported Inputs:** `.txt`, `.md`, `.epub`, `.docx` via stdlib `batch.py convert-source` (XHTML round-trip is `v1.1+`; for `.pdf`, use external optional `markitdown-mcp` per `START_HERE.md`). Stop immediately if PUA font obfuscation (`U+E000..U+F8FF`) triggers `PUA_OBFUSCATION_DETECTED` (exit `3`) and request a cleanly rendered source.
-- **Execution Sequence:**
-  1. `batch.py start --novel <id> --range <expr> --session <id>` (enforces Bridge Guard atomically if `source_authority_state == "UNRESOLVED"`, reserves disjoint inclusive range in `ACTIVE_BATCHES.json`, captures `authority_snapshot_at_start.json`, and checks the zero-network offline update reminder fail-open before opening when no other batch is active — if `update_reminder.should_remind == true`, append the 1-line non-blocking `/upgrade` suggestion at the end of the reply). Per-batch `--w3-lane`, `--w3-adapter`, `--qa-mode`, `--review-scope`, and `--independent-qa on|off|auto` overrides may be passed here (`light_mode` forces `--independent-qa off` and fails closed `LIGHT_MODE_INDEPENDENT_QA_CONFLICT` if paired with `--independent-qa on`; `switch-w3-lane` remains available before `RAW0` intake). For legacy pre-`v1.1.0` novels lacking `staging/seeded_preset_snapshot/`, run `batch.py init-preset-snapshot --novel <id>` before any future `preset-refresh`.
-  2. `batch.py check-source --novel <id> --batch <id> --source <file> --build-map` (lossless encoding check, `DUPLICATE_CHAPTER_HEADING` guard, `EXTRA_CHAPTERS_OUTSIDE_RANGE` guard — extract exact range first via `batch.py split-source --source <source_tong> --novel <id> --range <expr> --out <staging_file>` whenever reading from a multi-batch Source Tổng — multilingual VIP stub detection before restoration, `TITLE_ONLY_GATE` / `BODY_MISSING` classification, and honest source `volume_stats` + `chapter_char_stats` — never conflating Han/CJK chars with words or tokens; pass `--title-only-evidence-receipt <json>` for verified title-only chapters or `--exclude-chapters "<expr>" --reason "<reason>"`; emits staged `chapter_map_delta.jsonl`).
-  3. Commit staged chapter map via `guarded_patch.py commit-deltas --stage-context w1` (use `--check-only` to validate read-only first when needed). If delegating multi-slice source auditing to `w1-source-auditor`, check `python -B untw.py context-budget --json` before reusing an auditor across heavy new slices (`Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold`; 3-Branch Post-Compaction Rule).
-- **Gate W1 (`grilling` — F07 Single-Turn Setup + F09 Substantive Chat Report):** Report batch volume stats (`total_chapters`, `min/median/p90/max` chars/chapter, `length_class`, `mixed_length_warning`) and confirm edition pin, `TITLE_ONLY`/`BODY_MISSING` exclusions, batch scope, W3 lane, and **Independent QA W4+W6 (`ON` default in `full_mode` vs `OFF`; forced `OFF` in `light_mode`)** in a single concise `grilling` turn (`[Recommended Default]` labeled), offering optional scoped persistence via `batch.py prefs-set --scope workspace|novel [--novel <id>] --default-independent-qa on|off --no-ask-lane on|off --no-ask-qa on|off` (0 `authority_version` bump) before entering `W2`.
+Check exact IDs even for disjoint selections, body, order and both sides of boundaries. check-source previews only. Use --build-map to write the actual batch. Present W1 for approval even when clean. Preserve the source bound to RAW0.
+
+
+Compare both sides of suspect headings, VIP stubs, ruby, breaks and author notes. Use --title-only only for verified heading-only chapters. --build-map writes the map with the checked source. Confirm the actual selection on disk. Report and wait for W1 approval even for clean input, then continue into W2.
+
+`python -B untw.py batch check-source --novel demo --batch C1_2 --source novels/demo/SOURCE/ORIGINAL/book.txt --build-map`
+
+
+`W1` locks an uncorrupted, accurately mapped source slice for the active batch. Configured novels enter `W1` directly without repeating `NEW`; if `novels/<id>/NOVEL_PROFILE.json` is missing, route to `NEW`.
+
+---
+
+## 1. Source Provenance, Formats & Hygiene Craft
+
+- **Reuse Valid `NEW` Findings & Keep Originals Immutable:** Carry forward still-valid source recon from `NEW`. NEVER modify `SOURCE/ORIGINAL/` or `SOURCE/WITNESSES/`.
+- **Supported Inputs & Hard Stops:** Convert `.epub`/`.docx` via `python -B untw.py batch convert-source` (use an optional external converter for `.pdf`). Stop immediately if PUA font obfuscation (`U+E000..U+F8FF`) triggers `PUA_OBFUSCATION_DETECTED` (exit `3`) and request a clean source.
+- **What to Inspect Before Accepting Source Text:**
+  - **Encoding & Normalization:** Verify zero `U+FFFD` replacement chars across language fallback orders (`zh`: `utf-8-sig -> utf-8 -> gb18030 -> big5`; `ja`: `utf-8-sig -> utf-8 -> cp932 -> euc_jp`; `ko`: `utf-8-sig -> utf-8 -> cp949 -> euc_kr` plus NFC normalization for decomposed Hangul Jamo and Vietnamese diacritics).
+  - **Structure & Platform Traps:** Line endings, garbled OCR glyphs, glued headings, 69shuba/aggregator heading traps, chapter numbering/titles, scraper watermarks, author notes (`作话` / `あとがき` / `작가의 말`), ruby annotations (`ja` `｜漢字《ルビ》`), fullwidth indentation/brackets, and scene dividers (`***`, `＊　＊　＊`, `◈`).
+- **Two-Phase Hygiene (`clean-source` — Also Callable Standalone via `clean-source`):**
+  1. `python -B untw.py batch --json clean-source --novel <id> --source <file> --dry-run` — evaluates **raw pre-normalization lines before stripping** against frozen `effective_config.hygiene_patterns`, surfaces exact changed/removed lines, protects 2-in-1 chapters (`starts_with_heading` / `二合一`), preserves intentional blank lines and profile typography, and halts fail-closed on `> 3%` non-whitelist drop (`RETENTION_DROP_EXCEEDED`, exit `3`).
+  2. `python -B untw.py batch --json clean-source --novel <id> --source <file> --apply --plan-sha <64-hex>` — writes cleaned output strictly to `novels/<id>/SOURCE/CORRECTED/`.
+- **Context-First Boundary & Heading Judgment (NEVER Delete by Frequency Alone):**
+  - Read **both sides** of every suspicious boundary, split, or heading candidate.
+  - Compare the actual first and last headings and every gap against this novel's parser. Watch for a site printing chapter number + title twice with differing punctuation, a title glued to the preceding line, or body prose resembling a heading.
+  - When a repeated heading is a scraper/site artifact, remove the junk echo. When the exact same text appears inside dialogue, narration, a deliberate mid-chapter break, or part of a title (e.g., 122 regex hits producing 120 real headings plus an intentional break inside a chapter), **keep it**.
+  - Preserve meaningful punctuation, spoken vs thought boundaries (`ko` `"..."` vs `'...'`), dual-meaning ruby (`ja -> en` `｜怪物《ともだち》`), intentional blank lines, and author notes per profile. Never globally strip digits or rewrite broken sentences that may be deliberate.
+
+---
+
+## 2. Targeted Witness Comparison & Carrying Doubts Forward
+
+- **Consult Secondary Sources Only When Needed:** Open `SOURCE/WITNESSES/` ONLY when the primary source shows missing text, suspected OCR errors, conflicting numerals/order, or consequential edition differences.
+- **No Auto-Deletion or Parallel Fallback Translation:** Never delete a witness file automatically and never translate two fallback editions in parallel.
+- **Real `TITLE_ONLY` vs Blocked Page / `BODY_MISSING`:** Distinguish a genuinely title-only chapter from a VIP anti-theft stub, blocked scraper page, or stripped body using **scene context, witness comparison, and user confirmation** — NEVER certify completeness by character-count ratio or a synthetic receipt.
+- **Carry real uncertainty forward.** Give the chapter, short source anchor and consequence for translation. Separate an intentional fragment from missing text.
+
+---
+
+## 3. Execution Sequence
+
+1. **Start Batch:**
+   `python -B untw.py batch start --novel <id> --range <expr>`
+   - Reserve the selected edition and range. Check the files in the new batch before handing it off.
+   - *(No `--session` flag, no QA flag, and no `bridge-guard` license gate.)*
+2. **Extract Exact Range & Check Source:**
+   - When working from a multi-batch master file, slice the exact requested range first via `python -B untw.py batch split-source --source <master_file> --novel <id> --range <expr> --out <staging_file>` so `SOURCE_CLEAN.txt` covers only the locked interval.
+   - Run `python -B untw.py batch check-source --novel <id> --batch <id> --source <file> --build-map [--exclude-chapters "<expr>" --reason "<reason>"]`.
+- Verify the map and clean source from check-source --build-map.
+3. **Post-Write Verification & Workload Sizing:**
+   - Inspect the written `SOURCE_CLEAN.txt` against the requested range: verify exact chapter order, intact dialogue and body prose, scene dividers, author notes, transitions, and profile compliance.
+   - If delegating multi-slice auditing to `w1-source-auditor`, always include **both sides** of every disputed boundary.
+   - Internally use actual volume statistics, chapter-length distribution (`min/median/p90/max`, mixed-length chapters), and hard passages to size `W2`/`W3` work realistically.
+4. **Commit Staged Chapter Map:**
+- Verify the map and clean source from check-source --build-map.
+   - No receipt or digest required; inspect the actual delta before/after commit.
+
+---
+
+## 4. Single `W1` Gate
+
+Present one concise, substantive chat report covering:
+- Which primary and witness sources were checked;
+- What was cleaned, dropped, or intentionally preserved, with concrete before/after examples;
+- Give chapter count and typical length. Point out unusually long chapters, intentional title-only entries and genuinely missing text in plain words.
+- Explain any doubts, choices and how the next part will be translated.
+
+**Always wait for explicit user sign-off on `W1`, even when the source is completely clean.** Do NOT split technical checks or primary/witness source choice into a second separate gate.
+
+When another edition actually supplies or settles text, preserve the permitted witness once under a new name in SOURCE/WITNESSES/ or reuse the existing copy. Note its origin, edition, chapter and passage in the existing handoff. Never edit a saved witness.
+For chapters 1 and 3 — batch start --novel ID --range 1-3 → batch check-source --novel ID --batch BID --source FILE --build-map --exclude-chapters 2 --reason "Outside requested scope".
+
+Once the source is agreed, offer to check names and forms of address.

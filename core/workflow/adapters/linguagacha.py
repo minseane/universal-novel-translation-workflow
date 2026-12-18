@@ -8,10 +8,16 @@ from typing import Any
 
 from core.workflow.adapters._base import (
     BaseAdapter,
+    _term_aliases,
     active_projected_terms,
-    always_inject_cast_gender_block,
+    build_cast_block,
     build_target_language_guidance,
+    contextual_notes,
+    scene_readable_terms,
+    verify_cast_block,
+    verify_context,
     verify_projected_glossary_semantics,
+    verify_target_language_guidance,
 )
 from core.workflow.tests.validate_schemas import strict_json_loads
 
@@ -37,14 +43,23 @@ class LinguaGachaAdapter(BaseAdapter):
         dest_src = out_dir / "SOURCE_CLEAN.txt"
         dest_src.write_bytes(src_bytes)
 
-        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
+        raw_terms = master_glossary.get("terms") or []
+        terms = active_projected_terms(raw_terms, source_text=src_text, include_branch_c=False)
+        readable_terms = scene_readable_terms(raw_terms, source_text=src_text)
+        notes = list(contextual_notes(readable_terms))
+        clean_style = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+        context_block = (
+            "Use the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
+            if notes
+            else ""
+        )
         flat_glossary: list[dict[str, Any]] = []
         text_preserve: list[dict[str, str]] = []
         seen_preserve: set[str] = set()
         for t in terms:
             info = f"{t.get('category', '')}" + (f" ({t['gender']})" if t.get("gender") in {"male", "female", "neutral"} else "")
             target_str = str(t["target"])
-            for s in dict.fromkeys(str(x) for x in [t["source"], *(t.get("source_variants") or [])] if x):
+            for s in _term_aliases(t):
                 flat_glossary.append(
                     {"src": s, "dst": target_str, "info": info, "regex": False, "case_sensitive": True}
                 )
@@ -57,9 +72,15 @@ class LinguaGachaAdapter(BaseAdapter):
         dest_g.write_text(json.dumps(flat_glossary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         dest_tp.write_text(json.dumps(text_preserve, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
+        cast_block = build_cast_block(raw_terms, source_text=src_text)
         target_guidance = build_target_language_guidance(novel_profile)
-        parts = [f"# LinguaGacha Brief ({novel_profile['novel_id']} / {batch_id})", style_text.strip(), target_guidance, cast_block.strip()]
+        parts = [
+            f"# LinguaGacha Brief ({novel_profile['novel_id']} / {batch_id})",
+            clean_style,
+            context_block,
+            target_guidance,
+            cast_block.strip(),
+        ]
         dest_brief = out_dir / "TRANSLATOR_BRIEF.md"
         dest_brief.write_text("\n\n".join(p for p in parts if p) + "\n", encoding="utf-8", newline="\n")
         return {"source_clean": dest_src, "glossary": dest_g, "text_preserve": dest_tp, "brief": dest_brief}
@@ -107,6 +128,10 @@ class LinguaGachaAdapter(BaseAdapter):
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
         projected_pairs = [(item["src"], item["dst"]) for item in gl]
+        brief_path = delivery_dir / "TRANSLATOR_BRIEF.md"
+        errors.extend(verify_context(brief_path, master_glossary, src_text))
+        errors.extend(verify_target_language_guidance(brief_path, novel_profile))
+        errors.extend(verify_cast_block(brief_path, master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(
                 projected_pairs=projected_pairs,

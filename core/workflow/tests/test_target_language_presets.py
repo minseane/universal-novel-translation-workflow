@@ -17,7 +17,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.workflow.adapters.agent_direct import AgentDirectAdapter
 from core.workflow.helpers import _common as c
 from core.workflow.helpers import batch, export, integrity, radar
 from core.workflow.tests import validate_schemas as vs
@@ -25,23 +24,29 @@ from core.workflow.tests import validate_schemas as vs
 FIXTURES_DIR = REPO_ROOT / "core" / "workflow" / "tests" / "fixtures" / "multilang"
 
 
-def _deliver_w2_direct(ws: Path, novel: str, batch_id: str, did: str, *, raw0_path: Path | None = None) -> None:
-    nd = ws / "novels" / novel
-    bd = nd / "batches" / batch_id
-    prof = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
-    ddir = bd / "deliveries" / did
-    AgentDirectAdapter().serialize_delivery(out_dir=ddir, source_clean_path=bd / "SOURCE_CLEAN.txt", master_glossary=mg, novel_profile=prof, style_text="Keep tone natural.", batch_id=batch_id)
-    w2d = bd / "staging" / f"_w2d_{did}.json"
-    w2d.write_text(json.dumps({"schema_version": 1, "w4_watchlist": [], "canon_style_rules": []}), encoding="utf-8")
-    rcp = bd / "deliveries" / f"_rcp_{did}.json"
-    rcp.write_text(json.dumps({"delivery_id": did, "lineage_proven": True, "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json")}), encoding="utf-8")
-    rc = integrity.main(["--workspace", str(ws), "verify-w2-delivery", "--novel", novel, "--batch", batch_id, "--out-dir", str(ddir), "--delivery-receipt", str(rcp), "--w2-decisions", str(w2d)])
-    assert rc == 0, f"verify-w2-delivery failed for {novel}/{batch_id}: rc={rc}"
-    if raw0_path is not None:
-        bs2 = c.load_json_validated(bd / "BATCH_STATE.json", "BATCH_STATE")
-        bs2["w3_merged_raw0_sha"] = c.sha256_file(raw0_path)
-        c.atomic_write_json(bd / "BATCH_STATE.json", bs2, allowed_root=nd)
+
+def _deliver_w2_direct(ws,novel,batch_id,did,*,raw0_path=None):
+    bd=ws/"novels"/novel/"batches"/batch_id
+    flags=["--novel",novel,"--batch",batch_id]
+    for cmd in ["project-w2-delivery","verify-w2-delivery"]:
+        assert integrity.main(["--workspace", str(ws),cmd,*flags,"--out-dir",str(bd/"deliveries"/did)])==0
+    if raw0_path:
+        _translate(ws,bd,raw0_path.read_text(encoding="utf8"))
+
+
+def _translate(ws,bd,translation):
+    flags=["--novel",bd.parents[1].name,"--batch",bd.name]
+    ch=bd.name.split("_")[-1]
+    head=["--workspace",str(ws)]
+    assert batch.main([*head,"w3-next",*flags,"--chapters",ch,"--chunk-id","first"])==0
+    state=json.loads((bd/"BATCH_STATE.json").read_text())
+    out=bd/state["w3_chunks"][0]["output_relpath"]
+    out.write_bytes(translation.encode())
+    assert integrity.main([*head,"validate-w3-chunk",*flags,"--chunk-id","first","--output",str(out)])==0
+    assert batch.main([*head,"w3-record",*flags,"--chunk-id","first","--output",str(out)])==0
+    assert integrity.main([*head,"merge-w3-direct",*flags])==0
+    assert next((bd/"staging").glob("merged_*.txt")).read_bytes()==out.read_bytes()
+
 SCHOLAR_TERMS_RE = re.compile(r"(?i)\b(?:umberto\s+eco|venuti|grossman|rabassa|newmark|iso\s*17100|alta|pen\s+america)\b")
 
 SOURCE_LANGS = ("zh", "ja", "ko", "en")
@@ -394,7 +399,7 @@ class TestTargetLanguagePresets(unittest.TestCase):
             master_terms=[{"source": "伊斯坦布尔", "target": "istanbul", "target_lock": "ceo_lock", "decision_status": "approved"}],
             watchlist=[],
         )
-        self.assertFalse(any(f["check"] == "locked_glossary_term_missing" for f in tr_ok))
+        self.assertFalse(any(f["check"] == "glossary_longest_match" for f in tr_ok))
 
         tr_inflected = radar.scan_chapter_pair(
             chapter_id=1,
@@ -405,7 +410,7 @@ class TestTargetLanguagePresets(unittest.TestCase):
             master_terms=[{"source": "长剑", "target": "Kılıç", "target_lock": "ceo_lock", "decision_status": "approved"}],
             watchlist=[],
         )
-        locked_hits = [f for f in tr_inflected if f["check"] == "locked_glossary_term_missing"]
+        locked_hits = [f for f in tr_inflected if f["check"] == "glossary_longest_match"]
         self.assertEqual(len(locked_hits), 1)
         self.assertEqual(locked_hits[0]["severity"], "info")
 
@@ -424,50 +429,21 @@ class TestTargetLanguagePresets(unittest.TestCase):
             shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
             (ws / "user_config").mkdir()
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "ar_demo", "--source-lang", "zh", "--target-lang", "ar", "--w3-lane", "agent_direct", "--publish-format", "epub"]), 0)
-            self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "ar_demo", "--range", "1-1", "--session", "s1"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "ar_demo", "--range", "1-1"]), 0)
             bd = ws / "novels" / "ar_demo" / "batches" / "C1_1"
             src_f = ws / "novels" / "ar_demo" / "SOURCE" / "ORIGINAL" / "ch1.txt"
             src_f.write_text("第1章 港口\n细雨敲打着狭窄的窗户，港口沉睡在薄雾中。\n", encoding="utf-8")
-            self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "ar_demo", "--batch", "C1_1", "--source", str(src_f)]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--build-map", "--novel", "ar_demo", "--batch", "C1_1", "--source", str(src_f)]), 0)
 
             rdr_txt = "الفصل 1: الميناء الصامت\nانهمر المطر على النوافذ الضيقة في الميناء الهادئ.\n"
             raw0_f = bd / "staging" / "ar_raw0.txt"
-            raw0_f.write_text(rdr_txt, encoding="utf-8")
+            raw0_f.write_bytes(rdr_txt.encode())
             _deliver_w2_direct(ws, "ar_demo", "C1_1", "ar_d1", raw0_path=raw0_f)
             self.assertEqual(integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "ar_demo", "--batch", "C1_1", "--raw0", str(raw0_f), "--delivery-id", "ar_d1"]), 0)
             self.assertEqual(radar.main(["--workspace", str(ws), "scan", "--novel", "ar_demo", "--batch", "C1_1", "--out", str(bd / "staging" / "radar.jsonl")]), 0)
-            self.assertEqual(batch.main(["--workspace", str(ws), "diff-master", "--novel", "ar_demo", "--batch", "C1_1"]), 0)
-            rdr_sha = c.sha256_file(bd / "Reader_CURRENT.txt")
-            self.assertEqual(batch.main(["--workspace", str(ws), "mark-reviewed", "--novel", "ar_demo", "--batch", "C1_1", "--chapters", "1-1", "--input-sha", rdr_sha]), 0)
-            ledger_rows = [
-                {
-                    "operation_id": "op1", "pass_id": "p1", "chapter_id": 1, "state": "radar_done", "input_sha256": rdr_sha,
-                    "coord_mode": "nonempty_index", "action": "radar", "family_id": None, "finding_id": None, "root_issue_id": None,
-                    "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY", "consumer": "QA_LEDGER.jsonl", "action_status": "KEEP",
-                    "review_mode": "RADAR", "verdict": "PASS", "review_package_sha256": None, "reader_readback_sha": rdr_sha,
-                    "blocking_level": "NONE", "fix_loop_count": 0, "scope_expansion_reason": None, "evidence_ref": None,
-                    "readback_sha": rdr_sha, "session_id": "s1", "timestamp": c.utc_now_iso(),
-                },
-                {
-                    "operation_id": "op2", "pass_id": "p1", "chapter_id": 1, "state": "semantic_reviewed", "input_sha256": rdr_sha,
-                    "coord_mode": "nonempty_index", "action": "review", "family_id": None, "finding_id": None, "root_issue_id": None,
-                    "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY", "consumer": "QA_LEDGER.jsonl", "action_status": "KEEP",
-                    "review_mode": "INDEPENDENT", "verdict": "PASS", "review_package_sha256": None, "reader_readback_sha": rdr_sha,
-                    "blocking_level": "NONE", "fix_loop_count": 0, "scope_expansion_reason": None, "evidence_ref": None,
-                    "readback_sha": rdr_sha, "session_id": "s1", "timestamp": c.utc_now_iso(),
-                },
-                {
-                    "operation_id": "op3", "pass_id": "sum", "chapter_id": None, "state": "summary", "input_sha256": rdr_sha,
-                    "coord_mode": "nonempty_index", "action": "summary", "family_id": None, "finding_id": None, "root_issue_id": None,
-                    "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY", "consumer": "QA_LEDGER.jsonl", "action_status": "SUMMARY",
-                    "review_mode": "INDEPENDENT", "verdict": "PASS", "review_package_sha256": None, "reader_readback_sha": rdr_sha,
-                    "blocking_level": "NONE", "fix_loop_count": 0, "scope_expansion_reason": None, "evidence_ref": None,
-                    "readback_sha": rdr_sha, "session_id": "s1", "timestamp": c.utc_now_iso(),
-                },
-            ]
-            (bd / "QA_LEDGER.jsonl").write_text("\n".join(json.dumps(x) for x in ledger_rows) + "\n", encoding="utf-8")
-            self.assertEqual(integrity.main(["--workspace", str(ws), "check-a51", "--novel", "ar_demo", "--batch", "C1_1"]), 0)
-
+            flags=["--novel","ar_demo","--batch","C1_1"]
+            self.assertEqual(batch.main(["--workspace",str(ws),"begin-w4",*flags]),0)
+            self.assertEqual(batch.main(["--workspace",str(ws),"accept-w4",*flags,"--accept",c.sha256_file(raw0_f)]),0)
             exp_dir = bd / "exports" / "ar_v1"
             self.assertEqual(
                 export.main(
@@ -572,22 +548,18 @@ class TestTargetLanguagePresets(unittest.TestCase):
                     batch.main(["--workspace", str(ws), "init-novel", "--novel", nid, "--source-lang", slang, "--target-lang", tlang, "--w3-lane", "agent_direct"]),
                     0,
                 )
-                self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", nid, "--range", "12-12", "--session", "s1"]), 0)
+                self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", nid, "--range", "12-12"]), 0)
                 nd = ws / "novels" / nid
                 bd = nd / "batches" / "C12_12"
                 src_f = nd / "SOURCE" / "ORIGINAL" / "ch12.txt"
                 src_f.write_text(f"{src_h_sample[slang]}\n{sbody}\n", encoding="utf-8")
-                self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", nid, "--batch", "C12_12", "--source", str(src_f)]), 0)
+                self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--build-map", "--novel", nid, "--batch", "C12_12", "--source", str(src_f)]), 0)
                 _deliver_w2_direct(ws, nid, "C12_12", f"d_{idx}")
-                self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", nid, "--batch", "C12_12", "--chunk-size", "1"]), 0)
-                self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", nid, "--batch", "C12_12"]), 0)
                 dst_h = fixtures[tlang]["heading_samples"][0]["line"]
                 dst_clean = "\n".join(fixtures[tlang]["clean_passage"].splitlines()[1:])
-                (bd / "staging" / "w3_chunks" / "chunk_001_1.txt").write_text(f"{dst_h}\n{dst_clean}\n", encoding="utf-8")
-                self.assertEqual(integrity.main(["--workspace", str(ws), "validate-w3-chunk", "--novel", nid, "--batch", "C12_12", "--chunk", "chunk_001", "--attempt-id", "1"]), 0)
-                self.assertEqual(integrity.main(["--workspace", str(ws), "merge-w3-direct", "--novel", nid, "--batch", "C12_12"]), 0)
+                _translate(ws,bd,f"{dst_h}\n{dst_clean}\n")
                 self.assertEqual(
-                    integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", nid, "--batch", "C12_12", "--raw0", str(bd / "staging" / "W3_DIRECT_MERGED_RAW0.txt"), "--delivery-id", f"d_{idx}"]),
+                    integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", nid, "--batch", "C12_12", "--raw0", str(next((bd/"staging").glob("merged_*.txt"))), "--delivery-id", f"d_{idx}"]),
                     0,
                 )
                 self.assertEqual(radar.main(["--workspace", str(ws), "scan", "--novel", nid, "--batch", "C12_12", "--out", str(bd / "staging" / "radar.jsonl")]), 0)

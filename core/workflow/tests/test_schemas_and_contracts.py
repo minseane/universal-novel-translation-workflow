@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,16 +29,9 @@ class TestSchemasAndContracts(unittest.TestCase):
         profile = vs.strict_json_loads((tpl / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
         self.assertEqual(vs.validate_document("NOVEL_PROFILE", profile), [])
 
-        ab = vs.strict_json_loads((tpl / "ACTIVE_BATCHES.json").read_text(encoding="utf-8"))
-        self.assertEqual(vs.validate_document("ACTIVE_BATCHES", ab), [])
-
         mg = vs.strict_json_loads((tpl / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
         self.assertEqual(vs.validate_document("MASTER_GLOSSARY", mg), [])
         self.assertEqual(mg["terms"], [])
-
-        rows, errs = vs.validate_issues_csv_text((tpl / "ISSUES_AND_LESSONS.csv").read_text(encoding="utf-8"))
-        self.assertEqual(errs, [])
-        self.assertEqual(rows, [])
 
         crows, cerrs = vs.validate_chapter_map_csv_text((tpl / "CHAPTER_MAP.csv").read_text(encoding="utf-8"))
         self.assertEqual(cerrs, [])
@@ -65,7 +57,9 @@ class TestSchemasAndContracts(unittest.TestCase):
         bad_scope = dict(tpl)
         bad_scope["qa_mode"] = "full_mode"
         bad_scope["review_scope"] = "flagged_only"
-        self.assertTrue(any("light_mode" in e for e in vs.validate_document("NOVEL_PROFILE", bad_scope)))
+        errs = vs.validate_document("NOVEL_PROFILE", bad_scope, apply_defaults=False)
+        for retired in ("qa_mode", "review_scope"):
+            self.assertTrue(any("unexpected additional property" in e and retired in e for e in errs), errs)
 
     def test_legacy_default_migration(self) -> None:
         minimal_prefs = {
@@ -86,22 +80,6 @@ class TestSchemasAndContracts(unittest.TestCase):
         # Unknown keys are still rejected strictly
         bad_unknown = vs.apply_legacy_defaults("USER_PREFERENCES", {"schema_version": 1, "unknown_key": 1})
         self.assertTrue(vs.validate_document("USER_PREFERENCES", bad_unknown))
-
-    def test_issues_11_column_csv_roundtrip_and_invalid_rejected(self) -> None:
-        csv_ok = (
-            ",".join(vs.ISSUES_CSV_HEADER)
-            + "\n"
-            + "ISS-001,DEFECT,W4,translation_error,JOB3_REVIEW_ONLY,CANON_STYLE,OPEN,D01,Sample issue,2026-12-07T00:00:00Z,2026-12-07T00:00:00Z\n"
-            + "ISS-002,POSITIVE_PATTERN,W6,style_win,JOB2_TERMINOLOGY,CANON_STYLE,VERIFIED,S01,Good idiom,2026-12-07T00:00:00Z,2026-12-07T00:00:00Z\n"
-        )
-        rows, errs = vs.validate_issues_csv_text(csv_ok)
-        self.assertEqual(errs, [])
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[1]["entry_type"], "POSITIVE_PATTERN")
-
-        bad_header = "issue_id,stage,root_cause_type,owner_job,consumer,status,rule_or_guard_ref,summary,created_at,updated_at\n"
-        _rows, bad_errs = vs.validate_issues_csv_text(bad_header)
-        self.assertTrue(any("11-column" in e for e in bad_errs))
 
     def test_cast_gender_block_limit_80_and_tbl_adapter(self) -> None:
         terms = [

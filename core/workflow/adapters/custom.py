@@ -15,10 +15,16 @@ from typing import Any
 
 from core.workflow.adapters._base import (
     BaseAdapter,
+    _term_aliases,
     active_projected_terms,
-    always_inject_cast_gender_block,
+    build_cast_block,
     build_target_language_guidance,
+    contextual_notes,
+    scene_readable_terms,
+    verify_cast_block,
+    verify_context,
     verify_projected_glossary_semantics,
+    verify_target_language_guidance,
 )
 from core.workflow.helpers import _common as c
 from core.workflow.tests.validate_schemas import strict_json_loads
@@ -96,7 +102,7 @@ def validate_custom_adapter_config(cfg: Any) -> list[str]:
 
 def _extract_field(term: dict[str, Any], field: str) -> str:
     if field == "variants":
-        return "|".join(str(v) for v in term.get("source_variants", []))
+        return "|".join(_term_aliases(term)[1:])
     if field == "info":
         return f"{term.get('category', '')} ({term.get('gender', 'unknown')})"
     return str(term.get(field, ""))
@@ -130,7 +136,16 @@ class CustomDeclarativeAdapter(BaseAdapter):
         dest_data = c.assert_no_junction_escape(out_dir / str(adapter_config["filename"]), out_dir)
         c.atomic_write_bytes(dest_src, src_bytes, allowed_root=out_dir)
 
-        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
+        raw_terms = master_glossary.get("terms") or []
+        terms = active_projected_terms(raw_terms, source_text=src_text, include_branch_c=False)
+        readable_terms = scene_readable_terms(raw_terms, source_text=src_text)
+        notes = list(contextual_notes(readable_terms))
+        clean_style = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+        context_block = (
+            "Use the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
+            if notes
+            else ""
+        )
         fmt = adapter_config["format"]
         cols = adapter_config["columns"]
 
@@ -140,7 +155,7 @@ class CustomDeclarativeAdapter(BaseAdapter):
             if has_variants_col:
                 expanded_terms.append(t)
             else:
-                aliases = list(dict.fromkeys(str(x) for x in [t.get("source", ""), *(t.get("source_variants") or [])] if x))
+                aliases = _term_aliases(t)
                 for al in aliases:
                     expanded_terms.append(t if al == str(t.get("source", "")) else {**t, "source": al})
 
@@ -163,14 +178,14 @@ class CustomDeclarativeAdapter(BaseAdapter):
         if include_style:
             ds = c.assert_no_junction_escape(out_dir / "style_brief.md", out_dir)
             target_guidance = build_target_language_guidance(novel_profile)
-            s_body = "\n\n".join(p for p in (style_text.strip(), target_guidance) if p) + "\n"
+            s_body = "\n\n".join(p for p in (clean_style, context_block, target_guidance) if p) + "\n"
             c.atomic_write_bytes(ds, s_body.encode("utf-8"), allowed_root=out_dir)
             written["style_brief"] = ds
         if include_cast:
             dc = c.assert_no_junction_escape(out_dir / "cast_gender.md", out_dir)
             c.atomic_write_bytes(
                 dc,
-                (always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text) or "# CAST - CHARACTER GENDERS\n(none)\n").encode("utf-8"),
+                (build_cast_block(raw_terms, source_text=src_text) or "# CAST - CHARACTER GENDERS\n(none)\n").encode("utf-8"),
                 allowed_root=out_dir,
             )
             written["cast_gender"] = dc
@@ -388,6 +403,13 @@ class CustomDeclarativeAdapter(BaseAdapter):
 
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
+        style_path = delivery_dir / "style_brief.md"
+        cast_path = delivery_dir / "cast_gender.md"
+        errors.extend(verify_context(style_path, master_glossary, src_text))
+        if obj.get("include_style_md") or style_path.is_file():
+            errors.extend(verify_target_language_guidance(style_path, novel_profile))
+        if obj.get("include_cast_gender_md") or cast_path.is_file():
+            errors.extend(verify_cast_block(cast_path, master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(
                 projected_pairs=projected_pairs,

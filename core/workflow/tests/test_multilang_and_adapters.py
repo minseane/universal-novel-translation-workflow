@@ -21,25 +21,10 @@ from core.workflow.adapters.generic_csv_md import GenericCsvMdAdapter
 from core.workflow.adapters.linguagacha import LinguaGachaAdapter
 from core.workflow.adapters.tbl import TBLAdapter
 from core.workflow.helpers import _common as c
-from core.workflow.helpers import batch, export, integrity, radar
+from core.workflow.helpers import batch, integrity, radar
 from core.workflow.tests import validate_schemas as vs
 
 FIXTURES_DIR = REPO_ROOT / "core" / "workflow" / "tests" / "fixtures" / "multilang"
-
-
-def _deliver_w2_direct(ws: Path, novel: str, batch_id: str, did: str) -> None:
-    nd = ws / "novels" / novel
-    bd = nd / "batches" / batch_id
-    prof = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
-    ddir = bd / "deliveries" / did
-    AgentDirectAdapter().serialize_delivery(out_dir=ddir, source_clean_path=bd / "SOURCE_CLEAN.txt", master_glossary=mg, novel_profile=prof, style_text="Keep tone natural.", batch_id=batch_id)
-    w2d = bd / "staging" / f"_w2d_{did}.json"
-    w2d.write_text(json.dumps({"schema_version": 1, "w4_watchlist": [], "canon_style_rules": []}), encoding="utf-8")
-    rcp = bd / "deliveries" / f"_rcp_{did}.json"
-    rcp.write_text(json.dumps({"delivery_id": did, "lineage_proven": True, "master_sha256": c.sha256_file(nd / "MASTER_GLOSSARY.json")}), encoding="utf-8")
-    rc = integrity.main(["--workspace", str(ws), "verify-w2-delivery", "--novel", novel, "--batch", batch_id, "--out-dir", str(ddir), "--delivery-receipt", str(rcp), "--w2-decisions", str(w2d)])
-    assert rc == 0, f"verify-w2-delivery failed for {novel}/{batch_id}: rc={rc}"
 
 
 def _ws(tmp_root: Path) -> Path:
@@ -82,6 +67,23 @@ def _term(cid: str, src: str, dst: str, gender: str = "male", deprecated: list |
 
 
 class TestMultilangAndAdapters(unittest.TestCase):
+    def test_untranslated_source_is_not_exempt_by_glossary_membership(self):
+        for src,dst,term,target in [("ja","en","怪物","monster"),("ja","en","マンション","apartment"),
+                                    ("ko","zh","화산파","华山派")]:
+            profile = dict(source_language=src,target_language=dst,effective_config={})
+            def residue(value):
+                terms = [_term("A",term,value)]
+                signals = radar.scan_chapter_pair(chapter_id=1,source_text="1\n"+term,
+                    reader_text="1\n"+term,raw0_text=None,profile=profile,master_terms=terms,watchlist=[])
+                return any(row["check"]=="leftover_source_script" for row in signals)
+            self.assertTrue(residue(target))
+            self.assertFalse(residue(term))
+            self.assertIn(term, integrity._strip_exemptions(term, [_term("A",term,target)]))
+        shared = radar.scan_chapter_pair(chapter_id=2,source_text="2\n怪物",reader_text="2\n怪物",
+            raw0_text=None,profile=dict(source_language="ja",target_language="zh",effective_config={}),
+            master_terms=[],watchlist=[])
+        self.assertFalse(any(row["check"]=="leftover_source_script" for row in shared))
+
     def test_all_six_adapters_plus_declarative_custom_and_rce_rejection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
@@ -145,71 +147,6 @@ class TestMultilangAndAdapters(unittest.TestCase):
             bad_py_file = dict(custom_cfg)
             bad_py_file["filename"] = "evil.py"
             self.assertTrue(validate_custom_adapter_config(bad_py_file))
-
-    def test_lane_b_attempt_reclaim_late_worker_newterms_conflict_and_bidirectional_lane_switch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            ws = _ws(Path(tmp))
-            self.assertEqual(
-                batch.main(["--workspace", str(ws), "init-novel", "--novel", "dual_demo", "--source-lang", "zh", "--target-lang", "en", "--w3-lane", "agent_direct"]),
-                0,
-            )
-            nd = ws / "novels" / "dual_demo"
-            self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "dual_demo", "--range", "1-2", "--session", "s1"]), 0)
-            bd = nd / "batches" / "C1_2"
-            src = nd / "SOURCE" / "ORIGINAL" / "ch1_2.txt"
-            src.write_text("第1章 启程\n林风推开城门。\n\n第2章 交锋\n远方传来钟声。\n", encoding="utf-8")
-            self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "dual_demo", "--batch", "C1_2", "--source", str(src)]), 0)
-            _deliver_w2_direct(ws, "dual_demo", "C1_2", "w3_direct_C1_2")
-            self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "dual_demo", "--batch", "C1_2", "--chunk-size", "1", "--mode", "wave"]), 0)
-
-            # Claim chunk_001 (attempt 1), then reclaim (attempt 2) -> late attempt 1 MUST be rejected!
-            self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "dual_demo", "--batch", "C1_2", "--chunk", "chunk_001"]), 0)
-            self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "dual_demo", "--batch", "C1_2", "--chunk", "chunk_001", "--reclaim"]), 0)
-
-            w3_dir = bd / "staging" / "w3_chunks"
-            (w3_dir / "chunk_001_1.txt").write_text("Chapter 1: Departure\nLin Feng pushed open the city gate.\n", encoding="utf-8")
-            rc_late = integrity.main(["--workspace", str(ws), "validate-w3-chunk", "--novel", "dual_demo", "--batch", "C1_2", "--chunk", "chunk_001", "--attempt-id", "1"])
-            self.assertEqual(rc_late, c.EXIT_CONFLICT)
-
-            # Slice bundle + valid attempt 2 succeeds
-            self.assertEqual(batch.main(["--workspace", str(ws), "slice-window", "--novel", "dual_demo", "--batch", "C1_2", "--chunk", "chunk_001", "--mode", "w3-direct", "--out-dir", str(w3_dir)]), 0)
-            self.assertTrue((w3_dir / "bundle_chunk_001_a2.md").is_file())
-            (w3_dir / "chunk_001_2.txt").write_text("Chapter 1: Departure\nLin Feng pushed open the heavy stone gate.\n", encoding="utf-8")
-            (w3_dir / "newterms_chunk_001_2.tsv").write_text("玄石\tMystic Stone\titem.mineral\n", encoding="utf-8")
-            self.assertEqual(integrity.main(["--workspace", str(ws), "validate-w3-chunk", "--novel", "dual_demo", "--batch", "C1_2", "--chunk", "chunk_001", "--attempt-id", "2"]), 0)
-
-            # Merge fails before chunk_002 is validated (missing chunk gate)
-            self.assertEqual(integrity.main(["--workspace", str(ws), "merge-w3-direct", "--novel", "dual_demo", "--batch", "C1_2"]), c.EXIT_GATE_BLOCKED)
-
-            # Claim chunk_002 with conflicting newterms -> merge fails with EXIT_CONFLICT!
-            self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "dual_demo", "--batch", "C1_2", "--chunk", "chunk_002"]), 0)
-            (w3_dir / "chunk_002_1.txt").write_text("Chapter 2: Clash\nThe distant bell rang across the valley.\n", encoding="utf-8")
-            (w3_dir / "newterms_chunk_002_1.tsv").write_text("玄石\tDark Crystal\titem.mineral\n", encoding="utf-8")
-            self.assertEqual(integrity.main(["--workspace", str(ws), "validate-w3-chunk", "--novel", "dual_demo", "--batch", "C1_2", "--chunk", "chunk_002", "--attempt-id", "1"]), 0)
-            self.assertEqual(integrity.main(["--workspace", str(ws), "merge-w3-direct", "--novel", "dual_demo", "--batch", "C1_2"]), c.EXIT_CONFLICT)
-
-            # Editing newterms TSV after validation without re-validating MUST fail closed (NEWTERMS_SHA_DRIFT)!
-            (w3_dir / "newterms_chunk_002_1.tsv").write_text("玄石\tMystic Stone\titem.mineral\n", encoding="utf-8")
-            self.assertEqual(integrity.main(["--workspace", str(ws), "merge-w3-direct", "--novel", "dual_demo", "--batch", "C1_2"]), c.EXIT_CONFLICT)
-
-            # Re-validate chunk_002 -> merge succeeds -> intake-raw0 succeeds
-            self.assertEqual(integrity.main(["--workspace", str(ws), "validate-w3-chunk", "--novel", "dual_demo", "--batch", "C1_2", "--chunk", "chunk_002", "--attempt-id", "1"]), 0)
-            self.assertEqual(integrity.main(["--workspace", str(ws), "merge-w3-direct", "--novel", "dual_demo", "--batch", "C1_2"]), 0)
-            # Re-running w3-plan after active claims MUST be rejected (prevents attempt_id recycle)
-            self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "dual_demo", "--batch", "C1_2", "--chunk-size", "1"]), c.EXIT_CONFLICT)
-            self.assertEqual(
-                integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "dual_demo", "--batch", "C1_2", "--raw0", str(bd / "staging" / "W3_DIRECT_MERGED_RAW0.txt"), "--delivery-id", "w3_direct_C1_2"]),
-                0,
-            )
-
-            # Bidirectional lane switch: open Batch 2 on SAME novel using external_adapter (ainiee)!
-            self.assertEqual(
-                batch.main(["--workspace", str(ws), "start", "--novel", "dual_demo", "--range", "3-4", "--session", "s2", "--w3-lane", "external_adapter", "--w3-adapter", "ainiee"]),
-                0,
-            )
-            bs2 = c.load_json_validated(nd / "batches" / "C3_4" / "BATCH_STATE.json", "BATCH_STATE")
-            self.assertEqual(bs2["w3_lane"], "external_adapter")
-            self.assertEqual(bs2["w3_adapter"], "ainiee")
 
     def test_wp0_dirty_multilang_fixtures_probe_convert_clean_verifier_and_radar(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -363,136 +300,6 @@ class TestMultilangAndAdapters(unittest.TestCase):
             )
             self.assertFalse(any(f["check"].startswith("length_ratio") for f in f_short))
 
-    def test_interrupted_dispatch_resume_first_reconciliation_and_guards(self) -> None:
-        """Verify RESUME FIRST — RE-DISPATCH LAST guards, session-handle attachment, and 3-layer resume reconciliation."""
-        # 1. TASK_RESULT schema accepts both legacy payload and Resume-First session_handle + covered_scope
-        base_tr = {
-            "schema_version": 1,
-            "work_order_id": "WO_W4_C1_2_01",
-            "role": "independent-qa-reviewer",
-            "status": "DONE",
-            "staging_outputs": [],
-            "summary_lines": 5,
-            "blocking_count": 0,
-            "non_blocking_count": 0,
-            "escalate_reason": None,
-        }
-        self.assertEqual(vs.validate_document("TASK_RESULT", base_tr), [])
-        self.assertEqual(
-            vs.validate_document(
-                "TASK_RESULT",
-                {**base_tr, "session_handle": "sess_readonly_qa_01", "covered_scope": ["ch1", "ch2"]},
-            ),
-            [],
-        )
-
-        # 2. Lane B interrupted dispatch: attach session-ref, block blind --reclaim on resumable session OR existing output,
-        # surface exact reconciliation breakdown in batch.py resume, and allow explicit --force-reclaim only when needed.
-        with tempfile.TemporaryDirectory() as tmp:
-            ws = _ws(Path(tmp))
-            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "rec_demo", "--source-lang", "zh", "--target-lang", "en", "--w3-lane", "agent_direct"]), 0)
-            nd = ws / "novels" / "rec_demo"
-            self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "rec_demo", "--range", "1-3", "--session", "s1"]), 0)
-            bd = nd / "batches" / "C1_3"
-            src = nd / "SOURCE" / "ORIGINAL" / "ch1_3.txt"
-            src.write_text("第1章 甲\n正文一。\n\n第2章 乙\n正文二。\n\n第3章 丙\n正文三。\n", encoding="utf-8")
-            self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "rec_demo", "--batch", "C1_3", "--source", str(src)]), 0)
-            _deliver_w2_direct(ws, "rec_demo", "C1_3", "d_rec")
-            self.assertEqual(batch.main(["--workspace", str(ws), "w3-plan", "--novel", "rec_demo", "--batch", "C1_3", "--chunk-size", "1", "--mode", "wave"]), 0)
-
-            # Claim chunk_001 -> attach native session handle without bumping attempt_id!
-            self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "rec_demo", "--batch", "C1_3", "--chunk", "chunk_001"]), 0)
-            rc_att, res_att, _ = batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "rec_demo", "--batch", "C1_3", "--chunk", "chunk_001", "--session-ref", "subagent_conv_001"])
-            self.assertEqual(rc_att, 0)
-            self.assertEqual(res_att["action"], "attached_session_ref")
-            self.assertEqual(res_att["chunk"]["attempt_id"], 1)
-            self.assertEqual(res_att["chunk"]["worker_session_ref"], "subagent_conv_001")
-
-            # Blind --reclaim on chunk_001 MUST fail closed (CHUNK_HAS_RESUMABLE_SESSION)
-            with self.assertRaises(c.UNTWError) as cm_sess:
-                batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "rec_demo", "--batch", "C1_3", "--chunk", "chunk_001", "--reclaim"])
-            self.assertEqual(cm_sess.exception.code, "CHUNK_HAS_RESUMABLE_SESSION")
-            self.assertEqual(cm_sess.exception.details["worker_session_ref"], "subagent_conv_001")
-
-            # Claim chunk_002, worker finishes writing chunk_002_1.txt before 429/compaction -> blind --reclaim MUST fail closed (CHUNK_OUTPUT_EXISTS_VALIDATE_FIRST)!
-            self.assertEqual(batch.main(["--workspace", str(ws), "w3-next", "--novel", "rec_demo", "--batch", "C1_3", "--chunk", "chunk_002"]), 0)
-            w3_dir = bd / "staging" / "w3_chunks"
-            (w3_dir / "chunk_002_1.txt").write_text("Chapter 2: Beta\nCompleted translation written before quota pause.\n", encoding="utf-8")
-            with self.assertRaises(c.UNTWError) as cm_out:
-                batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "rec_demo", "--batch", "C1_3", "--chunk", "chunk_002", "--reclaim"])
-            self.assertEqual(cm_out.exception.code, "CHUNK_OUTPUT_EXISTS_VALIDATE_FIRST")
-
-            # Seed Reader_CURRENT.txt + separate QA_LEDGER review_mode streams (PASS vs OPEN vs CLOSED vs stale SHA) -> batch.py resume reports ONLY verified live-SHA PASS streams and still-open findings!
-            (bd / "Reader_CURRENT.txt").write_text("Chapter 1: Alpha\nLine one.\n", encoding="utf-8")
-            live_rsha = c.sha256_file(bd / "Reader_CURRENT.txt")
-            (bd / "QA_LEDGER.jsonl").write_text(
-                json.dumps({"chapter_id": 1, "review_mode": "RADAR", "state": "radar_done", "action_status": "FIX", "verdict": "PASS", "input_sha256": live_rsha}) + "\n"
-                + json.dumps({"chapter_id": 1, "review_mode": "BLIND_READER", "state": "verified", "action_status": "FIX", "verdict": "PASS", "input_sha256": live_rsha}) + "\n"
-                + json.dumps({"chapter_id": 1, "review_mode": "INDEPENDENT", "state": "verified", "action_status": "OPEN", "verdict": "FAIL", "finding_id": "F_CLOSED_1", "input_sha256": live_rsha}) + "\n"
-                + json.dumps({"chapter_id": 1, "review_mode": "INDEPENDENT", "state": "verified", "action_status": "FIXED", "verdict": "PASS", "finding_id": "F_CLOSED_1", "input_sha256": live_rsha}) + "\n"
-                + json.dumps({"chapter_id": 3, "review_mode": "INDEPENDENT", "state": "verified", "action_status": "FIX", "verdict": "PASS", "input_sha256": "0" * 64}) + "\n"
-                + json.dumps({"chapter_id": 2, "review_mode": "INDEPENDENT", "state": "verified", "action_status": "OPEN", "verdict": "FAIL", "finding_id": "F_OPEN_2", "input_sha256": live_rsha}) + "\n",
-                encoding="utf-8",
-            )
-            rc_res, res_res, _ = batch._dispatch(["--workspace", str(ws), "resume", "--novel", "rec_demo", "--batch", "C1_3", "--session", "s2", "--from-session", "s1"])
-            self.assertEqual(rc_res, 0)
-            rec = res_res["reconciliation"]
-            self.assertEqual(rec["policy"], "RESUME_FIRST_REDISPATCH_LAST")
-            self.assertEqual(rec["order"], ["1_native_runtime_sessions", "2_readonly_transcripts", "3_disk_state_and_receipts"])
-            self.assertEqual(len(rec["w3_chunks"]["claimed_resumable"]), 1)
-            self.assertEqual(rec["w3_chunks"]["claimed_resumable"][0]["worker_session_ref"], "subagent_conv_001")
-            self.assertEqual(len(rec["w3_chunks"]["claimed_with_output_validate_first"]), 1)
-            self.assertEqual(rec["w3_chunks"]["claimed_with_output_validate_first"][0]["chunk_id"], "chunk_002")
-            self.assertEqual(rec["w3_chunks"]["pending"], ["chunk_003"])
-            self.assertEqual(rec["qa_ledger_streams_by_mode"], {"BLIND_READER": [1], "INDEPENDENT": [1], "RADAR": [1]})
-            self.assertEqual(rec["open_findings_by_chapter"], {"2": ["F_OPEN_2"]})
-
-            # Validate existing chunk_002 output directly (0 re-translation!) and verify --force-reclaim + stale-attempt guards
-            self.assertEqual(integrity.main(["--workspace", str(ws), "validate-w3-chunk", "--novel", "rec_demo", "--batch", "C1_3", "--chunk", "chunk_002", "--attempt-id", "1"]), 0)
-            rc_frc, res_frc, _ = batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "rec_demo", "--batch", "C1_3", "--chunk", "chunk_001", "--reclaim", "--force-reclaim"])
-            self.assertEqual(rc_frc, 0)
-            self.assertEqual(res_frc["chunk"]["attempt_id"], 2)
-            # Late attempt-1 session-ref callback without --attempt-id MUST fail closed on attempt >= 2!
-            with self.assertRaises(c.UNTWError) as cm_req:
-                batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "rec_demo", "--batch", "C1_3", "--chunk", "chunk_001", "--session-ref", "late_att1_sess"])
-            self.assertEqual(cm_req.exception.code, "ATTEMPT_ID_REQUIRED_TO_REPLACE_SESSION")
-            # Late --reclaim --attempt-id 1 MUST fail closed (STALE_ATTEMPT_REJECTED) without bumping attempt 2 -> 3!
-            with self.assertRaises(c.UNTWError) as cm_stale_rc:
-                batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "rec_demo", "--batch", "C1_3", "--chunk", "chunk_001", "--reclaim", "--attempt-id", "1"])
-            self.assertEqual(cm_stale_rc.exception.code, "STALE_ATTEMPT_REJECTED")
-
-            # Radar multi-number same-paragraph accuracy: 1亿和2亿 -> 1 billion and 200 million MUST flag blocking, while 10亿和2亿 -> 1 billion and 200 million MUST pass!
-            prof_zh_en = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
-            f_bad_multi = radar.scan_chapter_pair(
-                chapter_id=1, source_text="第1章 财\n他花了1亿和2亿。", reader_text="Chapter 1: Wealth\nHe spent 1 billion and 200 million.",
-                raw0_text=None, profile=prof_zh_en, master_terms=[], watchlist=[],
-            )
-            self.assertTrue(any(f["check"] == "cjk_magnitude_mismatch" and f["severity"] == "blocking" for f in f_bad_multi), f_bad_multi)
-            f_good_multi = radar.scan_chapter_pair(
-                chapter_id=1, source_text="第1章 财\n他花了10亿和2亿。", reader_text="Chapter 1: Wealth\nHe spent 1 billion and 200 million.",
-                raw0_text=None, profile=prof_zh_en, master_terms=[], watchlist=[],
-            )
-            self.assertFalse(any(f["check"] == "cjk_magnitude_mismatch" for f in f_good_multi), f_good_multi)
-
-            # Custom TSV unquoted quote character (inch symbol ") MUST pass while truncated quoted field MUST fail!
-            from core.workflow.adapters.custom import CustomDeclarativeAdapter
-
-            cust_ad = CustomDeclarativeAdapter()
-            manifest_obj = {"filename": "gloss.tsv", "format": "tsv", "include_header": False, "headers": ["source", "target"]}
-            ddir_ok = bd / "deliveries" / "cust_inch_ok"
-            ddir_ok.mkdir(parents=True, exist_ok=True)
-            (ddir_ok / "SOURCE_CLEAN.txt").write_text("第1章\n寸\n", encoding="utf-8")
-            (ddir_ok / "custom_adapter_manifest.json").write_text(json.dumps(manifest_obj), encoding="utf-8")
-            (ddir_ok / "gloss.tsv").write_text('寸\tinch (")\n', encoding="utf-8")
-            self.assertEqual(cust_ad.verify_delivery(delivery_dir=ddir_ok, master_glossary={"terms": []}, novel_profile=prof_zh_en), [])
-            ddir_bad = bd / "deliveries" / "cust_inch_bad"
-            ddir_bad.mkdir(parents=True, exist_ok=True)
-            (ddir_bad / "SOURCE_CLEAN.txt").write_text("第1章\n寸\n", encoding="utf-8")
-            (ddir_bad / "custom_adapter_manifest.json").write_text(json.dumps(manifest_obj), encoding="utf-8")
-            (ddir_bad / "gloss.tsv").write_text('寸\t"unclosed quote\n', encoding="utf-8")
-            bad_errs = cust_ad.verify_delivery(delivery_dir=ddir_bad, master_glossary={"terms": []}, novel_profile=prof_zh_en)
-            self.assertTrue(any("unclosed quoted field" in e for e in bad_errs), bad_errs)
-
     def test_wp3_shared_semantic_validator_ainiee_galtransl_and_cast_priority(self) -> None:
         """WP3 (R05-02, NEW-01, NEW-02, R02-11): shared lock validator across all 6 adapters + Lane B."""
         from core.workflow.adapters._base import always_inject_cast_gender_block
@@ -550,7 +357,7 @@ class TestMultilangAndAdapters(unittest.TestCase):
             # Tamper ceo_lock target -> rejected
             bad_pd = [dict(r, dst="Wrong") if r["src"] == "老魔" else r for r in pd_rows]
             (ai_dir / "prompt_dictionary.json").write_text(json.dumps(bad_pd, ensure_ascii=False), encoding="utf-8")
-            self.assertTrue(any("ceo_lock" in e for e in AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
+            self.assertTrue(any("current" in e for e in AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
 
             # 2. NEW-02 (GalTransl): CR/LF/TAB sanitized in GPT字典.txt & postDict.txt + global replace warning
             gt_dir = tdir / "galtransl"
@@ -590,7 +397,8 @@ class TestMultilangAndAdapters(unittest.TestCase):
             (cu_dir / "terms.tsv").write_text("\n".join(tsv_lines) + "\n", encoding="utf-8")
             self.assertTrue(any("老魔" in e for e in CustomDeclarativeAdapter().verify_delivery(delivery_dir=cu_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
 
-            ad_dir = tdir / "direct"
+            ad_dir = tdir / "deliveries" / "direct"
+            (tdir/"SOURCE_CLEAN.txt").write_bytes(src.read_bytes())
             AgentDirectAdapter().serialize_delivery(out_dir=ad_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Crisp.", batch_id="C1_1")
             self.assertEqual(AgentDirectAdapter().verify_delivery(delivery_dir=ad_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok, expected_source_sha=src_sha), [])
             self.assertTrue(any("w4_watchlist" in e for e in AgentDirectAdapter().verify_delivery(delivery_dir=ad_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_miss)))

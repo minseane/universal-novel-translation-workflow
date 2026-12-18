@@ -1,16 +1,16 @@
 # Source Language QA Guide — Chinese (`zh`)
 
 > **Scope:** Simplified (`zh-Hans`) and Traditional (`zh-Hant`) Chinese webnovels and published fiction from Qidian, Fanqie, JJWXC, Zongheng, Faloo, 69shuba, biquge-derived crawls, and EPUB/TXT exports.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Raw Platform Ecosystem & Real-World Scraping Traps
 
-1. **Platform Fingerprints (`[HARD]` inspect during `/new` R1 probe):**
+1. **Platform Fingerprints (`[HARD]` inspect during `NEW` R1 probe):**
    - **Qidian (起点) / Zongheng (纵横) / Faloo (飞卢):** Frequent `二合一` / `大章` (merged 2-in-1 chapters of 4k–12k CJK), VIP anti-theft placeholder chapters (`防盗章` — duplicate/nonsense text meant to be refreshed later!), `求月票 / 求追读 / 感谢盟主打赏` author tails, and chapter-level `本章说` comment artifacts in scraped exports.
    - **Fanqie (番茄小说):** Heavy use of **custom webfont / Private Use Area (PUA `U+E000..U+F8FF`) character obfuscation** in scraped raw files! `[HARD]` If `probe-source` detects PUA characters above threshold, **STOP immediately** — never feed undecoded PUA glyphs into translation (they corrupt proper nouns and numbers silently). Also watch `番外 / 特别篇 / if线` special chapters.
-   - **JJWXC (晋江文学城):** Author notes (`作者有话说` / `作话`) often carry plot-critical worldbuilding, historical footnotes, or joke dialogue; `[STYLE_OPTION]` lock `author_note_policy` (`preserve` vs `strip`) at `/new` rather than blindly deleting! Also watch `防盗比例` anti-piracy replacement chapters where an unrelated prose block substitutes for the real chapter.
+   - **JJWXC (晋江文学城):** Author notes (`作者有话说` / `作话`) often carry plot-critical worldbuilding, historical footnotes, or joke dialogue; `[STYLE_OPTION]` lock `author_note_policy` (`preserve` vs `strip`) at `NEW` rather than blindly deleting! Also watch `防盗比例` anti-piracy replacement chapters where an unrelated prose block substitutes for the real chapter.
    - **Aggregator / Scraper Mirrors (`biquge`, `69shuba`, pirated TXT crawlers):**
      - **Mixed/scrambled chapter ordering** (e.g., documented `69shuba` chapter-body confusion bugs): always run sequential heading & continuity spot-checks at `W1`.
      - **Glued headings** lacking a preceding newline (`...结束了。第142章 暗潮`), **duplicate consecutive chapters** with identical or slightly OCR-corrupted bodies, and **mid-paragraph watermark ads** (`请记住本书首发域名`, `天才一秒记住本站地址`, `手机用户请浏览`, `本章未完，请点击下一页继续阅读`).
@@ -38,7 +38,7 @@
    - `由 A 用 B 制作` = made **by A** **using B** — LLMs frequently swap agent `A` and material `B` in long nested modifiers!
    - `A 被 B 抢走了 C` = A had C stolen by B (malefactive passive); avoid clunky literal passives in target languages where active voice is natural, while preserving who suffered the loss.
 3. **Tenseless Verbs & Aspect Particles (`了 / 着 / 过 / 在 / 将`):**
-   - Chinese marks aspect rather than morphological tense. When translating into tense-marked target languages (`en`, `es`, `pt`, `fr`, `de`, `ru`, `it`, `ja`, `ko`, `ar`, `tr`, `hi`), lock the baseline narrative tense (`past` vs `present`) once at `/new` and track flashback/future markers (`曾经`, `当年`, `早晚`, `即将`) explicitly so tense does not drift mid-scene.
+   - Chinese marks aspect rather than morphological tense. When translating into tense-marked target languages (`en`, `es`, `pt`, `fr`, `de`, `ru`, `it`, `ja`, `ko`, `ar`, `tr`, `hi`), lock the baseline narrative tense (`past` vs `present`) once at `NEW` and track flashback/future markers (`曾经`, `当年`, `早晚`, `即将`) explicitly so tense does not drift mid-scene.
 4. **Free Indirect Discourse & POV Shifts:** Chinese webnovels frequently pivot from 3rd-person omniscient narration straight into unmarked character interiority (`他心想` omitted). Check punctuation (`……`, `？`, `！`), modal particles (`罢了`, `倒也是`, `呵`), and register shifts before flattening interior monologue into dry narration.
 
 ---

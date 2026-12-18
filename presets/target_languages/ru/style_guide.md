@@ -1,7 +1,7 @@
 # Target Language Style Guide — Russian (`ru`)
 
 > **Authorities:** Rosenthal (*Справочник по правописанию и литературной правке*), Russian Academy of Sciences orthography, RanobeLib / Rulate editorial standards (Palladius / Polivanov / Kontsevich), Matusov (W19-7302 EN->RU literary MT), and Unicode CLDR `ru`.
-> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `/new` · `[EXCEPTION]` Artistic-intent override.
+> **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
@@ -16,7 +16,7 @@ Russian print and webnovel fiction follows strict Rosenthal direct-speech punctu
   - Mid-sentence tag (new sentence follows): `— Я уже иду, — сказал он. — Подожди меня.`
   - Action beat (non-speech verb): `— Я уже иду. — Он сжал рукоять меча.`
 - **Inline Quotes & Internal Thoughts (`«...»` & `„...“`):** Use French-style **guillemets (`«ёлочки»`)** for inline quotes, internal thoughts, skill/book titles, and system strings (`«Что за чёрт?» — подумал он.`); nested quotes inside `«...»` use German-style **`„лапки“`** (`«Он назвал это „Великим Дао“»`). NEVER leave straight ASCII `"..."` in polished literary Russian!
-- **Letter `ё` Policy (`[STYLE_OPTION]`):** Lock `ё` retention (`ещё`, `всё`, `её`, `идёт` — strongly recommended in fiction for disambiguating `все` [everyone] vs `всё` [everything]!) once at `/new`.
+- **Letter `ё` Policy (`[STYLE_OPTION]`):** Lock `ё` retention (`ещё`, `всё`, `её`, `идёт` — strongly recommended in fiction for disambiguating `все` [everyone] vs `всё` [everything]!) once at `NEW`.
 
 ---
 
@@ -27,7 +27,7 @@ Russian webnovel & light novel communities (`RanobeLib`, `Rulate`, print publish
 | Source | Mandatory Standard | Concrete Rules & Common Traps |
 |---|---|---|
 | **`zh`** | **Palladius System (`Система Палладия`)** | `zh -> чж`, `ch -> ч`, `sh -> ш`, `r -> ж`, `j -> цз`, `q -> ц`, `x -> с`, `z -> цз`, `c -> ц`, `-ng -> -н`, `-n -> -нь` (`Lin Qing -> Линь Цин`, `Xiao -> Сяо`, `Zhang -> Чжан`, `Xie -> Се`, `Zhou -> Чжоу`). **Note:** `hui` -> `хуэй` (NOT vulgar `хуй`!!). |
-| **`ja`** | **Polivanov System (`Система Поливанова`)** | `shi -> си`, `chi -> ти`, `tsu -> цу`, `ji -> дзи`, `ja/ju/jo -> дзя/дзю/дзё`, `sha/shu/sho -> ся/сю/сё`, `n` before `b/p/m -> м` (`Shinjuku -> Синдзюку`, `Kenshin -> Кэнсин`, `Shinobu -> Синобу`, `Senpai -> Сэмпай`). *(Fan alternatives `ши/чи/джи` only if Operator explicitly locks `[STYLE_OPTION]` at `/new`!)* |
+| **`ja`** | **Polivanov System (`Система Поливанова`)** | `shi -> си`, `chi -> ти`, `tsu -> цу`, `ji -> дзи`, `ja/ju/jo -> дзя/дзю/дзё`, `sha/shu/sho -> ся/сю/сё`, `n` before `b/p/m -> м` (`Shinjuku -> Синдзюку`, `Kenshin -> Кэнсин`, `Shinobu -> Синобу`, `Senpai -> Сэмпай`). *(Fan alternatives `ши/чи/джи` only if Operator explicitly locks `[STYLE_OPTION]` at `NEW`!)* |
 | **`ko`** | **Kontsevich System (`Система Концевича`)** | `eo -> о`, `eu -> ы`, `ae -> э`, `j -> ч/чж` (voiced between vowels), `r/l -> р/ль`, `ng -> н` (`Kim Seojin -> Ким Соджин`, `Park Jinwoo -> Пак Чжину`, `Hwasan -> Хвасан`). |
 | **`en`** | **Practical Russian Transcription** | Follow established literary conventions (`Arthur -> Артур`, `Watson -> Уотсон/Ватсон`, `Alice -> Алиса`) — lock once in `MASTER_GLOSSARY.json`! |
 
@@ -62,14 +62,14 @@ Russian webnovel & light novel communities (`RanobeLib`, `Rulate`, print publish
 | 4 | **English Possessive & Passive Calque** | `en`: *"He put his hand in his pocket and was met by silence."* | `Он положил его руку в его карман и был встречен тишиной.` | `Он сунул руку в карман; в ответ царила тишина.` (Use reflexive `свой` or drop possessive on body parts!) |
 | 5 | **English Straight Quotes & Wrong Dash Tag** | Dialogue line | `"Я иду", сказал он.` | `— Я иду, — сказал он.` |
 
-- **Counter-Example (`[EXCEPTION]`):** In `ru`, when translating a deliberately **English/cyberpunk LitRPG UI box** (`[HP: 100/100]`, `[Skill: Shadow Step]`), keeping English acronyms (`HP`, `MP`, `XP`) or hybrid terms is common in Russian LitRPG — lock UI localization preference at `/new` (`[STYLE_OPTION]`).
+- **Counter-Example (`[EXCEPTION]`):** In `ru`, when translating a deliberately **English/cyberpunk LitRPG UI box** (`[HP: 100/100]`, `[Skill: Shadow Step]`), keeping English acronyms (`HP`, `MP`, `XP`) or hybrid terms is common in Russian LitRPG — lock UI localization preference at `NEW` (`[STYLE_OPTION]`).
 - **Ambiguous Case:** Gender-neutral mysterious character (`zh` `他`, `en` singular `they`) — Russian past tense forces gender! Use neutral nouns (`фигура в плаще` [fem.], `незнакомец` [masc.], `силуэт` [masc.], `кто-то` [masc. grammatical default]) or nominal/present constructions so you do NOT falsely confirm the culprit's biological gender!
 
 ---
 
 ## 6. Source-Specific Pitfalls (`Source × ru × Genre`)
 
-- **From `zh`:** Apply **Palladius** strictly (watch `hui -> хуэй`, `shi -> ши`, `xi -> си`, `qi -> ци`); guard `一亿 -> сто миллионов`; verify `Cast Gender Block` early for past-tense verb agreement; render `祂` with elevated archaic diction or capitalized `Он` (locked at `/new`).
+- **From `zh`:** Apply **Palladius** strictly (watch `hui -> хуэй`, `shi -> ши`, `xi -> си`, `qi -> ци`); guard `一亿 -> сто миллионов`; verify `Cast Gender Block` early for past-tense verb agreement; render `祂` with elevated archaic diction or capitalized `Он` (locked at `NEW`).
 - **From `ja`:** Apply **Polivanov** strictly (unless Operator explicitly locks fan Hepburn-Cyrillic); map `役割語` and `敬語/タメ口` via `ты/вы`, archaic forms (`сударь / господин / почтенный`), and rich Russian diminutives/particles (`-ка`, `же`, `ведь`, `ну`); preserve dual-meaning ruby twists.
 - **From `ko`:** Apply **Kontsevich** strictly; separate `'...'` thoughts (`«...»` or italics) from `— ` spoken dialogue; guard `1억 -> сто миллионов`; lock Murim sect names (`Гора Хуашань` / `Секта Хвасан`) once.
 - **From `en`:** Replace `его/её` on subject's own body/possessions with reflexive `свой` or omit entirely; replace stiff `был + participle` passives with natural active/impersonal Russian clauses; map flat `you` onto directed `ты/вы` matrix; render `1 billion -> один миллиард`.

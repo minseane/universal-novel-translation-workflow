@@ -1,13 +1,39 @@
 ---
 name: "w2-glossary-miner"
-description: "Extract recurring proper nouns, titles, character genders, and polysemous terms from assigned source windows with zero omissions."
+description: "Extract consequential proper nouns, titles, nicknames, character genders, directed address forms, polysemous terms, and continuity milestones from assigned source windows without omitting chapter-title or scene-level nuance."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w2-glossary-miner.md sha256=88f3c9f25ce70d08349dbe468f211bbfc0c92cf85bb31fd098849c9ac2f0df34 -->
+<!-- GENERATED FROM core/workflow/subagents/w2-glossary-miner.md sha256=24286a160782ca9beba1569c899dfaddd511355e1182b8e4cae76d267f33d8a9 -->
 
 # Role Brief: `w2-glossary-miner` (`JOB2_TERMINOLOGY`)
 
-> Extract recurring proper nouns, titles, character genders, and polysemous terms from assigned source windows with zero omissions.
+> Extract consequential proper nouns, titles, nicknames, character genders, directed address forms, polysemous terms, and continuity milestones from assigned source windows without omitting chapter-title or scene-level nuance.
 
-- **Allowed Reads:** Working-system contracts (this Role Brief, `core/workflow/stages/W2_TERMINOLOGY.md`, `.agents/skills/untw-terminology/SKILL.md`, `core/workflow/schemas/TASK_RESULT.schema.json`, Cold-Shelf `presets/RARE_CASE_INDEX.md` on demand), assigned `w2-source` slice inside `staging/<window_id>/` (`source_slice.txt`, compact `MASTER_GLOSSARY_slice.json`, optional `W2_SHARED_GLOBAL_TERMS_*.json`, optional read-only `PROVISIONAL_WAVE_TERMS_slice.json`), read-only `batch.py glossary-query` output on demand, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`. Never raw-read huge `MASTER_GLOSSARY.json`.
-- **Allowed Writes:** Assigned disjoint staging JSONL ONLY inside `staging/<window_id>/` beside `slice_manifest.json` (so `batch.py reduce-staging --stage w2` reads window pins automatically). Canonical 1-line JSON: `{"op":"new_term","term_source":"...","proposed_target":"...","branch":"A","chapters":[1,2],"variants":[],"needs_research":false,"anchor_quote":"...","evidence":"..."}` (NEVER invent non-canonical `target_vi`/`target_en`/`translation`; `HOLD` or `needs_research: true` may omit target; `variants`/`source_variants` MUST be `list[str]`, `needs_research` MUST be boolean) + Terminal Staging JSONL Row even on zero-term windows (`{"record_type":"task_result","work_order_id":"WO_W2_01","role":"w2-glossary-miner","status":"DONE","covered_scope":"1-10","session_handle":"..."}` — distinct from Standalone `TASK_RESULT.schema.json` Artifact which omits `record_type`).
-- **Contract:** Classify every candidate into Branch A (lock), Branch B (context-sensitive watchlist), or Branch C (short form omitted from W3 glossary + watchlist); enforce **pipe `|` hygiene (same entity only)** — never bundle distinct entities onto one pipe-joined row; classify mid-sentence capitalization tier and verified gender (`male|female|neutral|unknown`); honor `E05` pre-dispatch anti-duplication (reuse unchanged prior-wave `PROVISIONAL_WAVE_TERMS_slice.json` without repeating full research while still reading 100% of chapters and flagging any new sense/era/conflict, never treating provisional entries as `ceo_lock`, and mark expensive uncertain web/canon lookups `"needs_research": true` for grouped resolution after `reduce-staging --stage w2`); when Main reuses your warm session pipelined across sequential windows via `send_message` (governed by `context-budget --json`: `Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold` + 3-Branch Post-Compaction Rule), keep previously loaded static rules hot while flushing disjoint staging JSONL per window; return summary (`<= 30` lines) with explicit `covered_scope` (including 0-candidate chapters) and `session_handle` (when available) so interrupted read-only/staged dispatches reconcile via `RESUME FIRST — RE-DISPATCH LAST` without re-mining completed windows.
+## Allowed Reads & Writes
+- **Allowed Reads:** Working-system contracts (this Role Brief, `core/workflow/stages/W2_TERMINOLOGY.md`, `.agents/skills/untw-terminology/SKILL.md`, Cold-Shelf `presets/RARE_CASE_INDEX.md` on demand), assigned `w2-source` window inside `staging/<window_id>/` (`window.json`, source slice, bounded Master slice, optional read-only provisional wave terms), read-only `batch glossary-query` and `batch pending-terms` output, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, and `NEGATIVE_KEEP.jsonl`. **NEVER raw-read a large `MASTER_GLOSSARY.json` directly.**
+- **Allowed Writes:** Assigned disjoint staging JSONL ONLY inside `staging/<window_id>/`.
+
+## Standardized Staging JSONL Format (Direct Input to `batch reduce-staging --stage w2`)
+Emit compact 1-line JSON records using ONLY `"op": "new_term"` or `"op": "adjust_master"` with `"term_source"` (NEVER invent ad-hoc keys like `target_vi`, `target_en`, or `translation`; keep `variants` as `list[str]` and `needs_research` as boolean):
+
+```json
+{"op":"new_term","term_source":"落星","proposed_target":"Lạc Tinh","branch":"B","chapters":[12,15],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Keep literal 'falling star' outside the character's name.","evidence":"..."}
+{"op":"adjust_master","canonical_id":"TERM_0042","term_source":"深渊","proposed_target":"Vực Thẳm","branch":"B","chapters":[14],"variants":[],"needs_research":false,"anchor_quote":"...","evidence":"New faction sense alongside ordinary noun use."}
+```
+
+## Mining Contract
+1. **Read Full Sentences & Chapter Titles:** Read 100% of assigned chapters including chapter titles and sentences that contain zero glossary hits. Record high-impact one-off terms; skip ordinary non-recurring words that belong to scene-level translation (no rejection ledger required for skipped words).
+2. **Context-First Disambiguation & Directed Address:** Compare true names, official titles, roles, nicknames, impostors, homonyms, parodies, and ordinary senses. Track **both directions of address** (`A -> B` ≠ `B -> A`), self-reference, quoted speech, role pivots, and chronology. Leave unconfirmed attributes (e.g., unknown gender) blank rather than guessing.
+3. **3-Branch Polysemy & Same-Entity Pipe `|` Hygiene:**
+   - Classify each candidate cleanly into `Branch A` (unambiguous proper noun), `Branch B` (context-sensitive proper noun + ordinary sense), or `Branch C` (high-collision short form omitted from flat auto-replace, preserved with context for Direct & `W4`).
+   - Join variants with `|` **ONLY** when they denote the exact same entity under the active adapter contract — NEVER bundle two distinct entities on one row.
+   - Guard against substring phantom cast entries (e.g., `Manmon` inside `Akmanmon`) and never drop a speaking character merely because their name collides with a common word or lacks confirmed gender.
+4. **Multilingual Pitfalls:** Watch `ja -> en` dual-meaning ruby (`｜怪物《ともだち》`), irregular Kanji name readings (`｜月《ライト》`), and *wasei-eigo*; `ko -> zh` Murim Hanja homophones (`화산파 -> 华山派`, `검기 -> 剑气`), RoFan Western spellings (`클로드 -> 克劳德`), and `반말/존댓말/하오체` shifts; `zh -> vi` multi-reading surnames (`单/解/区`), `祂 -> Ngài`, and slang/profanity policy (do not freeze raw slang tokens as untranslated artifacts).
+5. **Grouped Research & Continuity Milestones:** Reuse unchanged prior-wave provisional terms for continuity without treating them as locked canon; flag any new sense or conflict and mark costly external/IP lookups `"needs_research": true` so Main resolves each entity group once. Note plot/relationship/knowledge-state milestones (who knows what in which chapter, public-to-private address shifts) with chapter numbers for `W3`.
+6. **Concise Handoff (`<= 30` lines):** Report exact `covered_scope` (including zero-candidate chapters), unresolved ambiguities, and any `W3` continuity cues so interrupted dispatches reconcile cleanly without re-mining completed windows.
+
+Main translates flat new_term → add and adjust_master → update after source review. Recheck 0-hit against variants and edition. Leave uncertain IP names for research, never approved. Use an open category and evidence-based gender or unknown. 
+`patch term --patch-file` (JSONL)
+```jsonl
+{"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
+{"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
+```

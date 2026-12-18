@@ -1,6 +1,6 @@
 # Domain Errors & Lore Notes (`novels/_template/DOMAIN_ERRORS_AND_LORE.md`)
 
-> Compact hot-loaded error ledger for recurring translation/QA pitfalls specific to this novel. Do not preload full `ISSUES_AND_LESSONS.csv` history here; promote only verified recurring rules.
+> Record recurring translation traps with a cue, a useful correction and a contrasting example. Name the meaning or effect at risk. A change of tone can survive with the same pronoun through a shorter request or a dropped title. Keep actual changes of address where supported.
 
 ## Active Rules
 - `D01` — **Source Fidelity:** Never invert negation, drop clauses, or fabricate missing source lines.

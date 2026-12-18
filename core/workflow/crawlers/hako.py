@@ -11,7 +11,7 @@
   - Decodes verified 2-node footnote pair (<span data-note-id="note<ID>"> + adjacent
     <a class="inline-print none" href="#note<ID>">[note]</a> + <div id="note<ID>"><span class="note-content">)
     into EXACTLY ONE canonical [[note: ...]] marker (zero duplicates, zero stray '[note]').
-- Dual transport: polite stdlib urllib + optional lazy-imported Playwright/Selenium (never solves CAPTCHA).
+- Public HTML via urllib only. Stop at protected content, authentication or CAPTCHA.
 - Crash-safe atomic crawl_state.json resume, offline --rebuild (TXT/MD/EPUB 3), --for-adoption (hako_ledger_seed.json).
 """
 
@@ -283,6 +283,9 @@ class _HakoChapterParser(HTMLParser):
                     self._note_content_depth += 1
             return
 
+        if tag == "div" and el_id == "chapter-c-protected" and any(k in amap for k in ("data-s", "data-k", "data-c")):
+            raise HakoCrawlError(c.EXIT_IO, "HAKO_PROTECTED_CHAPTER",
+                                 "Protected chapter. Stop public download. For your own series, use signed-in publish inspect --with-content.")
         if not self._in_content and tag == "div" and el_id in {"chapter-content", "chapter-c-protected"}:
             self._in_content = True
             self._content_depth = 1
@@ -401,7 +404,7 @@ class _HakoChapterParser(HTMLParser):
 
 
 class HakoCrawlerAdapter(CrawlerAdapter):
-    """Clean-room Hako crawler adapter with 3-mirror failover, dual transport & atomic resume."""
+    """Clean-room Hako crawler adapter with mirror failover and atomic resume."""
 
     source_name = "hako"
 
