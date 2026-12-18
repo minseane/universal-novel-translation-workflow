@@ -394,7 +394,7 @@ class TestAuthorNotesProcessing(unittest.TestCase):
 class TestW5Export(unittest.TestCase):
     def test_cross_batch_stitching_c590_610_and_zip(self) -> None:
         with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
-            ws, nd = _build_workspace(Path(td))
+            ws, nd = _build_workspace(Path(td).resolve())
             b1 = nd / "batches" / "C361_600"
             b2 = nd / "batches" / "C601_700"
             (b1 / "history").mkdir(parents=True)
@@ -441,7 +441,7 @@ class TestW5Export(unittest.TestCase):
 
     def test_legacy_single_batch_works_without_a51_review_receipt_or_freeze(self) -> None:
         with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
-            ws, nd = _build_workspace(Path(td))
+            ws, nd = _build_workspace(Path(td).resolve())
             bd = nd / "batches" / "C1_5"
             (bd / "history").mkdir(parents=True)
             # Notice: NO QA_LEDGER.jsonl, NO RAW0.txt, NO SOURCE_CLEAN.txt, release_ready=False, reader_current_sha=None
@@ -472,7 +472,7 @@ class TestW5Export(unittest.TestCase):
     def test_reader_only_does_not_generate_publish_and_preserves_author_notes(self) -> None:
         with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
             prof = _make_profile(strip_in_publish=True, publish_format="markdown")
-            ws, nd = _build_workspace(Path(td), profile=prof)
+            ws, nd = _build_workspace(Path(td).resolve(), profile=prof)
             bd = nd / "batches" / "C1_2"
             (bd / "history").mkdir(parents=True)
             (bd / "BATCH_STATE.json").write_text(json.dumps(_make_batch_state("SynNovel", "C1_2", 1, 2)), encoding="utf-8")
@@ -528,7 +528,7 @@ class TestW5Export(unittest.TestCase):
 
     def test_no_batch_posted_reader_and_standalone_external_reader_file(self) -> None:
         with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
-            ws, nd = _build_workspace(Path(td))
+            ws, nd = _build_workspace(Path(td).resolve())
             # Zero batches/ directory — only history/posted_readers + CHAPTER_MAP.csv
             pr_dir = nd / "history" / "posted_readers"
             pr_dir.mkdir(parents=True)
@@ -550,7 +550,7 @@ class TestW5Export(unittest.TestCase):
             self.assertEqual(res["code"],"READER_MISSING")
 
             # Standalone external reader file outside workspace (read-only, original preserved)
-            ext_reader = Path(td) / "loose_reader.txt"
+            ext_reader = Path(td).resolve() / "loose_reader.txt"
             ext_text = "Chương 1: Rời 1\nVăn bản 1.\n\nChương 2: Rời 2\nVăn bản 2.\n\nChương 3: Rời 3\nVăn bản 3.\n"
             ext_reader.write_text(ext_text, encoding="utf-8")
             orig_sha = c.sha256_file(ext_reader)
@@ -580,7 +580,7 @@ class TestW5Export(unittest.TestCase):
 
     def test_existing_zip_and_nonempty_out_dir_never_modified(self) -> None:
         with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
-            ws, nd = _build_workspace(Path(td))
+            ws, nd = _build_workspace(Path(td).resolve())
             bd = nd / "batches" / "C1_1"
             (bd / "history").mkdir(parents=True)
             (bd / "BATCH_STATE.json").write_text(json.dumps(_make_batch_state("SynNovel", "C1_1", 1, 1)), encoding="utf-8")
@@ -614,7 +614,7 @@ class TestW5Export(unittest.TestCase):
 
     def test_missing_duplicate_hold_and_edition_errors(self) -> None:
         with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
-            ws, nd = _build_workspace(Path(td))
+            ws, nd = _build_workspace(Path(td).resolve())
             b1 = nd / "batches" / "C1_3"
             b2 = nd / "batches" / "C3_4"
             (b1 / "history").mkdir(parents=True)
@@ -653,7 +653,7 @@ class TestW5Export(unittest.TestCase):
                 publish_format="epub",
                 target_chapter_label="الفصل",
             )
-            ws, nd = _build_workspace(Path(td), novel_id="SynAr", profile=ar_prof)
+            ws, nd = _build_workspace(Path(td).resolve(), novel_id="SynAr", profile=ar_prof)
             bd = nd / "batches" / "C1_2"
             (bd / "history").mkdir(parents=True)
             (bd / "BATCH_STATE.json").write_text(json.dumps(_make_batch_state("SynAr", "C1_2", 1, 2)), encoding="utf-8")
@@ -716,7 +716,7 @@ class TestW5Export(unittest.TestCase):
 
     def test_custom_templates_split_modes_and_channel_author_notes(self) -> None:
         with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
-            ws, nd = _build_workspace(Path(td))
+            ws, nd = _build_workspace(Path(td).resolve())
             bd = nd / "batches" / "C1_3"
             (bd / "history").mkdir(parents=True)
             (bd / "BATCH_STATE.json").write_text(json.dumps(_make_batch_state("SynNovel", "C1_3", 1, 3)), encoding="utf-8")

@@ -45,8 +45,8 @@ def _copy_ws(tmp: Path) -> Path:
 class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
     def test_os_local_locks_cas_noop_pin_primary_and_bulk_replace(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_ws(Path(tmp))
-            raw_src = Path(tmp) / "src_book.txt"
+            ws = _copy_ws(Path(tmp).resolve())
+            raw_src = Path(tmp).resolve() / "src_book.txt"
             raw_src.write_bytes(b"Chapter 1: Dawn\r\nHero Lin walked.\r\n\r\nChapter 2: Dusk\r\nHero Lin rested.")
 
             # 1. init-novel with --pin-primary-source
@@ -130,7 +130,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
                 sv["tracked_files"][obs_rel] = {"sha256": c.sha256_file(ws / obs_rel), "bytes": (ws / obs_rel).stat().st_size}
                 sv_p.write_text(json.dumps(sv, indent=2) + "\n", encoding="utf-8")
                 pre_sv = sv_p.read_bytes()
-                base = Path(tmp) / "clean-previous"
+                base = Path(tmp).resolve() / "clean-previous"
                 for rel in ("core/shared/system_patches/SYSTEM_VERSIONS.json", "docs/GEMINI_TASK_USER_SKILL.md"):
                     (base / rel).parent.mkdir(parents=True, exist_ok=True)
                     (base / rel).write_bytes((ws / rel).read_bytes())
@@ -155,7 +155,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
                 inc_sv["tracked_files"][skill_rel] = {"sha256": hashlib.sha256(skill_bytes).hexdigest(), "bytes": len(skill_bytes)}
                 sv_new_bytes = (json.dumps(inc_sv, indent=2) + "\n").encode("utf-8")
 
-                zip_p = Path(tmp) / "untw_release.zip"
+                zip_p = Path(tmp).resolve() / "untw_release.zip"
                 with zipfile.ZipFile(zip_p, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     for rel in sorted(inc_sv["tracked_files"]):
                         if rel == skill_rel:
@@ -234,7 +234,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
 
     def test_r10_code_fixes_c04_c05_and_u04_refine_resume(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_ws(Path(tmp))
+            ws = _copy_ws(Path(tmp).resolve())
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "r10_u", "--source-lang", "en", "--target-lang", "en", "--w3-lane", "agent_direct"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "r10_u", "--range", "1-2"]), 0)
             nd = ws / "novels" / "r10_u"
@@ -262,7 +262,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
 
     def test_r10_split_source_wp_d(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_ws(Path(tmp))
+            ws = _copy_ws(Path(tmp).resolve())
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "split_u", "--source-lang", "zh", "--target-lang", "en", "--w3-lane", "agent_direct"]), 0)
             nd = ws / "novels" / "split_u"
             corr_dir = nd / "SOURCE" / "CORRECTED"
@@ -382,7 +382,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
                 self.assertTrue(any(n.startswith(".github/") for n in names))
                 self.assertFalse(any("_gemini_tasks/" in n or "_drive_superseded/" in n or n.startswith("user_config/") for n in names))
 
-            sandbox = Path(tmp) / "sandbox"
+            sandbox = Path(tmp).resolve() / "sandbox"
             sandbox.mkdir(parents=True, exist_ok=True)
             live_sv = ws_src / "core" / "shared" / "system_patches" / "SYSTEM_VERSIONS.json"
             rc_e, ext_res, err_e = integrity._dispatch([
@@ -406,16 +406,16 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
             with self.assertRaises(c.UNTWError) as busy:
                 integrity.extract_core_hydration_zip(zip_out, sandbox, live_system_versions_path=live_sv)
             self.assertEqual(busy.exception.code, "CORE_ZIP_TARGET_NOT_EMPTY")
-            rogue = Path(tmp) / "extra.zip"
+            rogue = Path(tmp).resolve() / "extra.zip"
             shutil.copy2(zip_out, rogue)
             with zipfile.ZipFile(rogue, "a") as zf:
                 zf.writestr("rogue.py", b"unexpected")
-            untouched = Path(tmp) / "untouched"
+            untouched = Path(tmp).resolve() / "untouched"
             with self.assertRaises(c.UNTWError) as extra:
                 integrity.extract_core_hydration_zip(rogue, untouched, live_system_versions_path=live_sv)
             self.assertEqual(extra.exception.code, "CORE_ZIP_INCOMPLETE_OR_DRIFT")
             self.assertFalse(untouched.exists())
-            malformed = Path(tmp) / "metadata.zip"
+            malformed = Path(tmp).resolve() / "metadata.zip"
             with zipfile.ZipFile(zip_out) as src, zipfile.ZipFile(malformed, "w") as dst:
                 for name in src.namelist():
                     dst.writestr(name, b"[]" if name == "_CORE_HYDRATION_META.json" else src.read(name))
@@ -438,7 +438,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
             self.assertEqual(json.loads(diag.stdout)["status"], "OK")
 
             # Drifted live manifest fails Point-1 and Point-2
-            drifted_sv = Path(tmp) / "drifted_sv.json"
+            drifted_sv = Path(tmp).resolve() / "drifted_sv.json"
             sv_obj = json.loads(live_sv.read_text(encoding="utf-8"))
             sv_obj["rules_version"] = int(sv_obj["rules_version"]) + 99
             drifted_sv.write_text(json.dumps(sv_obj, indent=2) + "\n", encoding="utf-8")
@@ -446,7 +446,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
                 integrity._dispatch([
                     "core-hydration-zip", "--action", "extract",
                     "--zip", str(zip_out),
-                    "--target-dir", str(Path(tmp) / "sb2"),
+                    "--target-dir", str(Path(tmp).resolve() / "sb2"),
                     "--live-system-versions", str(drifted_sv),
                 ])
             self.assertEqual(e_p1.exception.code, "MIXED_GENERATION_CACHE_STALE")
@@ -459,7 +459,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
             self.assertEqual(e_p2.exception.code, "MIXED_GENERATION_DRIFT")
 
             # T1-F02: Case-insensitive duplicate ZIP member rejected on Windows
-            case_zip = Path(tmp) / "case_collision.zip"
+            case_zip = Path(tmp).resolve() / "case_collision.zip"
             with zipfile.ZipFile(case_zip, "w") as zf:
                 zf.writestr("A.txt", "1")
                 zf.writestr("a.txt", "2")
@@ -468,7 +468,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
                 integrity._dispatch([
                     "core-hydration-zip", "--action", "extract",
                     "--zip", str(case_zip),
-                    "--target-dir", str(Path(tmp) / "sb_cc"),
+                    "--target-dir", str(Path(tmp).resolve() / "sb_cc"),
                     "--live-system-versions", str(live_sv),
                 ])
             self.assertEqual(e_cc.exception.code, "CORE_ZIP_DUPLICATE_MEMBER")
@@ -486,7 +486,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
 
     def test_r10_s1_hardening_and_contracts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_ws(Path(tmp))
+            ws = _copy_ws(Path(tmp).resolve())
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "r10s1_u", "--source-lang", "en", "--target-lang", "en", "--w3-lane", "agent_direct"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "r10s1_u", "--range", "1-2"]), 0)
             nd = ws / "novels" / "r10s1_u"

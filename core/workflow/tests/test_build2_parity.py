@@ -46,7 +46,7 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
         self.assertEqual(c.parse_chinese_numeral("三百零五", colloquial_shorthand=True), 305)
 
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_isolated_ws(Path(tmp))
+            ws = _make_isolated_ws(Path(tmp).resolve())
             nd = self._init_novel(ws, "SYNTH_R4")
 
             # Populate MASTER_GLOSSARY with overlapping terms & pipe/newline notes
@@ -160,7 +160,7 @@ class TestBuild2WP5SurgicalPostedErrataUNTW(unittest.TestCase):
 
     def test_surgical_errata_and_readonly_family(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_isolated_ws(Path(tmp))
+            ws = _make_isolated_ws(Path(tmp).resolve())
             rc, _, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_UERR", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "cultivation_eastern_fantasy", "--w3-lane", "agent_direct"])
             self.assertEqual(rc, 0)
             nd = ws / "novels" / "SYNTH_UERR"
@@ -285,7 +285,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.5.3")
+        self.assertEqual(pyp["project"]["version"], "1.5.4")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
@@ -314,7 +314,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
 
         # 2. GalTransl & AiNiee block substring mutation of ceo_lock target ("York" -> "Y" corrupts "New York")
         with tempfile.TemporaryDirectory() as tmp:
-            gd = Path(tmp) / "gal"
+            gd = Path(tmp).resolve() / "gal"
             gd.mkdir()
             (gd / "SOURCE_CLEAN.txt").write_text("第1章\n\n纽约\n", encoding="utf-8", newline="\n")
             (gd / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8", newline="\n")
@@ -324,7 +324,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
             g_errs = galtransl.GalTranslAdapter().verify_delivery(delivery_dir=gd, master_glossary=mg, novel_profile={})
             self.assertTrue(any("current" in e for e in g_errs), g_errs)
 
-            ad = Path(tmp) / "ainiee"
+            ad = Path(tmp).resolve() / "ainiee"
             ad.mkdir()
             (ad / "SOURCE_CLEAN.txt").write_text("第1章\n\n纽约\n", encoding="utf-8", newline="\n")
             (ad / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8", newline="\n")
@@ -337,7 +337,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
 
         # 3. build-review-pkg rejects invalid JSON/oversized item & sweep-posted blocks overwrite
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_isolated_ws(Path(tmp))
+            ws = _make_isolated_ws(Path(tmp).resolve())
             batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_T2", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "cultivation_eastern_fantasy", "--w3-lane", "agent_direct"])
             nd = ws / "novels" / "SYNTH_T2"
             prof_p = nd / "NOVEL_PROFILE.json"

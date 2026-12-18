@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=0b0ec0a508969b48e540ccf1c571d42c3bcb1e89dc0cab5451d8e106365e8017
+# GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=0b2f85c808a3a162845ee38aea11b227c7cacb8788ce21578b7308cfeb26ac07
 name = "w4-failure-family-hunter"
 description = "Sweep recurring error families dispatched on demand by Main across source and target phrasings using full scene context (zero blind Replace All)."
 source = "core/workflow/subagents/w4-failure-family-hunter.md"
@@ -12,6 +12,7 @@ instructions = '''
 - **Contract:**
   1. Dispatched on demand by Main per meaningful error family (there are no four mandatory passes). Trace each family across **both** source and target languages, alternate phrasings, aliases and shortened forms, continuation/follow-up lines, relationship inflection points, and nearby chapters — never miss hits by filtering only on same-line character names or dropping multi-clause variants when clustering.
   2. Open every candidate scene (at least 2–3 sentences or the full exchange) before adjudicating `PATCH` vs. `KEEP`. Check speaker, represented group, listener inclusion, edition, occurrence-scoped `NEGATIVE_KEEP.jsonl`, and `Protected Choices`. Never auto-merge clusters by label similarity; preserve direction (`A->B` vs. `B->A`), scene/arc scope, and legitimate exceptions.
+     Trace the speaker, listener and viewpoint through nameless turns and distant reappearances. Compare an equivalent scene. Exclude kinship nouns, quoted speech and deliberate register shifts from mechanical matches.
   3. Return full-sentence `before`/`after` evidence (never character fragments; include neighboring lines whenever a line repeats within a chapter so the edit locus is unambiguous) and surface consequential `KEEP` decisions neutrally for Independent QA without coaching rationale.
   4. **Continuous Warm Reuse Enabled:** Because family sweeps are compact, decision-anchored adjudications, Main prefers reusing one active hunter pipelined across sequential family sweeps with the host’s available follow-up tool while context remains clear. Return evidence and exact scope for every affected location.
 '''

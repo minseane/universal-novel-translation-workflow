@@ -71,7 +71,7 @@ class TestPresetsAndBridges(unittest.TestCase):
 
     def test_seed_once_isolation_upstream_preset_edit_does_not_drift_novel(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = Path(tmp) / "ws"
+            ws = Path(tmp).resolve() / "ws"
             ws.mkdir()
             shutil.copytree(REPO_ROOT / "core", ws / "core", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             shutil.copytree(REPO_ROOT / "presets", ws / "presets")
@@ -136,7 +136,7 @@ class TestPresetsAndBridges(unittest.TestCase):
 
         # Verify --apply preserves user-authored agent files and encodes triple single quotes losslessly in TOML
         with tempfile.TemporaryDirectory() as tmp:
-            troot = Path(tmp)
+            troot = Path(tmp).resolve()
             sub_dir = troot / "core" / "workflow" / "subagents"
             sub_dir.mkdir(parents=True)
             triple_body = "# True Role\n> Handles quotes.\n\nExample: '''triple literal'''\n"
@@ -164,7 +164,7 @@ class TestPresetsAndBridges(unittest.TestCase):
     def test_upgrade_git_pull_and_zip_overlay_preserve_novels_and_user_config(self) -> None:
         """Test BOTH real Git (git pull --ff-only with .gitignore) AND ZIP allowlist overlay upgrades."""
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             origin = base / "origin_repo"
             origin.mkdir()
             env = {"GIT_TERMINAL_PROMPT": "0"}

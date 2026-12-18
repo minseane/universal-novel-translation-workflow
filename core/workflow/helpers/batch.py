@@ -2327,9 +2327,17 @@ def cmd_resume(workspace,args):
     state = cm.load_batch_state(workspace,bd)
     actual = [name for name in ("SOURCE_CLEAN.txt","RAW0.txt","Reader_CURRENT.txt","staging/W4.txt",
                "staging/w3_newterms_merged.json") if (bd/name).is_file()]
-    return dict(batch_id=bd.name,edition=state["edition_id"],stage=state.get("stage"),existing=actual,
-                notes=state.get("notes"),
-                pending=[str(p) for p in cm.pending_intents(bd.parents[1])],chunks=state.get("w3_chunks",[]))
+    pending = [str(p) for p in cm.pending_intents(nd)]
+    result = dict(batch_id=bd.name, edition=state["edition_id"], stage=state.get("stage"),
+                  existing=actual, notes=state.get("notes"), pending=pending)
+    chunks = state.get("w3_chunks", [])
+    if (getattr(args, "json", False) and not getattr(args, "verbose", False)
+            and "RAW0.txt" in actual and chunks
+            and all(isinstance(chunk, dict) and chunk.get("status") == "validated" for chunk in chunks)):
+        result.update(chunk_count=len(chunks), validated_count=len(chunks), pending_intents=len(pending))
+    else:
+        result["chunks"] = chunks
+    return result
 
 
 def cmd_close(workspace,args):
@@ -3324,6 +3332,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
         sp = sub.add_parser(name)
         sp.add_argument("--novel", required=True)
         sp.add_argument("--batch", required=True)
+        if name == "resume":
+            sp.add_argument("--verbose", action="store_true", help="Include full W3 chunks in JSON even after validation")
         if name=="close":
             sp.add_argument("--completed",choices=("preparation","draft","reader"),default="reader")
 

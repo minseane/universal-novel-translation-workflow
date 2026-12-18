@@ -86,7 +86,7 @@ class TestMultilangAndAdapters(unittest.TestCase):
 
     def test_all_six_adapters_plus_declarative_custom_and_rce_rejection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp)
+            tdir = Path(tmp).resolve()
             src = tdir / "src.txt"
             src.write_text("第1章 开端\n林风拔出长剑，走向青云宗。\n", encoding="utf-8")
             profile = vs.strict_json_loads((REPO_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
@@ -150,7 +150,7 @@ class TestMultilangAndAdapters(unittest.TestCase):
 
     def test_wp0_dirty_multilang_fixtures_probe_convert_clean_verifier_and_radar(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _ws(Path(tmp))
+            ws = _ws(Path(tmp).resolve())
             # 1. GB18030 2-in-1 probe & clean-source preserves 2-in-1 & strips noise
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "zh_fix", "--source-lang", "zh", "--target-lang", "vi"]), 0)
             out_clean = ws / "novels" / "zh_fix" / "SOURCE" / "CORRECTED" / "clean.txt"
@@ -317,7 +317,7 @@ class TestMultilangAndAdapters(unittest.TestCase):
         self.assertEqual(len([ln for ln in cast_md.splitlines() if ln.startswith("- ")]), 2)
 
         with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp)
+            tdir = Path(tmp).resolve()
             src = tdir / "src.txt"
             src_text = "第1章\n老魔与林风来到AI塔，提起短称。\n"
             src.write_text(src_text, encoding="utf-8")

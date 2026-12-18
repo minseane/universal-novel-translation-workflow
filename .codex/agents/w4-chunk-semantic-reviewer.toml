@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=ec6cda51e419d7af31d1c2f55138c7c65e39886110d5e803baa5c6b978b878a2
+# GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=c2642bcee9fe449924464181bcf89f3cb46b9915fb666be667860fdf6abc880b
 name = "w4-chunk-semantic-reviewer"
 description = "In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order."
 source = "core/workflow/subagents/w4-chunk-semantic-reviewer.md"
@@ -20,6 +20,7 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
   2. Read 100% of `SOURCE` ↔ target in scope, including chapters with zero prior edits. Track speakers, hidden/implied subjects, numbers and units, causality, double negation, timelines, disguises/aliases, addressing/pronouns, voice/register, and omitted clauses or dialogue.
   3. When paragraph counts diverge, align by meaning and narrative flow, expanding to the end of the scene or chapter. Test every reading against the following sentence or reply (a single reflexive pronoun can change referent across POV shifts). Apply `Source-First Anchor Break` on suspected negation, subject, or causal drift.
   4. Before judging inclusive vs. exclusive addressing or register, determine who is speaking, which group or faction they represent, and whether the listener is inside or outside that group — matching the target language's natural relational grammar rather than forcing one language's pronoun pair.
+     For returning speakers compare similar roles in dialogue, thought and narration separately. Track omitted subjects, honorifics and viewpoint. If evidence is missing, identify the passage for Main to check before proposing a change.
 - **Integrated Target-Reader Lens (Absorbed from Retired Blind Reader):**
   1. During the same bilingual pass, ask whether a reader who knows only the target language can tell who did what and whether a line is objective narration vs. a character's speculation, assumption, or rumor.
   2. Check natural flow and cadence: stiff literal translationese, awkward line breaks, repetitive or clunky phrasing, missing transitional beats, unexplained pronoun antecedents, abrupt scene jumps, and jarring within-scene shifts in tone, politeness, addressing pairs, or grammatical gender.

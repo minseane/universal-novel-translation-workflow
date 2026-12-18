@@ -124,11 +124,11 @@ def _seed_batch(
 class TestE05EvolutionUNTW(unittest.TestCase):
     def test_absent_optional_sidecar_is_not_a_junction(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertFalse(c.is_reparse_or_symlink(Path(d) / "absent.jsonl"))
+            self.assertFalse(c.is_reparse_or_symlink(Path(d).resolve() / "absent.jsonl"))
 
     def test_pending_terms_masking_and_multilang_preservation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_ws(Path(tmp))
+            ws = _make_ws(Path(tmp).resolve())
             nd, bd, bid = _seed_batch(
                 ws,
                 "e05_pt",
@@ -153,7 +153,7 @@ class TestE05EvolutionUNTW(unittest.TestCase):
 
     def test_tier1_blind_qa_regressions_untw(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_ws(Path(tmp))
+            ws = _make_ws(Path(tmp).resolve())
             nd, bd, bid = _seed_batch(
                 ws,
                 "e05_t1",
@@ -180,7 +180,7 @@ class TestE05EvolutionUNTW(unittest.TestCase):
 
     def test_tier2_astra_blind_qa_regressions_untw(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_ws(Path(tmp))
+            ws = _make_ws(Path(tmp).resolve())
             nd, bd, bid = _seed_batch(
                 ws,
                 "e05_t2",
@@ -222,9 +222,9 @@ class TestE05EvolutionUNTW(unittest.TestCase):
         from contextlib import redirect_stdout
 
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_ws(Path(tmp))
+            ws = _make_ws(Path(tmp).resolve())
             # 1. Arbitrary JSON & XML glossary + continuity adoption scan (and XXE rejection)
-            ad_dir = Path(tmp) / "legacy_drop"
+            ad_dir = Path(tmp).resolve() / "legacy_drop"
             ad_dir.mkdir(parents=True, exist_ok=True)
             (ad_dir / "export_data.xml").write_text(
                 '<?xml version="1.0" encoding="utf-8"?><termbase><entry><source>青云宗</source><target>Azure Cloud Sect</target></entry></termbase>',

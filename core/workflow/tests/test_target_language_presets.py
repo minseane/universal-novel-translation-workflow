@@ -421,7 +421,7 @@ class TestTargetLanguagePresets(unittest.TestCase):
             self.assertEqual(pr["toc_title"], export.TOC_TITLE_BY_LANG[lang], f"TOC title mismatch for {lang}")
 
         with tempfile.TemporaryDirectory() as tmp:
-            troot = Path(tmp)
+            troot = Path(tmp).resolve()
             ws = troot / "ws"
             ws.mkdir()
             for rel in ("core", "presets"):
@@ -524,7 +524,7 @@ class TestTargetLanguagePresets(unittest.TestCase):
 
         # 2. Real-consumer init-novel -> w3-plan -> w3-next -> validate-w3-chunk -> merge -> intake-raw0 -> radar across 8 scripts
         with tempfile.TemporaryDirectory() as tmp:
-            ws = Path(tmp) / "ws"
+            ws = Path(tmp).resolve() / "ws"
             ws.mkdir()
             for rel in ("core", "presets"):
                 shutil.copytree(REPO_ROOT / rel, ws / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))

@@ -88,7 +88,7 @@ def _term(
 class TestV110R15Regressions(unittest.TestCase):
     def test_01_f14_path_containment_and_d04_scan_adoption_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            troot = Path(tmp)
+            troot = Path(tmp).resolve()
             ws = _make_ws(troot)
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "n_a"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "n_b"]), 0)
@@ -146,7 +146,7 @@ class TestV110R15Regressions(unittest.TestCase):
 
     def test_02_f04_d12_glossary_query_pagination_and_f11_slice_window_radar_sweep(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_ws(Path(tmp))
+            ws = _make_ws(Path(tmp).resolve())
             self.assertEqual(
                 batch.main(["--workspace", str(ws), "init-novel", "--novel", "f_demo", "--source-lang", "zh", "--target-lang", "vi", "--w3-lane", "agent_direct"]),
                 0,
@@ -197,7 +197,7 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--build-map", "--novel", "f_demo", "--batch", "C1_1", "--source", str(src)]), 0)
     def test_07_tier1_qa_hardening_regressions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            troot = Path(tmp)
+            troot = Path(tmp).resolve()
             ws = _make_ws(troot)
             for rel in (".claude", ".codex", ".cursor", ".github", ".opencode", "assets", "docs"):
                 if (REPO_ROOT / rel).exists():
@@ -280,7 +280,7 @@ class TestV110R15Regressions(unittest.TestCase):
         self.assertNotIn('"WORKSPACE.json"', pyproject_txt)
 
         with tempfile.TemporaryDirectory() as tmp:
-            troot = Path(tmp)
+            troot = Path(tmp).resolve()
             ws = _make_ws(troot)
 
             # 1. _common.resolve_workspace rejects site-packages/dist-packages even if WORKSPACE.json is planted
@@ -408,7 +408,7 @@ class TestBuild1WP0WP2Regressions(unittest.TestCase):
         self.assertEqual([(h["major_num"], h["sub_part"]) for h in dhits], [(98, "5"), (101, "5")])
 
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_ws(Path(tmp))
+            ws = _make_ws(Path(tmp).resolve())
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "wp1_n", "--source-lang", "zh", "--target-lang", "vi"]), 0)
             nd = ws / "novels" / "wp1_n"
 

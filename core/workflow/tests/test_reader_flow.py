@@ -28,7 +28,7 @@ class ReaderFlow(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.ws = _copy_ws(Path(tmp.name))
+        self.ws = _copy_ws(Path(tmp.name).resolve())
         self.nd = self.ws/"novels"/"Story"
         self.bd = self.nd/"batches"/"C1_2"
         self.stage = self.bd/"staging"

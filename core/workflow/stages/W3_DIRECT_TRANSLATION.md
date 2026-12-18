@@ -1,6 +1,7 @@
 # Stage `W3` — Translation Execution (`Lane A` External App & `Lane B` Direct)
 
 Open actual packets after sample changes. Read relevant lore in context. Compare suggested terms with the source scene and active intervals. Pass unresolved alternatives to W4.
+Before dispatch compare effective S01 lines with the delivered brief, including characters absent from the sample. A new line does not displace stale wording. Refresh the affected delivery through the usual path and reopen the actual input. Separate speech, thought and narration at re-entry.
 
 
 Check scope and files returned by an external app. For Direct one translator finishes the first five chapters or the full shorter range unless the user waived sampling. Carry the approved passage and feedback forward. Dispatch consecutive chunks together, use the actual target tail as context and write only new text. A fresh worker needs scene context and provisional terms. w3-record validates the chunk. Preserve good work and inspect suspect joins. Bind RAW0 once.

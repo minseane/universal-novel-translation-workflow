@@ -1,6 +1,7 @@
 # Stage `W6` — Learn Enough for the Novel, Fix the Real Cause
 
 Record lasting decisions where they are used. Edit CANON_STYLE.md directly for voice and address or DOMAIN_ERRORS_AND_LORE.md for lore and pitfalls. Read the relevant one. Use patch term for names and intervals. NEGATIVE_KEEP.jsonl is contextual advice. Update obsolete exceptions. For repeated errors distinguish wrong knowledge from missing delivery or misuse. Check a contrasting case. Report Core defects separately.
+Revise S01 in place, one relationship or shared rule per line. Distinguish narrative reference from directed address. Preserve valid milestones and exceptions. Merge duplicates, retire superseded wording in the active brief and check both a return scene and a legitimate change of perspective.
 
 `python -B untw.py batch glossary-query --novel demo --chapters 1 --query 星川`
 

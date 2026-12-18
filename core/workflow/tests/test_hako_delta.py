@@ -140,6 +140,41 @@ class _FakeHakoServer:
 
 
 class TestHakoDeltaAndReconcile(unittest.TestCase):
+    def test_inspect_infers_only_unambiguous_scope_and_never_adopts(self):
+        parser = hako_pub.build_parser()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            def scope(*flags):
+                return hako_pub._inspect_scope(root, parser.parse_args(["inspect", *flags]))
+            expected = (SITE, "8", "9", "translation")
+            self.assertEqual(scope("--site", SITE, "--series", "8", "--book", "9",
+                                   "--category", "translation"), expected)
+            path = root / "novels" / "demo" / "publish" / "hako_ledger.json"
+            path.parent.mkdir(parents=True)
+            ledger = dict(novel_id="demo", base_url=SITE, series_id=8, section="truyen",
+                          chapters={"1": {"book_id": 9}})
+            def check(*flags, missing=None):
+                before = json.dumps(ledger).encode()
+                path.write_bytes(before)
+                if missing:
+                    with self.assertRaisesRegex(hako_pub.HakoPublishError, missing):
+                        scope("--novel", "demo", *flags)
+                else:
+                    self.assertEqual(scope("--novel", "demo", *flags), expected)
+                self.assertEqual(path.read_bytes(), before)
+            check(missing="--category")
+            check("--category", "translation")
+            ledger["category"] = "translation"
+            check()
+            ledger["book_id"] = "9"
+            ledger["chapters"]["2"] = {"book_id": "10"}
+            check(missing="--book")
+            check("--book", "9")
+            with self.assertRaises(hako_pub.HakoPublishError):
+                scope("--novel", "demo", "--series", "7", "--book", "9")
+            ledger.update(book_id=None, chapters={})
+            check(missing="--book")
+
     def _long_chapter_html(self, mid_word: str = "kiếm cũ", tail_word: str = "lỗi hai") -> str:
         filler_a = "<p>" + ("Đoạn mở đầu dài giữ nguyên hoàn toàn nội dung chương truyện. " * 8) + "</p>"
         para_mid = f"<p>Hắn rút thanh {mid_word} rồi nhìn thẳng về phía cổng thành[note7].</p>"
@@ -185,7 +220,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             ],
         }
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td) / "sync_01"
+            scope = Path(td).resolve() / "sync_01"
             scope.mkdir()
             pkt_path = scope / "update.json"
             raw = json.dumps(packet, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -218,6 +253,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             dry_args = Obj(novel="demo", batch="C1_1", apply=False, reconcile=False, confirm_unapplied=None)
             dry_res = hako_pub._run_sync_packet(server.request, scope, dry_args, SITE, ledger, persist)
             self.assertEqual(dry_res["status"], "DRY_RUN")
+            self.assertNotIn("category", ledger)
             self.assertEqual(server.request.post.call_count, 0)
             self.assertIn("kiếm cũ", pkt_path.read_text(encoding="utf-8"))
 
@@ -225,6 +261,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             apply_args = Obj(novel="demo", batch="C1_1", apply=True, reconcile=False, confirm_unapplied=None)
             res = hako_pub._run_sync_packet(server.request, scope, apply_args, SITE, ledger, persist)
             self.assertEqual(res["status"], "OK")
+            self.assertEqual(persisted[-1]["category"], "convert")
             self.assertEqual(res["results"][0]["action"], "UPDATED_READBACK_VERIFIED")
             self.assertEqual(len(res["results"][0]["verified_passages"]), 1)
             self.assertIn("kiếm mới", res["results"][0]["verified_passages"][0]["excerpt"])
@@ -328,7 +365,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
 
         # 2. Manage edit NOOP must NOT POST and must NOT overwrite useful delta
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td)
+            scope = Path(td).resolve()
             job = {
                 "run": "noop_edit",
                 "novel": "demo",
@@ -383,7 +420,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as td:
             # 1. Surgical manage edit using `edits`
-            scope1 = Path(td) / "edit_surgical"
+            scope1 = Path(td).resolve() / "edit_surgical"
             scope1.mkdir()
             job1 = {
                 "run": "edit_surgical",
@@ -403,10 +440,12 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             prev1 = hako_pub._manage(
                 server.request, scope1, Obj(novel="demo", packet="edit_surgical", apply=False, reconcile=False), SITE, ledger, Mock()
             )
+            self.assertNotIn("category", ledger)
             res1 = hako_pub._manage(
                 server.request, scope1, Obj(novel="demo", packet="edit_surgical", apply=True, reconcile=False), SITE, ledger, Mock()
             )
             self.assertEqual(res1["status"], "OK")
+            self.assertEqual(ledger["category"], "convert")
             self.assertEqual(len(res1["results"][0]["verified_passages"]), 1)
             self.assertIn("kiếm mới", server.rows["7"]["content"])
             self.assertEqual(ledger["remote_deltas"]["7"]["source_op"], "manage:edit")
@@ -428,7 +467,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             # 2. Full-content manage edit attaching [note12] records minimal token hunk + scrubs request.json content
             cur_row = dict(server.rows["7"])
             with_note12 = cur_row["content"].replace("cổng thành[note7].", "cổng thành[note7][note12].", 1)
-            scope2 = Path(td) / "edit_attach"
+            scope2 = Path(td).resolve() / "edit_attach"
             scope2.mkdir()
             job2 = {
                 "run": "edit_attach",
@@ -461,7 +500,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             self.assertNotIn("Đoạn mở đầu dài", (scope2 / "request.json").read_text(encoding="utf-8"))
 
             # 3. Move updates delta book_id; delete removes delta (no rescue of deleted chapters)
-            scope3 = Path(td) / "move_ch"
+            scope3 = Path(td).resolve() / "move_ch"
             scope3.mkdir()
             job3 = {
                 "run": "move_ch",
@@ -484,7 +523,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             )
             self.assertEqual(ledger["remote_deltas"]["7"]["book_id"], "4")
 
-            scope4 = Path(td) / "del_ch"
+            scope4 = Path(td).resolve() / "del_ch"
             scope4.mkdir()
             job4 = {
                 "run": "del_ch",
@@ -548,7 +587,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             "remote_deltas": {"42": delta.to_dict()},
         }
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td) / "undo_01"
+            scope = Path(td).resolve() / "undo_01"
             scope.mkdir()
             prev_args = Obj(
                 novel="demo",
@@ -643,7 +682,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             "remote_deltas": {"42": delta.to_dict()},
         }
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td) / "undo_partial"
+            scope = Path(td).resolve() / "undo_partial"
             scope.mkdir()
             stop_res = hako_pub._http_undo(
                 server.request,
@@ -774,7 +813,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as td:
             # 1. Intervening edit between undo preview and undo apply -> HAKO_REMOTE_DRIFT, 0 POSTs
-            scope_u = Path(td) / "undo_drift"
+            scope_u = Path(td).resolve() / "undo_drift"
             scope_u.mkdir()
             prev_u = hako_pub._http_undo(
                 server.request,
@@ -799,7 +838,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             self.assertEqual(server.request.post.call_count, 0)
 
             # 2. Intervening edit between manage preview and apply -> HAKO_REPLAN, 0 POSTs
-            scope_m = Path(td) / "edit_drift"
+            scope_m = Path(td).resolve() / "edit_drift"
             scope_m.mkdir()
             cur = dict(server.rows["42"])
             job_m = {
@@ -829,7 +868,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             self.assertEqual(server.request.post.call_count, 0)
 
             # 3. Manage delete stops on expected_titles or expected_order mismatch
-            scope_d = Path(td) / "del_mismatch"
+            scope_d = Path(td).resolve() / "del_mismatch"
             scope_d.mkdir()
             job_d = {
                 "run": "del_mismatch",
@@ -906,7 +945,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             "remote_deltas": {"43": json.loads(json.dumps(prior_delta_43))},
         }
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td) / "sync_multi"
+            scope = Path(td).resolve() / "sync_multi"
             scope.mkdir()
             pkt_path = scope / "update.json"
             raw = json.dumps(packet, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -918,6 +957,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
             self.assertEqual(rl.exception.code, "HAKO_RATE_LIMIT")
             # 42 is verified with delta; 43 is pending with NO full text in ledger; update.json NOT scrubbed yet!
             self.assertEqual(ledger["chapters"]["42"]["sync_status"], "remote_verified")
+            self.assertNotIn("category", ledger)
             self.assertIn("42", ledger["remote_deltas"])
             self.assertEqual(ledger["chapters"]["43"]["sync_status"], "unknown_submit")
             self.assertNotIn("remote_backups", ledger["chapters"]["43"])
@@ -960,7 +1000,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
 
             # Undo interrupted after remote commit -> blocks new writes until reconcile verifies AFTER_VERIFIED & scrubs!
             server.post_hook = None
-            scope_u = Path(td) / "undo_rec"
+            scope_u = Path(td).resolve() / "undo_rec"
             scope_u.mkdir()
             prev_u = hako_pub._http_undo(
                 server.request,
@@ -1018,7 +1058,7 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
         tpl_profile = json.loads((_REPO_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
         tpl_profile["novel_id"] = "demo"
         with tempfile.TemporaryDirectory() as td:
-            ws = Path(td)
+            ws = Path(td).resolve()
             (ws / "core").mkdir()
             (ws / "core" / "WORKSPACE.json").write_text(
                 json.dumps({"schema_version": 1, "workspace_id": "untw-universal-workspace"}), encoding="utf-8"

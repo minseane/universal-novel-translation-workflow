@@ -116,7 +116,7 @@ class TestSchemasAndContracts(unittest.TestCase):
         self.assertEqual(len(lines), 80)
 
         with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp)
+            tdir = Path(tmp).resolve()
             src = tdir / "src.txt"
             src.write_text("第1章 开端\n角色0走向角色1。\n", encoding="utf-8")
             profile = vs.strict_json_loads((REPO_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
@@ -168,7 +168,7 @@ class TestSchemasAndContracts(unittest.TestCase):
 
     def test_lint_harness_catches_nested_license_and_missing_bundled_license(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(tmp) / "repo"
+            fake = Path(tmp).resolve() / "repo"
             fake.mkdir()
             (fake / "LICENSE").write_text("AGPL-3.0-only\n", encoding="utf-8")
             (fake / "harness_surfaces.json").write_text(

@@ -317,7 +317,7 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         w2_dec_legacy = {"w4_watchlist": [{"term_cn": "肖", "branch": "C"}]}
 
         with tempfile.TemporaryDirectory() as tmp:
-            bd = Path(tmp) / "batches" / "C1_1"
+            bd = Path(tmp).resolve() / "batches" / "C1_1"
             ddir = bd / "deliveries" / "d_direct"
             bd.mkdir(parents=True, exist_ok=True)
             src_path = bd / "SOURCE_CLEAN.txt"
@@ -452,7 +452,7 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         ]
 
         with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp)
+            tdir = Path(tmp).resolve()
             src_path = tdir / "src_ja.txt"
             src_path.write_text(
                 "第1話 闇\nクロは｜怪物《ともだち》と影を見つめ、Artistの絵を手に取った。\n",
@@ -540,7 +540,7 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         terms = [_make_term("T1", "화산파", "華山派", variants=None, category="organization.sect", gender="not_applicable")]
         mg = {"schema_version": 1, "novel_id": profile["novel_id"], "updated_at": "2026-12-16T00:00:00Z", "terms": terms}
         with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp)
+            tdir = Path(tmp).resolve()
             src = tdir / "ko.txt"
             src.write_text("1화 시작\n화산파로 향했다.\n", encoding="utf-8", newline="\n")
 

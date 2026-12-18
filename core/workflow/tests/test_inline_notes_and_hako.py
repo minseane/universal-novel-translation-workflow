@@ -105,7 +105,7 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             batch = root / "novels" / "Demo" / "batches" / "B"
             batch.mkdir(parents=True)
             (batch / "Reader_CURRENT.txt").write_text("Chương 1: A\nA\nChương 2: B\nB [[note: test]]\n", encoding="utf-8")
@@ -235,7 +235,7 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
         def run(op, **kwargs):
             from tempfile import TemporaryDirectory
             with TemporaryDirectory() as folder:
-                scope = Path(folder)
+                scope = Path(folder).resolve()
                 job = dict(novel="demo", category="convert", site=site, series="2", book="3",
                            run=str(len(ledger.get("admin_runs", {}))), expires="2099-01-01T00:00:00Z", op=op)
                 job.update(kwargs)
@@ -353,7 +353,7 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
     def test_trial_budget_and_cleanup_require_independent_receipts(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as tmp:
-            d = Path(tmp)
+            d = Path(tmp).resolve()
             initial = {"9": ["848253", "848254"]}
             ids = {"9": ["848253", "848254"], "10": []}
             with self.assertRaises(hako_pub.HakoPublishError):
@@ -484,7 +484,7 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
     def test_bundle_receiver_rejects_drift(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as tmp:
-            dest = Path(tmp)
+            dest = Path(tmp).resolve()
             result = hako_pub.export_publish_bundle(
                 dest, novel_id="demo", batch_id="B", chapters=[dict(chapter_num=1, title="One", text="Body")],
                 out_dir=dest / "out", note_mode="keep")
@@ -529,7 +529,7 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
     def test_unmapped(self):
         import tempfile
         with tempfile.TemporaryDirectory() as temp:
-            ws = Path(temp)
+            ws = Path(temp).resolve()
             nd = ws / "novels" / "demo"
             nd.mkdir(parents=True)
             plan = hako_pub.HakoPublisherAdapter().plan_sync(ws, novel_id="demo", chapters=[
@@ -587,7 +587,7 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
         self.assertEqual(parsed["body_text"].count("[[note:"), 1)
 
         with tempfile.TemporaryDirectory() as td:
-            out_dir = Path(td) / "crawl"
+            out_dir = Path(td).resolve() / "crawl"
 
             def fake_fetch(url: str, timeout: float) -> tuple[int, str]:
                 if "ln.hako.vn" in url:
@@ -737,7 +737,7 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
 
         # 6. plan_sync blocks unknown_submit & _load_chapters_from_reader fails closed on missing chapter
         with tempfile.TemporaryDirectory() as td:
-            ws = Path(td)
+            ws = Path(td).resolve()
             nd = ws / "novels" / "demo"
             (nd / "staging").mkdir(parents=True, exist_ok=True)
             (nd / "publish").mkdir(parents=True, exist_ok=True)

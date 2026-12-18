@@ -56,7 +56,7 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_os_noise_and_stage_guidance(self):
         with tempfile.TemporaryDirectory() as td:
-            d=Path(td)
+            d=Path(td).resolve()
             (d/"desktop.ini").write_text("ini")
             (d/"Thumbs.db").mkdir()
             self.assertEqual(list(cm.work_members(d)),[d/"Thumbs.db"])
@@ -111,7 +111,7 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_edition_and_multi_delete_scope(self):
         with tempfile.TemporaryDirectory() as td:
-            d=Path(td)
+            d=Path(td).resolve()
             b=d/"batches"/"B"
             b.mkdir(parents=True)
             (b/"BATCH_STATE.json").write_text('{"edition_id":"b"}')
@@ -127,7 +127,7 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_preferences_and_lane_priority(self):
         with tempfile.TemporaryDirectory() as td:
-            d=Path(td)
+            d=Path(td).resolve()
             (d/"user_config").mkdir()
             (d/"user_config"/"USER_PREFERENCES.json").write_text('{"default_w3_lane":"agent_direct"}')
             self.assertEqual(cm.lane_defaults(d,"A",None,None,{},"external_adapter"),("agent_direct","agent_direct"))
@@ -139,7 +139,7 @@ class ReleaseChecks(unittest.TestCase):
             args=NS(subcommand="inspect",series="1")
             with h._profile_lock(td,args):
                 with self.assertRaises(h.HakoPublishError) as exc:
-                    with h._profile_lock(Path(td)/".",args):
+                    with h._profile_lock(Path(td).resolve()/".",args):
                         self.fail("contended lock")
                 self.assertEqual(exc.exception.code,"HAKO_BUSY")
             with h._profile_lock(td,args):

@@ -188,7 +188,7 @@ def _run_gp_cli(workspace: Path, argv: list[str]) -> tuple[int, dict[str, Any]]:
 class CurrentPatchTestBase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name)
+        self.root = Path(self._tmp.name).resolve()
         self.ws = self.root / "ws"
         self.lock_dir = self.root / "locks"
         self.lock_dir.mkdir(parents=True, exist_ok=True)

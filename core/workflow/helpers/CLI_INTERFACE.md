@@ -112,6 +112,7 @@ Use `w5-export` with `--novel --out-dir` and a single `--batch`, cross-batch `--
 Use the same commands for natural-language requests. Start with read-only inspection. Keep W5 and W6 independent of publishing.
 
 - `inspect --site https://docln.sbs --category convert --series SERIES --book BOOK --id ID --json` reads the signed-in owner's order and editor hashes. Repeat `--id` for a bounded selection. Categories are `convert`, `translation` and `original`. Shared listings are read-only. Use the existing OS-local profile. Stop on login, access denial or rate limiting.
+- `publish inspect --novel <id> --json` reads the ledger without changing it. Supply missing flags, especially `--category` for older ledgers or `--book` for multiple volumes. Only successful sync/manage operations remember the category.
 - Use crawl for accessible public HTML. Stop on protected content. For an authorized series, inspect --id ID --with-content returns editors[].before for small selections. Keep private text local. Stay on the same site for writes. Requests honor delay_min_sec, delay_max_sec and remaining capacity. On 429 respect Retry-After and reconcile uncertain writes before continuing. Do not parallelize retries. If reconciliation returns remaining_ids, only the pending item was reconciled. Keep the packet and review outstanding IDs before resuming within consent. Do not resubmit closed items.
 - In sync or manage edit, a repeated phrase can use {"old":"Rain","new":"Snow","right":"[note7]"} in edits. Copy immediate left or right context from the editor. Only old changes. If still ambiguous extend the context. Preserve the original HTML.
 - `verify-bundle --folder DIR --sha256 DIGEST` checks an independently trusted digest, manifest and all chapters. `BYTES_VERIFIED` covers file integrity only. Before using a Reader bundle, compare its chapters and notes with the current Reader and the requested scope and note mode. A preview, bundle or its digest never authorizes a remote change. Keep independent editorial requests separate.
@@ -165,7 +166,7 @@ Use `radar sweep-family --novel demo --batch C1_10 --pattern Hoshi --pattern Sta
 - `python -B untw.py patch apply-reader --novel demo --chapter 1 --before "He nodded." --after "He shook his head."`
 - `python -B untw.py batch glossary-query --novel demo --chapters 1 --query 星川`
 - `python -B untw.py batch start --novel demo --range 1-2`
-- `python -B untw.py batch resume --novel demo --batch C1_2`
+- `python -B untw.py batch resume --novel demo --batch C1_2` — With `--json`, RAW0 and a fully validated chunk list give counts. Add `--verbose` to restore the full `chunks` array.
 - `python -B untw.py batch begin-w4 --novel demo --batch C1_2`
 - `python -B untw.py export w5-export --novel demo --chapters 1-2 --reader-only --out-dir novels/demo/exports/book`
 
@@ -187,5 +188,6 @@ Hako · publish manage · request.json — combine one operation below with site
 {"op":"create","chapter_num":1,"title":"C1","content":"<p>Rain.</p>"}
 {"op":"batch","rows":[{"chapter_num":2,"title":"C2","text":"Wind."}]}
 {"op":"edit","id":"71","before_sha256":"<editor digest>","reason":"Typo","content":"<p>Rain.</p>"}
+{"op":"edit","id":"71","before_sha256":"<editor digest>","reason":"Typo","edits":[["old","new"]]}
 {"op":"delete","ids":["71","72"],"expected_order":["71","72","73"],"expected_titles":{"71":"C1","72":"C2"},"reason":"Duplicates"}
 ```

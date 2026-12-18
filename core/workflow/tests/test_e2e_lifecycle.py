@@ -167,7 +167,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         self.assertIn("Su Qing", cast_md)
 
         with tempfile.TemporaryDirectory() as tmp:
-            troot = Path(tmp)
+            troot = Path(tmp).resolve()
             # TBL alias B in source missing from delivery -> error!
             tbl_dir = troot / "tbl_alias"
             tbl_dir.mkdir()

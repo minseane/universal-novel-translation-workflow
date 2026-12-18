@@ -68,9 +68,38 @@ def _sample_term(cid: str, src: str, dst: str, *, first_use: int | None = 1, loc
 
 
 class TestHelpersAndLocks(unittest.TestCase):
+    def test_resume_compacts_only_finished_json(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            bd = root / "novels" / "demo" / "batches" / "C1_2"
+            bd.mkdir(parents=True)
+            args = SimpleNamespace(novel="demo", batch=bd.name, json=True, verbose=False)
+            chunks = [dict(chunk_id=f"c{i}", chapters=[i], status="validated") for i in (1, 2)]
+            state = dict(schema_version=1, novel_id="demo", batch_id=bd.name, edition_id="main",
+                         w3_lane="agent_direct", w3_adapter="agent_direct", active_chapters=[1, 2],
+                         chapter_range=dict(start=1, end=2), w3_chunks=chunks)
+            path = bd / "BATCH_STATE.json"
+            path.write_bytes(json.dumps(state).encode())
+            self.assertEqual(batch.cmd_resume(root, args)["chunks"], chunks)
+            (bd / "RAW0.txt").write_bytes(b"draft")
+            summary = batch.cmd_resume(root, args)
+            self.assertNotIn("chunks", summary)
+            self.assertEqual((summary["chunk_count"], summary["validated_count"], summary["pending_intents"]), (2, 2, 0))
+            args.verbose = True
+            self.assertEqual(batch.cmd_resume(root, args)["chunks"], chunks)
+            args.verbose = False
+            chunks[1]["status"] = "pending"
+            path.write_bytes(json.dumps(state).encode())
+            self.assertEqual(batch.cmd_resume(root, args)["chunks"], chunks)
+            chunks.clear()
+            path.write_bytes(json.dumps(state).encode())
+            self.assertEqual(batch.cmd_resume(root, args)["chunks"], [])
+
     def test_p0_2_two_process_lock_contention_and_mid_wal_crash_double_recovery(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _make_isolated_workspace(Path(tmp))
+            ws = _make_isolated_workspace(Path(tmp).resolve())
             self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "lock_demo"]), 0)
             nd = ws / "novels" / "lock_demo"
             lock_path = c.get_novel_lock_path(nd)
