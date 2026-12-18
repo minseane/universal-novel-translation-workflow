@@ -203,14 +203,13 @@ class TestPresetsAndBridges(unittest.TestCase):
             self.assertIn("keep", (live_git / "novels" / "my_private_story" / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
             self.assertIn("freeform", (live_git / "user_config" / "USER_PREFERENCES.json").read_text(encoding="utf-8"))
 
-            # Path B: Real ZIP release archive overlay using UPGRADE.md allowlist + archive leak scan
+            # Archive layout smoke test. The actual updater is exercised in test_adaptive_harness_block2.
             rel_zip = base / "untw-1.0.1.zip"
             with zipfile.ZipFile(rel_zip, "w") as zf:
                 zf.write(origin / "core" / "WORKSPACE.json", "untw-1.0.1/core/WORKSPACE.json")
                 zf.write(origin / ".gitignore", "untw-1.0.1/.gitignore")
                 zf.write(origin / ".gitattributes", "untw-1.0.1/.gitattributes")
                 zf.write(origin / "novels" / "_template" / "README.txt", "untw-1.0.1/novels/_template/README.txt")
-                zf.write(origin / "user_config" / ".gitkeep", "untw-1.0.1/user_config/.gitkeep")
             self.assertEqual(lint_harness.scan_archive(rel_zip), [])
 
             live_zip = base / "live_zip"
@@ -225,7 +224,7 @@ class TestPresetsAndBridges(unittest.TestCase):
             with zipfile.ZipFile(rel_zip, "r") as zf:
                 zf.extractall(ext_dir)
             src_root = ext_dir / "untw-1.0.1"
-            for allow_rel in (".gitignore", ".gitattributes", "core", "novels/_template", "user_config/.gitkeep"):
+            for allow_rel in (".gitignore", ".gitattributes", "novels/_template"):
                 s = src_root / allow_rel
                 d = live_zip / allow_rel
                 if s.is_dir():
@@ -234,7 +233,8 @@ class TestPresetsAndBridges(unittest.TestCase):
                     d.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(s, d)
 
-            self.assertIn("1.0.1", (live_zip / "core" / "WORKSPACE.json").read_text(encoding="utf-8"))
+            self.assertFalse((live_zip / "user_config/.gitkeep").exists())
+            self.assertIn("1.0.0", (live_zip / "core" / "WORKSPACE.json").read_text(encoding="utf-8"))
             self.assertIn("keep_zip", (live_zip / "novels" / "my_private_story" / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
             self.assertIn("freeform", (live_zip / "user_config" / "USER_PREFERENCES.json").read_text(encoding="utf-8"))
 

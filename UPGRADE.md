@@ -21,11 +21,12 @@ For **Gemini Tasks**, updating the Drive folder does **not** update a saved Skil
 
 ## Upstream Managed Allowlist
 
-Both Git and Release ZIP upgrades cover the exact same tracked distribution paths:
+The ZIP updater manages the static distribution files below. It merges only the version in `core/WORKSPACE.json` and keeps local history and pending recovery data separate.
 
 - `.gitignore`, `.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `untw.py`, `harness_surfaces.json`, `pyproject.toml`, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.json`, `THIRD_PARTY_LICENSES.md`, `README.md`, `START_HERE.md`, `UPGRADE.md`, `CONTRIBUTING.md`, `CHANGELOG.md`
 - `.agents/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.github/`, `assets/`, `core/`, `docs/`, `presets/`, `tools/`, `novels/_template/`
-- `user_config/.gitkeep` (placeholder only; never touches any other file inside `user_config/`)
+
+`user_config/.gitkeep` is a Git placeholder only. The updater and hydration cache exclude all of `user_config/`.
 
 Managed distribution files—including user guides such as `START_HERE.md`, `UPGRADE.md`, and `docs/GEMINI_TASK_USER_SKILL.md`—are compared against the release manifest (`SYSTEM_VERSIONS.json` / `RELEASE_MANIFEST.json`) so local customizations are detected and preserved instead of silently overwritten.
 
@@ -56,6 +57,10 @@ Managed distribution files—including user guides such as `START_HERE.md`, `UPG
 
 ### B1. Preview, Apply, and Recover an In-Place ZIP Upgrade
 
+For Gemini Tasks, prefer PC and Drive sync for larger upgrades (roughly 15–20 files or more) when available. For multi-file Cloud swaps keep temporary ID notes in the sandbox and recheck Drive after compaction. Before reporting, revisit `core/workflow/COMMUNICATION_PROTOCOL.md` and distinguish temporary readback, final Drive verification and PC sync.
+
+**From 1.5.2.** Run both commands from the verified new release extracted separately. Point `--workspace` at the old installation. Add `--base-dir "<PRIOR_CLEAN>"` to **both** commands using an untouched copy of the same 1.5.2 distribution, because that version lacked hashes for some files. Without a clean matching base, use B2. Run the final checks inside the upgraded folder.
+
 Keep a verified backup of the installation and its books. Stop all writers and resolve any pending WAL intents first—never mark unfinished work approved just to upgrade. Verify the official release ZIP (`ZIP`) against the publisher’s trusted release metadata before running.
 
 1. **Preview managed changes (read-only):**
@@ -63,8 +68,8 @@ Keep a verified backup of the installation and its books. Stop all writers and r
    python -B untw.py upgrade --workspace "<TARGET>" --zip "<ZIP>" --check-only --json
    ```
    Review every addition, replacement, proposed removal, and local conflict.
-   - If a managed file was edited or removed locally, UNTW preserves the local work and reports the conflict rather than overwriting it.
-   - For older installations whose manifest lacked prior hashes for newly tracked docs, you may optionally pass `--base-dir "<PRIOR_CLEAN>"` when a matching prior release copy is available—keeping permanent `CLEAN`/`OLD` folders or downloading two ZIPs is **not** required by default. If provenance remains unclear, keep your local customization and inspect the un-updated file manually.
+   - If a managed file was edited or removed locally, UNTW stops the transaction and reports the conflict.
+   - For other older installations missing prior hashes, pass `--base-dir "<PRIOR_CLEAN>"` when a matching prior release copy is available—keeping permanent `CLEAN`/`OLD` folders or downloading two ZIPs is **not** required by default. If provenance remains unclear, keep your local customization and inspect the un-updated file manually.
    - If essential Core files are missing or damaged, do not perform a partial install—use **B2** to extract a clean sibling folder beside the existing workspace.
 2. **Apply only after approving the preview:**
    ```text
@@ -72,7 +77,7 @@ Keep a verified backup of the installation and its books. Stop all writers and r
    ```
    *(Or run `python -B untw.py upgrade --workspace "<TARGET>" --zip "<ZIP>" --json` where routed by the launcher. Include `--allow-retire` only when you explicitly approve removing the listed obsolete distribution files that have no local edits. Every replaced or retired file is backed up before swap; `novels/<your_novel_id>/` and `user_config/` are never copied or overwritten.)*
 3. **Refresh hydration cache (when used with Gemini Tasks):**
-   Once the Core upgrade commits cleanly, refresh `_gemini_tasks/CORE_HYDRATION.zip` from the verified updated distribution using the built-in tool. If cache refresh fails, keep the committed Core upgrade intact, note that the cache is stale, and work from the verified clean workspace until the cache is rebuilt. Never split a separate release archive just to exclude tests.
+   Check the automatic refresh result first. Only if missing or stale after a successful Core upgrade, refresh `_gemini_tasks/CORE_HYDRATION.zip` from the verified updated distribution using the built-in tool. If cache refresh fails, keep the committed Core upgrade intact, note that the cache is stale, and work from the verified clean workspace until the cache is rebuilt. Never split a separate release archive just to exclude tests.
 4. **Recover an interrupted upgrade:**
    If a power loss or crash interrupts the swap mid-flight, keep both copies and the pending upgrade journal, then run recovery from a verified launcher:
    ```text

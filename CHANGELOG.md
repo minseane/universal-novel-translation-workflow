@@ -5,6 +5,10 @@ UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.
 
+## [1.5.3] - 2026-12-19 — ZIP upgrade and Gemini Tasks
+
+The ZIP updater now preserves local workspace settings while updating the version. Eleven more distribution files have baseline hashes. From 1.5.2 use the verified new launcher with `--workspace` and a clean matching `--base-dir`. Without a clean base, use a fresh sibling folder. See [UPGRADE.md](UPGRADE.md) for the transition and Drive checks.
+
 ## [1.5.0] - 2026-12-11 — Single Independent QA (`ON/OFF`), `Q2` Objective-Defect Firewall, True Multilingual Slang & Profanity Fidelity, Scoped Preferences & Pipeline Efficiency
 
 - Publish and maintain Hako chapters, volumes and notes on PC through native HTTP forms. Preview a selection once, verify the result by ID and stop on uncertain submissions.

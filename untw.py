@@ -103,7 +103,7 @@ def _print_help() -> None:
     try:
         from core import __version__ as _ver
     except Exception:
-        _ver = "1.5.2"
+        _ver = "1.5.3"
     sys.stdout.write(
         f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
@@ -351,11 +351,15 @@ def hydrate(argv):
         trusted = opt.live_system_versions.read_bytes()
         manifest = json.loads(trusted)
         files = manifest["tracked_files"].copy()
+        if any(name.split("/")[0].casefold() == "user_config" or
+               name.casefold() == "core/workspace.json" for name in files):
+            raise ValueError("Workspace state is not part of the hydration cache")
         digest = lambda data: hashlib.sha256(data).hexdigest()
         files["core/shared/system_patches/SYSTEM_VERSIONS.json"] = {"bytes":len(trusted),"sha256":digest(trusted)}
         meta = "_CORE_HYDRATION_META.json"
         if any(p.is_symlink() or getattr(os.path,"isjunction",lambda _:False)(p) for p in (target,*target.parents)) or (target.exists() and any(target.iterdir())):
             raise ValueError("Choose an empty local directory")
+        target = target.resolve()
         with zipfile.ZipFile(opt.zip) as z:
             if "untw.py" not in files or "core/workflow/helpers/integrity.py" not in files:
                 raise ValueError("Incomplete Core manifest")

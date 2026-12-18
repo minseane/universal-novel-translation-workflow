@@ -66,10 +66,56 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
             self.assertEqual((nd / "SOURCE/ORIGINAL/src_book.txt").read_bytes(), raw_src.read_bytes())
             self.assertFalse((nd / ".novel.lock").exists())
 
+    def test_static_upgrade_coverage(self) -> None:
+        manifest = json.loads((REPO_ROOT / "core/shared/system_patches/SYSTEM_VERSIONS.json").read_bytes())
+        tracked = manifest["tracked_files"]
+        managed = set(integrity._UPGRADE_MANAGED_ROOT_FILES)
+        for prefix in integrity._UPGRADE_MANAGED_DIR_PREFIXES:
+            for path in (REPO_ROOT / prefix).rglob("*"):
+                rel = path.relative_to(REPO_ROOT).as_posix()
+                if (path.is_file() and not c.os_metadata(path) and "__pycache__" not in path.parts
+                        and path.suffix != ".pyc" and rel != "core/WORKSPACE.json"
+                        and not rel.startswith("core/shared/system_patches/")):
+                    managed.add(rel)
+        self.assertEqual(set(tracked), managed)
+        self.assertEqual(integrity._compute_core_manifest(REPO_ROOT), tracked)
+        for rel in ("user_config/.gitkeep", "user_config/settings.json", "core/WORKSPACE.json"):
+            self.assertFalse(integrity._is_upgrade_managed_relpath(rel))
+            self.assertFalse(integrity._cache_path_allowed(rel))
+
+    def test_workspace_recovery_rejects_drift_and_supports_old_journals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            saved = ws / "backup"
+            saved.mkdir()
+            self.assertEqual(integrity._workspace_recovery(ws, saved, {}), (True, None))
+            path = ws / integrity._WORKSPACE_REL
+            path.parent.mkdir(exist_ok=True)
+            backup = saved / integrity._WORKSPACE_BACKUP
+            backup.write_bytes(b"base")
+            log = dict(workspace_base_sha256=hashlib.sha256(b"base").hexdigest(),
+                       workspace_result_sha256=hashlib.sha256(b"new").hexdigest(),
+                       workspace_backup_relpath=backup.name)
+            path.write_bytes(b"base")
+            self.assertFalse(integrity._workspace_recovery(ws, saved, log)[0])
+            path.write_bytes(b"local edit")
+            with self.assertRaises(ValueError):
+                integrity._workspace_recovery(ws, saved, log)
+            self.assertEqual(path.read_bytes(), b"local edit")
+            path.write_bytes(b"new")
+            backup.write_bytes(b"corrupt")
+            with self.assertRaises(ValueError):
+                integrity._workspace_recovery(ws, saved, log)
+
     def test_upgrade_zip_crash_rollback_and_finalize_untw(self) -> None:
-        for stage, expected_status in (("after_added", "RECOVERED_ROLLED_BACK"), ("before_journal_unlink", "RECOVERED_FINALIZED")):
+        for stage, expected_status in (
+            ("after_added", "RECOVERED_ROLLED_BACK"),
+            ("before_workspace", "RECOVERED_ROLLED_BACK"),
+            ("before_sv", "RECOVERED_ROLLED_BACK"),
+            ("before_journal_unlink", "RECOVERED_FINALIZED"),
+        ):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
-                ws = _copy_ws(Path(tmp))
+                ws = _copy_ws(Path(tmp).resolve())
                 # Seed private novel & user_config
                 nd = ws / "novels" / "PRIVATE_STORY"
                 nd.mkdir(parents=True, exist_ok=True)
@@ -122,6 +168,13 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
                             zf.writestr(f"UNTW-1.5.1/{rel}", (ws / rel).read_bytes())
                     zf.writestr("UNTW-1.5.1/core/shared/system_patches/SYSTEM_VERSIONS.json", sv_new_bytes)
 
+                marker = ws / "core/WORKSPACE.json"
+                old = json.loads(marker.read_bytes())
+                old["novel_isolation"]["registered_novels"] = ["keep"]
+                expected = json.loads(json.dumps(old))
+                old["version"] = "0.8.0"
+                original = json.dumps(old).encode()
+                marker.write_bytes(original)
                 env = os.environ.copy()
                 env["UNTW_TEST_MODE"] = "1"
                 env["UNTW_TEST_UPGRADE_CRASH_STAGE"] = stage
@@ -133,7 +186,11 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
                 self.assertEqual(proc.returncode, 99, proc.stderr)
                 jpath = ws / "core" / "shared" / "system_patches" / "pending" / c.TIER3_SWAP_JOURNAL_NAME
                 self.assertTrue(jpath.is_file())
-                pid = json.loads(jpath.read_text(encoding="utf-8"))["patch_id"]
+                jdoc = json.loads(jpath.read_text(encoding="utf-8"))
+                pid = jdoc["patch_id"]
+                self.assertEqual(jdoc["workspace_base_sha256"], hashlib.sha256(original).hexdigest())
+                self.assertFalse(any(x["target_relpath"].endswith("WORKSPACE.json") for x in jdoc["changes"]))
+                self.assertEqual(json.loads(marker.read_bytes()), expected if stage in ("before_sv", "before_journal_unlink") else old)
 
                 # diagnose detects UPGRADE_JOURNAL_PENDING
                 diag = subprocess.run([sys.executable, "-B", str(ws / "untw.py"), "diagnose", "--workspace", str(ws), "--json"], capture_output=True, text=True)
@@ -142,6 +199,17 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
                 rc_rec, rec, _ = integrity._dispatch(["--workspace", str(ws), "upgrade-recover", "--patch-id", pid])
                 self.assertEqual(rc_rec, 0)
                 self.assertEqual(rec["status"], expected_status)
+                if expected_status == "RECOVERED_FINALIZED":
+                    self.assertEqual(json.loads(marker.read_bytes()), expected)
+                    before = set(jpath.parent.parent.joinpath("backups").iterdir())
+                    result = subprocess.run([sys.executable, "-B", str(ws / "untw.py"),
+                                             "upgrade", "--zip", str(zip_p), "--json"],
+                                            cwd=ws, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["status"], "NOOP")
+                    self.assertEqual(set(jpath.parent.parent.joinpath("backups").iterdir()), before)
+                else:
+                    self.assertEqual(marker.read_bytes(), original)
                 self.assertFalse(jpath.exists())
                 self.assertEqual(already.read_bytes(), local_text)
                 self.assertEqual((nd / "STORY.txt").read_text(encoding="utf-8"), "do not touch\n")

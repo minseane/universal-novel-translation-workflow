@@ -58,6 +58,9 @@ TIER2_FILES = (
 )
 
 CORE_TRACKED_ROOTS = (
+    ".gitignore", ".gitattributes", "pyproject.toml", "LICENSE", "NOTICE",
+    "THIRD_PARTY_NOTICES.json", "THIRD_PARTY_LICENSES.md", "CONTRIBUTING.md",
+    "CHANGELOG.md", "assets",
     "README.md", "START_HERE.md", "UPGRADE.md", "docs",
     "AGENTS.md",
     "CLAUDE.md",
