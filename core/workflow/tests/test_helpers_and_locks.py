@@ -146,7 +146,7 @@ class TestHelpersAndLocks(unittest.TestCase):
             self.assertEqual(wrong.exception.code, "WAL_HOLD")
             self.assertNotEqual((nd / "DOMAIN_ERRORS_AND_LORE.md").read_bytes(), b"UPDATED_DOMAIN_2\n")
             with c.novel_commit_lock(nd, op="recover1", recover=True,
-                                     authorize_recovery=lambda root, tx: root == nd and tx["op_name"] == "wal_crash") as rec1:
+                                     authorize_recovery=lambda root, tx: root.resolve() == nd.resolve() and tx["op_name"] == "wal_crash") as rec1:
                 self.assertEqual(len(rec1), 1)
             self.assertEqual((nd / "DOMAIN_ERRORS_AND_LORE.md").read_bytes(), b"UPDATED_DOMAIN_2\n")
             self.assertEqual(len(list((nd / "history").glob("intent_*.json"))), 0)
@@ -173,7 +173,7 @@ class TestHelpersAndLocks(unittest.TestCase):
                 encoding="utf-8",
             )
             with c.novel_commit_lock(nd, op="recover_aborted", recover=True,
-                                     authorize_recovery=lambda root, tx: root == nd and tx["op_id"] == "aborted_op") as rec3:
+                                     authorize_recovery=lambda root, tx: root.resolve() == nd.resolve() and tx["op_id"] == "aborted_op") as rec3:
                 self.assertEqual(rec3, ["aborted_op"])
             self.assertFalse(aborted_dir.exists())
 
