@@ -1622,9 +1622,25 @@ def cmd_project_w2_delivery(workspace,args):
         if adapter_id!=state["w3_adapter"]:
             raise UNTWError(EXIT_CONFLICT,"LANE_MISMATCH",adapter_id)
         adapter=load_adapter(adapter_id)
-        config=read_json_file(check_input_path(args.adapter_config,workspace,novel_id=nd.name)) if args.adapter_config else None
-        if adapter_id=="custom" and not config:
-            raise UNTWError(EXIT_USAGE,"MISSING_CUSTOM_ADAPTER_CONFIG","Supply a JSON config")
+        from core.workflow.adapters.custom import validate_custom_adapter_config
+        config = None
+        path = None
+        if args.adapter_config is not None:
+            path = check_input_path(args.adapter_config, workspace, novel_id=nd.name)
+        elif adapter_id == "custom":
+            fallback = nd / "custom_adapter.json"
+            if fallback.exists() or fallback.is_symlink():
+                path = check_input_path(fallback, workspace, novel_id=nd.name, allowed_root=nd)
+        if path is not None:
+            try:
+                config = read_json_file(path)
+            except ValueError as exc:
+                raise UNTWError(EXIT_USAGE, "INVALID_CUSTOM_ADAPTER_CONFIG", str(exc)) from exc
+            errors = validate_custom_adapter_config(config)
+            if errors:
+                raise UNTWError(EXIT_USAGE, "INVALID_CUSTOM_ADAPTER_CONFIG", errors[0])
+        if adapter_id == "custom" and config is None:
+            raise UNTWError(EXIT_USAGE, "MISSING_CUSTOM_ADAPTER_CONFIG", "Set --adapter-config or save custom_adapter.json in the novel folder")
         source=assert_no_junction_escape(bd/"SOURCE_CLEAN.txt",bd)
         if sha256_file(source)!=state.get("source_clean_sha") or (bd/"RAW0.txt").exists():
             raise UNTWError(EXIT_CONFLICT,"CHECK_SOURCE","Check current source and existing work")
@@ -2032,7 +2048,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_pw2.add_argument("--batch", required=True, help="Batch ID")
     p_pw2.add_argument("--out-dir", required=True, help="Target empty/new delivery folder inside batches/<id>/deliveries/")
     p_pw2.add_argument("--adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"], help="Target W3 adapter ID (defaults to batch w3_adapter)")
-    p_pw2.add_argument("--adapter-config", default=None, help="Declarative JSON config path (required for --adapter custom; 0 Python execution)")
+    p_pw2.add_argument("--adapter-config", default=None, help="Custom JSON override (default: novels/<id>/custom_adapter.json)")
     p_pw2.add_argument("--style-file", default=None, help="Optional style Markdown file inside novels/<id>/ (defaults to CANON_STYLE.md)")
 
     p_w2d = sub.add_parser("verify-w2-delivery", help="Verify W2 artifacts (legacy 3-file TBL or adapter-projected bundle, optional ZIP)")

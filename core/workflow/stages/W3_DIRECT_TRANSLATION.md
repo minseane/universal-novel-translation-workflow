@@ -15,7 +15,7 @@ Check scope and files returned by an external app. For Direct one translator fin
 
 ## 1. Lane A · External App Translation
 
-- **Adapter Fidelity:** Each external app (`tbl`, `ainiee`, `linguagacha`, `galtransl`, `generic_csv_md`, declarative JSON `custom`) receives its own exact filenames, structure, and conventions (for TBL: `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, `STYLE.yaml`). Never force Lane B Direct to pack a TBL ZIP.
+- Follow the [W2 table and import recovery instructions](W2_TERMINOLOGY.md#external-apps) for the chosen app. Never require a TBL ZIP for Direct.
 - **Clear Operator Handoff:** When the user operates an external app, state explicitly which files to import, known adapter caveats (e.g., `Branch B`/`C` limits), and what file(s) to return. Never infer successful app import merely from a valid ZIP.
 - **Validating & Locking Returned Translations:**
   - Keep returned data intact and do NOT retranslate a verified external return under Lane B.

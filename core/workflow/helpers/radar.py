@@ -15,7 +15,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from core.workflow.helpers.terms import normalize_watch, review_terms, old_names
+from core.workflow.helpers.terms import normalize_watch, review_terms, old_names, _fold_for_lang, uncovered, target_context, current_labels
 from core.workflow.adapters._base import term_matches_in_text, _term_aliases
 from core.workflow.helpers import _common as c  # noqa: E402
 from core.workflow.tests import validate_schemas as vs  # noqa: E402
@@ -72,14 +72,6 @@ def _normalized_unicode_char_count(text: str) -> int:
     nfc = unicodedata.normalize("NFC", text)
     stripped = MARKUP_RE.sub("", nfc)
     return len(re.sub(r"\s+", "", stripped))
-
-
-def _fold_for_lang(text: str, lang_tag: str) -> str:
-    nfc = unicodedata.normalize("NFC", text)
-    base = lang_tag.split("-", 1)[0].lower()
-    if base == "tr":
-        nfc = nfc.replace("İ", "i").replace("I", "ı")
-    return nfc.casefold()
 
 
 def _strip_exemptions_for_strays(text: str, master_terms: list[dict[str, Any]]) -> str:
@@ -400,23 +392,29 @@ def scan_chapter_pair(
                         wan_flagged = True
 
     # 8. Source-Pair Stale Error Gate & Locked Branch-A Term Check (casefold + tr İ/ı + inflected info downgrade)
-    dst_body_folded = _fold_for_lang(dst_body, dst_lang)
+    context = target_context(master_terms, dst_body, profile)
+    dst_body_folded, _, active_targets = context
+    active_sources = {a for t in master_terms for raw in _term_aliases(t)
+                      if (a := unicodedata.normalize("NFC", raw)) in src_body}
+    folded_pairs = [(sp, _fold_for_lang(dp, dst_lang)) for sp, dp in aligned_pairs or ()]
     target_inflected = bool(eff.get("target_inflected", False))
     for term in master_terms:
-        for old in old_names(term,dst_body):
+        for old in old_names(term, dst_body, context):
             _add("glossary_longest_match","info",f"Check earlier form {old!r} against {term['target']!r} in context")
         for dep in term.get("deprecated_targets", []) or []:
             stale_t = unicodedata.normalize("NFC", str(dep["stale_target"]))
             src_exact = unicodedata.normalize("NFC", str(dep["source_exact"]))
             stale_folded = _fold_for_lang(stale_t, dst_lang)
-            if not stale_t or stale_folded not in dst_body_folded:
+            if not uncovered(stale_folded, dst_body_folded, active_targets):
+                continue
+            if any(stale_folded == _fold_for_lang(label, dst_lang) for label in current_labels(term) if label):
                 continue
             if aligned_pairs is not None:
                 found_blocking = False
                 found_exception = False
-                for sp_ln, dp_ln in aligned_pairs:
-                    if stale_folded in _fold_for_lang(dp_ln, dst_lang):
-                        if src_exact in sp_ln:
+                for sp_ln, dp_ln in folded_pairs:
+                    if uncovered(stale_folded, dp_ln, active_targets):
+                        if uncovered(src_exact, sp_ln, active_sources):
                             found_blocking = True
                         else:
                             found_exception = True
@@ -433,11 +431,11 @@ def scan_chapter_pair(
                         f"Term {stale_t!r} appears in paragraph without paired source {src_exact!r}; treated as SOURCE-EXPLICIT EXCEPTION",
                     )
             else:
-                if src_exact in src_body:
+                if uncovered(src_exact, src_body, active_sources):
                     _add(
                         "deprecated_target_resurfaced",
-                        "blocking",
-                        f"Stale target {stale_t!r} paired with source {src_exact!r}; prefer {dep['replacement']!r}",
+                        "warning",
+                        f"{stale_t!r} and {src_exact!r} occur in this chapter. Check alignment before preferring {dep['replacement']!r}.",
                     )
                 else:
                     _add(

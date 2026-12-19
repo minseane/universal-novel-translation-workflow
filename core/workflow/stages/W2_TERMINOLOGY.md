@@ -92,8 +92,22 @@ Keep the proposal in active staging and drive the review Markdown, project commi
 
 ## 3. Delivery Generation, Inspection & Lookup Rules
 
+### External apps
+
+All bundles include SOURCE_CLEAN.txt. The last three include TRANSLATOR_BRIEF.md for reference. Import only approved style guidance. Skip empty tables and review global replacements and flagged rows before use.
+| App | Files and fields | Style |
+|---|---|---|
+| TBL | BATCH_GLOSSARY.json: name, source_lang, target_lang, terms[] (category, source, target, gender?) | STYLE.yaml → translation |
+| AiNiee | prompt_dictionary.json (src,dst,info), exclusion_list.json (markers,info), pre_translation.json & post_translation.json (src,dst,info?) | Writing Style |
+| LinguaGacha | glossary.json (src,dst,info,regex=false,case_sensitive=true), text_preserve.json (src: JS regex giu,info) | Retain base instructions in custom prompts. Custom text protection ignores case |
+| GalTransl | gt_input: TXT. GPT字典.txt (source TAB target TAB note), preDict.txt & postDict.txt (source TAB target) | translation_guideline.md (project), keep Basic.md |
+
+On update or empty import, check the enabled table and one actual row against the installed version’s docs or sample. Correct the import if the file matches. For one independently importable extra or changed file, keep the package intact. Check the extra against the sample and deliver outside deliveries and ZIP, explicitly outside verification. Explain unsupported mandatory bundles. Never edit Core.
+
+If one flat table suffices, preserve existing work. Before RAW0, switch only if needed via batch switch-w3-lane --novel ID --batch B --lane external_adapter --adapter custom (this batch only). At W2 create or reuse novels/<id>/custom_adapter.json from the sample (format csv/tsv/json_array, filename, columns with header and field mapping both source and target, keep include_style_md=true). Project to a fresh directory, compare filename, UTF-8, columns, delimiter, a tricky row and style before verification. Sync the config separately with book data on Drive as authorized. After RAW0 binding, preserve it and apply changes to future batches only.
+
 - **External App Delivery (`project-w2-delivery` & `verify-w2-delivery`):**
-  - Project packages via `python -B untw.py integrity project-w2-delivery --novel <id> --batch <id> --out-dir <dir> [--style-file <file>]` (uses `load_adapter` and `serialize_delivery` — never hand-write custom mappers).
+  - Project packages via `python -B untw.py integrity project-w2-delivery --novel <id> --batch <id> --out-dir <dir> [--style-file <file>]` (uses `load_adapter` and `serialize_delivery` — use declarative JSON only, never executable mappers).
   - Verify external packages via `python -B untw.py integrity verify-w2-delivery --novel <id> --batch <id> --out-dir <dir> [--w2-decisions <file>] [--out-zip <zip>]` (subsumes legacy `verify-w2-zip`; validates real TBL ZIP packaging when `--out-zip` is used, required files, source match, and representable senses per adapter).
   - Read the generated brief alongside the flat glossary: flat apps apply replacements without full context and can still misrender polysemy — test both senses on a sample or route sensitive passages to Direct.
 - **Same-Workspace Direct (`agent_direct`):**

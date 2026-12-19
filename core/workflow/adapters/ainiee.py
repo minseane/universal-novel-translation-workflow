@@ -10,6 +10,9 @@ from core.workflow.adapters._base import (
     BaseAdapter,
     _term_aliases,
     active_projected_terms,
+    retention_tokens_for,
+    post_targets,
+    post_conflict,
     build_cast_block,
     build_target_language_guidance,
     contextual_notes,
@@ -58,6 +61,8 @@ class AiNieeAdapter(BaseAdapter):
         seen_exclusions: set[str] = set()
         pre_trans: list[dict[str, str]] = []
         post_trans: list[dict[str, str]] = []
+        locked = post_targets(master_glossary)
+        skipped: list[str] = []
         guard_notes: list[str] = []
 
         for t in terms:
@@ -74,9 +79,14 @@ class AiNieeAdapter(BaseAdapter):
                 # NEW-01: exclusion_list.json preserves raw tokens verbatim; include ONLY source == target retention tokens.
                 if s == target_str and s not in seen_exclusions:
                     seen_exclusions.add(s)
-                    exclusion_list.append({"src": s, "info": info})
+                    exclusion_list.append({"markers": s, "info": info})
             for dep in t.get("deprecated_targets") or []:
                 if isinstance(dep, dict) and dep.get("stale_target") and dep.get("replacement"):
+                    old, new = str(dep["stale_target"]), str(dep["replacement"])
+                    hit = post_conflict(locked, old, new)
+                    if hit is not None:
+                        skipped.append(f"Review in context: {old!r} → {new!r} omitted to preserve {hit!r}.")
+                        continue
                     post_trans.append(
                         {
                             "src": str(dep["stale_target"]),
@@ -118,6 +128,8 @@ class AiNieeAdapter(BaseAdapter):
             context_block,
             target_guidance,
             guard_block,
+            "Post-translation rules replace substrings globally. Review before enabling." if post_trans or skipped else "",
+            "\n".join(skipped),
             cast_block.strip(),
         ]
         brief = "\n\n".join(p for p in parts if p) + "\n"
@@ -143,7 +155,7 @@ class AiNieeAdapter(BaseAdapter):
             return errors
         req_keys_by_table = {
             "prompt_dictionary.json": ("src", "dst", "info"),
-            "exclusion_list.json": ("src", "info"),
+            "exclusion_list.json": ("markers", "info"),
             "pre_translation.json": ("src", "dst"),
             "post_translation.json": ("src", "dst"),
         }
@@ -194,15 +206,13 @@ class AiNieeAdapter(BaseAdapter):
         # NEW-01 guard: exclusion_list.json MUST contain ONLY active source==target retention tokens (never negative_guards or non-retention terms).
         retention_tokens: set[str] = set()
         approved_post: set[tuple[str, str]] = set()
-        locked_targets: set[str] = set()
+        locked_targets = post_targets(master_glossary)
         locked_sources: set[str] = set()
         for t in master_glossary.get("terms") or []:
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
             tgt = str(t.get("target", ""))
             is_active = t.get("decision_status","approved") in {"approved","branch_b_watchlist"}
-            if is_active and tgt:
-                locked_targets.add(tgt)
             for s in _term_aliases(t):
                 if s == tgt:
                     retention_tokens.add(s)
@@ -214,15 +224,18 @@ class AiNieeAdapter(BaseAdapter):
                     rp = str(dep.get("replacement") or "").strip()
                     if st and rp:
                         approved_post.add((st, rp))
+        actual = {r["markers"] for r in parsed_tables["exclusion_list.json"]}
+        if actual != retention_tokens_for(master_glossary, src_text):
+            errors.append("AiNiee exclusion_list.json markers differ from active retention tokens")
         for row in parsed_tables.get("exclusion_list.json", []):
-            ex_src = row["src"].strip()
+            ex_src = row["markers"].strip()
             if ex_src not in retention_tokens:
                 errors.append(
                     f"AiNiee exclusion_list.json entry {ex_src!r} is not an active source==target retention token (negative_guard / non-retention tokens belong in TRANSLATOR_BRIEF.md)"
                 )
         for idx, row in enumerate(parsed_tables.get("post_translation.json", [])):
             st_p, rp_p = row["src"], row["dst"]
-            mutated_lock = next((lt for lt in sorted(locked_targets) if st_p and st_p in lt and lt.replace(st_p, rp_p) != lt), None)
+            mutated_lock = post_conflict(locked_targets, st_p, rp_p)
             if mutated_lock is not None:
                 errors.append(
                     f"AiNiee post_translation.json[{idx}] ({st_p!r} -> {rp_p!r}) would mutate current target {mutated_lock!r}"

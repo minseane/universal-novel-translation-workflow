@@ -61,7 +61,7 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 |---|---|---|
 | `sha256` | `--file [--expect]` | Computes/verifies file SHA-256 (exit `6` on mismatch). |
 | `core-hydration-zip` | `--action <build\|extract\|check-live-manifest> [--zip <path>] [--target-dir <dir>] [--live-system-versions <path>]` | Build only from verified tracked files and their manifest. Use a new workspace ZIP path or refresh the default cache. Extract into a clean empty directory using an independently trusted manifest. Supply `core/WORKSPACE.json` separately. Recheck runtime bytes before writing. For stale, incomplete or interrupted copies, start again in a fresh folder. |
-| `project-w2-delivery` | `--novel --batch --out-dir [--adapter --adapter-config --style-file]` | Use a new folder under deliveries. Choose the adapter for the selected app, or agent_direct for the brief. |
+| `project-w2-delivery` | `--novel --batch --out-dir [--adapter --adapter-config --style-file]` | Use a new folder under deliveries. Choose the adapter for the selected app, or agent_direct for the brief. Custom defaults to novels/<id>/custom_adapter.json unless --adapter-config is supplied. |
 | `verify-w2-delivery` | `--novel --batch --out-dir [--w2-decisions] [--zip ZIP]` | Compare actual files. For external apps, use `--out-zip NEW` instead of --zip to package them. A valid ZIP does not establish app import. |
 | `validate-w3-chunk` | `--novel --batch --chunk-id --output [--newterms]` | Check the assigned translation without recording it. |
 | `merge-w3-direct` | `--novel --batch` | Join verified translations in source order. Inspect seams, conflicts and new terms before intake. |

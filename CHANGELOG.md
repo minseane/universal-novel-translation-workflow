@@ -5,6 +5,12 @@ UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.
 
+## [1.5.5] - 2026-12-19 — External translation handoff
+
+- Correct AiNiee exclusions and LinguaGacha literal preservation. Check missing entries, skip conflicting post-replacements and flag GalTransl syntax risks.
+- Reuse per-book custom mappings at W2. Explain how to handle changed imports without modifying verified bundles.
+- Check historical names against active source and target spans. Treat uncertain paragraph alignment as advisory.
+
 ## [1.5.4] - 2026-12-19 — Dialogue continuity and CLI usability
 
 W2–W6 now carry forward address and narrative viewpoint when characters return. Read-only `publish inspect --novel` uses unambiguous Hako ledger values. Successful sync/manage operations remember the category. After RAW0 and full chunk validation, `batch resume --json` shows counts. Add `--verbose` for the original full response.

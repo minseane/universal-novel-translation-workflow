@@ -296,6 +296,24 @@ class ReaderFlow(unittest.TestCase):
         self.cli("batch slice-window","--chapters","1","--mode","w4-semantic","--out-dir",self.stage/"win")
         self.assertIn("Check the speaker.",(self.stage/"win/window.json").read_text(encoding="utf8"))
 
+    def test_custom_reuse_and_members(self):
+        self.start("ja", "en", "第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。\n")
+        self.cli("batch switch-w3-lane", "--lane", "external_adapter", "--adapter", "custom")
+        cfg = self.nd/"custom_adapter.json"
+        project = ("integrity project-w2-delivery", "--out-dir", self.bd/"deliveries"/"mapped")
+        self.cli(*project, error="MISSING_CUSTOM_ADAPTER_CONFIG")
+        cfg.write_bytes(b"{}")
+        self.cli(*project, error="INVALID_CUSTOM_ADAPTER_CONFIG")
+        override = self.nd/"override.json"
+        override.write_bytes(json.dumps(dict(format="json_array", filename="words.json",
+            columns=[dict(header="s",field="source"),dict(header="d",field="target")])).encode())
+        self.cli(*project, "--adapter-config", override)
+        cfg.write_bytes(override.read_bytes())
+        folder = self.delivery("mapped2")
+        self.assertTrue((folder/"words.json").is_file())
+        (folder/"extra.txt").write_bytes(b"other")
+        self.cli("integrity verify-w2-delivery", "--out-dir", folder, error="WRONG_DELIVERY_MEMBERS")
+
     def test_ja_en_conditional_term_and_feedback(self):
         self.start("ja","en","第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。\n")
         token = _sample_term("A1","星","Star")

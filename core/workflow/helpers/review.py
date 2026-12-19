@@ -1,7 +1,7 @@
 """Review actual text. Human decisions and independent reading take place in conversation."""
 from __future__ import annotations
 
-from core.workflow.helpers.terms import review_terms, old_names
+from core.workflow.helpers.terms import review_terms, old_names, target_context
 from core.workflow.adapters._base import reading_text
 import difflib
 import json
@@ -187,10 +187,12 @@ def process(workspace, args, nd, bd):
             scene["baseline_line"] = before[num].start_line
             text = before[num].raw_bytes.decode() + "\n" + scene["target"]
             lookup = reading_text(scene["source"])
-            scene["terms"] = [t for t in review_terms(terms,state.get("edition_id"),num)
+            active = list(review_terms(terms, state.get("edition_id"), num))
+            names = target_context(active, text, profile)
+            scene["terms"] = [t for t in active
                               if any(v and v in lookup for v in [t["source"],*t.get("source_variants",[])])
                               or any(v and v in text for v in [t["target"],*(u["target"] for u in t.get("uses",[]))])
-                              or any(old_names(t,text))]
+                              or any(old_names(t, text, names))]
             refs = []
             for term in scene["terms"]:
                 term = qa_term(term)

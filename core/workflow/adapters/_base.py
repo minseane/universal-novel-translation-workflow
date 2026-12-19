@@ -736,3 +736,20 @@ class BaseAdapter(abc.ABC):
         """Return deterministic list of declared filenames owned by this adapter inside delivery_dir."""
         from core.workflow.helpers._common import work_members
         return sorted(p.name for p in work_members(delivery_dir) if p.is_file())
+
+def retention_tokens_for(glossary, source):
+    """Expected literal tokens from the projected master, independent of the delivered files."""
+    terms = active_projected_terms(glossary.get("terms", []), source_text=source, include_branch_c=False)
+    return {s for t in terms for s in _term_aliases(t) if s and s == t["target"]}
+
+
+def post_targets(glossary, normalize=str):
+    return sorted({normalize(t["target"]) for t in glossary.get("terms", [])
+            if isinstance(t, dict) and t.get("target")
+            and t.get("decision_status", "approved") in {"approved", "branch_b_watchlist"}})
+
+
+def post_conflict(targets, old, new):
+    if old and old != new:
+        return next((target for target in targets if old in target), None)
+    return None

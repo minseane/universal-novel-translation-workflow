@@ -1,6 +1,7 @@
 """Live meanings and chapter-specific renderings. Intervals are inclusive."""
 from __future__ import annotations
 import re
+import unicodedata
 
 DIMENSIONS = ("edition_id", "sense_id", "condition")
 
@@ -168,19 +169,52 @@ def review_terms(terms, edition, number):
             yield dict(term, past_clues=past) if past else term
 
 
-def old_names(term, text):
-    """Avoid matching a shorter historical name inside a valid longer one."""
+def _fold_for_lang(text: str, lang_tag: str) -> str:
+    nfc = unicodedata.normalize("NFC", text)
+    base = lang_tag.split("-", 1)[0].lower()
+    if base == "tr":
+        nfc = nfc.replace("İ", "i").replace("I", "ı")
+    return nfc.casefold()
+
+
+def current_labels(term):
+    yield term.get("target", "")
+    for use in term.get("uses", []):
+        yield use["target"]
+
+
+def target_context(terms, text, profile):
+    lang = profile.get("target_language", "")
+    folded = _fold_for_lang(text, lang)
+    labels = {_fold_for_lang(label, lang) for t in terms for label in current_labels(t) if label}
+    return folded, lang, [s for s in labels if s in folded]
+
+
+def uncovered(token, text, labels):
+    """At least one whole occurrence outside longer active names, on either side."""
+    if not token or token not in text:
+        return False
+    from core.workflow.adapters._base import _has_valid_boundaries, _leading_boundary_class, _trailing_boundary_class
+
+    def spans(word):
+        left, right = _leading_boundary_class(word), _trailing_boundary_class(word)
+        pos = text.find(word)
+        while pos >= 0:
+            end = pos + len(word)
+            if _has_valid_boundaries(text, pos, end, left, right):
+                yield pos, end
+            pos = text.find(word, pos + 1)
+
+    covers = [(i, j) for w in labels if len(w) > len(token) and token in w for i, j in spans(w)]
+    return any(not any(i <= start and end <= j for i, j in covers) for start, end in spans(token))
+
+
+def old_names(term, text, context=None):
     if not term.get("past_clues"):
         return
-    active = {term["target"], *(u["target"] for u in term.get("uses",[]))}
-    spans = [(m.start(),m.end()) for word in active if word
-             for m in re.finditer(re.escape(word),text,re.I)]
-    for old in term.get("past_clues", []):
-        if not old:
-            continue
-        left = r"(?<!\w)" if old[0].isalpha() and ord(old[0]) < 0x3000 else ""
-        right = r"(?!\w)" if old[-1].isalpha() and ord(old[-1]) < 0x3000 else ""
-        for m in re.finditer(left + re.escape(old) + right, text, re.I):
-            if not any(i <= m.start() and m.end() <= j for i,j in spans):
-                yield old
-                break
+    body, lang, labels = context or target_context([term], text, {})
+    current = {_fold_for_lang(x, lang) for x in current_labels(term) if x}
+    for old in term["past_clues"]:
+        token = _fold_for_lang(old, lang)
+        if token not in current and uncovered(token, body, labels):
+            yield old

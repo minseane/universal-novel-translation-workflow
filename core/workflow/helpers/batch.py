@@ -26,7 +26,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from core.workflow.helpers.terms import normalize_watch, review_terms, old_names
+from core.workflow.helpers.terms import normalize_watch, review_terms, old_names, target_context
 from core.workflow.adapters._base import (  # noqa: E402
     active_projected_terms,
     build_target_language_guidance,
@@ -2780,8 +2780,9 @@ def cmd_slice_window(workspace,args):
         context = list(review_terms(terms,state.get("edition_id"),n)) if w4 else project(terms,state.get("edition_id"),[n])
         row["terms"] = _window_glossary(context,watch,row["source"])[0]
         if w4:
+            names = target_context(context, row["target"], profile)
             for term in context:
-                for old in old_names(term,row["target"]):
+                for old in old_names(term, row["target"], names):
                     row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {term.get('remark','')}")
                 labels = [term["target"], *(u["target"] for u in term.get("uses",[]))]
                 if not any(v and v in reading_text(row["source"]) for v in [term["source"],*term.get("source_variants",[])]) and any(v and v in row["target"] for v in labels):

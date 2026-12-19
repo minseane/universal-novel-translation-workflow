@@ -10,6 +10,8 @@ from core.workflow.adapters._base import (
     BaseAdapter,
     _term_aliases,
     active_projected_terms,
+    post_targets,
+    post_conflict,
     build_cast_block,
     build_target_language_guidance,
     contextual_notes,
@@ -25,6 +27,16 @@ _TSV_CTRL_RE = re.compile(r"\r\n|[\t\r\n\x0b\x0c\u0085\u2028\u2029]")
 
 def _clean_tsv_cell(val: Any) -> str:
     return _TSV_CTRL_RE.sub(" ", str(val))
+
+
+def _format_warnings(gpt, pre, post):
+    reserved = {"mono", "diag"} | {f"{a}_{b}" for a in ("pre", "post") for b in ("src", "dst", "jp", "zh")}
+    for name, rows in (("GPT字典.txt", gpt), ("preDict.txt", pre), ("postDict.txt", post)):
+        for index, row in enumerate(rows, 1):
+            key = row.split("\t", 1)[0]
+            special = ("->" in row if rows is gpt else "\\" in row or key in reserved)
+            if special or "    " in row or key.startswith(("^^", "1^")):
+                yield f"{name}:{index} — check in context before import. GalTransl may reinterpret {row!r}."
 
 
 class GalTranslAdapter(BaseAdapter):
@@ -61,6 +73,8 @@ class GalTranslAdapter(BaseAdapter):
         gpt_lines: list[str] = []
         pre_lines: list[str] = []
         post_lines: list[str] = []
+        locked = post_targets(master_glossary, _clean_tsv_cell)
+        skipped: list[str] = []
         for t in terms:
             raw_info = str(t.get("category", "")) + (f";gender={t['gender']}" if t.get("gender") in {"male", "female", "neutral"} else "")
             clean_info = _clean_tsv_cell(raw_info)
@@ -73,6 +87,11 @@ class GalTranslAdapter(BaseAdapter):
                     stale_c = _clean_tsv_cell(dep["stale_target"])
                     repl_c = _clean_tsv_cell(dep["replacement"])
                     if stale_c.strip() and repl_c.strip():
+                        old, new = stale_c, repl_c
+                        hit = post_conflict(locked, old, new)
+                        if hit is not None:
+                            skipped.append(f"Review in context: {old!r} → {new!r} omitted to preserve {hit!r}.")
+                            continue
                         post_lines.append(f"{stale_c}\t{repl_c}")
 
         dest_gpt = out_dir / "GPT字典.txt"
@@ -87,7 +106,7 @@ class GalTranslAdapter(BaseAdapter):
         post_warn = (
             f"# POST-DICT GLOBAL REPLACE WARNING\n"
             f"- `postDict.txt` contains {len(post_lines)} `deprecated_targets` entry(ies) and applies **global unconditional substring replacement** across translated output. Review short/common strings before enabling auto post-replace."
-            if post_lines
+            if post_lines or skipped
             else ""
         )
         parts = [
@@ -96,6 +115,8 @@ class GalTranslAdapter(BaseAdapter):
             context_block,
             target_guidance,
             post_warn,
+            "\n".join(skipped),
+            "\n".join(_format_warnings(gpt_lines, pre_lines, post_lines)),
             cast_block.strip(),
         ]
         dest_brief = out_dir / "TRANSLATOR_BRIEF.md"
@@ -140,12 +161,10 @@ class GalTranslAdapter(BaseAdapter):
             return errors
         # Verify postDict.txt entries strictly match approved deprecated_targets and never rewrite a current target
         approved_post: set[tuple[str, str]] = set()
-        locked_targets: set[str] = set()
+        locked_targets = post_targets(master_glossary, _clean_tsv_cell)
         for t in master_glossary.get("terms") or []:
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
-            if t.get("decision_status","approved") in {"approved","branch_b_watchlist"} and t.get("target"):
-                locked_targets.add(_clean_tsv_cell(str(t["target"])))
             for dep in t.get("deprecated_targets") or []:
                 if isinstance(dep, dict):
                     st = _clean_tsv_cell(str(dep.get("stale_target") or ""))
@@ -153,7 +172,7 @@ class GalTranslAdapter(BaseAdapter):
                     if st and rp:
                         approved_post.add((st, rp))
         for st_p, rp_p in post_pairs:
-            mutated_lock = next((lt for lt in sorted(locked_targets) if st_p in lt and lt.replace(st_p, rp_p) != lt), None)
+            mutated_lock = post_conflict(locked_targets, st_p, rp_p)
             if mutated_lock is not None:
                 errors.append(
                     f"GalTransl postDict.txt rule ({st_p!r} -> {rp_p!r}) would mutate current target {mutated_lock!r}"

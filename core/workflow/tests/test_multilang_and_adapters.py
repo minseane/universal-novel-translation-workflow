@@ -67,6 +67,78 @@ def _term(cid: str, src: str, dst: str, gender: str = "male", deprecated: list |
 
 
 class TestMultilangAndAdapters(unittest.TestCase):
+    def test_live_retention_and_post_conflicts(self):
+        import hashlib
+        from core.workflow.adapters.galtransl import _format_warnings
+        from core.workflow.adapters.linguagacha import _literal
+
+        self.assertEqual(_literal("A.B C++-字/🍎[1]\\"), "A\\.B C\\+\\+-字/🍎\\[1\\]\\\\")
+        warnings = list(_format_warnings(["A#B\tZ", "A->B#C\tZ", "^^x\tZ"], [],
+                                         ["mono\tX", "A    B\tZ", "1^X\tY", r"a\n" + "\tb"]))
+        self.assertEqual(len(warnings), 6)
+        terms = [dict(source="玉", target="Đá quý", deprecated_targets=[
+            dict(source_exact="玉", stale_target=old, replacement="Đá quý", rationale="obsolete")
+            for old in ("Ngọc", "Đá cũ")]),
+            dict(source="白玉", target="Bạch Ngọc"), dict(source="A.B", target="A.B")]
+        for i, term in enumerate(terms):
+            term.update(canonical_id=f"T{i}", category="object.weapon", decision_status="approved")
+        data = dict(master_glossary={"terms": terms}, novel_profile=dict(
+            novel_id="demo", source_language="zh", target_language="vi", effective_config={}))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            src = root / "source.txt"
+            src.write_bytes("第1章 石\n玉 A.B".encode())
+            for adapter, name in [(AiNieeAdapter(), "ainiee"), (GalTranslAdapter(), "galtransl"),
+                                  (LinguaGachaAdapter(), "linguagacha")]:
+                folder = root / name
+                adapter.serialize_delivery(out_dir=folder, source_clean_path=src, style_text="Crisp.",
+                                           batch_id="demo", **data)
+                def verify():
+                    return adapter.verify_delivery(delivery_dir=folder, expected_source_sha=hashlib.sha256(
+                        src.read_bytes()).hexdigest(), w2_decisions={}, **data)
+                self.assertEqual(verify(), [])
+                if name != "linguagacha":
+                    post = folder / ("postDict.txt" if name == "galtransl" else "post_translation.json")
+                    self.assertIn("Đá cũ", post.read_text(encoding="utf8"))
+                    self.assertNotIn("Ngọc", post.read_text(encoding="utf8"))
+                    self.assertIn("Bạch Ngọc", (folder / "TRANSLATOR_BRIEF.md").read_text(encoding="utf8"))
+                    original = post.read_bytes()
+                    post.write_bytes(("Ngọc\tĐá quý\n" if name == "galtransl" else
+                                      json.dumps([dict(src="Ngọc", dst="Đá quý")])).encode())
+                    self.assertIn("would mutate", str(verify()))
+                    post.write_bytes(original)
+                if name != "galtransl":
+                    path = folder / ("exclusion_list.json" if name == "ainiee" else "text_preserve.json")
+                    key, value = ("markers", "A.B") if name == "ainiee" else ("src", r"A\.B")
+                    self.assertEqual(json.loads(path.read_bytes())[0][key], value)
+                    for bad in [[], [{"src":"A.B","info":""}], [{key:".*","info":""}]]:
+                        path.write_bytes(json.dumps(bad).encode())
+                        self.assertTrue(verify())
+
+    def test_uncovered_stale_names(self):
+        from core.workflow.helpers.radar import scan_chapter_pair
+        from core.workflow.helpers.terms import review_terms
+        def hits(source, target, new="Đá quý", old="Ngọc", lang="vi", other="Bạch Ngọc"):
+            terms = [dict(source="玉", target=new, deprecated_targets=[
+                dict(source_exact="玉", stale_target=old, replacement=new)]),
+                dict(source="白玉", target=other)]
+            rows = list(review_terms(terms, "main", 1))
+            findings = scan_chapter_pair(chapter_id=1, source_text="第1章 石\n"+source,
+                reader_text="Chapter 1\n"+target, raw0_text=None, master_terms=rows, watchlist=[],
+                profile=dict(source_language="zh", target_language=lang,
+                             effective_config=dict(min_ratio_chars=80, punctuation_policy={})))
+            return [x["severity"] for x in findings if x["check"] == "deprecated_target_resurfaced"]
+        for source, expected in [("白玉", []), ("玉", ["blocking"]), ("白玉和玉", ["blocking"])]:
+            self.assertEqual(hits(source, "Ngọc", other="Ngọc"), expected)
+        self.assertEqual(hits("玉", "Bạch Ngọc và NgọcLan"), [])
+        self.assertEqual(hits("玉", "Bạch Ngọc và Ngọc"), ["blocking"])
+        self.assertEqual(hits("玉\n白玉", "Bạch Ngọc\nNgọc"), [])
+        self.assertEqual(hits("玉\n白玉", "Ngọc"), ["warning"])
+        self.assertEqual(hits("玉", "他看见青龙剑。", "青龙剑", "龙", "zh"), [])
+        self.assertEqual(hits("玉", "青龙剑与龙", "青龙剑", "龙", "zh"), ["blocking"])
+        self.assertEqual(hits("玉", "İstanbul", "İstanbul", "istanbul", "tr-TR"), [])
+        self.assertEqual(hits("玉", "Işık", "Işık", "ışık", "tr"), [])
+
     def test_untranslated_source_is_not_exempt_by_glossary_membership(self):
         for src,dst,term,target in [("ja","en","怪物","monster"),("ja","en","マンション","apartment"),
                                     ("ko","zh","화산파","华山派")]:
@@ -344,14 +416,14 @@ class TestMultilangAndAdapters(unittest.TestCase):
             ai_dir = tdir / "ainiee"
             AiNieeAdapter().serialize_delivery(out_dir=ai_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Crisp.", batch_id="C1_1")
             ex = json.loads((ai_dir / "exclusion_list.json").read_text(encoding="utf-8"))
-            self.assertEqual([r["src"] for r in ex], ["AI"])
+            self.assertEqual([r["markers"] for r in ex], ["AI"])
             brief = (ai_dir / "TRANSLATOR_BRIEF.md").read_text(encoding="utf-8")
             self.assertIn("普通魔物", brief)
             pd_rows = json.loads((ai_dir / "prompt_dictionary.json").read_text(encoding="utf-8"))
             self.assertTrue(any("普通魔物" in r["info"] for r in pd_rows))
             self.assertEqual(AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok, expected_source_sha=src_sha), [])
             # Tamper exclusion_list with negative_guard -> rejected
-            (ai_dir / "exclusion_list.json").write_text(json.dumps([{"src": "普通魔物", "info": "bad"}]), encoding="utf-8")
+            (ai_dir / "exclusion_list.json").write_text(json.dumps([{"markers": "普通魔物", "info": "bad"}]), encoding="utf-8")
             self.assertTrue(any("negative_guard" in e for e in AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_ok)))
             (ai_dir / "exclusion_list.json").write_text(json.dumps(ex), encoding="utf-8")
             # Tamper ceo_lock target -> rejected
