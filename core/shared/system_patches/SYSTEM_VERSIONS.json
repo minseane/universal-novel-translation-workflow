@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 18,
+  "rules_version": 19,
   "updated_at": "2026-12-21",
   "tracked_files": {
     ".agents/rules/untw-safety-invariants.md": {
@@ -232,8 +232,8 @@
       "bytes": 818
     },
     "core/workflow/COMMUNICATION_PROTOCOL.md": {
-      "sha256": "9ce5e086256560d733c72fabb5c58f1d0143268ac9f1026a8a9df0b953b0966b",
-      "bytes": 6404
+      "sha256": "a1d8584c8fa7af56bb6b635a22ffbf0f99b51abdbd85728c0dddee3e22bba146",
+      "bytes": 6795
     },
     "core/workflow/__init__.py": {
       "sha256": "bdfaa4b675b8fc9293d192fe9800ccd00c0ec9a8192b3ab3ef799b71e47603f9",
@@ -576,8 +576,8 @@
       "bytes": 18168
     },
     "docs/GEMINI_TASK_USER_SKILL.md": {
-      "sha256": "640618ee682f86affce4bf10711be6f8aa7a5ac43130841008d1dc67cbb9170d",
-      "bytes": 16971
+      "sha256": "99fc3b494be6daa64315b15557e63403213d783272e1b2d421283492235c9301",
+      "bytes": 18090
     },
     "docs/QUICK_START_EN.pdf": {
       "sha256": "c8cd7c964fbd734cf595ebdb417423e65fe2f28209397ee73392952538c1ea78",
