@@ -217,6 +217,46 @@ class ReaderFlow(unittest.TestCase):
 
 
 
+    def test_unresolved_and_advisory_terms(self):
+        self.start("ja","en","第1章 星\n星が降る。\n第2章 夜\n雨が降った。\n")
+        folder = self.nd/"staging"
+        folder.mkdir(exist_ok=True)
+        path = folder/"approved.json"
+        master = self.nd/"MASTER_GLOSSARY.json"
+        def submit(row, *flags, **kw):
+            path.write_text(json.dumps(row), encoding="utf8")
+            return self.cli("patch term", "--patch-file", path, *flags, **kw)
+        initial = master.read_bytes()
+        new = dict(source="雨木", target="Rain")
+        for row in [dict(new, op="add", needs_research=True),
+                    dict(op="add", needs_research=True, term=new),
+                    dict(op="add", term=dict(new, decision_status="approved", needs_research=True))]:
+            for flags in [(), ("--check-only",)]:
+                submit(row, *flags, error="NEEDS_RESEARCH")
+                self.assertEqual(master.read_bytes(), initial)
+        preview = submit(dict(new, op="add", remark="verify official", target="Rain (nick)"), "--check-only")
+        self.assertGreaterEqual(len(preview["warnings"]), 2)
+        self.assertEqual(master.read_bytes(), initial)
+        done = submit(dict(new, op="add", target="Misha (Mikhail-Char)", needs_research=False))
+        term = done["terms"][0]
+        self.assertFalse(done["warnings"])
+        self.assertNotIn("needs_research", term)
+        snapshot = master.read_bytes()
+        submit(dict(op="update", canonical_id=term["canonical_id"], needs_research=True, target="Rain"),
+               error="NEEDS_RESEARCH")
+        self.assertEqual(master.read_bytes(), snapshot)
+        senses = [dict(sense_id="S2", meaning="Other", usage_type="proper_noun"),
+                  dict(sense_id="S1", meaning="Rain", usage_type="proper_noun")]
+        update = dict(op="update", canonical_id=term["canonical_id"], target="Rain", senses=senses)
+        self.assertEqual(submit(update)["terms"][0]["senses"], senses)
+        self.assertEqual(json.loads(master.read_bytes())["terms"][-1]["senses"], senses)
+
+    def test_dialogue_mix_is_advisory(self):
+        from core.workflow.helpers.integrity import _quote_mix
+        self.assertFalse(_quote_mix("「彼の『本』」 She's here."))
+        self.assertFalse(_quote_mix('「A」 "B"'))
+        self.assertTrue(_quote_mix('"A" “B”'))
+
     def test_release_alias_merge_replace_and_nested_update(self):
         self.start("ja","en","第1章 星\n星が降る。\n第2章 夜\n雨が降った。\n")
         stage=self.nd/"staging"
@@ -575,6 +615,7 @@ class ReaderFlow(unittest.TestCase):
         pkg = self.cli("batch build-review-pkg","--out-dir",self.stage/"read")
         self.check_sizes(pkg,self.stage/"read/independent.json")
         native = self.cli("batch slice-window","--mode","w4-native","--chapters","1-2","--out-dir",self.stage/"native")
+        self.assertEqual(native["draft_sha256"], c.sha256_file(draft))
         self.check_sizes(native,self.stage/"native/window.json")
         self.assertEqual(pkg["changes"],1)
         self.assertEqual(pkg["sliced_chapters"],[])
@@ -589,7 +630,14 @@ class ReaderFlow(unittest.TestCase):
         self.assertEqual(self.cli("radar sweep-family","--pattern","station","--chapters","2")["hits"],1)
         current.write_bytes(current.read_bytes().replace(b"looked",b"gazed"))
         before=current.read_bytes()
-        delta=self.cli("patch bulk-replace","--chapters","2","--find","quiet","--replace","silent")
+        folder = self.bd/"exports"
+        folder.mkdir(exist_ok=True)
+        (folder/"old.txt").write_text("old",encoding="utf8")
+        args = ("patch bulk-replace","--chapters","2","--find","quiet","--replace","silent")
+        self.assertFalse(self.cli(*args, "--check-only").get("warnings"))
+        delta=self.cli(*args)
+        self.assertIn("C2",delta["warnings"][0])
+        self.assertFalse(self.cli(*args).get("warnings"))
         self.assertIn(b"silent",current.read_bytes())
         self.assertEqual(current.read_bytes(),before.replace(b"quiet",b"silent"))
         self.assertEqual((self.bd/"RAW0.txt").read_bytes(),raw)

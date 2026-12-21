@@ -1,5 +1,7 @@
 # Stage `W5` — Multi-Turn Corrections, Scoped Export & Publishing
 
+After Reader edits, regenerate affected exports from the current text and verify coverage and contents before delivery or posting. Do not move or delete previous exports or sync Hako automatically.
+
 Search the working Reader range. Expand discovery only with evidence, edit only as authorized and reopen the latest bytes. Use w5-export --use-publish-index only for confirmed one-to-one display labels in this edition, never to merge or split. Internal IDs stay canonical.
 
 

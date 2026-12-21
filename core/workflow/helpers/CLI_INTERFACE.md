@@ -79,6 +79,9 @@ python -B untw.py patch term --novel demo --update --source 星川 --target "Cap
 
 Narrow with --through-chapter, --edition-id, --sense-id or --condition. “From now on” concerns future work. When a flat delivery crosses a boundary, preserve both readings in the brief and review in context.
 
+`--sense-id` sets a scoped target in `uses[]`. To edit a meaning, read the entry by ID and send the full edited `senses` list via `patch term --patch-file` or `--stdin` without scope. Example for a single-sense entry.
+`{"op":"update","canonical_id":"T1","senses":[{"sense_id":"S1","meaning":"A Ninh","usage_type":"proper_noun"}]}`
+
 `apply-reader` · --novel ID --chapter N --before TEXT --after TEXT. Add --previous or --next for repeated lines. Use --batch ID --draft for W4. --stdin or --patch-file accepts {"chapter_id":1,"before":"…","after":"…"} or an array of original-coordinate edits. Use line (physical, from 1) for repeated text, LF for multiple lines and delete_line for full line deletion. A detached --reader needs a new --out.
 
 `bulk-replace` · --novel ID --chapters RANGE --find TEXT --replace TEXT. Use --check-only for a broad preview, then examine ambiguous matches before writing. --rules-file matches the original line from left to right. A whole phrase takes priority over its components. Resolve partial overlaps or conflicting edits to the same text before writing. No chaining. Preview a separate pass for deliberate follow-up edits. Reader edits preserve other chapters and exports.

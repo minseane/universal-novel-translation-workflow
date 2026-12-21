@@ -16,6 +16,28 @@ def require(ok, detail):
         raise cm.UNTWError(cm.EXIT_CONFLICT, "REVIEW_CONFLICT", detail)
 
 
+def export_warnings(nd, changed):
+    """Advise once after a real Reader write, including cross-batch exports."""
+    if not changed:
+        return {}
+    def present(root):
+        try:
+            folder = cm.assert_no_junction_escape(root/"exports", root)
+            return folder.is_dir() and any(p.name.lower() not in {".gitkeep", "desktop.ini", ".ds_store"}
+                                           for p in folder.iterdir())
+        except (OSError, cm.UNTWError):
+            return True  # A committed edit must not fail on unreadable export metadata.
+    from itertools import groupby
+    def ranges(nums):
+        for _, group in groupby(enumerate(sorted(nums)), lambda pair: pair[1] - pair[0]):
+            ids = [i for _, i in group]
+            yield f"C{ids[0]}" if len(ids) == 1 else f"C{ids[0]}–{ids[-1]}"
+    shared = present(nd)
+    affected = [f"{bd.name} " + ", ".join(ranges(nums))
+                for bd, nums in changed.items() if shared or present(bd)]
+    return {"warnings": ["Exports may be stale. Re-export before sharing: " + " / ".join(affected)]} if affected else {}
+
+
 def changes(old, new):
     """Use whole physical lines, including line endings and empty lines."""
     a, b = [[line.decode() for line in part.raw_bytes.splitlines(True)] for part in (old, new)]
@@ -247,5 +269,9 @@ def process(workspace, args, nd, bd):
         targets=targets, expected_before={bp:state_sha, meta:meta_sha, cur:basis["sha"] if base==cur else None, base:basis["sha"],
                                         draft:digest, src:basis["source_sha"]})
     require(cm.read_bytes_strict(cur) == candidate, "Check Reader after write")
-    return {"reader":str(cur), "chapters":scope, "changes":len(items),
-            **({"warnings":["--reason ignored. Only the reviewed draft SHA was accepted."]} if getattr(args,"reason",None) else {})}
+    alerts = {}
+    if base == cur and candidate != original:
+        alerts = export_warnings(nd, {bd: {i["chapter_id"] for i in items if "after" in i}})
+    if getattr(args, "reason", None):
+        alerts.setdefault("warnings", []).append("--reason ignored. Only the reviewed draft SHA was accepted.")
+    return {"reader":str(cur), "chapters":scope, "changes":len(items), **alerts}

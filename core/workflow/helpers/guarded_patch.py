@@ -17,7 +17,7 @@ from typing import Any
 
 from core.workflow.helpers import _common as cm
 from core.workflow.tests import validate_schemas as vs
-from core.workflow.helpers.review import changes
+from core.workflow.helpers.review import changes, export_warnings
 from core.workflow.helpers.terms import DIMENSIONS, next_id, set_use, live_glossary, sync_name
 
 def _split_lines_keep_eol(text: str) -> list[tuple[str, str]]:
@@ -352,6 +352,8 @@ def cmd_term(workspace, args):
         for number,item in enumerate(rows,1):
             check(isinstance(item.get("term",item),dict),"INVALID_TERMS",f"Row {number}")
             row = item.get("term",item).copy()
+            flags = (item.get("needs_research", False), row.pop("needs_research", False))
+            check(all(type(v) is bool for v in flags), "INVALID_TERMS", f"Row {number}: needs_research must be boolean")
             for k in ("owner","authority_tier","target_lock","version","occurrences_by_batch","change_history"):
                 row.pop(k,None)
             op = row.pop("op", "add" if args.add else "update" if args.update else None)
@@ -418,6 +420,16 @@ def cmd_term(workspace, args):
                     check(distinct,"CHECK_NEW_TERM",f"Row {number}: {alias} in {sorted(ids)}. Update by ID or separate meanings.")
                 ids.add(cid)
             term.update(row)
+            if term.get("decision_status", "approved") == "approved":
+                check(not any(flags), "NEEDS_RESEARCH", f"Row {number} ({cid}): resolve research before approval")
+                if ("remark" in row or "decision_status" in row) and re.search(
+                        r"\b(?:cần (?:xác nhận|kiểm chứng|tra(?: cứu)?)|verify official|needs? research)\b",
+                        str(term.get("remark", "")), re.I):
+                    warnings.append(f"{cid}: verify unresolved remark before approval")
+            if "target" in row and re.search(
+                    r"[(（][^()（）]*(?:\bnick(?:name)?\b|source typo|biệt danh|tinh hồn|ghi chú|fan name)[^()（）]*[)）]",
+                    str(term["target"]), re.I):
+                warnings.append(f"{cid}: check possible editorial note in target")
             if previous and previous != term["target"]:
                 renamed[cid] = previous
                 if "senses" not in row:
@@ -547,6 +559,7 @@ def cmd_apply_reader(workspace,args):
                 files.setdefault(path,set()).add(num)
         check(not args.out or args.reader,"INVALID_OUTPUT","Use --out only with --reader")
         expected,targets,changeset = {},[],[]
+        changed_readers = {}
         for path,scope in files.items():
             data=cm.read_bytes_strict(path)
             expected[path]=cm.sha256_bytes(data)
@@ -584,6 +597,8 @@ def cmd_apply_reader(workspace,args):
                     check(num in scope,"OUTSIDE_SCOPE",str(num))
                     check(not old.body_text.strip() or after[num].body_text.strip(),"EMPTY_CHAPTER",str(num))
                     changeset.extend(changes(old,after[num]))
+                    if not (args.draft or args.reader or args.check_only):
+                        changed_readers.setdefault(path.parent, set()).add(num)
             if args.reader:
                 path=out
                 check(not path.exists(),"OUTPUT_EXISTS",str(path))
@@ -600,7 +615,7 @@ def cmd_apply_reader(workspace,args):
                 check(cm.read_bytes_strict(path)==result,"READBACK_FAILED",str(path))
         return dict(after_sha=cm.sha256_bytes(result) if len(files)==1 else None,draft=bool(args.draft),changes=len(changeset),affected_chapters=sorted({e["chapter_id"] for e in changeset}),
                     outputs=[str(p) for p,_ in targets],written=bool(targets and not args.check_only),
-                    preview=changeset if args.check_only else [])
+                    preview=changeset if args.check_only else [], **export_warnings(nd, changed_readers))
 
 
 def build_parser():
@@ -621,7 +636,9 @@ def build_parser():
             op.add_argument("--add",action="store_true")
             op.add_argument("--update",action="store_true")
             for field in ("source","target","category","gender","remark","witness","decision-status","canonical-id","edition-id","sense-id","condition"):
-                sp.add_argument("--"+field)
+                sp.add_argument("--"+field, help=(
+                    "Scope a target in uses[]. To edit senses[], supply the complete list by canonical_id "
+                    "via --patch-file or --stdin without scope flags." if field=="sense-id" else None))
             sp.add_argument("--alias","--source-variants",dest="source_variants",action="append",help="Repeat per variant. Merge by default.")
             sp.add_argument("--clear-source-variants",action="store_true",help="Clear all aliases for a single --update")
             sp.add_argument("--replace-source-variants",action="store_true",default=None,help="Replace aliases on update instead of merging.")

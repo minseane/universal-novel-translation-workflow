@@ -32,6 +32,8 @@ Before a broad edit, compare the preview with the source in each affected scene.
 - **On-Demand Family Sweeps (No 4 Mandatory Passes):** When a defect may recur, search both source and target, alternate names, shortened forms, follow-up lines, and nearby chapters — never miss hits by filtering only on same-line names or dropping multi-clause patterns. Semantic reviewers return meaningful recurring patterns and expansion scopes alongside findings; Main resolves them or dispatches `w4-failure-family-hunter` per error family, checking exceptions before editing.
 - **Integrate into the draft.** Use `patch apply-reader --draft --patch-file FILE`. Check the exact chapter, pre-edit text, line and neighbors of repeated lines. Preserve intentional spacing. Re-read transitions after inserting or removing text. Trace the underlying cause and ask about consequential ambiguity or a locked choice.
 
+Dispatch only a successful fresh `out` with the right mode, chapters and `draft_sha256` matching the current draft. Slice Native after Hunter edits. Stop that branch on failure without falling back to old paths.
+
 Trace every new error family back through earlier waves from the start. After bilingual review, before Independent, use batch slice-window --mode w4-native across **all target chapters** under AGENTS limits. After each consecutive 20–25 chapter slice return coverage and anchored signals or explicitly report none before opening the next. Read seams and shorten truncated slices. Flag awkward, incomplete or repetitive prose, typos, address, gender and logic. Never propose changing names, terms or memes. Main checks SOURCE, CANON_STYLE, MASTER_GLOSSARY and NEGATIVE_KEEP before editing. At sign-off mention proposed master glossary corrections.
 
 ## Independent QA (Option A)
@@ -43,6 +45,8 @@ Trace every new error family back through earlier waves from the start. After bi
 
 ## Sign-off and handoff
 
+Send neutral coordinates only for deltas. Read the independent verdict in a separate tool turn before presentation, never together with `accept-w4`. Keep the draft for unread, incomplete or NEEDS_FIX results. Resolve and recheck affected evidence including glossary changes.
+
 **Edit report.** Use Python `difflib` to compare the W4 starting text with the delivered version. Count final change blocks separately from operations. Use a Chapter | Before | After | Reason table only for ≤ 25 entries with every sentence < 120 characters on both sides.
 Otherwise use four sections: (1) counts and error groups, (2) major decisions and deliberate retentions, (3) linked chapter index with counts, (4) details under `### Chapter X`. Number each entry and use three lines:
 
@@ -51,6 +55,10 @@ Otherwise use four sections: (1) counts and error groups, (2) major decisions an
    - **After:** …
 
 Bold only changed spans with `**...**` on each side where present. For paragraphs > 180 characters, show ±60 characters around each change, merging overlaps and marking cuts with `...`. Keep whole paragraphs for paragraph insertions, deletions or splits.
+- Keep whitespace outside `**...**` and bold only changed text.
+- Group ≥ 5 identical mechanical edits under identical conditions in one line with count and all chapters. Preserve every diff for QA.
+- Explain in the reader’s language without internal codes (RAD_, TERM_, S123, L123). Show 2–3 complete before/after examples in chat when available.
+
 After W4 closes, bulk edits affecting > 20 lines of `Reader_CURRENT.txt` follow W5: classify semantic roles before replacement, sample sentence boundaries and run `radar sweep-family`. After any further corrections regenerate the report against the final reading copy with readable links.
 
 Read both sides of every check_seam including mid-chapter splits. Sweep related errors across the batch (commas before dialogue/sounds, speaker shifts and corrected terms). Verify image anchors in context. Use `--full-scenes` where practical and expand original scenes in `sliced_chapters` before judging.

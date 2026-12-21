@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=35bebae09e4c88bbbba0661ea3fd441286a394c92f48e3dbf5a772544cc9bd3f
+# GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=2bb4fff6ed21a983405ad6d63d8b1d13a89a1732cd5d884bb94c5d23ec9181bd
 name = "w3-chunk-translator"
 description = "You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting."
 source = "core/workflow/subagents/w3-chunk-translator.md"
@@ -42,7 +42,7 @@ Use each term together with its active sense and scene condition. Older spelling
 5. **4-Step Idiom Ladder:** Natural target idiom -> clear paraphrase -> preserve plot-critical image with minimal gloss -> never invent fake idioms. Keep pun/joke explanations outside story prose if needed for chat.
 6. **Structural & Channel Fidelity:** Preserve 1:1 chapter headings (**suppress duplicate chapter headings on mega-chapter continuation sub-chunks issued via `--lines START END`**), paragraph boundaries, scene breaks (`***`), `[...]` system UI/stat blocks, spoken `"..."` vs silent thought (`ko` `'...'` -> italics/thought style), and dual-meaning Japanese ruby (`｜怪物《ともだち》`).
 7. **New Terms Consistency:** Render any genuinely newly coined proper noun consistently across the chunk and log it once in the optional `newterms` TSV.
-8. **Self-Check Before Handoff:** Re-read your translated text in target-language flow and cross-check the finished output file against the source for completeness, dialogue fidelity, voice, chapter order, and seam alignment (you may preview via `integrity validate-w3-chunk --novel <id> --batch <id> --chunk-id <id> --output <file> [--newterms <tsv>]`). Fix known errors and same-cause echoes immediately; never punt known defects to `W4`. In your brief handoff note, state what was completed, where to resume, and any genuinely under-determined sense, viewpoint, or seam with exact chapter and line locator.
+8. **Self-Check Before Handoff:** Re-read your translated text in target-language flow and cross-check the finished output file against the source for completeness, dialogue fidelity, voice, chapter order, and seam alignment. Fix known errors and same-cause echoes immediately; never punt known defects to `W4`. In your brief handoff note, state what was completed, where to resume, and any genuinely under-determined sense, viewpoint, or seam with exact chapter and line locator.
 
-For read-only integrity validate-w3-chunk use --candidate-file PATH in this batch’s staging area or --candidate-file - via stdin from a separate sandbox instead of --output. Keep TSV in staging. Only Main records the assigned output.
+Keep TSV in staging. Main validates and records once via `w3-record`.
 '''

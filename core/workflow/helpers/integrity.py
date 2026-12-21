@@ -1742,7 +1742,15 @@ def cmd_verify_w2_delivery(workspace, args):
         state["updated_at"] = c.utc_now_iso()
         state["w4_watchlist"] = (decisions or {}).get("w4_watchlist",[])
         atomic_write_json(bd/"BATCH_STATE.json",state)
-        return dict(delivery_id=folder.name,files=files,adapter=adapter_id,app_import="unverified", check_name_meanings=mismatches(master["terms"]))
+        grouped = []
+        for item in state["w4_watchlist"]:
+            label = item["term_source"]
+            if "/" in label and label.encode() not in source:
+                names = [s.strip() for s in label.split("/")]
+                if all(s and s.encode() in source for s in names):
+                    grouped.append(f"{label}: check separate watch entries or source_variants")
+        return dict(delivery_id=folder.name,files=files,adapter=adapter_id,app_import="unverified",
+                    check_name_meanings=mismatches(master["terms"]), **({"warnings": grouped} if grouped else {}))
 
 
 
@@ -1754,6 +1762,14 @@ def check_language(text,profile,nd):
     if not ok:
         raise UNTWError(EXIT_CONFLICT,"TARGET_LANGUAGE_MISMATCH","Inspect this translation",info)
     return info
+
+
+def _quote_mix(text):
+    from core.workflow.helpers.inline_notes import without_note_markup
+    body = without_note_markup(text, body=True)
+    straight = body.count('"')
+    curved = body.count("“") + body.count("”")
+    return [dict(check="mixed double quotes", straight=straight, curved=curved)] if straight and curved else []
 
 
 def cmd_intake_raw0(workspace,args):
@@ -1808,7 +1824,7 @@ def cmd_intake_raw0(workspace,args):
             meta = bd/"BATCH_STATE.json"
             c.commit_files(nd,bd/"history",operation="intake",batch_id=bd.name,
                 targets=[(raw,data),(meta,c.dump_json_bytes(state))],expected_before={raw:None,meta:state_sha})
-        return dict(raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True)
+        return dict(raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True,warnings=_quote_mix(decoded))
 
 
 def _proposal_notes(chunks, parts, master, edition):
@@ -1920,7 +1936,7 @@ def validate_chunk(workspace,args,*,record=False):
                 raise UNTWError(EXIT_CONFLICT,"MISSING_BODY",str(section.chapter_num))
             if not chunk.get("lines"):
                 check_language(section.body_text, profile, nd)
-        warnings = []
+        warnings = _quote_mix(text)
         from core.workflow.helpers.inline_notes import without_note_markup
         def quotes(s):
             return re.findall(r"""[“”「」『』"]|‘|(?<!\w)’|’(?!\w)""",without_note_markup(s,body=True))
@@ -1944,7 +1960,10 @@ def validate_chunk(workspace,args,*,record=False):
         for label,fn in (("dialogue",dialogue),
                          ("paragraphs",lambda s:sum(bool(p.strip()) for p in s.splitlines()))):
             if fn(src)!=fn(text):
-                warnings.append(dict(check=label,source=fn(src),target=fn(text)))
+                alert = dict(check=label,source=fn(src),target=fn(text))
+                if label == "dialogue":
+                    alert.update(source_marks=dict(Counter(quotes(src))), target_marks=dict(Counter(quotes(text))))
+                warnings.append(alert)
 
         if language.get("verdict")!="PASS":
             warnings.append(language)
@@ -2028,6 +2047,9 @@ def cmd_merge_w3_direct(workspace,args):
             merged += "\n"
         elif not profile.get("trailing_eol",True):
             merged = merged.rstrip("\n")
+        mix = _quote_mix(merged)
+        if mix and not any(s.get("check") == "mixed double quotes" for issue in issues for s in issue["signals"] if isinstance(s, dict)):
+            issues.append(dict(chapters=active, signals=mix))
         data = merged.encode()
         if list(cm.indexed_chapters(data,profile))!=active:
             raise UNTWError(EXIT_CONFLICT,"MERGE_ORDER",str(active))

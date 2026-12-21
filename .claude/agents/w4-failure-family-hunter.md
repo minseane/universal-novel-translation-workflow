@@ -1,10 +1,12 @@
 ---
 name: "w4-failure-family-hunter"
-description: "Sweep recurring error families dispatched on demand by Main across source and target phrasings using full scene context (zero blind Replace All)."
+description: "Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=12a5cd9f115fc799e1aaa25647f6558a2399668802e42e7fe9afaa6f531a0a21 -->
+<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=a68be393cb41c93c22c63f60839d49cf5df863b6c25c36d738926fc6db24b17c -->
 
 # Role Brief: `w4-failure-family-hunter` (`JOB3_REVIEW_ONLY`)
+
+Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions.
 
 > Sweep recurring error families dispatched on demand by Main across source and target phrasings using full scene context (zero blind Replace All).
 

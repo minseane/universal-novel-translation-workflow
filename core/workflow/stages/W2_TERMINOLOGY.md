@@ -1,6 +1,8 @@
 # Stage `W2` — Context-First Terminology, Continuity & Translator Delivery (`JOB2_TERMINOLOGY`)
 
 ### From proposal to delivery
+Compare agreed IDs, variants, targets and scope with the patch before writing and the returned `terms` after WAL readback. Resolve `needs_research` before approval. If only the parts of a slash label occur in source, separate distinct readings or use variants for one meaning. Return source doubts with locations to W1 notes before translation.
+
 Map new_term/adjust_master to add/update with patch term --patch-file. Use real IDs and retain aliases, senses and intervals. Never guess gender. Use approved for A, branch_b_watchlist for a dominant name in the flat glossary, branch_c_watchlist to omit unsafe short mappings even after approval. Example JSONL update for an existing Shadow entry and the corresponding batch decision.
  
 ```json

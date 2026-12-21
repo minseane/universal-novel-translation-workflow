@@ -1,5 +1,7 @@
 # Role Brief: `w4-failure-family-hunter` (`JOB3_REVIEW_ONLY`)
 
+Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions.
+
 > Sweep recurring error families dispatched on demand by Main across source and target phrasings using full scene context (zero blind Replace All).
 
 - **Allowed reads.** Use the supplied passages, real source and target scenes, glossary, project guidance and exceptions. Search aliases and both directions of a relationship.
