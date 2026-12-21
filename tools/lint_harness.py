@@ -4,7 +4,7 @@
 Implements 5 deterministic sensors:
   S01_ENTRYPOINT             UTF-8 entry point and thin bridges
   S02_BRIDGE_SYNC_0_SYMLINK  0 symlinks/junctions (3.11-safe), 0 case collisions, bridge parity
-  S03_NO_SHADOWING           Exactly 6 untw-* skills at root .agents/skills/, 0 global shadowing
+  S03_NO_SHADOWING           Exactly 7 untw-* skills at root .agents/skills/, 0 global shadowing
   S04_SURFACE_GUARD          harness_surfaces.json, THIRD_PARTY_NOTICES.json SPDX allowlist,
                              0 nested conflicting LICENSE*/COPYING*/NOTICE*, 0 >=3.12-only AST APIs
   S05_ZERO_STUBS_AND_LEAKS   Zero stubs, zero private/legacy/personal-path leaks on filenames & contents,
@@ -89,6 +89,7 @@ SHADOW_GLOBAL_SKILLS = frozenset(
 
 EXPECTED_STRICT_SKILLS = frozenset(
     {
+        "untw-asset-localization",
         "untw-source",
         "untw-terminology",
         "untw-direct-translate",

@@ -1,10 +1,13 @@
 ---
 name: "independent-qa-reviewer"
-description: "You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting."
+description: "NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5/W6 only check assigned broad semantic change"
 ---
-<!-- GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=f653e7643cbb1e5e2bfff6eeedf3b2f44a0755c42ce3ec02bd2bd0375773c707 -->
+<!-- GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=c9f70aec3ebfc9a1d8b756ef990feb2005580803a0d763f84f8edfb62078a0e6 -->
 
-# Role Brief: `independent-qa-reviewer` (`JOB3_REVIEW_ONLY` — Clean Independent Context)
+# independent-qa-reviewer · Clean independent review
+NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5/W6 only check assigned broad semantic changes. Exclude coaching.
+## W4 · JOB3_REVIEW_ONLY
+Across slices keep the candidate SHA fixed and compare actual chapter coverage with required_chapters. Recheck late semantic edits with their scene and affected family before sign-off.
 
 You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting.
 

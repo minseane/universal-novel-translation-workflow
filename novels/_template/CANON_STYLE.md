@@ -19,6 +19,8 @@ Use the approved form for this scene, language and edition. Distinguish titles f
 
 ## S03 — Punctuation, brackets and spacing
 Record the chosen dialogue and thought styles with a real example. Follow the target locale and effective punctuation and bracket policy for quotes, ellipses, spacing and embedded interface text. Preserve meaningful typography.
+- Do not insert `—` or paired `— ... —` for asides. Keep a dash only for a real break in the source that reads naturally in the target language. Respect the chosen dialogue convention. In Vietnamese, never use `——` and use a single `—` only exceptionally. Prefer flowing prose or `, : ; . ... (...)`.
+- Choose interjections by speaker and mood. Keep deliberate echoes and catchphrases, and revise mechanical repetition.
 
 ## S04 — Protected Choices & Selective Edit Discipline
 - **Protected Choices:** List intentional stylistic quirks (fragments, repetition, intentional dialect, unusual formatting) below so W4/W5 reviewers never "smooth them out":

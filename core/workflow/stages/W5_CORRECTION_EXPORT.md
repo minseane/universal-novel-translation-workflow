@@ -48,3 +48,11 @@ Link only checked reading copies. State chapter range, navigation quality, excep
 For explicit Hako requests, give equal top priority to chapter deletion, single/batch posting, and error-fixing edits, followed by chapter moves and properly anchored notes (keeping existing useful admin commands without adding bloat for rare edge flows). Check the exact site, story, volume, chapter IDs, order, notes, and live remote state; inspect duplicates; show the preview; obtain explicit authorization for the exact changes; keep browser auth local; verify via server readback; and stop on drift or uncertain responses. A local receipt, prior posting record, or Drive save never proves current publication.
 
 Offer to save reusable lessons. Verify the current Drive ID before linking.
+
+After patching and before w5-export, run one radar sweep-family per affected batch with --regex, one --pattern per family using (?i) and boundaries appropriate to the script. Inspect every hit via a fresh --out in staging, including sentence starts and valid exceptions. Only report out-of-scope findings. Preserve exports_dir per CLI_INTERFACE.md.
+
+`publish inspect --series S --category C` lists volumes only. Specify `--book` for chapters. For one novel, host and existing volume, repeat `--packet A --packet B` in order for `publish manage` (create/batch or edits separately) or `publish sync` (updates). Preview the chain and use `--apply` only after exact approval. On interruption inspect the ledger, reconcile uncertain packets individually and preview the rest again. Never blindly retry. Batch rejects HTML including images, notes and lines starting with `***` after left trim. Use HTML create for structured new chapters, escape text with `quote=False` and read back anchors. Edit published chapters in place.
+
+For artwork changes use the [artwork skill](../../../.agents/skills/untw-asset-localization/SKILL.md). Suggest [ImgBB](https://imgbb.com) or another image host when direct links are missing.
+Before creating an illustrated chapter, open the supplied link file or use complete pasted links. Check image count, order, direct HTTPS URLs and anchors. Ask only about gaps or conflicts.
+Keep layout intact on text edits. Guide layout changes on existing posts through the website. Distinguish user-reported fixes from placement verified by reading Hako back yourself.

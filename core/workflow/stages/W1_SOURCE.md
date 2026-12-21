@@ -1,6 +1,6 @@
 # Stage `W1` — Source Integrity, Hygiene, Chapter Map & Batch Lock (`JOB1_SOURCE`)
 
-Check exact IDs even for disjoint selections, body, order and both sides of boundaries. check-source previews only. Use --build-map to write the actual batch. Present W1 for approval even when clean. Preserve the source bound to RAW0.
+Check exact IDs even for disjoint selections, body, order and both sides of boundaries. check-source previews only. Use --build-map to write the actual batch. Present W1 for approval even when clean. Preserve the source bound to RAW0. Before sign-off Main checks known source defects in DOMAIN_ERRORS_AND_LORE.md against the scene and exceptions, even without an auditor, so real numbers survive cleanup.
 
 
 Compare both sides of suspect headings, VIP stubs, ruby, breaks and author notes. Use --title-only only for verified heading-only chapters. --build-map writes the map with the checked source. Confirm the actual selection on disk. Report and wait for W1 approval even for clean input, then continue into W2.
@@ -73,3 +73,5 @@ When another edition actually supplies or settles text, preserve the permitted w
 For chapters 1 and 3 — batch start --novel ID --range 1-3 → batch check-source --novel ID --batch BID --source FILE --build-map --exclude-chapters 2 --reason "Outside requested scope".
 
 Once the source is agreed, offer to check names and forms of address.
+
+For Chinese source only, inspect possible inserted watermarks “[零一二三四五六七八九十百千万]{2,5}” and stray ASCII question marks (?<=[一-鿿])\?(?=[一-鿿]). Read both sides first. Preserve genuine questions and the original source.

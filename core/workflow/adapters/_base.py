@@ -104,11 +104,16 @@ def reading_text(text: str) -> str:
     return re.sub(r"｜?([一-鿿々ヶ]+)《[ぁ-ゖァ-ヺー・]+》",r"\1",text)
 
 
+def term_text(token: str, text: str) -> str:
+    """Preserve explicit readings. Plain labels still see the base characters."""
+    return text if "《" in token and re.search(r"《[^《》\r\n]+》", token) else reading_text(text)
+
+
 def count_term_matches(token: str, text: str) -> int:
     """Count exact verbatim, script-aware boundary-safe occurrences of token in text."""
     if not token or not text:
         return 0
-    text = reading_text(text)
+    text = term_text(token, text)
     lead_cls = _leading_boundary_class(token)
     trail_cls = _trailing_boundary_class(token)
     tlen = len(token)
@@ -131,7 +136,7 @@ def term_matches_in_text(token: str, text: str) -> bool:
     """Return True if token occurs verbatim in text with script-aware word boundaries."""
     if not token or not text:
         return False
-    text = reading_text(text)
+    text = term_text(token, text)
     lead_cls = _leading_boundary_class(token)
     trail_cls = _trailing_boundary_class(token)
     tlen = len(token)
@@ -305,6 +310,21 @@ def sense_notes(term: dict[str, Any]):
         yield "Scene: " + scene_ctx
 
 
+def _app_remark(text, source, target):
+    """Remove only whole administrative fragments. Projected usage follows ' · '."""
+    redundant = {target, f"{source} → {target}", f"{source} -> {target}", f"{source} = {target}"}
+    admin = (r"(?:chờ Main tra|pending (?:Main )?review|[\w.-]+_TERM_\d+|"
+             r"(?:auto[- ]?)?(?:imported|migrated)(?: from (?:legacy|v\d+(?:\.\d+)*|MASTER_GLOSSARY(?:\.json)?))?|"
+             r"(?:nhập|di chuyển) từ (?:bản cũ|v\d+(?:\.\d+)*))[.!]?")
+    notes = []
+    for fragment in text.split(" · "):
+        part = re.sub(r"(?i)(?:^|\s*\|\s*)(?:prior:\s*)?migrated from historical milestones\b[^|]*",
+                      "", fragment).strip(" |")
+        if part and part not in redundant and not re.fullmatch(admin, part, re.I):
+            notes.append(part)
+    return " · ".join(notes)
+
+
 def contextual_notes(terms: Iterable[dict[str, Any]]):
     """Keep actual distinctions (including Branch C, aliases, nicknames, pronouns, exceptions, scene cues) without forcing flat replacements."""
     for term in terms or []:
@@ -316,15 +336,9 @@ def contextual_notes(terms: Iterable[dict[str, Any]]):
         if not (src and dst):
             continue
         details = list(sense_notes(term))
-        variants = aliases[1:]
-        if variants:
-            details.append("Aliases: " + ", ".join(variants))
         nicknames = _format_extra_value(term.get("nicknames"))
         if nicknames:
             details.append("Nicknames: " + nicknames)
-        remark = _format_extra_value(term.get("remark"))
-        if remark:
-            details.append("Reference (may include superseded usage): " + remark)
         details = [" ".join(note.split()) for note in details if note and note.strip()]
         status = str(term.get("decision_status") or "approved")
         scope = str(term.get("scope") or "global")
@@ -335,6 +349,14 @@ def contextual_notes(terms: Iterable[dict[str, Any]]):
             )
         elif scope != "global" or status == "branch_b_watchlist":
             details.insert(0, f"Check the intended sense ({scope}) before using this translation.")
+        if not details and not term.get("uses"):
+            continue
+        variants = aliases[1:]
+        if variants:
+            details.append("Aliases: " + ", ".join(variants))
+        remark = _app_remark(_format_extra_value(term.get("remark")), src, dst)
+        if remark:
+            details.append("Reference (may be outdated): " + " ".join(remark.split()))
         if details:
             yield f"- {src} → {dst} · " + " · ".join(details)
 

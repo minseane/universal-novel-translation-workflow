@@ -261,6 +261,13 @@ class TestE05EvolutionUNTW(unittest.TestCase):
             self.assertTrue(diag_ok["read_only"])
 
             nd, bd, bid = _seed_batch(ws, "u13_diag", [(1, "One", "林风出发。"), (2, "Two", "林风归来。")])
+            meta = bd.parent / "Desktop.ini"
+            meta.touch()
+            check = io.StringIO()
+            with redirect_stdout(check):
+                untw_cli.main(["diagnose", "--workspace", str(ws), "--novel", "u13_diag", "--json"])
+            self.assertEqual(json.loads(check.getvalue())["status"], "OK")
+            self.assertTrue(meta.exists())
             (bd / "history" / "intent_test_1.json").write_text("{}", encoding="utf-8")
             buf2 = io.StringIO()
             with redirect_stdout(buf2):

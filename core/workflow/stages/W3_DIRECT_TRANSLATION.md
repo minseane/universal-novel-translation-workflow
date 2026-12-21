@@ -30,6 +30,9 @@ Check scope and files returned by an external app. For Direct one translator fin
 Activated when the batch runs `agent_direct`. `w3-chunk-translator` is the **only** worker role; do NOT add a separate polishing pass or self-grade as independent `W4`.
 
 ### Translation Craft & Translator Self-Check
+
+Do not insert `—` or paired `— ... —` for asides. Keep a dash only for a real break in the source that reads naturally in the target language. Respect the chosen dialogue convention. In Vietnamese, never use `——` and use a single `—` only exceptionally. Prefer flowing prose or `, : ; . ... (...)`.
+Choose interjections by speaker and mood. Keep deliberate echoes and catchphrases, and revise mechanical repetition.
 - Read the lead-in and enough surrounding scene to track who is observing, speaking, and aware of each fact.
 - Preserve subtext, negation and polarity, degree of certainty, irony/sarcasm, action pacing, and boundaries between narration, dialogue, and silent thought:
   - **`zh -> vi`:** Preserve open attribution in `未必是他让她走的` and intact footing in `他差点没摔倒，幸好扶住了门框`; hold directed pair-wise pronouns (`S01`) and `profanity_policy` register.
@@ -77,9 +80,17 @@ Chunk sizing and preview live inside dispatch (`w3-next`) — there is **no sepa
    - Forward genuinely new terms, unresolved conflicts, and uncertain seams to `W4` with chapter, sentence, and condition — do not turn every word into a blocking ticket.
 5. **Lock `RAW0` & Hand Off to Independent `W4`:**
    - Run `python -B untw.py integrity intake-raw0 --novel <id> --batch <id> --raw0 <merged_file>`. Start a fresh W4 session, then batch begin-w4 and radar scan --draft before review.
-   - Reopen RAW0 and check the beginning, joins and ending. Pass terms, exceptions and open questions to W4. Within the permitted scope, remove only spent dispatch packs, duplicate source slices and the redundant merge copy from this run. Retain the source, RAW0, requested outputs and anything still needed to resume or verify outstanding work.
+   - Reopen RAW0 and check the beginning, joins and ending. Pass terms, exceptions and open questions to W4. Within the permitted scope, remove only unreferenced temporary duplicates from this run. Keep referenced packs, outputs and briefs. Retain the source, RAW0, requested outputs and anything still needed to resume or verify outstanding work.
    - Translating and self-grading in the same context is strictly forbidden.
 
 Carry inherited voice in the style guidance. Use --sample-guidance for approved sample text and decisions after feedback, or with --direct on an explicit request to skip sampling. At handoff quote one or two short excerpts from the new translation beyond the sample instead of task logs.
 
 Start a fresh session for bilingual review.
+
+Record title casing and an example in sample_guidance.md after sample approval. Supply --sample-guidance. Before intake check merge seams, \n{3,}, straight quotes and —— against target conventions. Repair, record and merge affected chunks again. Read staging/w3_newterms_merged.json if present. Preserve its Drive path and pass it to W4 when terms or check is populated. Preserve accepted RAW0.
+
+Assign a coherent round once to one translator working in sequence. Main records completed chunks in order before the next dependent round. Only a valid recorded immediate predecessor supplies target context. Inspect any byte changes before reissue. Pass every check_seam to W4, even within chapters.
+
+Apply the reader’s preferred grouping of speech and gestures from the first sample. Separate speakers, preserve shared title stems, image anchors and dialogue about breaks. Follow the approved scope for author notices. Avoid formatting marks in plain text.
+Pre-issued inputs cannot pick up new term decisions. Split at real dependencies and pass the updated choice and seam before continuing. Main groups updates and reopens only what needs checking.
+At draft handoff, say what was checked and suggest a fresh W4 session for bilingual review and editing.

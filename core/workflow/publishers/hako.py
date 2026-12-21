@@ -237,7 +237,7 @@ def prune_verified_full_text(ledger: dict[str, Any]) -> None:
 def _scrub_packet_file(path: Path, allowed_root: Path, scrubbed_doc: dict[str, Any]) -> None:
     """Atomically replace a completed/closed packet file with a metadata-only receipt (zero full text)."""
     if not path.is_file() or c.is_reparse_or_symlink(path):
-        return
+        raise OSError("Unexpected receipt path")
     try:
         cur = json.loads(c.read_bytes_strict(path))
         if isinstance(cur, dict) and cur.get("_scrubbed") is True:
@@ -248,7 +248,12 @@ def _scrub_packet_file(path: Path, allowed_root: Path, scrubbed_doc: dict[str, A
 
 
 def save_hako_ledger(novel_dir: Path, ledger: dict[str, Any]) -> str:
-    lp = get_hako_ledger_path(novel_dir)
+    _require(".." not in novel_dir.parts, "HAKO_LEDGER_SCOPE")
+    novel_dir = novel_dir.absolute()
+    _require(novel_dir.is_dir() and novel_dir.resolve() == novel_dir, "HAKO_LEDGER_SCOPE")
+    _require(novel_dir.parent.name != "novels" or novel_dir.parts[-4:-2] != novel_dir.parts[-2:],
+             "HAKO_LEDGER_SCOPE")
+    lp = c.assert_no_junction_escape(get_hako_ledger_path(novel_dir), novel_dir)
     lp.parent.mkdir(parents=True, exist_ok=True)
     prune_verified_full_text(ledger)
     ledger["updated_at"] = c.utc_now_iso()
@@ -1593,7 +1598,8 @@ def _checked_response(response):
     except (ValueError, TypeError, OverflowError):
         retry = "unknown. Wait for the site before resuming"
     raise HakoPublishError(c.EXIT_IO, "HAKO_RATE_LIMIT",
-                           "Retry-After: " + retry + ". Check pending changes before any new submission.")
+                           "Retry-After: " + retry + ". Check pending changes before any new submission.",
+                           {"retry_after": None if retry.startswith("unknown") else retry})
 
 
 def _get(request, site, path):
@@ -1615,12 +1621,17 @@ def _read_order(request, site, kind, ident, name, *, allow_empty=False):
     return ids
 
 
-def _inventory(request, site, series, book, category, owner, *, allow_empty=False):
-    _require(re.fullmatch("[1-9][0-9]*", series) and re.fullmatch("[1-9][0-9]*", book)
+def _listed_books(request, site, series, category, owner, *, allow_empty=False):
+    _require(re.fullmatch("[1-9][0-9]*", series)
              and category in ("convert", "translation", "original") and owner in ("self", "shared"), "HAKO_SCOPE")
     listing = _get(request, site, f"/action/series/index?type={category}&of={owner}")
     _require(f"/action/series/{series}/manage" in listing, "HAKO_NOT_LISTED")
-    books = _read_order(request, site, "series", series, "book")
+    return _read_order(request, site, "series", series, "book", allow_empty=allow_empty)
+
+
+def _inventory(request, site, series, book, category, owner, *, allow_empty=False):
+    _require(re.fullmatch("[1-9][0-9]*", book), "HAKO_SCOPE")
+    books = _listed_books(request, site, series, category, owner)
     _require(book in books, "HAKO_WRONG_BOOK")
     return books, _read_order(request, site, "book", book, "chapter", allow_empty=allow_empty)
 
@@ -2083,7 +2094,14 @@ def _submit_admin(request, job, plan, token, upload):
 
 
 def _same_created_html(actual, expected):
-    """Ignore only a numeric paragraph id inserted by the editor."""
+    """Allow editor paragraph IDs and one layer of text quote entities only."""
+    def normalize(value):
+        # Keep tag spelling, quoted attributes (including >), and comments byte-exact.
+        parts = re.split(r"""(<!--.*?-->|<(?:[^<>"']|"[^"]*"|'[^']*')*>)""", value, flags=re.S)
+        for i in range(0, len(parts), 2):
+            parts[i] = re.sub(r"&(?:apos|quot|#0*3[49]|#[xX]0*2[27]);",
+                              lambda match: html.unescape(match.group()), parts[i])
+        return "".join(parts)
     tags = iter(re.findall(r'<p(?=[ >])[^<>]*>',expected))
     def restore(match):
         original = next(tags,"")
@@ -2091,7 +2109,7 @@ def _same_created_html(actual, expected):
         if tag == original or re.search(r'\sid=',original):
             return tag
         return re.sub(r' id="[0-9]+"(?=[ >])', "", tag, count=1)
-    return re.sub(r'<p(?=[ >])[^<>]*>',restore,actual)==expected
+    return normalize(re.sub(r'<p(?=[ >])[^<>]*>',restore,actual)) == normalize(expected)
 
 
 def _verify_admin(request, job, state, cid, plan, reply):
@@ -2099,6 +2117,9 @@ def _verify_admin(request, job, state, cid, plan, reply):
     book, fields, before = job.get("book"), plan["fields"], plan["before"]
     expected = json.loads(json.dumps(state))
     current, page = _admin_snapshot(request, job)
+    if op == "batch" and current == state:
+        time.sleep(2)  # One delayed read only. Never re-submit.
+        current, page = _admin_snapshot(request, job)
     chapters, titles = expected["chapters"], expected["titles"]
     created = []
     status = "VERIFIED"
@@ -2386,7 +2407,7 @@ def _preview_site(job,site):
     return updated
 
 
-def _manage(request, scope, args, site, ledger, persist):
+def _manage(request, scope, args, site, ledger, persist, *, expected_next_state=None, pinned=None, preflight=False):
     _require(not getattr(args, "confirm_unapplied", None) or args.reconcile, "HAKO_RECONCILE_ONLY")
     # Caller already checked the run against the resolved novel root. macOS aliases /var to /private/var.
     scope = scope.resolve()
@@ -2424,6 +2445,10 @@ def _manage(request, scope, args, site, ledger, persist):
         _require(source.resolve() == source.absolute(), "HAKO_PACKET_PATH")
         job = json.loads(c.read_bytes_strict(source))
         _require(isinstance(job, dict) and not job.get("_scrubbed"), "HAKO_SPENT")
+    if pinned:
+        frozen = raw if args.apply else source.read_bytes()
+        _require(hashlib.sha256(frozen).hexdigest() == pinned and (args.apply or json.loads(frozen) == job),
+                 "HAKO_PACKET_CHANGED")
     _require(not any(job.get(k) for k in ("review", "reader_sha256", "preview", "publish_bundle")), "HAKO_PACKET_SCOPE")
     if not args.apply and not args.reconcile and (job.get("site") != site or
             any(k in job for k in ("url","volume_url","chapter_url","series_url"))):
@@ -2490,6 +2515,11 @@ def _manage(request, scope, args, site, ledger, persist):
              and not any(x.get("pending") for x in ledger.get("undo_runs", {}).values())
              and not any(x.get("sync_status") == "unknown_submit" for x in ledger["chapters"].values()),
              "HAKO_UNKNOWN_SUBMIT")
+    if preflight:
+        _require(state == packet["state"] and args.packet not in runs, "HAKO_ORDER_DRIFT")
+        _require([_admin_form(request, job, state, page, cid)[0] for cid in targets] == packet["plans"],
+                 "HAKO_REPLAN")
+        return dict(status="CHECKED")
     if not args.apply:
         _require(args.packet not in runs, "HAKO_SPENT")
         plans = [_admin_form(request, job, state, page, cid)[0] for cid in targets]
@@ -2513,7 +2543,8 @@ def _manage(request, scope, args, site, ledger, persist):
             preview_out["noop"] = True
         return preview_out
     digest = c.sha256_bytes(raw)
-    run = runs.setdefault(args.packet, dict(sha256=digest, results=[], state=packet["state"]))
+    approved_state = expected_next_state if expected_next_state is not None else packet["state"]
+    run = runs.setdefault(args.packet, dict(sha256=digest, results=[], state=approved_state))
     _require("closed_unapplied" not in run, "HAKO_SPENT")
     _require(run["sha256"] == digest and run["state"] == state and len(packet["plans"]) == len(targets),
              "HAKO_ORDER_DRIFT")
@@ -2547,15 +2578,16 @@ def _manage(request, scope, args, site, ledger, persist):
                 ledger.update(series_id=job["series"], category=job["category"])
             run.update(completed=True,state={"sha256":_digest(run["state"])})
             persist()
-        _scrub_manage_files(scope, digest, job, results, status="COMPLETED")
+        _finish_packet_files(_scrub_manage_files, scope, digest, job, results, status="COMPLETED")
     return dict(status="OK", operation=op, results=results)
 
 
-def _run_sync_packet(request, scope, args, site, ledger, persist):
+def _run_sync_packet(request, scope, args, site, ledger, persist, *, pinned=None):
     scope = scope.resolve()
     path = scope / "update.json"
     _require(path.resolve() == path.absolute() and path.is_file(), "HAKO_PACKET_PATH")
     raw=c.read_bytes_strict(c.assert_no_junction_escape(path,scope))
+    _require(not pinned or hashlib.sha256(raw).hexdigest() == pinned, "HAKO_PACKET_CHANGED")
     packet = json.loads(raw)
     _require(
         isinstance(packet, dict) and not packet.get("_scrubbed"),
@@ -2582,7 +2614,7 @@ def _run_sync_packet(request, scope, args, site, ledger, persist):
         confirm_unapplied=confirm_unapplied,
     )
     if args.apply and res.get("status") == "OK":
-        _scrub_sync_packet(path, scope, _digest(packet), packet, status="COMPLETED")
+        _finish_packet_files(_scrub_sync_packet, path, scope, _digest(packet), packet, status="COMPLETED")
     elif args.reconcile and res.get("status") == "RECONCILED" and not res.get("remaining_ids"):
         all_done = bool(confirm_unapplied) or all(
             (ledger.get("chapters") or {}).get(str(it["chapter_num"]), {}).get("remote_sha256") == _digest(it["after"])
@@ -2997,6 +3029,9 @@ def _inspect_scope(workspace, args):
     if args.novel is not None and not site:
         missing.append("--site")
     for name, value in (("--series", series), ("--book", book)):
+        if (name == "--book" and value is None and args.novel is None and series and category
+                and not getattr(args, "id", None) and not getattr(args, "with_content", False)):
+            continue
         if not re.fullmatch("[1-9][0-9]*", value or ""):
             missing.append(name)
     if category not in ("convert", "translation", "original"):
@@ -3005,6 +3040,152 @@ def _inspect_scope(workspace, args):
         raise HakoPublishError(c.EXIT_USAGE, "HAKO_SCOPE",
                                "Missing or ambiguous. Specify " + ", ".join(missing))
     return site, series, book, category
+
+
+def _finish_packet_files(scrub, *args, **kwargs):
+    """Cleanup happens only after durable readback. Never repeat a verified write."""
+    try:
+        scrub(*args, **kwargs)
+    except Exception as exc:
+        raise HakoPublishError(4, "HAKO_CLEANUP_FAILED",
+                               "Verified result saved. Inspect local files only, do not resubmit.",
+                               {"verified_saved": True}) from exc
+
+
+def _packet_chain(workspace, nd, args, session, site, names):
+    """Freeze one book and one approval baseline for this invocation only."""
+    from copy import copy
+    manage = args.subcommand == "manage"
+    _require(args.subcommand in ("manage", "sync") and not args.reconcile
+             and not getattr(args, "confirm_unapplied", None), "HAKO_SINGLE_PACKET_ONLY")
+    _require(len(set(n.casefold() for n in names)) == len(names), "HAKO_DUPLICATE")
+    filename = ("prepared.json" if args.apply else "request.json") if manage else "update.json"
+    reports = [dict(packet=name, status="NOT_RUN") for name in names]
+    pins, targets, scopes = [], set(), set()
+    baseline = None
+    ledger = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
+
+    def pin(path):
+        _require(path.is_file() and not path.is_symlink() and path.resolve() == path.absolute(),
+                 "HAKO_PACKET_PATH")
+        return path.read_bytes()
+
+    def unique(kind, value):
+        key = (kind, value)
+        _require(key not in targets, "HAKO_DUPLICATE")
+        targets.add(key)
+
+    try:
+        for index, name in enumerate(names):
+            _require(re.fullmatch("[A-Za-z0-9_-]+", name), "HAKO_PACKET_SCOPE")
+            path = nd.resolve() / "staging" / name / filename
+            raw = pin(path)
+            pins.append((path, hashlib.sha256(raw).hexdigest()))
+            doc = json.loads(raw)
+            _require(not doc.get("cleaned") and not doc.get("_scrubbed"), "HAKO_SPENT")
+            job = doc["request"] if manage and args.apply else doc
+            _require(job["site"] == site and job["novel"] == args.novel
+                     and job.get("owner", "self") == "self" and re.fullmatch("[1-9][0-9]*", job["book"]),
+                     "HAKO_LEDGER_SCOPE")
+            expires = datetime.fromisoformat(job["expires"])
+            _require(expires.tzinfo and datetime.now(timezone.utc) < expires, "HAKO_EXPIRED")
+            if manage:
+                op = job["op"]
+                _require(op in ("create", "batch", "edit") and job["run"] == name, "HAKO_SINGLE_PACKET_ONLY")
+                _require(name not in ledger.get("admin_runs", {}), "HAKO_SPENT")
+                if op == "edit":
+                    unique("id", job["id"])
+                else:
+                    for row in job["rows"] if op == "batch" else [job]:
+                        unique("title", _nfc(row["title"].strip()).casefold())
+                        if "chapter_num" in row:
+                            unique("num", row["chapter_num"])
+                            _require(not ledger["chapters"].get(str(row["chapter_num"]), {}).get("chapter_id"),
+                                     "HAKO_DUPLICATE")
+                if args.apply:
+                    if index == 0:
+                        baseline = doc["state"]
+                    _require(isinstance(baseline, dict) and doc["state"] == baseline, "HAKO_ORDER_DRIFT")
+                mode = "edit" if op == "edit" else "append"
+            else:
+                _require(job.get("run", name) == name, "HAKO_PACKET_SCOPE")
+                mode = job["order_sha256"]
+                for item in job["items"]:
+                    unique("id", item["before"]["chapter_id"])
+                    unique("num", item["chapter_num"])
+            scopes.add((job["series"], job["book"], job["category"], mode))
+            _require(len(scopes) == 1, "HAKO_PACKET_SCOPE")
+
+        _, book, _, _ = next(iter(scopes))
+        expected_next_state = baseline
+        for preflight in ([True, False] if args.apply else [False]):
+            for index, (path, digest) in enumerate(pins):
+                item = copy(args)
+                item.packet = names[index]
+                item.apply = args.apply and (manage or not preflight)
+                _require(hashlib.sha256(pin(path)).hexdigest() == digest, "HAKO_PACKET_CHANGED")
+                if not preflight:
+                    reports[index]["status"] = "INCOMPLETE"
+                result = _dispatch_packet(workspace, nd, item, session, site, expected_next_state,
+                                          digest, preflight and manage)
+                if preflight:
+                    continue
+                reports[index].update(status=result["status"], result=result)
+                if manage and args.apply:
+                    # _verify_admin has checked the exact append and every editor.
+                    for row in result["results"]:
+                        _require(row["status"] in ("VERIFIED", "NOOP"), "HAKO_CREATION_UNPROVEN")
+                        expected_next_state["chapters"][book].extend(row["created"])
+                elif manage:
+                    state = json.loads(pin(path.with_name("prepared.json")))["state"]
+                    if index == 0:
+                        baseline = state
+                    _require(state == baseline, "HAKO_ORDER_DRIFT")
+        return dict(status="OK" if args.apply else "DRY_RUN", packets=reports)
+    except Exception as exc:
+        details = dict(getattr(exc, "details", {}) or {})
+        if details.get("verified_saved"):
+            reports[index]["status"] = "VERIFIED_CLEANUP_FAILED"
+        details.update(packets=reports, stopped_at=names[index])
+        raise HakoPublishError(getattr(exc, "exit_code", 4), getattr(exc, "code", "HAKO_CHAIN_STOP"),
+                               f"Stopped at {names[index]} ({type(exc).__name__}). " +
+                               (exc.message + " " if getattr(exc, "code", "") == "HAKO_RATE_LIMIT" else "") +
+                               ("Verified result saved. Do not resubmit." if details.get("verified_saved")
+                                else "Inspect ledger before retrying."),
+                               details) from exc
+
+
+def _dispatch_packet(workspace, nd, args, session, site, expected_next_state=None, pinned=None, preflight=False):
+    if args.subcommand == "manage":
+        _require(re.fullmatch("[A-Za-z0-9_-]+", args.packet), "HAKO_PACKET_SCOPE")
+        scope = nd / "staging" / args.packet
+        _require(scope.resolve() == nd.resolve() / "staging" / args.packet, "HAKO_PACKET_PATH")
+        admin = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
+        return _manage(session, scope, args, site, admin, lambda: save_hako_ledger(nd, admin), expected_next_state=expected_next_state,
+                       pinned=pinned, preflight=preflight)
+    if args.subcommand == "undo":
+        _require(re.fullmatch("[A-Za-z0-9_-]+", args.packet), "HAKO_PACKET_SCOPE")
+        scope = nd / "staging" / args.packet
+        _require(scope.resolve() == nd.resolve() / "staging" / args.packet, "HAKO_PACKET_PATH")
+        if not (args.apply or args.reconcile):
+            scope.mkdir(parents=True, exist_ok=True)
+        ledger = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
+        return _http_undo(session, scope, args, site, ledger, lambda: save_hako_ledger(nd, ledger))
+    _require(
+        re.fullmatch("[A-Za-z0-9_-]+", args.packet)
+        and not args.chapters
+        and not args.allow_title_change
+        and not getattr(args, "edition", None),
+        "HAKO_PACKET_SCOPE",
+    )
+    scope = nd / "staging" / args.packet
+    _require(scope.resolve() == nd.resolve() / "staging" / args.packet, "HAKO_PACKET_PATH")
+
+    def run():
+        ledger = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
+        return _run_sync_packet(session, scope, args, site, ledger, lambda: save_hako_ledger(nd, ledger), pinned=pinned)
+
+    return run()
 
 
 def _run_http(workspace, args):
@@ -3021,6 +3202,8 @@ def _run_http(workspace, args):
         try:
             session = _PoliteSession(ctx.request, cfg)
             if args.subcommand == "inspect":
+                if book is None:
+                    return {"status": "OK", "books": _listed_books(session, site, series, category, args.owner, allow_empty=True)}
                 books, ids = _inventory(session, site, series, book, category, args.owner, allow_empty=True)
                 if args.book is None and len(books) != 1:
                     raise HakoPublishError(c.EXIT_USAGE, "HAKO_SCOPE", "Multiple books on Hako. Specify --book.")
@@ -3033,40 +3216,16 @@ def _run_http(workspace, args):
                         rows[-1]["before"] = row
                 return {"status": "OK", "books": books, "ids": ids, "order_sha256": _digest([books, ids]), "editors": rows}
             nd = c.get_novel_dir(workspace, args.novel)
-            if args.subcommand == "manage":
-                _require(re.fullmatch("[A-Za-z0-9_-]+", args.packet), "HAKO_PACKET_SCOPE")
-                scope = nd / "staging" / args.packet
-                _require(scope.resolve() == nd.resolve() / "staging" / args.packet, "HAKO_PACKET_PATH")
-                with c.novel_commit_lock(nd, op="hako", recover=False):
-                    admin = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
-                    return _manage(session, scope, args, site, admin, lambda: save_hako_ledger(nd, admin))
-            if args.subcommand == "undo":
-                _require(re.fullmatch("[A-Za-z0-9_-]+", args.packet), "HAKO_PACKET_SCOPE")
-                scope = nd / "staging" / args.packet
-                _require(scope.resolve() == nd.resolve() / "staging" / args.packet, "HAKO_PACKET_PATH")
-                if not (args.apply or args.reconcile):
-                    scope.mkdir(parents=True, exist_ok=True)
-                with c.novel_commit_lock(nd, op="hako", recover=False):
-                    ledger = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
-                    return _http_undo(session, scope, args, site, ledger, lambda: save_hako_ledger(nd, ledger))
-            _require(
-                re.fullmatch("[A-Za-z0-9_-]+", args.packet)
-                and not args.chapters
-                and not args.allow_title_change
-                and not getattr(args, "edition", None),
-                "HAKO_PACKET_SCOPE",
-            )
-            scope = nd / "staging" / args.packet
-            _require(scope.resolve() == nd.resolve() / "staging" / args.packet, "HAKO_PACKET_PATH")
-
-            def run():
-                ledger = load_hako_ledger(nd, novel_id=args.novel, base_url=site)
-                return _run_sync_packet(session, scope, args, site, ledger, lambda: save_hako_ledger(nd, ledger))
-
-            if not (args.apply or args.reconcile):
-                return run()
+            from copy import copy
+            names = args.packet if isinstance(args.packet, list) else [args.packet]
+            args = copy(args)
+            args.packet = names[0]
+            if args.subcommand == "sync" and not (args.apply or args.reconcile) and len(names) == 1:
+                return _dispatch_packet(workspace, nd, args, session, site)
             with c.novel_commit_lock(nd, op="hako", recover=False):
-                return run()
+                if len(names) == 1:
+                    return _dispatch_packet(workspace, nd, args, session, site)
+                return _packet_chain(workspace, nd, args, session, site, names)
         finally:
             ctx.close()
 
@@ -3084,7 +3243,7 @@ def build_parser() -> c.UNTWArgumentParser:
     inspect = sub.add_parser("inspect", help="Read authenticated order and editor hashes without adoption")
     inspect.add_argument("--novel", help="Read known scope from the local ledger. Specify missing or ambiguous fields.")
     inspect.add_argument("--series")
-    inspect.add_argument("--book", help="Required when the volume is not unique")
+    inspect.add_argument("--book", help="Omit with --series and --category to list volumes only")
     inspect.add_argument("--category", choices=("convert", "translation", "original"))
     inspect.add_argument("--owner", choices=("self", "shared"), default="self")
     inspect.add_argument("--id", action="append", default=[])
@@ -3098,7 +3257,7 @@ def build_parser() -> c.UNTWArgumentParser:
                           "create: chapter_num/title/content. batch: rows of chapter_num/title/text. "
                           "edit: id, before_sha256, reason and content/edits. delete: ids, expected_order and expected_titles. See CLI_INTERFACE.md.")
     manage.add_argument("--novel", required=True)
-    manage.add_argument("--packet", required=True, help="Run folder containing request.json")
+    manage.add_argument("--packet", action="append", required=True, help="Run folder. Repeat for same-book creation or separate edits")
     manage.add_argument("--site")
     mode = manage.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
@@ -3136,7 +3295,7 @@ def build_parser() -> c.UNTWArgumentParser:
     sp_sync.add_argument("--allow-title-change", action="store_true")
     sp_sync.add_argument("--max-note-chars", type=int, default=None)
     sp_sync.add_argument("--site")
-    sp_sync.add_argument("--packet", help="Approved operation directory under novel staging")
+    sp_sync.add_argument("--packet", action="append", help="Approved update folder under staging. Repeat within one book")
     sp_sync.add_argument("--confirm-unapplied", metavar="SHA256", help="Close an unchanged update after owner review with --reconcile")
     sync_mode = sp_sync.add_mutually_exclusive_group()
     sync_mode.add_argument("--reconcile", action="store_true", help="Read back a pending update without submitting")

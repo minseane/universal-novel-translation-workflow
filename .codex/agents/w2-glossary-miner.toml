@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/w2-glossary-miner.md sha256=32961b2f745d62c013f8b812f5b610f4f7749691ee1c97272e94ec0b939e9d1d
+# GENERATED FROM core/workflow/subagents/w2-glossary-miner.md sha256=27e55c695a0d0bbe12dc3ab37b6d16487dba88659c6faea3665f6836ed8c4653
 name = "w2-glossary-miner"
 description = "Extract consequential proper nouns, titles, nicknames, character genders, directed address forms, polysemous terms, and continuity milestones from assigned source windows without omitting chapter-title or scene-level nuance."
 source = "core/workflow/subagents/w2-glossary-miner.md"
@@ -16,7 +16,7 @@ Emit compact 1-line JSON records using ONLY `"op": "new_term"` or `"op": "adjust
 
 ```json
 {"op":"new_term","term_source":"落星","proposed_target":"Lạc Tinh","branch":"B","chapters":[12,15],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Keep literal 'falling star' outside the character's name.","evidence":"..."}
-{"op":"adjust_master","canonical_id":"TERM_0042","term_source":"深渊","proposed_target":"Vực Thẳm","branch":"B","chapters":[14],"variants":[],"needs_research":false,"anchor_quote":"...","evidence":"New faction sense alongside ordinary noun use."}
+{"op":"adjust_master","canonical_id":"TERM_0042","term_source":"深渊","proposed_target":"Vực Thẳm","branch":"B","chapters":[14],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Use the literal sense for a physical chasm, not the faction.","evidence":"New faction sense alongside ordinary noun use."}
 ```
 
 ## Mining Contract
@@ -37,4 +37,6 @@ Main translates flat new_term → add and adjust_master → update after source 
 {"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
 {"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
 ```
+
+Only add attested aliases with the same meaning and rendering. Retain valid older variants absent here. Separate differing honorifics, titles, model generations and short names.
 '''

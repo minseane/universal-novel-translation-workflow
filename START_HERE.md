@@ -47,12 +47,16 @@ In the next chat, name the book folder and the next task. `batch resume` is read
 
 For **Gemini Tasks**, use the shared instructions plus **Variant A** (PC Hybrid) or **Variant B** (phone-only) in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). You do **not** need to pre-split source files into 100-chapter / 8 MB chunks just to use Google Drive; only prepare smaller chapter slices on PC if your phone cannot open a very large file. Temporary sandbox drafts can disappear—authorize an interim save separately if needed. At session end, review the verified files, exact destination, and replacements before confirming Drive upload; approving wording alone does not authorize uploading. Work sequentially on the same book between PC and Cloud, and replace the entire saved Skill once per account after upgrading.
 
+**Localize artwork.** Send a cover or image folder and ask “Translate the lettering into French and preserve the original art.” With suitable tools the AI saves separate copies in your chosen location or the novel’s artwork folder and links them for you.
+
 ## Posting copies
 ### Optional Hako publishing
 
 > “Preview chapters 21–24 for volume 2. Keep the note in chapter 22 at the same phrase. Wait before posting.”
 
 Name the novel and the change. The assistant checks the live destination, volume, and chapter IDs, prepares the request, and shows the proposed changes before any remote write. Keep chapters that require rich formatting or anchored notes out of a plain-text batch.
+
+Upload images to [ImgBB](https://imgbb.com) or another direct image host. Send the AI one file with the HTML or direct image links and the matching passages. “Insert the images at those passages, post to Hako, and verify placement.”
 
 | Goal | What the assistant does |
 | --- | --- |

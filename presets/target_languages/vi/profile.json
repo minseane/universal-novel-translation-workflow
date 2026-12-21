@@ -13,7 +13,7 @@
   "min_ratio_chars": 80,
   "toc_title": "Mục Lục",
   "chapter_label": "Chương",
-  "chapter_heading_regex": "^(?:Chương\\s+[0-9]+|Lời\\s+Mở\\s+Đầu|Mở\\s+Đầu|Ngoại\\s+Truyện(?:\\s+[0-9]+)?|Vĩ\\s+Thanh|Phiên\\s+Ngoại(?:\\s+[0-9]+)?)(?:\\s|$|[:.\\-—–\\s].*)$",
+  "chapter_heading_regex": "^(?:(?:Chương|Ngoại\\s+Truyện|Phiên\\s+Ngoại)\\s+[0-9]+(?:[\\s:.\\-—–].*)?|(?:Lời\\s+Mở\\s+Đầu|Mở\\s+Đầu|Ngoại\\s+Truyện|Vĩ\\s+Thanh|Phiên\\s+Ngoại)\\s*(?:[:.\\-—–].*)?)$",
   "chapter_number_regex": "^(?:Chương|Ngoại\\s+Truyện|Phiên\\s+Ngoại)\\s+([0-9]+)\\b",
   "detection_markers": {
     "script": "latin",

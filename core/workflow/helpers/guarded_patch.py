@@ -2,6 +2,9 @@
 from __future__ import annotations
 import argparse
 import copy
+import difflib
+from bisect import bisect_right
+import unicodedata
 import re
 import sys
 import os
@@ -45,7 +48,36 @@ def check(ok, code, detail):
         raise cm.UNTWError(cm.EXIT_CONFLICT, code, detail)
 
 
-def edited_bytes(original, parts, patch):
+def _check_adjacent(after, changed):
+    """Compare affected lines in their final chapters, ignoring headings and blanks."""
+    positions = sorted(changed)
+    for chapter in after.values():
+        first = chapter.start_line
+        pos = bisect_right(positions, first)
+        if pos == len(positions) or positions[pos] > chapter.end_line:
+            continue
+        lines = [(first+i, " ".join(unicodedata.normalize("NFC", line).split()))
+                 for i, (line, _) in enumerate(_split_lines_keep_eol(chapter.raw_bytes.decode())) if i and line.strip()]
+        for i, (pos, new) in enumerate(lines):
+            if pos not in changed:
+                continue
+            before = changed[pos]
+            old = " ".join(unicodedata.normalize("NFC", before).split())
+            if old == new:
+                continue
+            for other, near in lines[max(0, i-2):i+3]:
+                if pos == other or len("".join(near.split())) < 12:
+                    continue
+                match = difflib.SequenceMatcher(None, new, near, autojunk=False)
+                if match.real_quick_ratio() < .95 or match.quick_ratio() < .95 or match.ratio() < .95:
+                    continue
+                if difflib.SequenceMatcher(None, old, near, autojunk=False).ratio() < .50:
+                    check(False, "ADJACENT_DUPLICATE",
+                          f"C{chapter.chapter_num} L{pos}: {before!r} -> {new!r} matches L{other}: {near!r}. "
+                          "Compare source. For intended repetition confirm_adjacent_duplicate: true on that single edit.")
+
+
+def edited_bytes(original, parts, patch, changed=None):
     lines = _split_lines_keep_eol(original.decode())
     body = [s for s, _ in lines]
     nonempty = [i for i,s in enumerate(body) if s.strip()]
@@ -95,10 +127,22 @@ def edited_bytes(original, parts, patch):
         if delete and start and end < len(body) and not body[start-1].strip() and not body[end].strip():
             end += 1
         new = "" if delete else after.replace("\n",eol)+lines[end-1][1]
-        replacements.append((start,end,new))
+        confirmed = item.get("confirm_adjacent_duplicate", False)
+        check(type(confirmed) is bool and not (confirmed and (delete or start+1 != end or "\n" in after)),
+              "INVALID_EDIT_ITEM", "Confirm only a single replacement line")
+        replacements.append((start,end,new,confirmed))
+    if changed is not None:
+        shift = 0
+        for start, end, new, confirmed in sorted(replacements):
+            replacement = [text for text, _ in _split_lines_keep_eol(new)]
+            if not confirmed and len(replacement) == end-start:
+                for offset, line in enumerate(replacement):
+                    if line != body[start+offset]:
+                        changed[start+offset+shift+1] = body[start+offset]
+            shift += len(replacement) - (end-start)
     output = [s+e for s,e in lines]
     limit = len(lines)
-    for start,end,new in sorted(replacements,reverse=True):
+    for start,end,new,_ in sorted(replacements,reverse=True):
         check(end<=limit, "DUPLICATE_TARGET_LINE", f"L{start+1}")
         output[start:end] = [new]
         limit = start
@@ -202,10 +246,7 @@ def _normalize_adopted_term(term: dict[str, Any], idx: int) -> dict[str, Any]:
     out.setdefault("source_context_short", "")
     out.setdefault("negative_guards", [])
     out.setdefault("deprecated_targets", [])
-    prov = str(out.get("provenance") or "adopted_legacy").strip()
-    if not prov.lower().startswith("adopted_"):
-        prov = f"adopted_{prov}"
-    out["provenance"] = prov
+    out["provenance"] = str(out.get("provenance") or "").strip() or "manual_patch"
     out.setdefault("remark", "")
     return out
 
@@ -281,11 +322,18 @@ def _meanings(term):
 def cmd_term(workspace, args):
     nd = cm.get_novel_dir(workspace,args.novel)
     path = cm.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json",nd)
+    clear = getattr(args, "clear_source_variants", False)
+    if clear:
+        check(args.update and not (args.patch_file or args.stdin or args.source_variants or args.replace_source_variants)
+              and all(getattr(args,k,None) is None for k in (*DIMENSIONS,"from_chapter","through_chapter")),
+              "INVALID_TERMS", "Clear aliases only on a single unscoped --update without other alias flags")
     payload = read_input(args,workspace,nd)
     if payload is None:
         payload = {k:v for k,v in vars(args).items() if k in (
             "canonical_id","source","target","category","source_variants","replace_source_variants","gender","remark","decision_status",
             "from_chapter","through_chapter","edition_id","sense_id","condition","witness") and v is not None}
+    if clear:
+        payload.update(source_variants=[], replace_source_variants=True)
     rows = payload if isinstance(payload,list) else [payload]
     check(rows and all(isinstance(r,dict) for r in rows),"INVALID_TERMS","Expected object or list")
     with cm.novel_commit_lock(nd):
@@ -324,7 +372,10 @@ def cmd_term(workspace, args):
             if scope.get("edition_id"):
                 check(scope["edition_id"] in {ed["edition_id"] for ed in profile["editions"]},"UNKNOWN_EDITION",scope["edition_id"])
             if op=="add":
-                check(not matches and source and not scope,"CHECK_NEW_TERM",f"Row {number}: {source} {key}, existing IDs {sorted(owners.get(source,set()) | {t['canonical_id'] for t in matches})}. Update by ID or disambiguate the sense.")
+                check(not scope, "SCOPE_NOT_ALLOWED_ON_ADD", f"Row {number}: add first, then update the interval by ID")
+                check(isinstance(source, str) and source.strip(), "MISSING_SOURCE", f"Row {number}: source required")
+                row["provenance"] = str(row.get("provenance") or "").strip() or "manual_patch"
+                check(not matches,"CHECK_NEW_TERM",f"Row {number}: {source} {key}, existing IDs {sorted(owners.get(source,set()) | {t['canonical_id'] for t in matches})}. Update by ID or disambiguate the sense.")
                 term = dict(canonical_id=key or next_id(terms,nd.name),source=source,source_variants=[],
                             gender="unknown",decision_status="approved",scope="global",category="term.general")
                 terms.append(term)
@@ -348,6 +399,8 @@ def cmd_term(workspace, args):
             previous = term.get("target")
             if op=="update" and "source_variants" in row and not replace:
                 row["source_variants"] = list(dict.fromkeys([*term.get("source_variants",[]),*variants]))
+            if "source_variants" in row:
+                row["source_variants"] = [v for v in row["source_variants"] if v != term["source"]]
             if replace:
                 for alias in term.get("source_variants",[]):
                     if alias not in variants and alias != term["source"]:
@@ -446,6 +499,8 @@ def cmd_apply_reader(workspace,args):
             if isinstance(patch,list):
                 patch={"edits":patch}
             check(isinstance(patch,dict),"INVALID_PATCH_FILE","Expected object")
+            check("confirm_adjacent_duplicate" not in patch or not ("edits" in patch or "hunks" in patch),
+                  "INVALID_EDIT_ITEM", "Confirm only a single edit")
             rows = patch.get("edits",patch.get("hunks",[patch]))
             check(isinstance(rows,list) and rows,"EMPTY_PATCH","Supply edits")
             for row in rows:
@@ -504,9 +559,10 @@ def cmd_apply_reader(workspace,args):
                 if wanted:
                     scope=set(wanted)
             check(scope and scope<=parts.keys(),"CHAPTER_NOT_IN_BATCH",str(scope))
+            changed = {}
             if edits:
                 selected=[e for k,items in edits.items() if k in scope or k is None for e in items]
-                result=edited_bytes(data,parts,dict(patch,edits=selected))
+                result=edited_bytes(data,parts,dict(patch,edits=selected),changed)
             else:
                 lines=_split_lines_keep_eol(data.decode())
                 for num in scope:
@@ -515,10 +571,14 @@ def cmd_apply_reader(workspace,args):
                         line,eol=lines[i]
                         line = _bulk_line(line, patterns, f"C{num} line {i+1}")
                         check(not ("\r" in line or "\n" in line),"MULTILINE_BULK","Use apply-reader")
+                        if line != lines[i][0]:
+                            changed[i+1] = lines[i][0]
                         lines[i]=(line,eol)
                 result="".join(x+y for x,y in lines).encode()
             after=cm.indexed_chapters(result,profile)
             check(list(parts)==list(after),"CHAPTER_PARITY_MISMATCH",str(path))
+            if changed:
+                _check_adjacent(after, changed)
             for num,old in parts.items():
                 if old.raw_bytes!=after[num].raw_bytes:
                     check(num in scope,"OUTSIDE_SCOPE",str(num))
@@ -563,6 +623,7 @@ def build_parser():
             for field in ("source","target","category","gender","remark","witness","decision-status","canonical-id","edition-id","sense-id","condition"):
                 sp.add_argument("--"+field)
             sp.add_argument("--alias","--source-variants",dest="source_variants",action="append",help="Repeat per variant. Merge by default.")
+            sp.add_argument("--clear-source-variants",action="store_true",help="Clear all aliases for a single --update")
             sp.add_argument("--replace-source-variants",action="store_true",default=None,help="Replace aliases on update instead of merging.")
             for field in ("from-chapter","through-chapter"):
                 sp.add_argument("--"+field,type=int)

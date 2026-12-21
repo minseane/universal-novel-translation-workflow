@@ -20,7 +20,8 @@
 - **`[STYLE_OPTION]` Dialogue Quote Style (lock once at `NEW`):**
   - Default webnovel/digital fiction: `"..."` or `“...”` (nested `'...'` / `‘...’`), one speaker per paragraph.
   - Traditional print/literary alternative: `— ` (em-dash dialogue opener) or `«...»` (French-influenced Vietnamese classics).
-- **`[HARD]` Clean Punctuation Normalization:** Convert `……` -> `...`, `1、` -> `1. `, strip fullwidth CJK quotes/spaces (`「」`, `　`), remove stray spaces before `! ? , . : ;` and inside brackets. Use em-dashes (`—`) sparingly for abrupt speech cuts or sharp asides rather than English-style nested clauses.
+- **`[HARD]` Clean Punctuation Normalization:** Convert `……` -> `...`, `1、` -> `1. `, strip fullwidth CJK quotes/spaces (`「」`, `　`), remove stray spaces before `! ? , . : ;` and inside brackets. Do not insert `—` or paired `— ... —` for asides. Keep a dash only for a real break in the source that reads naturally in the target language. Respect the chosen dialogue convention. In Vietnamese, never use `——` and use a single `—` only exceptionally. Prefer flowing prose or `, : ; . ... (...)`.
+- Choose interjections by speaker and mood. Keep deliberate echoes and catchphrases, and revise mechanical repetition.
 - **UI & Non-Prose Channels:** Keep system boxes (`[...]` / `【...】` per profile), text messages, and forum threads cleanly separated from narration.
 
 ---

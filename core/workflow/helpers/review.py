@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from core.workflow.helpers.terms import review_terms, old_names, target_context
-from core.workflow.adapters._base import reading_text
+from core.workflow.adapters._base import term_matches_in_text
 import difflib
 import json
 from uuid import uuid4
@@ -23,6 +23,10 @@ def changes(old, new):
         if tag != "equal":
             yield dict(chapter_id=old.chapter_num, before="".join(a[i:j]), after="".join(b[k:m]),
                        before_line=old.start_line+i, after_line=new.start_line+k)
+
+
+def _sliced_chapters(scenes):
+    return sorted(num for num, scene in scenes.items() if scene.get("source_sliced") or scene.get("target_sliced"))
 
 
 def compact_scene(scene, changes):
@@ -127,6 +131,8 @@ def process(workspace, args, nd, bd):
     require(state.get("novel_id", nd.name)==nd.name and state.get("batch_id", bd.name)==bd.name, "Wrong project or batch")
     cur, raw, src = path("Reader_CURRENT.txt"), path("RAW0.txt"), path("SOURCE_CLEAN.txt")
     draft, meta = path("staging/W4.txt"), path("staging/W4.json")
+    if not cur.exists() and cm.reader_interrupted(bd, state):
+        raise cm.UNTWError(cm.EXIT_CONFLICT, "READER_MISSING", f"Check Drive copies before using RAW0: {cur}")
     base = cur if cur.exists() else raw
     original = cm.read_bytes_strict(base)
     before = cm.indexed_chapters(original, profile)
@@ -186,11 +192,10 @@ def process(workspace, args, nd, bd):
             scene["exceptions"] = scoped_notes(notes,state,[num])
             scene["baseline_line"] = before[num].start_line
             text = before[num].raw_bytes.decode() + "\n" + scene["target"]
-            lookup = reading_text(scene["source"])
             active = list(review_terms(terms, state.get("edition_id"), num))
             names = target_context(active, text, profile)
             scene["terms"] = [t for t in active
-                              if any(v and v in lookup for v in [t["source"],*t.get("source_variants",[])])
+                              if any(v and term_matches_in_text(v, scene["source"]) for v in [t["source"],*t.get("source_variants",[])])
                               or any(v and v in text for v in [t["target"],*(u["target"] for u in t.get("uses",[]))])
                               or any(old_names(t, text, names))]
             refs = []
@@ -211,7 +216,9 @@ def process(workspace, args, nd, bd):
             packet["sample_guidance"] = state["sample_guidance"]
         if raw.exists():
             packet["raw0"] = str(raw)
-        cm.atomic_write_bytes(out / "independent.json", json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode(), expected_before=None)
+        text = json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+        data = text.encode()
+        cm.atomic_write_bytes(out / "independent.json", data, expected_before=None)
         if not getattr(args,"json",True):
             for item in items[:5]:
                 if "after" not in item:
@@ -219,8 +226,9 @@ def process(workspace, args, nd, bd):
                 a,b = item["before"],item["after"]
                 i = next((k for k,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
                 print(f'C{item["chapter_id"]} L{item["after_line"]}', a[max(i-20,0):i+50].strip(), "→", b[max(i-20,0):i+50].strip())
-        return {"output":str(out), "changes":sum("after" in x for x in items),
+        return {"output":str(out), "size_bytes":len(data), "text_chars":len(text), "changes":sum("after" in x for x in items),
                 "keep":sum("keep" in x for x in items), "required_chapters":required,
+                "sliced_chapters":_sliced_chapters(scenes),
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),
                 "candidate_sha":digest,"independent_work_needed":bool(required)}
     require(args.accept == digest, "Draft changed since presentation. Review affected text and ask about the new result.")

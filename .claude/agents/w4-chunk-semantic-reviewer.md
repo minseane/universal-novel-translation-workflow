@@ -2,7 +2,7 @@
 name: "w4-chunk-semantic-reviewer"
 description: "In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=c2642bcee9fe449924464181bcf89f3cb46b9915fb666be667860fdf6abc880b -->
+<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=00eab2749822cf3336a0186fee50f9bcfedf3a5e155cd6e07d520e352ec2354e -->
 
 # Role Brief: `w4-chunk-semantic-reviewer` (`JOB3_REVIEW_ONLY`)
 
@@ -27,5 +27,5 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
   2. Check natural flow and cadence: stiff literal translationese, awkward line breaks, repetitive or clunky phrasing, missing transitional beats, unexplained pronoun antecedents, abrupt scene jumps, and jarring within-scene shifts in tone, politeness, addressing pairs, or grammatical gender.
   3. Flag opaque literal loanwords and un-glossed classical or Sino-Xenic calques that an ordinary target reader cannot understand without knowing the source script — distinguishing phrases needing naturalization from locked terms needing a gloss or note check.
   4. Flag self-contradictory or nonsensical multi-word compounds, awkward pleonasm, and homophone/character misreadings that clash with surrounding physical or narrative action, verifying immediately against `SOURCE`.
-  5. Fix clear awkward prose directly; preserve intentional dialect, deliberate odd voice, wordplay, `Protected Choices`, and pure taste differences. Never ban words by density or frequency. Do **not** invoke or restore a separate blind-reading role.
+  5. Fix clear awkward prose directly; preserve intentional dialect, deliberate odd voice, wordplay, `Protected Choices`, and pure taste differences. Never ban words by density or frequency. Full w4-native reading follows bilingual review without a separate role file.
 - Return evidence from both texts, the meaning at risk, a proposed edit or a reason to retain the passage, and related scenes worth checking.

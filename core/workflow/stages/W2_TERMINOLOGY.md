@@ -38,8 +38,9 @@ Narrow with --through-chapter, --edition-id, --sense-id or --condition. “From 
      - `python -B untw.py batch slice-window --novel <id> --batch <id> --mode w2-source --chapters <expr> --out-dir <dir>` (produces `window.json` + bounded source/glossary context);
      - `python -B untw.py batch glossary-query` (`--cursor`, `--expected-authority-sha`, full senses/guards/remarks, unspaced CJK/JA/Thai matching);
      - `python -B untw.py batch pending-terms` (longest-match masks known Master entries).
-   - Workers MUST see actual sentences and speakers even on sentences with zero glossary hits. Do NOT force Main to re-read windows a miner already read thoroughly.
+   - Workers MUST see actual sentences and speakers even on sentences with zero glossary hits. Titles, regex and reduced rows are leads only. State any unread range and resume there. Main need not reread fully reviewed windows.
 2. **Capture in Context & Group Research:**
+   - For compounds or revisions, check window terms first. Query the base name or alias for that edition and chapter. Check the matching entry’s `remark`, `senses` and conditions against the scene and `CANON_STYLE.md`. A substring alone does not identify an entity.
    - Record encountered form, variants, active sense, proposed target, and disambiguating scene cues as you read. Group occurrences of the same entity and research them **once** (parallel miners mark costly/uncertain lookups `"needs_research": true` for grouped resolution).
    - Compare true names, official titles, roles, nicknames, impostors, homonyms, parodies, and ordinary-word senses. Track **both directions of address** (`A -> B` ≠ `B -> A`), self-reference, quoted speech, role transitions, and chronology. Compare like directions across scenes. Distinguish a change in tone from a change of address before carrying a project note into translation.
    - Leave genuinely unknown attributes (such as unconfirmed gender) blank rather than guessing. Keep high-impact terms even if they appear only once; omit one-off ordinary expressions that are better handled directly in the scene.
@@ -50,16 +51,17 @@ Narrow with --through-chapter, --edition-id, --sense-id or --condition. “From 
    - Before modifying an existing entry, search longer compounds, aliases, substring-contained names, Traditional/Simplified (`zh-Hant`/`zh-Hans`) or Kanji/Hanja variants, and active decisions. Paginate further whenever additional overlaps may affect the scene — never treat page 1 as exhaustive.
    - **Longest-match locates where to inspect; it does NOT adjudicate meaning.** Preserve the same `canonical_id` when adjusting an existing entry's scope.
    - **Pipe `|` Hygiene (Same Entity Only):** Join variants with `|` ONLY when they refer to the exact same canonical entity under the active adapter's contract — never bundle distinct entities on one row.
-5. **Targeted Independent Check (Not a Default Whole-Table Audit):**
-   - If, after self-checking, two meaning-changing readings still stand with discriminating evidence, let a fresh independent reader review the competing scenes, reference evidence, and active user decisions — **without leading them toward an answer**.
-   - If the remaining choice is purely stylistic preference, ask the user directly rather than burning another AI pass. Never run this as a blanket default audit over the whole glossary table.
+5. **Independent review before sign-off.** After consolidation and adjudication, require independent review even for Main-only mining, except an unchanged batch or an isolated 1–2 term question outside the batch. Give selected decisions from reduce-staging output or Main’s draft, S01, IDs, senses, scope and proposed targets without advocacy. Keep alias families together. Reviewers open relevant SOURCE scenes, use glossary-query and check IP when authorized. Recheck changed families only. Ask the user about genuine taste choices. Follow AGENTS limits.
+   - Use `entity.historical_ref` or `lore.culture` for passing references where appropriate. Keep historical figures acting in the story in the cast.
+   - Separate additions and updates. Report the matching key, submitted versus expected counts and confirmed review coverage. Recheck related forms after a target changes.
+   - Send web notices, image anchors, shared title stems and plain-text emphasis choices with the affected W3 chunks.
 6. **Multilingual Craft Benchmarks (Real 3D Presets):**
    - **`zh -> vi`:** Apply 3-Branch Polysemy (`Branch A` established proper names in scope; `Branch B` context-sensitive terms like `深渊` or a banquet pun vs literal sense -> `w4_watchlist`; `Branch C` high-collision 1–2 char forms like `影`, `高达`, or surname/common-word overlaps -> no unconditional auto-replace, keep distinction for Direct & W4). Verify multi-reading surnames by Hanzi (`单 -> Thiện`, `解 -> Giải`, `区 -> Âu`), `祂 -> Ngài`, and `profanity_policy` (never freeze raw slang/censored homophones like `J8`/`草`/`你M` blindly in `NEGATIVE_KEEP.jsonl`).
    - **`ja -> en`:** Inspect dual-meaning ruby (`｜怪物《ともだち》`), irregular Kanji name readings (`｜月《ライト》` -> Light), *wasei-eigo* traps, and public `Family-san` vs narrator reference vs sudden `呼び捨て` first-name shifts.
    - **`ko -> zh`:** Verify exact Hanja roots before locking Murim names/sects/skills (`화산파 -> 华山派`, `검기 -> 剑气`, `마교 -> 魔教`), transliterate RoFan Western names consistently (`클로드 -> 克劳德`), and capture `존댓말 -> 반말` or `하오체` shifts.
 7. **Prevent Drop-Off at Aggregation (`reduce-staging`):**
    - Standardize worker records on `op: "new_term"` and `op: "adjust_master"` with `term_source` (`batch reduce-staging --novel demo --batch C1_5 --stage w2 --inputs ... --out ...` also reads known legacy spellings such as `master_adjustment`).
-   - Use the reduced file directly as the proposal input instead of rebuilding lists by hand. Surface unparsed rows or consequential contradictions directly to the integrator.
+   - Use the reduced file directly as the proposal input instead of rebuilding lists by hand. Address missing details and conflicts in `resolve_first` before presenting. Include `canonical_id` for `adjust_master` and `ordinary_senses_note` for watchlist or B/C.
    - Cross-check drop-prone items — **chapter-title names, aliases, recurring names, conflicting address forms, and protected exceptions** — against the reduced output. Do NOT create a mandatory rejection ledger for every skipped word, and do NOT treat every absent string as a defect.
    - After approval, filter the reduced data to the decisions the user accepted. For `patch term --novel demo --patch-file <file.jsonl>`, map `new_term` to `add`, `adjust_master` to `update`, `term_source` to `source` and `proposed_target` to `target`. Example line `{"op":"update","source":"星川","target":"Captain Hoshikawa","from_chapter":101}`. If setting `source_variants`, include existing valid aliases. Observed chapters are evidence, never an inferred starting point. Keep open questions on the watchlist.
 8. **Continuity Milestones for `W3`:**
@@ -78,7 +80,7 @@ Keep the proposal in active staging and drive the review Markdown, project commi
 - **Pre-Gate Labeling & Markdown Report:**
   - Label everything explicitly as **proposed** before user sign-off.
   - Use a real sentence and short scene cue for each unresolved meaning. Explain the consequence and recommend a translation in everyday language. Group repeats and surface all consequential changes.
-  - Show all new entries including conditional readings omitted by flat apps. Keep internal labels and commands out of the proposal. Link a readable table when long and discuss real choices in chat.
+  - Show all new entries including conditional readings omitted by flat apps. Keep internal labels and commands out of the proposal. List each item once. Link a readable table when long and discuss real choices in chat.
   - When the user approves verbatim, apply that exact proposal and confirm in chat; if the user edits items, update all dependent projections before delivery.
 
 | Downstream Consumer | Required Content & Projection Discipline |
@@ -111,7 +113,7 @@ If one flat table suffices, preserve existing work. Before RAW0, switch only if 
   - Verify external packages via `python -B untw.py integrity verify-w2-delivery --novel <id> --batch <id> --out-dir <dir> [--w2-decisions <file>] [--out-zip <zip>]` (subsumes legacy `verify-w2-zip`; validates real TBL ZIP packaging when `--out-zip` is used, required files, source match, and representable senses per adapter).
   - Read the generated brief alongside the flat glossary: flat apps apply replacements without full context and can still misrender polysemy — test both senses on a sample or route sensitive passages to Direct.
 - **Same-Workspace Direct (`agent_direct`):**
-  - Uses local source, active brief, and live project knowledge directly. **Do NOT generate or require `lane_b_contract.json`, dummy source copies to fill a package, contract-hash-as-glossary, or external verified delivery before running Direct.**
+  - Uses local source, active brief, and live project knowledge directly. **Do NOT generate or require `lane_b_contract.json`, dummy source copies to fill a package, contract-hash-as-glossary, or external verified delivery before running Direct.** After approval, `integrity project-w2-delivery --adapter agent_direct` builds the brief in a fresh delivery directory. Only successful `integrity verify-w2-delivery --w2-decisions <approved table>` with the same novel, batch and directory records `delivery_id` and advances to W3. Check B/C, CAST and actual W3 input after every change.
   - When transferring work to another host/device, include the actual content that host lacks.
 - **Inspect What the Translator Actually Receives:** On initial delivery, after any decision change, or after switching lanes, open the emitted output (glossary/brief/sample window) and confirm that the intended meanings, conditions, and `Branch C` guidance actually arrive at the translation point — never infer delivery from item counts or synthetic receipts.
 - **CAST & Exact-Text Lookup Rules:**
@@ -128,3 +130,9 @@ Main translates flat new_term → add and adjust_master → update after source 
 ```
 
 At W2 sign-off state the selected route, direct translation or external app. Ask only if unresolved.
+
+Only add attested aliases with the same meaning and rendering. Retain valid older variants absent here. Separate differing honorifics, titles, model generations and short names. Show revised existing entries first. Require deprecated_targets (stale_target, replacement, source_exact, rationale) only for obsolete targets. Keep valid intervals in uses. Write one clean remark. Apply add/update after approval. Finish W2 and recommend a fresh W3 session without batch close.
+
+When characters, titles or groups recur, check notes against the scene and S01 before external delivery, adding only missing approved forms of address, narrative voice or number applicable then, without future events or forcing entire notes through a guard.
+
+Before compaction, record open questions by chapter, scene, options and status in the current draft or one staging note if needed. On resume reconcile each until resolved or escalated.

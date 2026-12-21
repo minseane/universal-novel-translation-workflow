@@ -2204,8 +2204,8 @@ def cmd_glossary_query(args: Any, workspace: Path) -> dict[str, Any]:
         candidates = [str(t.get("source", ""))] + [str(v) for v in t.get("source_variants", [])] + [str(t.get("target", ""))] + [r["target"] for r in t.get("uses",[])]
         hit = False
         if text_haystack is not None:
-            from core.workflow.adapters._base import reading_text
-            if any(cand and cand in reading_text(text_haystack) for cand in candidates):
+            from core.workflow.adapters._base import term_text
+            if any(cand and cand in term_text(cand, text_haystack) for cand in candidates):
                 hit = True
         elif query_str:
             q_low = query_str.lower()
@@ -2288,7 +2288,7 @@ def cmd_start(workspace, args):
         if not adapter or (adapter=="agent_direct") != (lane=="agent_direct"):
             raise cm.UNTWError(cm.EXIT_USAGE,"LANE_ADAPTER_MISMATCH",lane)
         entry = dict(batch_id=bid, edition_id=edition, chapter_range=dict(start=r["start"],end=r["end"]))
-        state = dict(schema_version=3, novel_id=nd.name, **entry, stage="W1",
+        state = dict(schema_version=3, novel_id=nd.name, **entry, stage="W1", updated_at=cm.utc_now_iso(),
                      w3_lane=lane,w3_adapter=adapter,active_chapters=list(range(r["start"],r["end"]+1)),
                      chapters={})
         cm.commit_files(nd,nd/"history",operation="batch.start",created_dirs=[bd],batch_id=bid,
@@ -2317,10 +2317,15 @@ def cmd_recover(workspace,args):
 def cmd_resume(workspace,args):
     bd = cm.get_batch_dir(cm.get_novel_dir(workspace,args.novel),args.batch)
     nd = bd.parents[1]
+    warnings = list(cm.drive_issues(nd))
+    if not (bd/"BATCH_STATE.json").exists():
+        warnings.extend(cm.drive_issues(bd, {}))
+        if any("BATCH_STATE.json" in w for w in warnings) or (not (bd/"Reader_CURRENT.txt").is_file() and warnings):
+            raise cm.UNTWError(cm.EXIT_CONFLICT, "CHECK_DRIVE_COPY", " | ".join(warnings))
     if not (bd/"BATCH_STATE.json").exists() and (bd/"Reader_CURRENT.txt").is_file():
         profile = cm.load_novel_profile(workspace,nd)
         parts = cm.reader_chapters(nd,profile,None,batch_id=bd.name)
-        return dict(batch_id=bd.name,edition=profile["primary_edition_id"],
+        return dict(batch_id=bd.name,warnings=warnings,edition=profile["primary_edition_id"],
                     chapters=[x.chapter_num for x in parts],existing=[name for name in
                     ("Reader_CURRENT.txt","staging/W4.txt","SOURCE_CLEAN.txt") if (bd/name).is_file()],
                     pending=[str(p) for p in cm.pending_intents(nd)])
@@ -2328,7 +2333,8 @@ def cmd_resume(workspace,args):
     actual = [name for name in ("SOURCE_CLEAN.txt","RAW0.txt","Reader_CURRENT.txt","staging/W4.txt",
                "staging/w3_newterms_merged.json") if (bd/name).is_file()]
     pending = [str(p) for p in cm.pending_intents(nd)]
-    result = dict(batch_id=bd.name, edition=state["edition_id"], stage=state.get("stage"),
+    warnings.extend(cm.drive_issues(bd, state))
+    result = dict(batch_id=bd.name, edition=state["edition_id"], stage=state.get("stage"), warnings=warnings,
                   existing=actual, notes=state.get("notes"), pending=pending)
     chunks = state.get("w3_chunks", [])
     if (getattr(args, "json", False) and not getattr(args, "verbose", False)
@@ -2351,7 +2357,9 @@ def cmd_close(workspace,args):
             raise cm.UNTWError(cm.EXIT_CONFLICT,"DRAFT_PENDING","Resolve the unfinished W4 draft first")
         if args.completed=="reader" and not (bd/"Reader_CURRENT.txt").is_file():
             raise cm.UNTWError(cm.EXIT_CONFLICT,"READER_MISSING",str(bd))
-        state.update(stage="CLOSED",completed=args.completed)
+        if state.get("stage") == "CLOSED" and state.get("completed") == args.completed:
+            return dict(batch_id=bd.name,closed=args.completed)
+        state.update(stage="CLOSED",completed=args.completed,updated_at=cm.utc_now_iso())
         cm.commit_files(nd,bd/"history",operation="batch.close",batch_id=bd.name,
               targets=[(bp,cm.dump_json_bytes(state))],expected_before=expected)
         return dict(batch_id=bd.name,closed=args.completed)
@@ -2509,7 +2517,9 @@ def cmd_check_source(args: Any, workspace: Path) -> dict[str, Any]:
             if before[sc]!=sc_sha or bstate.get("active_chapters")!=active_chapters:
                 raise c.UNTWError(c.EXIT_CONFLICT,"SOURCE_LOCKED","Review existing work before changing source")
             return dict(status="NOOP",active_chapters=active_chapters,source_clean_sha=sc_sha)
-        bstate.update(active_chapters=active_chapters,source_clean_sha=sc_sha,stage="W1",excluded_chapters=sorted(excluded),exclude_reason=args.reason)
+        changes = dict(active_chapters=active_chapters,source_clean_sha=sc_sha,stage="W1",excluded_chapters=sorted(excluded),exclude_reason=args.reason)
+        if bstate | changes != bstate:
+            bstate.update(changes,updated_at=c.utc_now_iso())
         targets=[(sc,utf8_bytes),(bp,c.dump_json_bytes(bstate))]
         if args.build_map:
             prior = {(row["edition_id"], int(row["canonical_chapter"])): row for row in c.load_chapter_map(nd)}
@@ -2752,7 +2762,7 @@ def cmd_slice_window(workspace,args):
     if any(n not in state["active_chapters"] or n not in src for n in wanted):
         raise cm.UNTWError(cm.EXIT_CONFLICT,"CHAPTER_NOT_IN_BATCH",str(wanted))
     rows = {}
-    from core.workflow.adapters._base import reading_text
+    from core.workflow.adapters._base import term_text
     w4 = args.mode in ("w4-semantic","w4-native")
     target = cm.indexed_chapters(cm.read_bytes_strict(cm.w4_target(bd)),profile) if w4 else {}
     scope = cm.draft_scope(bd) if w4 else None
@@ -2765,8 +2775,9 @@ def cmd_slice_window(workspace,args):
         pack = dict(guidance='Read only for fluency, repetition, address, gender and logic. Cite passage and chapter. Never edit glossary or invent IP names.',
                     chapters={n:dict(target=target[n].raw_bytes.decode(),target_line=target[n].start_line) for n in order})
         out.mkdir(parents=True,exist_ok=False)
-        cm.atomic_write_bytes(out/"window.json",cm.dump_json_bytes(pack),expected_before=None)
-        return dict(out=str(out/"window.json"),chapters=order,mode=args.mode)
+        data = cm.dump_json_bytes(pack)
+        cm.atomic_write_bytes(out/"window.json",data,expected_before=None)
+        return dict(out=str(out/"window.json"),chapters=order,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()))
     terms = cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"]
     records = scoped_notes(cm.read_negative_keep(workspace,nd),state,wanted)
     watch = state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
@@ -2785,7 +2796,7 @@ def cmd_slice_window(workspace,args):
                 for old in old_names(term, row["target"], names):
                     row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {term.get('remark','')}")
                 labels = [term["target"], *(u["target"] for u in term.get("uses",[]))]
-                if not any(v and v in reading_text(row["source"]) for v in [term["source"],*term.get("source_variants",[])]) and any(v and v in row["target"] for v in labels):
+                if not any(v and v in term_text(v, row["source"]) for v in [term["source"],*term.get("source_variants",[])]) and any(v and v in row["target"] for v in labels):
                     hint = "Compare target in context · "+term["source"]+" → "+term["target"]+" "+str(term.get("remark") or "")
                     if hint not in row["terms"]:
                         row["terms"].append(hint)
@@ -2820,8 +2831,9 @@ def cmd_slice_window(workspace,args):
         data = _radar_rows(cm.check_input_path(args.radar, workspace, novel_id=nd.name))
         pack["radar"] = [r for r in data if r.get("chapter_id") in wanted or r.get("chapter_id") is None]
     out.mkdir(parents=True,exist_ok=False)
-    cm.atomic_write_bytes(out/"window.json",cm.dump_json_bytes(pack),expected_before=None)
-    return dict(out=str(out/"window.json"),chapters=wanted,mode=args.mode)
+    data = cm.dump_json_bytes(pack)
+    cm.atomic_write_bytes(out/"window.json",data,expected_before=None)
+    return dict(out=str(out/"window.json"),chapters=wanted,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()))
 
 
 def cmd_reduce_staging(workspace,args):
@@ -2847,6 +2859,17 @@ def cmd_reduce_staging(workspace,args):
                     unresolved.append(dict(file=file.name,unknown=row))
                 else:
                     from core.workflow.helpers.terms import interval
+                    # Missing details need review, but the proposal can still conflict.
+                    missing = []
+                    if (row["op"] == "watchlist" or any(obj.get("branch") in ("B", "C") for obj in (row, term))):
+                        if not any(isinstance(obj.get(k), str) and obj[k].strip() for obj in (row, term)
+                                   for k in ("ordinary_senses_note", "condition", "context_condition")):
+                            missing.append("ordinary_senses_note")
+                    if row["op"] == "adjust_master" and not any(
+                            isinstance(obj.get("canonical_id"), str) and obj["canonical_id"].strip() for obj in (row, term)):
+                        missing.append("canonical_id")
+                    if missing:
+                        unresolved.append(dict(file=file.name, source=key[0], missing=missing))
                     lo,hi = interval({**row, **term})
                     prior = seen.setdefault(key, [])
                     for start,stop,other in prior:
@@ -2888,7 +2911,7 @@ def cmd_switch_w3_lane(workspace,args):
         if state.get("w3_adapter")!=adapter or state.get("w3_lane")!=args.lane:
             for key in ("delivery_id","delivery_files","w3_merged_sha"):
                 state.pop(key,None)
-            state.update(w3_lane=args.lane,w3_adapter=adapter)
+            state.update(w3_lane=args.lane,w3_adapter=adapter,updated_at=cm.utc_now_iso())
             cm.atomic_write_json(bd/"BATCH_STATE.json",state)
         return dict(adapter=adapter,existing=state.get("w3_chunks",[]))
 
@@ -3076,16 +3099,18 @@ def cmd_w3_next(workspace,args):
         content = "\n\n".join(["# Shared brief\n../"+prefix.name, "## Preceding passage, context only\n"+context,
                              "## Scene glossary\n"+"\n".join(inputs["terms"])+notes,
                              "## Translate this section\n"+inputs["source"],"## Following passage, context only\n"+following])
-        cm.atomic_write_bytes(file,content.encode(),expected_before=None)
+        pack_bytes = content.encode()
+        cm.atomic_write_bytes(file,pack_bytes,expected_before=None)
         chunk.update(output_relpath=(folder/"translation.txt").relative_to(bd).as_posix(),
-                     input_sha=cm.sha256_bytes(cm.dump_json_bytes(inputs)),pack_sha=cm.sha256_file(file),
+                     input_sha=cm.sha256_bytes(cm.dump_json_bytes(inputs)),pack_sha=cm.sha256_bytes(pack_bytes),
                      prefix=prefix.relative_to(bd).as_posix())
         if old:
             chunks.remove(old)
         chunks.append(chunk)
+        state["updated_at"] = cm.utc_now_iso()
         state.pop("w3_merged_sha",None)
         cm.atomic_write_json(bd/"BATCH_STATE.json",state)
-        return dict(pack=str(file),prefix=str(prefix),output=str(bd/chunk["output_relpath"]),chapters=selected)
+        return dict(pack=str(file),size_bytes=len(pack_bytes),text_chars=len(content),prefix=str(prefix),output=str(bd/chunk["output_relpath"]),chapters=selected)
 
 
 def cmd_w3_record(workspace,args):

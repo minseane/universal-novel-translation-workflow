@@ -160,9 +160,11 @@ def scan_chapter_pair(
     word_spaced = bool(eff.get("target_word_spaced", dst_script not in {"cjk_han", "japanese", "thai"}))
     min_ratio_chars = int(eff.get("min_ratio_chars", 80))
 
-    from core.workflow.adapters._base import reading_text
+    from core.workflow.adapters._base import reading_text, term_text
     from core.workflow.helpers.inline_notes import without_note_markup
     src_nfc = unicodedata.normalize("NFC", source_text)
+    raw_source = src_nfc
+    raw_body = "\n".join(raw_source.splitlines()[1:])
     if src_base == "ja":
         src_nfc = reading_text(src_nfc)
     rdr_nfc = unicodedata.normalize("NFC", reader_text)
@@ -395,8 +397,9 @@ def scan_chapter_pair(
     context = target_context(master_terms, dst_body, profile)
     dst_body_folded, _, active_targets = context
     active_sources = {a for t in master_terms for raw in _term_aliases(t)
-                      if (a := unicodedata.normalize("NFC", raw)) in src_body}
-    folded_pairs = [(sp, _fold_for_lang(dp, dst_lang)) for sp, dp in aligned_pairs or ()]
+                      if (a := unicodedata.normalize("NFC", raw)) in term_text(a, raw_body)}
+    raw_paras = [ln.strip() for ln in raw_body.splitlines() if ln.strip()]
+    folded_pairs = [(sp, _fold_for_lang(dp, dst_lang)) for sp, dp in zip(raw_paras, dst_paras)]
     target_inflected = bool(eff.get("target_inflected", False))
     for term in master_terms:
         for old in old_names(term, dst_body, context):
@@ -414,7 +417,7 @@ def scan_chapter_pair(
                 found_exception = False
                 for sp_ln, dp_ln in folded_pairs:
                     if uncovered(stale_folded, dp_ln, active_targets):
-                        if uncovered(src_exact, sp_ln, active_sources):
+                        if uncovered(src_exact, term_text(src_exact, sp_ln), active_sources):
                             found_blocking = True
                         else:
                             found_exception = True
@@ -431,7 +434,7 @@ def scan_chapter_pair(
                         f"Term {stale_t!r} appears in paragraph without paired source {src_exact!r}; treated as SOURCE-EXPLICIT EXCEPTION",
                     )
             else:
-                if uncovered(src_exact, src_body, active_sources):
+                if uncovered(src_exact, term_text(src_exact, raw_body), active_sources):
                     _add(
                         "deprecated_target_resurfaced",
                         "warning",
@@ -447,7 +450,7 @@ def scan_chapter_pair(
     # 9. W4 Watchlist triggers
     for w in normalize_watch(watchlist):
         key = w["term_source"]
-        if any(term_matches_in_text(v,src_nfc) for v in [key,*w.get("source_variants",[])] if v):
+        if any(term_matches_in_text(v,raw_source) for v in [key,*w.get("source_variants",[])] if v):
             _add("w4_watchlist_hit", "warning", f"Branch {w.get('branch','?')} term {key!r} · verify {w.get('expected_target','')!r} in context")
 
     # 10. Intra-lingual RAW0 <-> Reader alignment safety check
@@ -473,15 +476,17 @@ def scan_chapter_pair(
             if al:
                 active_alias_specs.append((al, dst_t))
     active_alias_specs.sort(key=lambda x: (-len(x[0]), x[0], x[1]))
-    covered_spans: list[tuple[int, int]] = []
+    spans_by_view = {True: [], False: []}
     seen_lm_missing: set[tuple[str, str]] = set()
     for al, dst_t in active_alias_specs:
-        if not term_matches_in_text(al,src_body):
+        view = term_text(al, raw_body)
+        covered_spans = spans_by_view[view is raw_body]
+        if not term_matches_in_text(al, view):
             continue
         pos = 0
         uncovered_hit = False
         while True:
-            idx = src_body.find(al, pos)
+            idx = view.find(al, pos)
             if idx < 0:
                 break
             end_idx = idx + len(al)
@@ -516,14 +521,14 @@ def scan_chapter_pair(
             for x in [term.get("source", ""), *(term.get("source_variants") or [])]
         ]
         aliases = [a for a in aliases if a]
-        if aliases and not any(term_matches_in_text(a,src_nfc) for a in aliases):
+        if aliases and not any(term_matches_in_text(a,raw_source) for a in aliases):
             other_text = dst_body_folded
             if grounded_phrases is None:
                 grounded_phrases = []
                 for longer in master_terms:
                     phrase = _fold_for_lang(str(longer.get("target") or ""),dst_lang)
                     if (phrase and phrase in dst_body_folded and longer.get("decision_status","approved")=="approved"
-                        and any(v and term_matches_in_text(v,src_nfc) for v in [longer.get("source"),*longer.get("source_variants",[])])):
+                        and any(v and term_matches_in_text(v,raw_source) for v in [longer.get("source"),*longer.get("source_variants",[])])):
                         grounded_phrases.append(phrase)
             for phrase in grounded_phrases:
                 if dst_f in phrase:
@@ -599,6 +604,8 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
     if getattr(args,"draft",False) and not (bd/"staging/W4.txt").is_file():
         raise c.UNTWError(c.EXIT_CONFLICT,"DRAFT_MISSING","Begin W4 before scanning a draft")
     reader = next((c.assert_no_junction_escape(bd/name,nd) for name in ("staging/W4.txt","Reader_CURRENT.txt","RAW0.txt") if (bd/name).is_file()),bd/"Reader_CURRENT.txt")
+    if reader.name == "RAW0.txt" and c.reader_interrupted(bd,bstate):
+        raise c.UNTWError(c.EXIT_CONFLICT,"READER_MISSING",str(bd/"Reader_CURRENT.txt"))
     rdr_bytes = c.read_bytes_strict(reader)
     if not src_bytes.strip() or not rdr_bytes.strip():
         raise c.UNTWError(c.EXIT_IO, "EMPTY_RADAR_INPUT", "SOURCE_CLEAN.txt or Reader_CURRENT.txt is empty.")
@@ -680,13 +687,15 @@ def _compile_sweep_patterns(pat_obj: dict[str, Any], pat_path: Path) -> tuple[st
                 flags = 0 if bool(item.get("case_sensitive", False)) else re.IGNORECASE
             else:
                 raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Invalid pattern entry at {prefix}[{idx}]")
-            if not raw_rx:
+            if not raw_rx.strip():
                 raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Empty regex at {prefix}[{idx}]")
             try:
                 rx = re.compile(raw_rx, flags)
             except re.error as exc:
                 raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Invalid regex in {pid!r}: {exc}") from exc
-            if rx.search("") is not None:
+            if rx.fullmatch(" "):
+                raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Bare space match forbidden ({pid!r})")
+            if any(m.start() == m.end() for probe in ("", "a 字", "1") for m in rx.finditer(probe)):
                 raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", f"Zero-width sweep pattern forbidden ({pid!r}): {raw_rx!r}")
             compiled.append((pid, rx))
         return compiled
@@ -706,6 +715,8 @@ def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
         pat_obj = c.read_json_file(pat_p)
     else:
         pat_p = Path("inline")
+        if any(not pat.strip() for pat in args.pattern):
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_SWEEP_PATTERN", "Blank sweep pattern")
         values = [pat if args.regex else re.escape(pat) for pat in args.pattern]
         pat_obj = dict(source_patterns=values,direction="target_to_source_reverse") if args.side=="source" else dict(patterns=values)
     if not isinstance(pat_obj, dict):
@@ -859,7 +870,8 @@ def cmd_sweep_family(args: Any, workspace: Path) -> dict[str, Any]:
                     line=hit["abs_line"], text=hit["matched_text"], context=hit["context"]))
         hits=[h for h in hits if h["chapter_id"] in requested]
     if not scan_source_reverse:
-        guards=c.read_negative_keep(workspace,nd)
+        state = c.load_batch_state(workspace,bd) if (bd/"BATCH_STATE.json").exists() else {}
+        guards = scoped_notes(c.read_negative_keep(workspace,nd),state)
         loci={sp.chapter_num:c.protected_spans(guards,sp) for sp in rdr_spans}
         lines={sp.chapter_num:c.physical_lines(sp.normalized_text) for sp in rdr_spans}
         for hit in hits:

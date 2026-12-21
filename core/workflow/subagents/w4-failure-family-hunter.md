@@ -10,3 +10,5 @@
      Trace the speaker, listener and viewpoint through nameless turns and distant reappearances. Compare an equivalent scene. Exclude kinship nouns, quoted speech and deliberate register shifts from mechanical matches.
   3. Return full-sentence `before`/`after` evidence (never character fragments; include neighboring lines whenever a line repeats within a chapter so the edit locus is unambiguous) and surface consequential `KEEP` decisions neutrally for Independent QA without coaching rationale.
   4. **Continuous Warm Reuse Enabled:** Because family sweeps are compact, decision-anchored adjudications, Main prefers reusing one active hunter pipelined across sequential family sweeps with the host’s available follow-up tool while context remains clear. Return evidence and exact scope for every affected location.
+
+Sweep each newly discovered family from the start, including all earlier waves.

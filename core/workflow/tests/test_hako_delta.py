@@ -1145,3 +1145,219 @@ class TestHakoDeltaAndReconcile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPacketChain(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import MagicMock, patch
+        from contextlib import ExitStack
+        h = hako_pub
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        nd = self.nd = self.root / "novels/demo"
+        nd.mkdir(parents=True)
+        self.jobs = dict(novel="demo", site=SITE, category="convert", series="2", book="3",
+                         expires="2099-01-01T00:00:00+00:00")
+        books, titles = {"3": ["7","8"], "4": []}, {"3":"One","4":"Two"}
+        content = "<p>" + "A long opening paragraph. " * 10 + "</p><p>The old word stays here.</p>"
+        rows = {cid:dict(chapter_id=cid,title="Title "+cid,content=content,complete="1") for cid in books["3"]}
+        server=_FakeHakoServer(series_id="2",books=books,titles=titles,rows=rows)
+        self.books,self.rows=server.books,server.rows
+        request,old_get,old_post=server.request,server._get,server._post
+        ledger = h.load_hako_ledger(nd, novel_id="demo", base_url=SITE)
+        ledger.update(series_id="2", book_id="3", chapters={x:dict(chapter_id=x,book_id="3") for x in ("7","8")})
+        h.save_hako_ledger(nd,ledger)
+        self.request = request
+        self.posts = []
+        def get(*a,**kw):
+            r=old_get(*a,**kw)
+            if not hasattr(r,"headers"):
+                r.headers={}
+            return r
+        def post(url,**kw):
+            self.posts.append(url.split("/")[-1])
+            if url.endswith("/store") or url.endswith("/batch-store"):
+                cid = str(90+len(self.posts))
+                self.books["3"].append(cid)
+                if url.endswith("/batch-store"):
+                    title, body = kw["multipart"]["chapters_file"]["buffer"].decode().strip().splitlines()
+                    self.rows[cid] = dict(chapter_id=cid, title=title[4:], complete="1", content=f"<p>{body}</p>")
+                    return Obj(status=200,headers={},text=lambda:"")
+                fields=kw["form"]
+                self.rows[cid] = dict(chapter_id=cid,title=fields["title"],complete="1",content=fields["content"])
+                return Obj(status=302,headers={"location":f"/action/chapter/{cid}/edit"})
+            return old_post(url,**kw)
+        request.get.side_effect=get
+        request.post.side_effect=post
+        browser=MagicMock()
+        self.launch=browser.chromium.launch_persistent_context
+        self.launch.return_value.request=request
+        module=MagicMock()
+        module.sync_playwright.return_value.__enter__.return_value=browser
+        stack.enter_context(patch.object(h,"importlib",Obj(import_module=lambda name: module)))
+        stack.enter_context(patch.object(h,"require_playwright_or_fail"))
+        stack.enter_context(patch.object(h,"load_hako_config",return_value=dict(
+            base_url=SITE,browser_profile_dir=str(self.root),delay_min_sec=.001,delay_max_sec=.001)))
+        self.sleep=stack.enter_context(patch.object(h.time,"sleep"))
+        stack.enter_context(patch.object(h.c,"get_novel_dir",return_value=nd))
+        stack.enter_context(patch.object(h.c,"novel_commit_lock",return_value=MagicMock()))
+        stack.enter_context(patch.object(h,"_profile_lock",return_value=MagicMock()))
+
+    def write(self,name,**kw):
+        path=self.nd/"staging"/name/("update.json" if "items" in kw else "request.json")
+        path.parent.mkdir(exist_ok=True,parents=True)
+        path.write_bytes(json.dumps({**self.jobs,"run":name,**kw}).encode())
+        return path
+
+    def call(self,*names,apply=False,sync=False):
+        flags=["sync" if sync else "manage","--novel","demo","--site",SITE]
+        for name in names:
+            flags.extend(["--packet",name])
+        if apply:
+            flags.append("--apply")
+        return hako_pub._run_http(self.root,hako_pub.build_parser().parse_args(flags))
+
+    def prepare(self):
+        for name in ("a","b"):
+            self.write(name,op="batch",rows=[dict(title=name,text="Body "+name)])
+        self.write("c",op="create",title="c",content='<p>Text <img src="https://example.org/a.png"></p>')
+        self.call("a","b","c")
+        self.assertEqual(self.posts,[])
+        self.launch.reset_mock()
+
+    def test_append_chain_and_inspect(self):
+        h=hako_pub
+        args=h.build_parser().parse_args(["inspect","--site",SITE,"--series","2","--category","convert"])
+        self.assertEqual(h._run_http(self.root,args),dict(status="OK",books=["3","4"]))
+        self.prepare()
+        result=self.call("a","b","c",apply=True)
+        self.assertEqual(self.launch.call_count,1)
+        self.assertEqual(self.posts,["batch-store","batch-store","store"])
+        self.assertEqual([r["status"] for r in result["packets"]],["OK"]*3)
+        self.assertEqual(self.books["3"],["7","8","91","92","93"])
+        with self.assertRaises(h.HakoPublishError):
+            self.call("a","b","c",apply=True)
+        self.assertEqual(len(self.posts),3)
+
+    def test_edit_chain(self):
+        for cid,row in self.rows.items():
+            self.write(cid,op="edit",id=cid,before_sha256=hako_pub._digest(row),
+                       edits=[["old word","new word"]],reason="fix")
+        self.call("7","8")
+        self.launch.reset_mock()
+        self.call("7","8",apply=True)
+        self.assertEqual((self.launch.call_count,self.posts),(1,["update","update"]))
+
+    def test_sync_chain(self):
+        for cid,row in self.rows.items():
+            item=dict(chapter_num=int(cid),before=row,after=dict(row,content=row["content"].replace("old word","new word")),
+                      edits=[["old word","new word"]],reason="fix",allow_title=False)
+            self.write(cid,items=[item],purpose="update",owner="self",order_sha256=hako_pub._digest([["3","4"],["7","8"]]))
+        self.call("7","8",sync=True,apply=True)
+        self.assertEqual((self.launch.call_count,self.posts),(1,["update","update"]))
+
+    def test_drift_and_preflight(self):
+        self.prepare()
+        path=self.nd/"staging/b/prepared.json"
+        doc=json.loads(path.read_bytes())
+        for key,value in [("book","4"),("expires","2000-01-01T00:00:00+00:00"),("op","delete")]:
+            path.write_bytes(json.dumps(dict(doc,request={**doc["request"],key:value})).encode())
+            with self.assertRaises(hako_pub.HakoPublishError):
+                self.call("a","b",apply=True)
+        path.write_bytes(json.dumps(doc).encode())
+        self.books["3"].reverse()
+        with self.assertRaises(hako_pub.HakoPublishError):
+            self.call("a","b",apply=True)
+        self.assertEqual(self.posts,[])
+
+    def test_lagged_read_and_changed_next_packet(self):
+        from unittest.mock import patch
+        h=hako_pub
+        self.prepare()
+        original=h._admin_snapshot
+        snapshots=[]
+        def lag(*args):
+            if self.posts and not snapshots:
+                snapshots.append(True)
+                path=self.nd/"staging/b/prepared.json"
+                path.write_bytes(path.read_bytes()+b" ")
+                return json.loads((self.nd/"staging/a/prepared.json").read_bytes())["state"],""
+            return original(*args)
+        with patch.object(h,"_admin_snapshot",lag), self.assertRaises(h.HakoPublishError) as caught:
+            self.call("a","b","c",apply=True)
+        self.sleep.assert_any_call(2)
+        self.assertEqual(caught.exception.code,"HAKO_PACKET_CHANGED")
+        self.assertEqual([p["status"] for p in caught.exception.details["packets"]],["OK","NOT_RUN","NOT_RUN"])
+        self.assertEqual(self.posts,["batch-store"])
+
+    def test_uncertain_write_stays_pending(self):
+        self.prepare()
+        original=self.request.post.side_effect
+        def lost(*args,**kw):
+            original(*args,**kw)
+            raise TimeoutError()
+        self.request.post.side_effect=lost
+        for _ in range(2):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                self.call("a","b",apply=True)
+        self.assertTrue(hako_pub.load_hako_ledger(self.nd,novel_id="demo")["admin_runs"]["a"]["pending"])
+        self.assertEqual(len(self.posts),1)
+
+    def test_html_text_only_and_safe_paths(self):
+        same=hako_pub._same_created_html
+        self.assertTrue(same('<p id="1">&quot;don&#x27;t&quot;</p>',"""<p>"don&apos;t"</p>"""))
+        for raw,expected in [("&amp;#x27;","'"),('<img alt="&apos;">',"""<img alt="'">"""),("a","b"),("<p>a</p>","a")]:
+            self.assertFalse(same(raw,expected))
+        for text in ("   *** Chapter","[note7]",'<img src="X">'):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.batch_txt([("Title",text)])
+
+        for bad in ("novels/demo/publish/hako_ledger.json","../outside"):
+            with self.assertRaises(c.UNTWError):
+                c.assert_no_junction_escape(Path(bad),self.nd)
+        for good in ("publish/hako_ledger.json","novels/demo_extra/ledger.json"):
+            self.assertEqual(c.assert_no_junction_escape(Path(good),self.nd),self.nd/good)
+            self.assertEqual(c.assert_no_junction_escape(self.nd/good,self.nd),self.nd/good)
+
+    def test_cleanup_failure_never_replays(self):
+        from unittest.mock import patch
+        h=hako_pub
+        self.prepare()
+        with patch.object(h, "_scrub_manage_files", side_effect=OSError()), self.assertRaises(h.HakoPublishError) as err:
+            self.call("a","b",apply=True)
+        self.assertTrue(err.exception.details["verified_saved"])
+        self.assertEqual(err.exception.details["packets"][0]["status"],"VERIFIED_CLEANUP_FAILED")
+        with self.assertRaises(h.HakoPublishError):
+            self.call("a","b",apply=True)
+        self.assertEqual(self.posts,["batch-store"])
+
+    def test_outside_append_duplicate_and_no_replay(self):
+        from unittest.mock import patch
+        h=hako_pub
+        self.write("first",op="create",title="same",content="<p>A</p>")
+        self.write("second",op="create",title="same",content="<p>B</p>")
+        with self.assertRaises(h.HakoPublishError):
+            self.call("first","second")
+        self.prepare()
+        orig=h._verify_admin
+        def outside(*a):
+            result=orig(*a)
+            self.books["3"].append("8877")
+            return result
+        with patch.object(h,"_verify_admin",outside), self.assertRaises(h.HakoPublishError) as caught:
+            self.call("a","b",apply=True)
+        self.assertEqual(caught.exception.code,"HAKO_ORDER_DRIFT")
+        self.assertEqual(len(self.posts),1)
+
+    def test_429_on_batch_stops(self):
+        self.prepare()
+        self.request.post.side_effect=lambda *a,**kw: Obj(status=429,headers={"retry-after":"120"})
+        with self.assertRaises(hako_pub.HakoPublishError) as caught:
+            self.call("a","b",apply=True)
+        self.assertEqual(self.request.post.call_count,1)
+        from datetime import datetime, timezone
+        self.assertEqual(caught.exception.code,"HAKO_RATE_LIMIT")
+        when=datetime.fromisoformat(caught.exception.details["retry_after"])
+        self.assertAlmostEqual((when-datetime.now(timezone.utc)).total_seconds(),120,delta=5)
+        self.assertIn("Retry-After",str(caught.exception))

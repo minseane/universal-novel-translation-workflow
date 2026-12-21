@@ -1,7 +1,8 @@
 # UNTW CLI Interface & Exit-Code Contract (`v1.5.0`)
 
-batch probe-source --source FILE --novel ID --chapters 1,3 checks the profile before batch creation. check-source writes only with --build-map. radar sweep-family --side reader supports --regex --limit --offset. W5 --use-publish-index applies confirmed local display labels. Remote publish undo requires separate authority. Prefer UTF-8 --patch-file in PowerShell 5.1.
+batch probe-source --source FILE --novel ID --chapters 1,3 checks the profile before batch creation. check-source writes only with --build-map. radar sweep-family --side reader supports --regex --limit --offset. W5 --use-publish-index applies confirmed local display labels. Remote publish undo requires separate authority.
 
+In PowerShell 5.1 prefer UTF-8 files and `--patch-file` where supported, or pipe a here-string to `python -X utf8 -B -`. Set `$OutputEncoding = [Text.UTF8Encoding]::new($false)` first in a non-UTF-8 child shell and check `$LASTEXITCODE` immediately after each native command.
 
 In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order.
 
@@ -63,7 +64,7 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 | `core-hydration-zip` | `--action <build\|extract\|check-live-manifest> [--zip <path>] [--target-dir <dir>] [--live-system-versions <path>]` | Build only from verified tracked files and their manifest. Use a new workspace ZIP path or refresh the default cache. Extract into a clean empty directory using an independently trusted manifest. Supply `core/WORKSPACE.json` separately. Recheck runtime bytes before writing. For stale, incomplete or interrupted copies, start again in a fresh folder. |
 | `project-w2-delivery` | `--novel --batch --out-dir [--adapter --adapter-config --style-file]` | Use a new folder under deliveries. Choose the adapter for the selected app, or agent_direct for the brief. Custom defaults to novels/<id>/custom_adapter.json unless --adapter-config is supplied. |
 | `verify-w2-delivery` | `--novel --batch --out-dir [--w2-decisions] [--zip ZIP]` | Compare actual files. For external apps, use `--out-zip NEW` instead of --zip to package them. A valid ZIP does not establish app import. |
-| `validate-w3-chunk` | `--novel --batch --chunk-id --output [--newterms]` | Check the assigned translation without recording it. |
+| `validate-w3-chunk` | `--novel --batch --chunk-id (--output or --candidate-file PATH/-) [--newterms]` | Check the assigned translation without recording it. |
 | `merge-w3-direct` | `--novel --batch` | Join verified translations in source order. Inspect seams, conflicts and new terms before intake. |
 | `intake-raw0` | `--novel --batch --raw0 [--delivery-id] [--origin]` | Supply the verified delivery ID for app output. Direct checks the exact merged file. Check order, body, language and delivery. Preserve RAW0 and leave CURRENT untouched. |
 | `upgrade-zip` / `upgrade-recover` | `--zip [--base-dir --check-only --allow-retire]` / `--patch-id` | Follow UPGRADE.md. Inspect the pending journal before recovery. |
@@ -191,3 +192,20 @@ Hako · publish manage · request.json — combine one operation below with site
 {"op":"edit","id":"71","before_sha256":"<editor digest>","reason":"Typo","edits":[["old","new"]]}
 {"op":"delete","ids":["71","72"],"expected_order":["71","72","73"],"expected_titles":{"71":"C1","72":"C2"},"reason":"Duplicates"}
 ```
+
+- patch term --update --clear-source-variants clears all aliases on one term. Never combine with alias, scope, file or stdin.
+- An adjacent duplicate stops the edit. Inspect --check-only and SOURCE. For intentional repetition use "confirm_adjacent_duplicate": true only on that single apply-reader edit.
+- validate-w3-chunk accepts a candidate inside this batch’s staging directory or stdin (-). w3-record requires the assigned output.
+- exports_dir with --batch is batches/<id>/exports/<fresh-name>/ under the novel. Across batches use novels/<id>/exports/<fresh-name>/. Keep the same relative paths on Drive.
+
+### Direct · W2 → W3
+
+After approval, `integrity project-w2-delivery --adapter agent_direct` builds the brief in a fresh delivery directory. Only successful `integrity verify-w2-delivery --w2-decisions <approved table>` with the same novel, batch and directory records `delivery_id` and advances to W3. Check B/C, CAST and actual W3 input after every change.
+
+`integrity project-w2-delivery --novel N --batch B --out-dir D --adapter agent_direct`
+
+`integrity verify-w2-delivery --novel N --batch B --out-dir D --w2-decisions decisions.json`
+
+### Hako
+
+`publish inspect --series S --category C` lists volumes only. Specify `--book` for chapters. For one novel, host and existing volume, repeat `--packet A --packet B` in order for `publish manage` (create/batch or edits separately) or `publish sync` (updates). Preview the chain and use `--apply` only after exact approval. On interruption inspect the ledger, reconcile uncertain packets individually and preview the rest again. Never blindly retry. Batch rejects HTML including images, notes and lines starting with `***` after left trim. Use HTML create for structured new chapters, escape text with `quote=False` and read back anchors. Edit published chapters in place.

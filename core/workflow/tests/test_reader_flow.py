@@ -13,6 +13,158 @@ from core.workflow.tests.test_helpers_and_locks import _sample_term
 
 
 class ReaderFlow(unittest.TestCase):
+    def test_export_keeps_projected_interval(self):
+        from core.workflow.helpers.terms import project
+        from core.workflow.adapters._base import contextual_notes
+        term = dict(source="星", target="Star", remark="migrated from legacy · 星 → Star")
+        self.assertFalse(list(contextual_notes([term])))
+        term["remark"] += " · Migrated from historical milestones... · Demo_TERM_001 · chờ Main tra"
+        self.assertFalse(list(contextual_notes([term])))
+        term["remark"] += " · title at school | Prior: Migrated from historical milestones."
+        term["uses"] = [dict(from_chapter=2, condition="name",target="Hoshi")]
+        notes = list(contextual_notes(project([term], chapters=[2])))
+        self.assertIn("C2",notes[0])
+        self.assertIn("name → Hoshi",notes[0])
+        self.assertIn("title at school",notes[0])
+        self.assertNotIn("migrated",notes[0].lower())
+        self.assertIn("legacy",term["remark"])
+
+    def test_brief_skips_plain_remarks_but_keeps_context(self):
+        from core.workflow.helpers.terms import project
+        from core.workflow.adapters._base import contextual_notes
+        history = "Migrated from historical milestones: C001_120_APPROVED_157: Hilichurl -> C121_240_EFFECTIVE_209: Hilichurl"
+        term = dict(source="丘丘人", target="Hilichurl", remark="Previously approved in C1")
+        self.assertEqual(list(contextual_notes([term])), [])
+        term["source_variants"] = ["丘丘"]
+        self.assertFalse(list(contextual_notes([term])))
+        self.assertIn("Aliases: 丘丘", next(contextual_notes([dict(term, pronouns="they")])))
+        term["remark"] = history + " | W2: at night"
+        for fields in (dict(scope="local"), dict(decision_status="branch_b_watchlist"),
+                       dict(decision_status="branch_c_watchlist"), dict(negative_guards=["enemy"])):
+            note = next(contextual_notes([dict(term, **fields)]))
+            self.assertIn("W2: at night", note)
+            self.assertNotIn("milestones", note)
+        for key in ("nicknames", "pronouns", "exceptions", "scene_note", "source_context_short"):
+            self.assertIn("at the festival", next(contextual_notes([dict(term, **{key:"at the festival"})])))
+        term.update(remark=history, uses=[dict(from_chapter=3, condition="leader", target="Chief")])
+        self.assertFalse(list(contextual_notes(project([term], chapters=[2]))))
+        note = next(contextual_notes(project([term], chapters=[3])))
+        self.assertIn("leader → Chief", note)
+        self.assertNotIn("APPROVED_157", note)
+        self.assertEqual(term["remark"], history)
+
+    def test_adjacent_boundaries(self):
+        from core.workflow.helpers import guarded_patch as gp, _common
+        from types import SimpleNamespace
+        def check(old, new, near, distance=1):
+            text = "Title\n" + new + "\n\n" + "Next\n"*(distance-1) + near
+            part = SimpleNamespace(raw_bytes=text.encode(),start_line=1,end_line=3+distance,chapter_num=1)
+            gp._check_adjacent({1:part},{2:old})
+        for length in (12, 20):
+            with self.assertRaises(_common.UNTWError) as exc:
+                check("b"*length,"a"*length,"a"*length,2)
+            self.assertEqual(exc.exception.code,"ADJACENT_DUPLICATE")
+        with self.assertRaises(_common.UNTWError) as exc:
+            check("b"*20,"a"*19+"x","a"*20)
+        self.assertEqual(exc.exception.code,"ADJACENT_DUPLICATE")
+        check("b"*11,"a"*11,"a"*11)
+        check("b"*20,"a"*18+"xx","a"*20)
+        check("a"*10+"b"*10,"a"*20,"a"*20)
+        check("b"*20,"a"*20,"a"*20,3)
+
+    def test_strict_watch_and_minimal_keep(self):
+        from core.workflow.helpers import terms, _common
+        from types import SimpleNamespace
+        row = dict(branch="B", expected_target="Star", ordinary_senses_note="name")
+        for key in ("source","term_cn","term_source"):
+            watch = terms.normalize_watch([{key:"星", **row}], strict=True)
+            self.assertEqual(watch[0]["term_source"], "星")
+        with self.assertRaisesRegex(ValueError, "Conflicting watch"):
+            terms.normalize_watch([dict(row,source="星"),dict(row,term_cn="星",branch="C")], strict=True)
+        part = SimpleNamespace(start_line=1,chapter_num=1,nonempty_before=0,raw_bytes=b"Title\nOK\n")
+        keep = dict(chapter_id=1,scope="line",source_exact="OK",reason="intentional")
+        self.assertEqual(_common.protected_spans([keep],part),[(2,"OK")])
+        part.raw_bytes += b"OK\n"
+        self.assertFalse(_common.protected_spans([keep],part))
+        self.assertEqual(_common.protected_spans([dict(keep,coord_mode="absolute_line",anchor_ref="L3")],part),[(3,"OK")])
+
+    def test_drive_and_adjacent_lines(self):
+        self.start("ja","en","第1章 星\n星が降る。\n第2章 夜\n雨が降った。\n")
+        reader = self.bd/"Reader_CURRENT.txt"
+        tmp = self.bd/"Reader_CURRENT.txt__tmp_w5"
+        original = "Chapter 1: Stars\nPlease stay with me.\n\nIt was snowing.\nChapter 2: Night\nNight.\n".encode()
+        (self.bd/"RAW0.txt").write_bytes(original)
+        tmp.write_bytes(original)
+        self.cli("batch begin-w4",error="Reader_CURRENT.txt")
+        self.assertFalse((self.bd/"staging/W4.txt").exists())
+        from core.workflow.helpers import _common
+        self.assertTrue(_common.reader_interrupted(self.bd,{}))
+        tmp.unlink()
+        meta = self.bd/"staging/W4.json"
+        meta.parent.mkdir(exist_ok=True)
+        meta.write_bytes(b'{"base":"RAW0.txt"}')
+        self.assertFalse(_common.reader_interrupted(self.bd,{"stage":"W4"}))
+        meta.write_bytes(b'{"base":"Reader_CURRENT.txt"}')
+        self.assertTrue(_common.reader_interrupted(self.bd,{"stage":"W4"}))
+        self.cli("batch begin-w4","--reopen",error="Reader_CURRENT.txt")
+        meta.unlink()
+        reader.write_bytes(original)
+        self.assertFalse(_common.reader_interrupted(self.bd,{}))
+        (self.bd/"staging").mkdir(exist_ok=True)
+        patch = self.bd/"staging/edits.json"
+        row = dict(line=4, before="It was snowing.", after="Please stay with me.")
+        def run(**kw):
+            patch.write_bytes(json.dumps([row]).encode())
+            self.cli("patch apply-reader","--patch-file",patch,**kw)
+        run(error="ADJACENT_DUPLICATE")
+        self.cli("patch bulk-replace","--find",row["before"],"--replace",row["after"],"--check-only",error="ADJACENT_DUPLICATE")
+        self.assertEqual(reader.read_bytes(),original)
+        row["confirm_adjacent_duplicate"] = "true"
+        run(error="INVALID_EDIT_ITEM")
+        row["confirm_adjacent_duplicate"] = True
+        other = dict(line=6, before="Night.", after=row["after"])
+        patch.write_bytes(json.dumps([row,other]).encode())
+        self.cli("patch apply-reader","--check-only","--patch-file",patch)
+        self.assertEqual(reader.read_bytes(),original)
+        run()
+        self.assertEqual(reader.read_bytes().count(b"Please stay with me."),2)
+
+    def check_sizes(self, result, path):
+        data = path.read_bytes()
+        self.assertEqual((result["size_bytes"],result["text_chars"]),(len(data),len(data.decode())))
+
+    def test_w2_missing_details_preserve_conflicts(self):
+        self.start("ja", "en", "第1章 星\n星が降る。\n第2章 夜\n雨が降った。\n")
+        stage = self.bd / "staging"
+        stage.mkdir(exist_ok=True)
+        src, dst = stage / "items.jsonl", stage / "merged.jsonl"
+        rows = [
+            dict(op="new_term", source="星", target="Star", branch="A", through_chapter=2),
+            dict(op="watchlist", source="星", target="Hoshi", ordinary_senses_note="  ", from_chapter=2, through_chapter=4),
+            dict(op="new_term", source="星", target="Sei", branch="C", from_chapter=5, through_chapter=6),
+            dict(op="master_adjustment", branch="B", term=dict(source="影", target="Shadow", canonical_id=" ")),
+            dict(op="adjust_master", canonical_id="T2", term=dict(source="月", target="Moon", branch="B", condition="name")),
+            dict(op="watchlist", context_condition="title", term=dict(source="王", target="King")),
+            dict(op="new_term", ordinary_senses_note="literal", term=dict(source="雪", target="Yuki", branch="C")),
+            dict(op="update", source="空", target="Sky"),
+        ]
+        src.write_bytes("".join(json.dumps(row) + "\n" for row in rows).encode())
+        args = ("batch reduce-staging", "--stage", "w2", "--inputs", src, "--out", dst)
+        preview = self.cli(*args, "--check-only")
+        self.assertFalse(preview["written"] or dst.exists())
+        result = self.cli(*args)
+        self.assertTrue(result["written"])
+        self.assertEqual(result["status"], "REVIEW")
+        issues = result["resolve_first"]
+        self.assertEqual(issues, preview["resolve_first"])
+        self.assertEqual([x["missing"] for x in issues if "missing" in x],
+                         [["ordinary_senses_note"], ["ordinary_senses_note"],
+                          ["ordinary_senses_note", "canonical_id"]])
+        self.assertEqual([x["alternatives"] for x in issues if "alternatives" in x], [["Star", "Hoshi"]])
+        rows[3]["op"] = "adjust_master"
+        self.assertEqual([json.loads(line) for line in dst.read_bytes().splitlines()], rows)
+        self.cli(*args, error="OUTPUT_EXISTS")
+
     def test_bulk_phrase_does_not_cascade(self):
         import re
         from core.workflow.helpers.guarded_patch import _bulk_line
@@ -75,6 +227,17 @@ class ReaderFlow(unittest.TestCase):
             return self.cli("patch term","--patch-file",file,**kwargs)
         result=submit(dict(op="add",source="雨木",target="Amaki",category="entity.character",source_variants=["あまき"],
                            senses=[dict(sense_id="S1",meaning="Amaki",usage_type="proper_noun")]))
+        self.assertEqual(result["terms"][0]["provenance"], "manual_patch")
+        submit(dict(op="add",source="空雨",target="Rain",from_chapter=3),error="SCOPE_NOT_ALLOWED_ON_ADD")
+        submit(dict(op="add",target="Rain"),error="MISSING_SOURCE")
+        custom=submit(dict(op="add",source="空雨",target="Rain",provenance="reader_fix"))
+        self.assertEqual(custom["terms"][0]["provenance"],"reader_fix")
+        original=(self.nd/"MASTER_GLOSSARY.json").read_bytes()
+        stream=stage/"edits.jsonl"
+        stream.write_bytes(b"".join((json.dumps(dict(op="add",source=x,target="New"))+"\n").encode()
+                                    for x in ["天空","雨木"]))
+        self.cli("patch term","--patch-file",stream,error="CHECK_NEW_TERM")
+        self.assertEqual(original,(self.nd/"MASTER_GLOSSARY.json").read_bytes())
         cid=result["terms"][0]["canonical_id"]
         submit(dict(op="add",canonical_id="OTHER",source="雨木",target="Amaki",
                     senses=[dict(sense_id="S2",meaning="Amaki",usage_type="proper_noun")]),error="CHECK_NEW_TERM")
@@ -84,8 +247,12 @@ class ReaderFlow(unittest.TestCase):
         self.assertEqual(term["source_variants"],["あまき","雨木君"])
         submit(dict(op="add",source="雨木君",target="Other"),error="CHECK_NEW_TERM")
         item["replace_source_variants"]=True
-        item["term"]["source_variants"]=["雨木君"]
+        item["term"]["source_variants"]=["雨木","雨木君"]
         self.assertEqual(submit(item)["terms"][0]["source_variants"],["雨木君"])
+        opts=("--update","--canonical-id",cid,"--clear-source-variants")
+        self.cli("patch term",*opts,"--alias","a",error="INVALID_TERMS")
+        self.assertEqual(self.cli("patch term",*opts)["terms"][0]["source_variants"],[])
+
 
     def test_mapped_history_is_explicit_and_read_only(self):
         import csv
@@ -297,7 +464,7 @@ class ReaderFlow(unittest.TestCase):
         self.assertIn("Check the speaker.",(self.stage/"win/window.json").read_text(encoding="utf8"))
 
     def test_custom_reuse_and_members(self):
-        self.start("ja", "en", "第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。\n")
+        self.start("ja", "en", "第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。｜聖遺物《いぶつ》だ。\n")
         self.cli("batch switch-w3-lane", "--lane", "external_adapter", "--adapter", "custom")
         cfg = self.nd/"custom_adapter.json"
         project = ("integrity project-w2-delivery", "--out-dir", self.bd/"deliveries"/"mapped")
@@ -315,7 +482,7 @@ class ReaderFlow(unittest.TestCase):
         self.cli("integrity verify-w2-delivery", "--out-dir", folder, error="WRONG_DELIVERY_MEMBERS")
 
     def test_ja_en_conditional_term_and_feedback(self):
-        self.start("ja","en","第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。\n")
+        self.start("ja","en","第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。｜聖遺物《いぶつ》だ。\n")
         token = _sample_term("A1","星","Star")
         token.update(decision_status="branch_c_watchlist",scope="global",negative_guards=["Keep stars in the sky literal."])
         p = self.stage/"proposal.jsonl"
@@ -328,16 +495,34 @@ class ReaderFlow(unittest.TestCase):
         result = self.cli("batch reduce-staging","--stage","w2","--inputs",p,"--out",approved)
         self.assertEqual(result["resolve_first"],[])
         self.cli("patch term","--add","--patch-file",approved)
+        ruby="聖遺物《いぶつ》"
+        added=self.cli("patch term","--add","--source",ruby,"--target","Relic")
+        self.assertEqual(added["terms"][0]["provenance"],"manual_patch")
         self.cli("batch switch-w3-lane","--lane","external_adapter","--adapter","tbl")
         self.cli("integrity intake-raw0","--raw0",approved,"--delivery-id","wrong",error="MISSING_DELIVERY")
         self.assertFalse((self.bd/"RAW0.txt").exists())
         folder = self.delivery("tbl","--out-zip",self.bd/"deliveries/tbl.zip")
+        self.assertIn("Relic",(folder/"BATCH_GLOSSARY.json").read_text(encoding="utf8"))
         broken = self.stage/"broken.txt"
         broken.write_bytes(bytes([255,254,0]))
         self.cli("integrity intake-raw0","--delivery-id","tbl","--raw0",broken,error="UTF8_DECODE_ERROR")
         self.assertNotIn("Hoshi",(folder/"BATCH_GLOSSARY.json").read_text(encoding="utf8"))
         self.cli("batch switch-w3-lane","--lane","agent_direct")
-        self.delivery("direct")
+        decisions = self.stage/"decisions.json"
+        decisions.write_bytes(c.dump_json_bytes(dict(w4_watchlist=[
+            dict(term_cn="星",branch="C",expected_target="Hoshi",ordinary_senses_note="name")])))
+        state_file=self.bd/"BATCH_STATE.json"
+        previous=state_file.read_bytes()
+        direct=self.bd/"deliveries/direct"
+        self.cli("integrity project-w2-delivery","--adapter","agent_direct","--out-dir",direct)
+        self.assertEqual(state_file.read_bytes(),previous)
+        bad=self.stage/"old.json"
+        bad.write_bytes(b'{"w4_watchlist":[{"branch":"C"}]}')
+        self.cli("integrity verify-w2-delivery","--out-dir",direct,"--w2-decisions",bad,error="INVALID_W2_DECISIONS")
+        self.assertEqual(state_file.read_bytes(),previous)
+        self.cli("integrity verify-w2-delivery","--out-dir",direct,"--w2-decisions",decisions)
+        self.assertEqual(json.loads(state_file.read_bytes())["stage"],"W3")
+        self.assertEqual(c.read_json_file(self.bd/"BATCH_STATE.json")["w4_watchlist"][0]["term_source"],"星")
         texts = ["Chapter 1: Stars\nHoshi looked up at the sky from the station.\n",
                  "Chapter 2: Evening\nThere were no stars in the sky. The station was quiet.\n"]
         outputs=[]
@@ -346,6 +531,7 @@ class ReaderFlow(unittest.TestCase):
             scene = Path(part["pack"]).read_text(encoding="utf8")
             self.assertIn("Keep stars in the sky literal.",scene)
             self.assertIn("Hoshi",scene)
+            self.assertEqual("Relic" in scene,num==2)
             output = Path(part["output"])
             output.write_bytes(text.encode())
             outputs.append(output)
@@ -356,6 +542,15 @@ class ReaderFlow(unittest.TestCase):
                 extra = ["--newterms",provisional]
             else:
                 self.assertIn("駅 → station",scene)
+            self.check_sizes(part,Path(part["pack"]))
+            candidate = self.stage/"candidate.txt"
+            candidate.write_bytes(text.encode())
+            state = self.bd/"BATCH_STATE.json"
+            before = state.read_bytes()
+            checked = self.cli("integrity validate-w3-chunk","--chunk-id","p"+str(num),"--candidate-file",candidate,*extra)
+            self.assertFalse(checked["recorded"])
+            self.assertEqual(before,state.read_bytes())
+            self.assertIn("updated_at",json.loads(before))
             self.cli("batch w3-record","--chunk-id","p"+str(num),"--output",output,*extra)
         part = self.cli("batch w3-next","--chunk-id","p1","--chapters","1","--reissue")
         self.cli("batch w3-record","--chunk-id","p1","--output",outputs[0],error="WRONG_ASSIGNMENT")
@@ -378,7 +573,12 @@ class ReaderFlow(unittest.TestCase):
         self.cli("batch slice-window","--mode","w4-semantic","--chapters","1-2","--out-dir",self.stage/"scene")
         self.assertIn("Hoshi",(self.stage/"scene/window.json").read_text(encoding="utf8"))
         pkg = self.cli("batch build-review-pkg","--out-dir",self.stage/"read")
+        self.check_sizes(pkg,self.stage/"read/independent.json")
+        native = self.cli("batch slice-window","--mode","w4-native","--chapters","1-2","--out-dir",self.stage/"native")
+        self.check_sizes(native,self.stage/"native/window.json")
         self.assertEqual(pkg["changes"],1)
+        self.assertEqual(pkg["sliced_chapters"],[])
+        self.assertIn("Relic",(self.stage/"read/independent.json").read_text(encoding="utf8"))
         self.assertIn("Night",(self.stage/"read/independent.json").read_text(encoding="utf8"))
         self.cli("batch accept-w4","--accept",pkg["candidate_sha"])
         self.assertFalse(draft.exists())
@@ -424,3 +624,36 @@ class ReaderFlow(unittest.TestCase):
         (self.nd/"NEGATIVE_KEEP.jsonl").write_bytes(c.dump_jsonl_bytes([guard]))
         scene=self.cli("radar sweep-family","--pattern","门","--draft")["scenes"]
         self.assertEqual([h["protected"] for h in scene["passages"]],[False,True,False])
+
+class TestAnnotatedSource(unittest.TestCase):
+    def test_verbatim_and_plain(self):
+        from core.workflow.adapters._base import count_term_matches, term_matches_in_text
+        src="｜聖遺物《いぶつ》と聖遺物《せいいぶつ》。字《・》 Kana Kanata"
+        for key, count in [("聖遺物",2), ("聖遺物《いぶつ》",1), ("聖遺物《せいいぶつ》",1),
+                           ("聖遺物《ほか》",0), ("字《・》",1), ("Kana",1), ("Kan",0), ("｜聖遺物",0)]:
+            self.assertEqual(count_term_matches(key,src),count,key)
+            self.assertEqual(term_matches_in_text(key,src),bool(count),key)
+
+    def test_vi_special_heading(self):
+        import re
+        profile=Path(__file__).resolve().parents[3]/"presets/target_languages/vi/profile.json"
+        rx=re.compile(json.loads(profile.read_bytes())["chapter_heading_regex"],re.I)
+        for line in ("Mở đầu", "Mở đầu: Thư", "Chương 80 Hoa", "Ngoại truyện 3 Hoa", "Vĩ thanh — Thu"):
+            self.assertRegex(line,rx)
+        for line in ("Mở đầu xong, cô đi.", "Ngoại truyện này quá dài."):
+            self.assertNotRegex(line,rx)
+
+class TestReviewSignals(unittest.TestCase):
+    def test_slices_and_patterns(self):
+        from core.workflow.helpers import review, radar
+        self.assertEqual(review._sliced_chapters({1:{}, 2:dict(source_sliced=True),
+                         3:dict(target_sliced=True), 4:dict(source_sliced=True,target_sliced=True)}),[2,3,4])
+        self.assertEqual(review._sliced_chapters({5:{}}),[])
+        for key in ("patterns","source_patterns"):
+            def compile_one(rx):
+                return radar._compile_sweep_patterns({**dict(patterns=["word"]),key:[rx]},Path("fixture"))
+            for bad in (" ", r"\s+", "(?=a)", "^$"):
+                with self.assertRaises(c.UNTWError):
+                    compile_one(bad)
+            for good in (r"\s{2}", r"”\s+“", "a b"):
+                compile_one(good)

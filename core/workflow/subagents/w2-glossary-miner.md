@@ -11,7 +11,7 @@ Emit compact 1-line JSON records using ONLY `"op": "new_term"` or `"op": "adjust
 
 ```json
 {"op":"new_term","term_source":"落星","proposed_target":"Lạc Tinh","branch":"B","chapters":[12,15],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Keep literal 'falling star' outside the character's name.","evidence":"..."}
-{"op":"adjust_master","canonical_id":"TERM_0042","term_source":"深渊","proposed_target":"Vực Thẳm","branch":"B","chapters":[14],"variants":[],"needs_research":false,"anchor_quote":"...","evidence":"New faction sense alongside ordinary noun use."}
+{"op":"adjust_master","canonical_id":"TERM_0042","term_source":"深渊","proposed_target":"Vực Thẳm","branch":"B","chapters":[14],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Use the literal sense for a physical chasm, not the faction.","evidence":"New faction sense alongside ordinary noun use."}
 ```
 
 ## Mining Contract
@@ -32,3 +32,5 @@ Main translates flat new_term → add and adjust_master → update after source 
 {"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
 {"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
 ```
+
+Only add attested aliases with the same meaning and rendering. Retain valid older variants absent here. Separate differing honorifics, titles, model generations and short names.

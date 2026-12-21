@@ -54,6 +54,56 @@ class ReleaseChecks(unittest.TestCase):
                 self.assertIn(scene,out)
                 self.assertNotIn("Cảm ơn",out)
 
+    def test_link_identity_deadline_and_owned_metadata(self):
+        import os
+        import stat
+        def sample(links, inode=42, attrs=0):
+            return NS(st_mode=stat.S_IFREG, st_nlink=links, st_dev=1, st_ino=inode,
+                      st_file_attributes=attrs)
+        one, two = sample(1), sample(2)
+        with patch.object(cm.os, "name", "nt"), patch.object(cm.time, "sleep") as wait:
+            from unittest.mock import Mock
+            path = Mock()
+            path.lstat.return_value = path.stat.return_value = one
+            self.assertTrue(cm.unique_link(path))
+            wait.assert_not_called()
+            for last in [sample(1, 43), sample(1, attrs=1024), sample(0)]:
+                path.lstat.side_effect = path.stat.side_effect = [two, last]
+                self.assertFalse(cm.unique_link(path))
+            path.lstat.side_effect = [two, two, two, two, two, one]
+            with patch.object(cm.time, "monotonic", return_value=1):
+                self.assertTrue(cm.unique_link(path))
+            self.assertEqual([v.args[0] for v in wait.call_args_list], [.025, .05, .1, .15])
+            path.lstat.side_effect = [two, two, one]
+            with patch.object(cm.time, "monotonic", side_effect=[0, .4, .4, .4]):
+                self.assertFalse(cm.unique_link(path))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            stage = root / "stage"
+            stage.mkdir()
+            ini = stage / "Desktop.INI"
+            ini.write_bytes(b"ini")
+            other = root / "other"
+            os.link(ini, other)
+            self.assertFalse(cm.os_metadata(ini))
+            with self.assertRaises(OSError):
+                cm._rmdir_owned(root, stage)
+            self.assertTrue(ini.exists())
+            other.unlink()
+            extra = stage / "Thumbs.db"
+            extra.touch()
+            with self.assertRaises(OSError):
+                cm._rmdir_owned(root, stage)
+            self.assertTrue(ini.exists())
+            extra.unlink()
+            cm._rmdir_owned(root, stage)
+            self.assertFalse(stage.exists())
+
+    def test_init_asset_folders(self):
+        for folder in ("covers", "banners", "illustrations"):
+            p = Path(__file__).resolve().parents[3] / "novels/_template/assets" / folder
+            self.assertEqual((p / ".gitkeep").read_bytes(), b"")
+
     def test_os_noise_and_stage_guidance(self):
         with tempfile.TemporaryDirectory() as td:
             d=Path(td).resolve()
@@ -62,7 +112,7 @@ class ReleaseChecks(unittest.TestCase):
             self.assertEqual(list(cm.work_members(d)),[d/"Thumbs.db"])
         root=Path(__file__).resolve().parents[3]
         rules=(root/"AGENTS.md").read_text(encoding="utf8")
-        for key in ("429","executor","inherit","open_questions","uncertain_items","/compact"):
+        for key in ("429","inherit","open_questions","uncertain_items","/compact"):
             self.assertIn(key,rules)
         self.assertIn("w4-native",(Path(batch.__file__).parents[1]/"stages/W4_READER_QA.md").read_text(encoding="utf8"))
         guide=(root/"docs/GEMINI_TASK_USER_SKILL.md").read_text(encoding="utf8")

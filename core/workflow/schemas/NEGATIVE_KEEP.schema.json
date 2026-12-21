@@ -10,6 +10,8 @@
     "reason"
   ],
   "properties": {
+    "keep_id": {"type": "string"},
+    "unchanged_verified": {"type": "boolean"},
     "type": {
       "enum": [
         "usage_correct",

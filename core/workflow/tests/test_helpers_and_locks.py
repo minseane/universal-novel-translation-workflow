@@ -68,6 +68,24 @@ def _sample_term(cid: str, src: str, dst: str, *, first_use: int | None = 1, loc
 
 
 class TestHelpersAndLocks(unittest.TestCase):
+    def test_cleanup_after_journal_unlink_preserves_changed_payload(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            nd = Path(td).resolve() / "novels" / "safe"
+            history = nd / "history"
+            history.mkdir(parents=True)
+            dest = nd / "output"
+            original = c._wal_hash
+            def guarded(root, path):
+                if path.name == "after_0.bin" and dest.exists() and not list(history.glob("intent_*.json")):
+                    raise c.UNTWError(c.EXIT_CONFLICT, "WAL_CORRUPT_INTENT", "busy")
+                return original(root, path)
+            with patch.object(c, "_wal_hash", side_effect=guarded):
+                c.run_wal_transaction(nd, history, [(dest, b"done")], op_name="batch.start")
+            self.assertEqual(dest.read_bytes(), b"done")
+            self.assertFalse(list(history.glob("intent_*.json")))
+            self.assertEqual(len(list(history.glob(".intent_stage_*/after_0.bin"))), 1)
+
     def test_resume_compacts_only_finished_json(self):
         from types import SimpleNamespace
 
@@ -201,10 +219,18 @@ class TestHelpersAndLocks(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            (stage_d / "desktop.ini").touch()
+            (aborted_dir / "desktop.ini").touch()
+            other = aborted_dir / "unexpected.txt"
+            other.touch()
+            with self.assertRaises(c.UNTWError):
+                c._finish_wal(nd, nd / "history/intent_aborted_op.json", lambda *_: True)
+            self.assertTrue(other.exists() and (nd / "history/intent_aborted_op.json").exists())
+            other.unlink()
             with c.novel_commit_lock(nd, op="recover_aborted", recover=True,
                                      authorize_recovery=lambda root, tx: root.resolve() == nd.resolve() and tx["op_id"] == "aborted_op") as rec3:
                 self.assertEqual(rec3, ["aborted_op"])
-            self.assertFalse(aborted_dir.exists())
+            self.assertFalse(aborted_dir.exists() or stage_d.exists())
 
             # 4. PID + start-time liveness check on current PID (alive) and bogus dead PID (dead)
             ident = _os_lock.get_current_process_identity()

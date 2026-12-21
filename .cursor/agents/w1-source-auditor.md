@@ -2,7 +2,7 @@
 name: "w1-source-auditor"
 description: "You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w1-source-auditor.md sha256=bfb4da5bbc29c7b43f6ec1db301c8a9b4158449b79dfc246fc01540518087d77 -->
+<!-- GENERATED FROM core/workflow/subagents/w1-source-auditor.md sha256=04cacedeec13d8d02921f2ac3f855ad3218660184d2d5802f6406ec627496700 -->
 
 # Role Brief: `w1-source-auditor` (`JOB1_SOURCE`)
 
@@ -22,3 +22,5 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
    - Distinguish genuine `TITLE_ONLY` chapters from VIP anti-theft stubs, blocked pages, or stripped bodies using scene context and witness text — NEVER rely on character-count ratios alone.
 3. **Profile-Aware Typography & Script Checks:** Flag PUA font obfuscation (`U+E000..U+F8FF`), `U+FFFD` mojibake, broken Hangul Jamo / Vietnamese NFC diacritics, stripped Japanese dual-meaning ruby (`｜怪物《ともだち》`), lost Korean thought quotes (`'...'` vs `"..."`), mangled 69shuba/aggregator headings, or collapsed intentional blank lines and scene dividers (`***`, `＊　＊　＊`, `◈`).
 4. **Concise Actionable Handoff:** Avoid fragmented tiny reads. Record every finding with exact chapter, short verbatim locator, evidence (including witness comparison where applicable), and concrete impact (including items to forward to `W2`/`W4`). Close with a concise summary (`<= 30` lines) stating the exact `covered_scope` and any remaining uncertainties. No synthetic certification receipts or standalone `TASK_RESULT` proof files are required.
+
+Check both Chinese noise patterns in W1_SOURCE when applicable. Return the surrounding passage.

@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -103,7 +104,7 @@ def _print_help() -> None:
     try:
         from core import __version__ as _ver
     except Exception:
-        _ver = "1.5.5"
+        _ver = "1.5.9"
     sys.stdout.write(
         f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
@@ -277,7 +278,16 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
                             wal_unverified = True
                             issues.append(f"DIAGNOSE_IO_ERROR:{nd.name}:batches:{exc}")
                         for bdir in b_children:
-                            if bdir.name == ".gitkeep" and not _is_reparse_or_symlink_safe(bdir) and bdir.is_file():
+                            if bdir.name.casefold() in {".gitkeep", "desktop.ini"}:
+                                try:
+                                    st = bdir.lstat()
+                                    if (stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+                                            and not getattr(st, "st_file_attributes", 0) & 1024):
+                                        continue
+                                except OSError as exc:
+                                    issues.append(f"DIAGNOSE_IO_ERROR:{nd.name}:batches/{bdir.name}:{exc}")
+                                wal_unverified = True
+                                issues.append(f"UNSAFE_WAL_DIR_LINK:{nd.name}:batches/{bdir.name}")
                                 continue
                             if _is_reparse_or_symlink_safe(bdir) or not bdir.is_dir() or not _is_within_real(bdir, nd_real):
                                 wal_unverified = True
@@ -398,29 +408,27 @@ def hydrate(argv):
 
 def _novel_issues(nd):
     junction = getattr(os.path,"isjunction",lambda p: bool(getattr(p.lstat(),"st_file_attributes",0)&1024))
-    def check(folder, expected):
-        for path in folder.iterdir():
-            name = path.name
-            clean = name.removesuffix(".gdoc").replace(" (1)","")
-            if clean!=name and (clean in expected or (folder/clean).is_file() or any(Path(k).stem==clean for k in expected)):
-                yield f"CHECK_DRIVE_COPY:{nd.name}/{folder.name}/{name}"
-        for key in expected:
-            if not (folder/key).is_file():
-                yield f"MISSING_PROJECT_FILE:{nd.name}/{folder.name}/{key}"
+    try:
+        from core.workflow.helpers._common import drive_issues
+    except ImportError:
+        yield f"CHECK_PROJECT:{nd.name}"
+        return
     if nd.is_symlink() or junction(nd):
         return
     try:
-        yield from check(nd,("NOVEL_PROFILE.json","MASTER_GLOSSARY.json","CANON_STYLE.md"))
+        yield from drive_issues(nd)
         batches = nd/"batches"
         if batches.is_dir() and not batches.is_symlink() and not junction(batches):
             for folder in batches.iterdir():
                 state = folder/"BATCH_STATE.json"
-                if folder.is_symlink() or junction(folder) or not state.is_file() or state.is_symlink():
+                if folder.is_symlink() or junction(folder) or not folder.is_dir() or state.is_symlink():
                     continue
-                stage = json.loads(state.read_bytes()).get("stage")
-                expected = {"W2":["SOURCE_CLEAN.txt"],"W3":["SOURCE_CLEAN.txt"],"W4":["SOURCE_CLEAN.txt","RAW0.txt"],
-                            "W5":["Reader_CURRENT.txt"],"W6":["Reader_CURRENT.txt"]}
-                yield from check(folder,expected.get(stage,[]))
+                try:
+                    info = json.loads(state.read_bytes()) if state.is_file() else {}
+                    yield from (f"{issue.split(':',1)[0]}:{nd.name}/{issue.split(':',1)[1]}"
+                                for issue in drive_issues(folder, info))
+                except (OSError,ValueError,AttributeError):
+                    yield f"CHECK_PROJECT:{nd.name}/{folder.name}"
     except (OSError,ValueError,AttributeError):
         yield f"CHECK_PROJECT:{nd.name}"
 
