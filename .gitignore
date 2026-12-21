@@ -2,6 +2,7 @@
 novels/*
 !novels/_template/
 !novels/_template/**
+raw_sources/
 
 # User local configuration & custom adapters (strictly git-ignored except .gitkeep)
 user_config/*

@@ -74,8 +74,16 @@ class ReleaseChecks(unittest.TestCase):
             with patch.object(cm.time, "monotonic", return_value=1):
                 self.assertTrue(cm.unique_link(path))
             self.assertEqual([v.args[0] for v in wait.call_args_list], [.025, .05, .1, .15])
+            with patch.object(cm.time, "monotonic", return_value=1):
+                for last, accepted in [(one, True), (two, False), (sample(1, 43), False)]:
+                    wait.reset_mock()
+                    path.lstat.side_effect = [two] * 21 + [last] * 4
+                    self.assertEqual(cm.unique_link(path), accepted)
+                    waited = sum(c.args[0] for c in wait.call_args_list)
+                    self.assertGreaterEqual(waited, 8)
+                    self.assertLessEqual(waited, 10)
             path.lstat.side_effect = [two, two, one]
-            with patch.object(cm.time, "monotonic", side_effect=[0, .4, .4, .4]):
+            with patch.object(cm.time, "monotonic", side_effect=[0, 10.1, 10.1, 10.1]):
                 self.assertFalse(cm.unique_link(path))
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
@@ -98,6 +106,69 @@ class ReleaseChecks(unittest.TestCase):
             extra.unlink()
             cm._rmdir_owned(root, stage)
             self.assertFalse(stage.exists())
+
+    def test_windows_readonly_owned_stage(self):
+        import os
+        import stat
+        if os.name != "nt":
+            self.skipTest("Windows file attributes")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            stage = root / ".intent_stage_qa"
+            stage.mkdir()
+            ini = stage / "desktop.ini"
+            ini.write_bytes(b"ini")
+            for path in (ini, stage):
+                path.chmod(stat.S_IREAD)
+                self.assertTrue(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+            self.assertEqual(stage.lstat().st_file_attributes & 0x11, 0x11)
+            other = root / "alias"
+            os.link(ini, other)
+            try:
+                with self.assertRaises(OSError):
+                    cm._rmdir_owned(root, stage)
+                for path in (ini, stage):
+                    self.assertTrue(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+                other.chmod(stat.S_IWRITE)
+                other.unlink()
+                ini.chmod(stat.S_IREAD)
+                cm._rmdir_owned(root, stage)
+                self.assertFalse(stage.exists())
+            finally:
+                for path in (other, ini, stage):
+                    if path.exists():
+                        path.chmod(stat.S_IWRITE)
+
+    def test_recover_matches_only_discovered_intent(self):
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            name = "intent_abc.json"
+            for rel in ("history/" + name, "batches/C1_1/history/" + name):
+                p = root / rel
+                p.parent.mkdir(parents=True)
+                p.write_bytes(b"{}")
+
+                @contextmanager
+                def locked(folder, *, recover, authorize_recovery):
+                    self.assertTrue(recover)
+                    self.assertFalse(authorize_recovery(folder, {"changed": True}))
+                    yield authorize_recovery(folder, {})
+
+                def allowed(value):
+                    return batch.cmd_recover(root, NS(novel="demo", intent=value))["recovered"]
+                with patch.object(cm, "get_novel_dir", return_value=root), patch.object(cm, "novel_commit_lock", locked):
+                    for good in (name, rel, rel.replace("/", "\\")):
+                        self.assertTrue(allowed(good), good)
+                    for bad in ("../" + name, "history/../" + name, "history//" + name,
+                                str(p), "other/" + name, "history\\" + name + ":stream", "intent_x.json"):
+                        self.assertFalse(allowed(bad), bad)
+                    if rel.startswith("batches/"):
+                        self.assertFalse(allowed("history/" + name))
+                    (p.parent / "intent_second.json").write_bytes(b"{}")
+                    self.assertFalse(allowed(rel))
+                    (p.parent / "intent_second.json").unlink()
+                p.unlink()
 
     def test_init_asset_folders(self):
         for folder in ("covers", "banners", "illustrations"):

@@ -2308,7 +2308,9 @@ def cmd_recover(workspace,args):
     nd = cm.get_novel_dir(workspace,args.novel)
     def approved(folder, intent):
         pending = cm.pending_intents(folder)
-        return (len(pending)==1 and pending[0].name==args.intent
+        # Match only the discovered name or the exact path printed by WAL_PENDING.
+        requested = args.intent.replace("\\", "/")
+        return (len(pending)==1 and requested in (pending[0].name, pending[0].relative_to(folder).as_posix())
                 and cm.read_json_file(pending[0])==intent)
     with cm.novel_commit_lock(nd,recover=True,authorize_recovery=approved) as results:
         return dict(recovered=results)
@@ -3353,7 +3355,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     sp.add_argument("--w3-adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"])
     sp = sub.add_parser("recover", help="After checking original write authority, recover the named pending transaction")
     sp.add_argument("--novel", required=True)
-    sp.add_argument("--intent", required=True)
+    sp.add_argument("--intent", required=True, help="Journal filename or exact relative path shown by WAL_PENDING")
     for name in ("resume", "close"):
         sp = sub.add_parser(name)
         sp.add_argument("--novel", required=True)

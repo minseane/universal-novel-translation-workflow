@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 17,
+  "rules_version": 18,
   "updated_at": "2026-12-21",
   "tracked_files": {
     ".agents/rules/untw-safety-invariants.md": {
@@ -148,8 +148,8 @@
       "bytes": 3284
     },
     ".gitignore": {
-      "sha256": "5943bb01b144ac3a8a54f6d2575078080b32d6768ed4959d6531ce9b7e8dacfd",
-      "bytes": 678
+      "sha256": "f5c90ba5b9fa35708a2baf89dba5b9a2fdac61da0f7b92c7f06d4fd7308d23b4",
+      "bytes": 691
     },
     ".opencode/agents/independent-qa-reviewer.md": {
       "sha256": "a6bf258b91aedc5ffc8fae94da86200db98832fe9e2caea815c1f299d4d19ad5",
@@ -180,8 +180,8 @@
       "bytes": 22606
     },
     "CHANGELOG.md": {
-      "sha256": "a39df61cd8f831d25e5bd2ac51cbccf86fe9fceff6e89b43c86607411e1b4b63",
-      "bytes": 32177
+      "sha256": "518aeb77fe84f19b7fe6e744ed25972975b4c0392664aad1b3318bc4b4908f42",
+      "bytes": 32592
     },
     "CLAUDE.md": {
       "sha256": "758ee1cc620d2471bf4fb8a5832dfce7717a45767940edf542f2dc796b344f0e",
@@ -228,8 +228,8 @@
       "bytes": 9435
     },
     "core/__init__.py": {
-      "sha256": "1ab28ab367a0ed255b8a44495c31fd26ba8a45607664a6c28744bbab29ce32ac",
-      "bytes": 817
+      "sha256": "7b1fdb55b7418e5e8ca9c5d7457f789bfc159e54caf198b149bfda6155fa0427",
+      "bytes": 818
     },
     "core/workflow/COMMUNICATION_PROTOCOL.md": {
       "sha256": "9ce5e086256560d733c72fabb5c58f1d0143268ac9f1026a8a9df0b953b0966b",
@@ -296,16 +296,16 @@
       "bytes": 49
     },
     "core/workflow/helpers/_common.py": {
-      "sha256": "6462f299db3028f9e472b42d3a84b937fd72df5f075a9260209cde3a30c6a27d",
-      "bytes": 107140
+      "sha256": "146756cb3e06eb91b3c04930aba9b516bdda8df923414ff75b6b4c6e5c405d47",
+      "bytes": 107763
     },
     "core/workflow/helpers/_os_lock.py": {
       "sha256": "ca4f2852e6c06cac3ea21ad7862d3ba3e58611fd270da8c3939ce3fe7cb4c001",
       "bytes": 9175
     },
     "core/workflow/helpers/batch.py": {
-      "sha256": "09bf53f460f74d3591233103fc7ef43bc1ab9ca809cfd05d78858cd5ba5534e7",
-      "bytes": 168268
+      "sha256": "14afc0e4adee62921259003d425a23050d1729d1a7655e7fccafbd01dbf80e28",
+      "bytes": 168516
     },
     "core/workflow/helpers/export.py": {
       "sha256": "60ab4e7524fbf618364276a759e2e017ba2261df9e9085880e2bad4f5433d929",
@@ -424,8 +424,8 @@
       "bytes": 12878
     },
     "core/workflow/stages/W4_READER_QA.md": {
-      "sha256": "1516e5b8c3e0e85d3f3c52e67572461c751562abe8524affac823d9b16715f0c",
-      "bytes": 15206
+      "sha256": "19b142b3ecf5f3a6bfb54e8640edf301ec889054f22eb70172e81991e5939cba",
+      "bytes": 16251
     },
     "core/workflow/stages/W5_CORRECTION_EXPORT.md": {
       "sha256": "68a3796889439a3d055aa7c45708af4725100b0cda8ffaf3f020c0f64581f21d",
@@ -504,8 +504,8 @@
       "bytes": 31415
     },
     "core/workflow/tests/test_build2_parity.py": {
-      "sha256": "74ef5ce6e45a289c655b8dc02aa76a85758068d8ce2c5980eee8aee8176284b0",
-      "bytes": 22287
+      "sha256": "ef3d3fbcbea7f14e354f6a5ac943e2fd11218b94445a65d7be5731dc82fbfac0",
+      "bytes": 22288
     },
     "core/workflow/tests/test_current_patch.py": {
       "sha256": "71fb5378126c5cbbf079777944aa43d40d495af601a9349babd25f449bdd0fe9",
@@ -552,8 +552,8 @@
       "bytes": 40959
     },
     "core/workflow/tests/test_release.py": {
-      "sha256": "13b363caf25df181d1d425a41e548c98556aa447788e5709e963af80c4fc5d57",
-      "bytes": 14271
+      "sha256": "099bc4e1d6b633ed0ddd0d9278815b554e45bcd5501a4c48b8f3f6eb1bc83793",
+      "bytes": 17821
     },
     "core/workflow/tests/test_schemas_and_contracts.py": {
       "sha256": "df91f77432e5e4d938d0ae00838c1ec71d2c543f2cf1db9489426658400bbb35",
@@ -868,8 +868,8 @@
       "bytes": 8761
     },
     "pyproject.toml": {
-      "sha256": "9070157a9c5cca9eef327a353cef20c3b257862fd221222ce303c18026e244af",
-      "bytes": 1312
+      "sha256": "3705b5f7c61a7e4ab99ce5e8d54b3c5cca5c7d2052051e7932ce127259225d52",
+      "bytes": 1313
     },
     "tools/__init__.py": {
       "sha256": "cf38c93746c880f7c15c18dc0ac8668b71cf0456c38d18bd0b42f9ca6589dea3",
@@ -884,8 +884,8 @@
       "bytes": 9357
     },
     "untw.py": {
-      "sha256": "e6988ec256085c46366b70d79fb5dc2df46803ce6563dabad04908f2a87d8232",
-      "bytes": 27545
+      "sha256": "82bf03fa8408d66156deed85163c6c068b5889cced01f2e82675c565d759b5c0",
+      "bytes": 27546
     }
   }
 }

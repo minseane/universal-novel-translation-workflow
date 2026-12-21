@@ -2355,6 +2355,7 @@ def work_members(folder):
 
 def _rmdir_owned(root, folder):
     folder = assert_no_junction_escape(folder, root)
+    original = folder.lstat()
     entries = list(folder.iterdir())
     if not all(os_metadata(p) for p in entries):
         raise OSError(errno.ENOTEMPTY, "Unowned directory entry", str(folder))
@@ -2362,7 +2363,15 @@ def _rmdir_owned(root, folder):
         assert_no_junction_escape(p, root)
         if not os_metadata(p):
             raise OSError(errno.EBUSY, "Metadata changed", str(p))
+        if os.name == "nt" and p.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+            p.chmod(stat.S_IWRITE)
         p.unlink()
+    assert_no_junction_escape(folder, root)
+    current = folder.lstat()
+    if not os.path.samestat(original, current) or any(folder.iterdir()):
+        raise OSError(errno.ENOTEMPTY, "Directory changed during cleanup", str(folder))
+    if os.name == "nt" and current.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+        folder.chmod(stat.S_IWRITE)
     folder.rmdir()
 
 
@@ -2375,8 +2384,10 @@ def unique_link(path):
         return True
     if first.st_nlink < 2 or not first.st_ino:
         return False
-    deadline = time.monotonic() + .350
-    for delay in ((0, .025, .050, .100, .150) if os.name == "nt" else (0,)):
+    # Drive can hold an upload link for 2–8 s. Never trust a link by its name.
+    deadline = time.monotonic() + 10
+    delays = (0, .025, .050, .100, .150) + (.5,) * 18 if os.name == "nt" else (0,)
+    for delay in delays:
         if delay:
             left = deadline - time.monotonic()
             if left <= 0:

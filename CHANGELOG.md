@@ -5,6 +5,12 @@ UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.
 
+## [1.5.10] - 2026-12-21 — Candidate
+
+- Handle read-only Windows staging folders and desktop.ini during cleanup. Wait for temporary upload links to clear before accepting a file.
+- Recover using the journal name or its exact reported relative path. Keep unrelated files and ambiguous transactions on hold.
+- Improve long W4 edit reports, handoff coverage and post-review corrections. Ignore raw_sources/ in Git.
+
 ## [1.5.9] - 2026-12-21 — Candidate
 
 - Keep rollback evidence on conflicts, tolerate transient extra links on Windows and handle ordinary desktop.ini files in owned transaction folders.
