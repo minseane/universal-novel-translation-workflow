@@ -2,7 +2,7 @@
 name: "w1-source-auditor"
 description: "You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w1-source-auditor.md sha256=04cacedeec13d8d02921f2ac3f855ad3218660184d2d5802f6406ec627496700 -->
+<!-- GENERATED FROM core/workflow/subagents/w1-source-auditor.md sha256=1d31c3617024c027164aabcba86ce7e2b2f822d54ee0543cad5ff156c1d2559a -->
 
 # Role Brief: `w1-source-auditor` (`JOB1_SOURCE`)
 
@@ -24,3 +24,5 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
 4. **Concise Actionable Handoff:** Avoid fragmented tiny reads. Record every finding with exact chapter, short verbatim locator, evidence (including witness comparison where applicable), and concrete impact (including items to forward to `W2`/`W4`). Close with a concise summary (`<= 30` lines) stating the exact `covered_scope` and any remaining uncertainties. No synthetic certification receipts or standalone `TASK_RESULT` proof files are required.
 
 Check both Chinese noise patterns in W1_SOURCE when applicable. Return the surrounding passage.
+
+On continuation reopen the current source range and check coverage against the original.

@@ -104,7 +104,7 @@ def _print_help() -> None:
     try:
         from core import __version__ as _ver
     except Exception:
-        _ver = "1.5.11"
+        _ver = "1.5.12"
     sys.stdout.write(
         f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"

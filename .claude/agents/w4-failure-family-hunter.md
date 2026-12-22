@@ -2,7 +2,7 @@
 name: "w4-failure-family-hunter"
 description: "Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=a68be393cb41c93c22c63f60839d49cf5df863b6c25c36d738926fc6db24b17c -->
+<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=fd1dceb8d0f52d436d171157a34d00b7c1060c89485306dcfee25177795a0fb7 -->
 
 # Role Brief: `w4-failure-family-hunter` (`JOB3_REVIEW_ONLY`)
 
@@ -20,3 +20,5 @@ Before proposing a bulk name or nickname change, check `glossary-query` for scen
   4. **Continuous Warm Reuse Enabled:** Because family sweeps are compact, decision-anchored adjudications, Main prefers reusing one active hunter pipelined across sequential family sweeps with the host’s available follow-up tool while context remains clear. Return evidence and exact scope for every affected location.
 
 Sweep each newly discovered family from the start, including all earlier waves.
+
+Open assigned read_parts and check variants and legitimate counterexamples.

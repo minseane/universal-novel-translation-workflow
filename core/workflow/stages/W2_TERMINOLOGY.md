@@ -138,3 +138,13 @@ Only add attested aliases with the same meaning and rendering. Retain valid olde
 When characters, titles or groups recur, check notes against the scene and S01 before external delivery, adding only missing approved forms of address, narrative voice or number applicable then, without future events or forcing entire notes through a guard.
 
 Before compaction, record open questions by chapter, scene, options and status in the current draft or one staging note if needed. On resume reconcile each until resolved or escalated.
+
+Main translates flat new_term → add and adjust_master → update after source review. Recheck 0-hit against variants and edition. Leave uncertain IP names for research, never approved. Use an open category and evidence-based gender or unknown. 
+`patch term --patch-file` (JSONL)
+```jsonl
+{"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
+{"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
+```
+
+Only add attested aliases with the same meaning and rendering. Retain valid older variants absent here. Separate differing honorifics, titles, model generations and short names.
+Preserve attested first use, source excerpts and open research through conversion. Check warning_count and related terms. Reconcile legacy_verify_ids by ID before sign-off.

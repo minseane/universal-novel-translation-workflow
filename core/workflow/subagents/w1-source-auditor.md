@@ -18,3 +18,5 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
 4. **Concise Actionable Handoff:** Avoid fragmented tiny reads. Record every finding with exact chapter, short verbatim locator, evidence (including witness comparison where applicable), and concrete impact (including items to forward to `W2`/`W4`). Close with a concise summary (`<= 30` lines) stating the exact `covered_scope` and any remaining uncertainties. No synthetic certification receipts or standalone `TASK_RESULT` proof files are required.
 
 Check both Chinese noise patterns in W1_SOURCE when applicable. Return the surrounding passage.
+
+On continuation reopen the current source range and check coverage against the original.

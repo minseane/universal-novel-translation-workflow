@@ -1824,7 +1824,7 @@ def cmd_intake_raw0(workspace,args):
             meta = bd/"BATCH_STATE.json"
             c.commit_files(nd,bd/"history",operation="intake",batch_id=bd.name,
                 targets=[(raw,data),(meta,c.dump_json_bytes(state))],expected_before={raw:None,meta:state_sha})
-        return dict(raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True,warnings=_quote_mix(decoded))
+        return dict(**c.merged_hint(bd,digest),raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True,warnings=_quote_mix(decoded))
 
 
 def _proposal_notes(chunks, parts, master, edition):
@@ -1910,6 +1910,8 @@ def validate_chunk(workspace,args,*,record=False):
             raise UNTWError(EXIT_CONFLICT,"LEGACY_CHUNK","Compare the existing translation and reissue just this assignment with w3-next --reissue")
         parts = cm.indexed_chapters(source,profile,"source")
         inputs = batch._direct_pack(nd,bd,profile,state,parts,chunk)
+        if batch._compact_mode(chunk):
+            cm.read_parts(path.parent,read_bytes_strict(path.parent/"input.md"),direct=True,verify=True)
         if (sha256_bytes(dump_json_bytes(inputs))!=chunk["input_sha"]
             or sha256_file(path.parent/"input.md")!=chunk["pack_sha"]
             or read_utf8_strict(batch._chunk_path(bd,chunk["prefix"]))!=inputs["style"]):
@@ -1965,6 +1967,19 @@ def validate_chunk(workspace,args,*,record=False):
                     alert.update(source_marks=dict(Counter(quotes(src))), target_marks=dict(Counter(quotes(text))))
                 warnings.append(alert)
 
+        # Reuse the language check's exempted script profile. Shared scripts are legitimate.
+        src_script, dst_script = language.get("source_script"), language.get("target_script")
+        scripts = {"japanese": {"kana","han"}, "cjk_han": {"han"}, "hangul": {"hangul","han"}}
+        unexpected = scripts.get(src_script,set()) - scripts.get(dst_script,set())
+        stats = language.get("script_profile",{})
+        suspect = sorted(key for key in unexpected if stats.get(key))
+        if suspect:
+            clean = _strip_exemptions(without_note_markup(text, body=True), read_json_file(nd/"MASTER_GLOSSARY.json")["terms"])
+            marks = {"han": HAN_RE, "kana": KANA_RE, "hangul": HANGUL_RE}
+            hits = [(n, m.group()) for n,line in enumerate(clean.splitlines(),1)
+                    for k in suspect for m in marks[k].finditer(line) if m.group().isalpha()]
+            if hits:
+                warnings.insert(0,dict(check="source script",count=len(hits),line_samples=hits[:5]))
         if language.get("verdict")!="PASS":
             warnings.append(language)
         source_counts=Counter(line.strip() for line in src.splitlines() if len(line.strip())>=24)

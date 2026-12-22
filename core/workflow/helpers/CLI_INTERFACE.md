@@ -212,3 +212,7 @@ After approval, `integrity project-w2-delivery --adapter agent_direct` builds th
 ### Hako
 
 `publish inspect --series S --category C` lists volumes only. Specify `--book` for chapters. For one novel, host and existing volume, repeat `--packet A --packet B` in order for `publish manage` (create/batch or edits separately) or `publish sync` (updates). Preview the chain and use `--apply` only after exact approval. On interruption inspect the ledger, reconcile uncertain packets individually and preview the rest again. Never blindly retry. Batch rejects HTML including images, notes and lines starting with `***` after left trim. Use HTML create for structured new chapters, escape text with `quote=False` and read back anchors. Edit published chapters in place.
+
+Use sync for mapped edits. For approved same-volume append packets, repeat --packet in one manage invocation. On interruption reconcile before retrying. Only use replace_source_variants: true with an explicit replacement list to remove old aliases.
+
+Read assigned read_parts in sequence, otherwise use the pack. Always read the Direct brief. Resume lists must_read and any unrecorded_on_disk IDs. Check legacy_verify_ids and warning_count at W2. Review the current candidate_sha. Link only verified exported_files or zip_relpath. Local export returns publish_authorized false.

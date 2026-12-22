@@ -806,7 +806,9 @@ def _wal_hash(root: Path, path: Path) -> str | None:
     path = assert_no_junction_escape(path, root)
     if not os.path.lexists(path):
         return None
-    _wal_require(path.is_file() and unique_link(path), f"Not a unique regular file: {path}")
+    started = time.monotonic()
+    if not path.is_file() or not unique_link(path):
+        _wal_require(False, "WAL hash: not a unique regular file: "+_link_detail(path, started))
     return sha256_file(path)
 
 
@@ -923,12 +925,7 @@ def _finish_wal(root: Path, journal: Path, authorize=None) -> str:
     journal.unlink()
     _fsync_dir(journal.parent)
     # Only remove verified payloads of this operation. Leave unrelated files intact.
-    for src, sha in payloads.items():
-        with contextlib.suppress(OSError, UNTWError):
-            if _wal_hash(root, src) == sha:
-                src.unlink()
-    with contextlib.suppress(OSError, UNTWError):
-        _rmdir_owned(root, stage)
+    _release_owned(root, stage, payloads.items())
     return doc["op_id"]
 
 
@@ -971,7 +968,9 @@ def run_wal_transaction(
     for rel, _ in members:
         member = _wal_path(root,rel)
         if os.path.lexists(member):
-            _wal_require(member.is_file() and unique_link(member),f"Not a unique regular file: {member}")
+            started = time.monotonic()
+            if not member.is_file() or not unique_link(member):
+                _wal_require(False, "WAL preflight: not a unique regular file: "+_link_detail(member, started))
     if create_only and any(os.path.lexists(root/rel) for rel, _ in members):
         raise UNTWError(EXIT_CONFLICT, "OUTPUT_EXISTS", "Choose a new name for each output.")
     stage.mkdir(parents=True, exist_ok=False)
@@ -2091,6 +2090,12 @@ def historical_chapters(nd, profile, chapters, edition):
 
 def drive_issues(folder, state=None):
     """Check names only. Never select, rename or repair a Drive copy."""
+    history = folder/"history"
+    if history.is_dir() and not history.is_symlink() and not getattr(history.lstat(),"st_file_attributes",0) & 1024:
+        for item in history.glob(".intent_stage_*"):
+            op = item.name.removeprefix(".intent_stage_")
+            if not os.path.lexists(history/f"intent_{op}.json"):
+                yield f"WAL_STAGE_RETAINED:{folder.name}/history/{item.name}"
     if state is None:
         expected = ["NOVEL_PROFILE.json", "MASTER_GLOSSARY.json", "CANON_STYLE.md"]
         known = set(expected) | {"NEGATIVE_KEEP.jsonl", "DOMAIN_ERRORS_AND_LORE.md", "ACTIVE_BATCHES.json"}
@@ -2414,3 +2419,135 @@ def lane_defaults(workspace, novel, lane, adapter, profile, fallback):
     if not lane:
         lane = ("agent_direct" if adapter=="agent_direct" else "external_adapter" if adapter else fallback)
     return lane, adapter or ("agent_direct" if lane=="agent_direct" else "tbl")
+
+def read_parts(folder, data, *, direct=False, verify=False):
+    """Small Direct packs already are the reading copy. Bind every other part to its assignment."""
+    lines = data.decode("utf-8").splitlines(True)
+    if direct and len(data) <= 36000 and len(lines) <= 750:
+        if any(folder.glob("read_part_*.md")):
+            raise UNTWError(EXIT_CONFLICT, "READ_PART_MISMATCH", "Unexpected reading part")
+        return []
+    digest = sha256_bytes(data)
+    parts, buf = [], bytearray()
+    count = 0
+    # Reserve the first physical line for provenance. Prefer whole lines.
+    for line in lines:
+        raw = line.encode()
+        if buf and (count >= 749 or len(buf)+len(raw) > 35500):
+            parts.append(bytes(buf))
+            buf.clear()
+            count = 0
+        while len(raw) > 35500:
+            cut = 35500
+            while raw[cut] & 192 == 128:
+                cut -= 1
+            # Keep a base with its combining marks when a long paragraph spans files.
+            previous = cut
+            while cut and unicodedata.category(raw[cut:cut+4].decode("utf8","ignore")[0]).startswith("M"):
+                cut -= 1
+                while raw[cut] & 192 == 128:
+                    cut -= 1
+            cut = cut or previous
+            if raw[cut-1:cut+1] == b"\r\n":
+                cut -= 1
+            parts.append(raw[:cut])
+            raw = raw[cut:]
+        buf.extend(raw)
+        count += 1
+    if buf:
+        parts.append(bytes(buf))
+    if not parts or b"".join(parts) != data:
+        raise UNTWError(EXIT_CONFLICT, "READ_PART_MISMATCH", "Incomplete reading copy")
+    files = []
+    for i, body in enumerate(parts, 1):
+        path = folder / f"read_part_{i:02d}.md"
+        header = f"# {folder.name} {i}/{len(parts)} pack_sha={digest}\n".encode()
+        expected = header + body
+        if len(expected) > 36000:
+            raise UNTWError(EXIT_CONFLICT, "READ_PART_MISMATCH", path.name)
+        if not verify:
+            atomic_write_bytes(path, expected, expected_before=None)
+        assert_no_junction_escape(path, folder)
+        if not path.is_file() or not unique_link(path) or path.read_bytes() != expected:
+            raise UNTWError(EXIT_CONFLICT, "READ_PART_MISMATCH", path.name)
+        files.append(str(path))
+    if set(folder.glob("read_part_*.md")) != set(map(Path,files)):
+        raise UNTWError(EXIT_CONFLICT, "READ_PART_MISMATCH", "Unexpected reading part")
+    return files
+
+
+def scene_text(pack):
+    """Resolve shared indices before presentation. Native scenes only carry target text."""
+    def render(value):
+        return value if isinstance(value,str) else json.dumps(value,ensure_ascii=False,separators=(",",":"))
+    rows = [f"{key}: {render(val)}" for key,val in pack.items()
+            if key not in ("chapters","items","shared_terms")]
+    refs = {}
+    for n,scene in pack["chapters"].items():
+        for idx in scene.get("terms",[]):
+            if type(idx) is int:
+                if not 0 <= idx < len(pack["shared_terms"]):
+                    raise UNTWError(EXIT_CONFLICT,"READ_PART_MISMATCH","Invalid shared term index")
+                refs.setdefault(idx,[]).append(str(n))
+    rows.extend("C"+",".join(chapters)+" · "+render(pack["shared_terms"][idx]) for idx,chapters in refs.items())
+    for n,scene in pack["chapters"].items():
+        rows.append(f"\n## C{n}")
+        for key,val in scene.items():
+            if key == "terms":
+                rows.extend(render(v) for v in val if type(v) is not int)
+            elif key in ("source","target","context_only"):
+                rows.append(f"### {key} {scene.get(key+'_line','')}\n{val}")
+            elif val or val == 0:
+                rows.append(f"{key}: {render(val)}")
+    return "\n".join(rows)+"\n"
+
+
+def merged_hint(bd, digest):
+    # A stale merge from another attempt is not evidence of a disposable copy.
+    path = bd / "staging" / f"merged_{digest[:16]}.txt"
+    try:
+        assert_no_junction_escape(path, bd)
+        if path.is_file() and path.lstat().st_nlink == 1 and sha256_file(path) == digest:
+            return {"temp_merged_files": [path.name]}
+    except (OSError, UNTWError):
+        pass
+    return {}
+
+
+def _release_owned(root, stage, owned):
+    """Retry only a still-identical, journal-bound payload after publication."""
+    for src, digest in owned:
+        if not digest:
+            continue
+        try:
+            assert_no_junction_escape(src, root)
+            first = src.lstat()
+            for attempt in range(2):
+                try:
+                    if _wal_hash(root, src) != digest:
+                        break
+                    assert_no_junction_escape(src, root)
+                    now = src.lstat()
+                    if (os.path.samestat(first, now) and now.st_nlink == 1 and stat.S_ISREG(now.st_mode)
+                            and not getattr(now,"st_file_attributes",0) & 1024):
+                        src.unlink()
+                    break
+                except PermissionError:
+                    if attempt:
+                        break
+                    time.sleep(.05)
+        except (OSError, UNTWError):
+            continue
+    with contextlib.suppress(OSError, UNTWError):
+        _rmdir_owned(root, stage)
+    if os.path.lexists(stage):
+        print(f"WAL_STAGE_RETAINED: {stage.name}. Verify before cleanup.", file=sys.stderr)
+
+
+def _link_detail(path, started):
+    try:
+        info = path.lstat()
+        attrs = f"nlink={info.st_nlink}, reparse={bool(getattr(info,'st_file_attributes',0) & 1024)}"
+    except OSError:
+        attrs = "unavailable"
+    return f"{path.name} ({attrs}, elapsed={time.monotonic()-started:.3f}s)"

@@ -744,3 +744,66 @@ class TestReviewSignals(unittest.TestCase):
                     compile_one(bad)
             for good in (r"\s{2}", r"”\s+“", "a b"):
                 compile_one(good)
+
+from pathlib import Path
+import tempfile
+import unittest
+from core.workflow.helpers import _common as cm, batch, review
+
+
+class ReadDeliveryTests(unittest.TestCase):
+    def test_verified_read_parts(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d).resolve()
+            for content in ("a"*36000, "x\n"*750):
+                self.assertEqual(cm.read_parts(folder, content.encode(), direct=True), [])
+            data = ("🌸"*12000 + "\r\n" + "x\n"*751).encode()
+            parts = cm.read_parts(folder, data, direct=True)
+            self.assertGreater(len(parts), 2)
+            for path in map(Path,parts):
+                raw = path.read_bytes()
+                self.assertLessEqual(len(raw), 36000)
+                self.assertLessEqual(len(raw.decode().splitlines()), 750)
+            Path(parts[-1]).write_bytes(b"changed")
+            with self.assertRaises(cm.UNTWError):
+                cm.read_parts(folder, data, direct=True, verify=True)
+
+    def test_shared_index_zero_and_short_stale_part(self):
+        packet = dict(shared_terms=["Shared zero"], chapters={1:dict(terms=[0,"Unique"]),2:dict(terms=[0])})
+        flat = cm.scene_text(packet)
+        self.assertEqual(flat.count("Shared zero"),1)
+        self.assertIn("C1,2",flat)
+        self.assertIn("Unique",flat)
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d).resolve()
+            (folder/"read_part_01.md").write_bytes(b"stale")
+            with self.assertRaises(cm.UNTWError):
+                cm.read_parts(folder,b"short",direct=True,verify=True)
+
+    def test_keep_order_and_deletion(self):
+        items = [dict(chapter_id=7,line=n,keep="\r\n" if n==8 else "echo\n") for n in range(44)]
+        items.append(dict(chapter_id=7,before_line=50,after_line=49,before="bye\n",after=""))
+        text = review.review_text(dict(items=items, chapters={}, shared_terms=[]))
+        self.assertEqual(text.count("[KEEP "),44)
+        self.assertIn("[EMPTY LINE]",text)
+        self.assertIn("[DELETED]",text)
+        with self.assertRaises(cm.UNTWError):
+            review.review_text(dict(items=[dict(chapter_id=7,line=2)], chapters={}, shared_terms=[]))
+
+    def test_compact_scope_and_debt(self):
+        t = dict(source="River",target="Water",canonical_id="E1",decision_status="approved",
+                 remark="Migrated from historical milestones: obsolete | verify this | keep",
+                 target_lock="ceo_lock",source_context_short="past")
+        ids = set()
+        old = batch._window_glossary([t],[],"River")[0][0]
+        new = batch._window_glossary([t],[],"River",compact=True,debt=ids)[0][0]
+        self.assertIn("obsolete",old)
+        self.assertNotIn("obsolete",new)
+        self.assertIn("verify this | keep",new)
+        self.assertIn("CEO_LOCK",new)
+        self.assertEqual(ids,{"E1"})
+        self.assertFalse(batch._compact_mode({}))
+        self.assertTrue(batch._compact_mode({"pack_mode":"compact_v1"}))
+        for value in (None, False, True, "future"):
+            with self.assertRaises(cm.UNTWError):
+                batch._compact_mode({"pack_mode":value})

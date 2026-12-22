@@ -48,3 +48,5 @@ Even after corrections, compare the actual RAW0 passage, delivered brief and cur
 Name the next chapter and the decisions that carry forward.
 
 Match rule_id, speakers, range and effective period before merging in place. Check the last two KEEP records against the Reader. Use absolute_line with file-wide L<n> or a unique anchor_quote. Never copy a compound locator.
+
+Verify accepted lessons and related cases. The stage field alone cannot prove completion.

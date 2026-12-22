@@ -1249,6 +1249,22 @@ class TestPacketChain(unittest.TestCase):
         self.call("7","8",apply=True)
         self.assertEqual((self.launch.call_count,self.posts),(1,["update","update"]))
 
+    def test_update_then_noop_rechecks_membership(self):
+        from unittest.mock import patch
+        items = []
+        for cid in ("7", "8"):
+            row = dict(self.rows[cid])
+            after = dict(row, content=row["content"].replace("old word", "new word"))
+            items.append(dict(chapter_num=int(cid), before=row, after=after, edits=[["old word","new word"]],
+                              reason="fix", allow_title=False))
+        self.rows["8"].update(items[1]["after"])
+        self.write("mixed", items=items, purpose="update", owner="self",
+                   order_sha256=hako_pub._digest([["3","4"],["7","8"]]))
+        with patch.object(hako_pub, "_inventory", wraps=hako_pub._inventory) as inventory:
+            self.call("mixed", sync=True, apply=True)
+        self.assertEqual(self.posts, ["update"])
+        self.assertGreaterEqual(inventory.call_count, 2)
+
     def test_sync_chain(self):
         for cid,row in self.rows.items():
             item=dict(chapter_num=int(cid),before=row,after=dict(row,content=row["content"].replace("old word","new word")),

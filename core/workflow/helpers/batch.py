@@ -26,7 +26,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from core.workflow.helpers.terms import has_unresolved_remark, normalize_watch, review_terms, old_names, target_context
+from core.workflow.helpers.terms import compact_term, has_unresolved_remark, normalize_watch, review_terms, old_names, target_context
 from core.workflow.adapters._base import (  # noqa: E402
     active_projected_terms,
     build_target_language_guidance,
@@ -2296,7 +2296,8 @@ def cmd_start(workspace, args):
              expected_before={bd/"BATCH_STATE.json":None})
         for name in ("history","staging","exports","deliveries"):
             cm.assert_no_junction_escape(bd/name,nd).mkdir(exist_ok=True)
-        return dict(batch_id=bid,edition_id=edition,w3_lane=lane,w3_adapter=adapter,batch_dir=str(bd))
+        return dict(batch_id=bid,edition_id=edition,w3_lane=lane,w3_adapter=adapter,batch_dir=str(bd),
+                    must_read=[str(nd/"NOVEL_PROFILE.json"),str(bd/"BATCH_STATE.json")])
 
 
 def _require_batch_dir_inside_lock(bd):
@@ -2339,6 +2340,25 @@ def cmd_resume(workspace,args):
     result = dict(batch_id=bd.name, edition=state["edition_id"], stage=state.get("stage"), warnings=warnings,
                   existing=actual, notes=state.get("notes"), pending=pending)
     chunks = state.get("w3_chunks", [])
+    pending_outputs = []
+    for chunk in chunks:
+        if chunk.get("status") != "assigned" or not chunk.get("output_relpath"):
+            continue
+        path = _chunk_path(bd, chunk["output_relpath"])
+        if path.is_file():
+            if path.stat().st_size and path.stat().st_nlink == 1:
+                pending_outputs.append(chunk["chunk_id"])
+            else:
+                warnings.append("CHECK_ASSIGNED_OUTPUT: " + chunk["chunk_id"])
+    if pending_outputs:
+        result["unrecorded_on_disk"] = pending_outputs
+    reads = [name for name in ("W1_NOTES.md","staging/w3_newterms_merged.json","staging/W4.json")
+             if cm.assert_no_junction_escape(bd/name, bd).is_file()]
+    staging = cm.assert_no_junction_escape(bd/"staging", bd)
+    if staging.is_dir():
+        reads.extend("staging/"+p.name for p in sorted(staging.iterdir())
+                     if "handoff" in p.name.casefold() and cm.assert_no_junction_escape(p, bd).is_file())
+    result["must_read"] = ["BATCH_STATE.json", *reads]
     if (getattr(args, "json", False) and not getattr(args, "verbose", False)
             and "RAW0.txt" in actual and chunks
             and all(isinstance(chunk, dict) and chunk.get("status") == "validated" for chunk in chunks)):
@@ -2704,7 +2724,15 @@ def _brief(nd,bd,state):
     return canon
 
 
-def _window_glossary(terms,watchlist,text):
+def _compact_mode(chunk):
+    if "pack_mode" not in chunk:
+        return False
+    if chunk["pack_mode"] != "compact_v1":
+        raise cm.UNTWError(cm.EXIT_CONFLICT,"UNKNOWN_PACK_MODE",str(chunk["pack_mode"]))
+    return True
+
+
+def _window_glossary(terms,watchlist,text,*,compact=False,debt=None):
     from core.workflow.adapters._base import _term_aliases, term_matches_in_text as present, sense_notes
 
     def forms(item):
@@ -2718,7 +2746,7 @@ def _window_glossary(terms,watchlist,text):
         if item not in watches:
             watches.append(item)
     for term in hits:
-        label = " | ".join(forms(term))
+        label = " | ".join(v for v in forms(term) if not compact or present(v,text))
         mode = term.get("decision_status","approved")
         meta = [str(term[k]) for k in ("canonical_id","scope","gender","remark","nicknames","ordinary_senses_note","witness","source_context_short","condition","context_condition","pronouns","address_notes") if term.get(k)]
         linked = [(i,item) for i,item in enumerate(watches) if set(forms(item)).intersection(forms(term))]
@@ -2730,7 +2758,11 @@ def _window_glossary(terms,watchlist,text):
             meta.extend(str(item[k]) for k in ("branch","remark","ordinary_senses_note","condition","context_condition","witness","source_context_short") if item.get(k))
         conditional = linked or mode.startswith("branch_") or term.get("scope")=="contextual" or any(
             term.get(k) for k in ("condition","context_condition","uses"))
+        if mode=="approved" and debt is not None and term.get("canonical_id") and has_unresolved_remark(term.get("remark")):
+            debt.add(term["canonical_id"])
         if not conditional and mode=="approved":
+            if compact:
+                term = compact_term(term)
             hidden = ("global","unknown")
             meta = [str(term[k]) for k in ("gender","scope","remark","nicknames","ordinary_senses_note","source_context_short","pronouns","address_notes")
                     if term.get(k) and (k not in ("gender","scope") or term[k] not in hidden)]
@@ -2770,6 +2802,7 @@ def cmd_slice_window(workspace,args):
     w4 = args.mode in ("w4-semantic","w4-native")
     target = {}
     snapshot = {}
+    debt = set() if args.mode=="w2-source" else None
     if w4:
         draft = cm.read_bytes_strict(cm.w4_target(bd))
         target = cm.indexed_chapters(draft, profile)
@@ -2786,6 +2819,7 @@ def cmd_slice_window(workspace,args):
         out.mkdir(parents=True,exist_ok=False)
         data = cm.dump_json_bytes(pack)
         cm.atomic_write_bytes(out/"window.json",data,expected_before=None)
+        snapshot["read_parts"] = cm.read_parts(out, cm.scene_text(pack).encode())
         return dict(out=str(out/"window.json"),chapters=order,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
     terms = cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"]
     records = scoped_notes(cm.read_negative_keep(workspace,nd),state,wanted)
@@ -2798,15 +2832,15 @@ def cmd_slice_window(workspace,args):
             row.update(target=part.raw_bytes.decode(),target_line=part.start_line,
                        protected=cm.protected_spans(records,part))
         context = list(review_terms(terms,state.get("edition_id"),n)) if w4 else project(terms,state.get("edition_id"),[n])
-        row["terms"] = _window_glossary(context,watch,row["source"])[0]
+        row["terms"] = _window_glossary(context,watch,row["source"],compact=True,debt=debt)[0]
         if w4:
             names = target_context(context, row["target"], profile)
             for term in context:
                 for old in old_names(term, row["target"], names):
-                    row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {term.get('remark','')}")
+                    row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {compact_term(term).get('remark','')}")
                 labels = [term["target"], *(u["target"] for u in term.get("uses",[]))]
                 if not any(v and v in term_text(v, row["source"]) for v in [term["source"],*term.get("source_variants",[])]) and any(v and v in row["target"] for v in labels):
-                    hint = "Compare target in context · "+term["source"]+" → "+term["target"]+" "+str(term.get("remark") or "")
+                    hint = "Compare target in context · "+term["source"]+" → "+term["target"]+" "+str(compact_term(term).get("remark") or "")
                     if hint not in row["terms"]:
                         row["terms"].append(hint)
             row["exceptions"] = scoped_notes(records,state,[n])
@@ -2842,6 +2876,9 @@ def cmd_slice_window(workspace,args):
     out.mkdir(parents=True,exist_ok=False)
     data = cm.dump_json_bytes(pack)
     cm.atomic_write_bytes(out/"window.json",data,expected_before=None)
+    if debt is not None:
+        snapshot["legacy_verify_ids"] = sorted(debt)
+    snapshot["read_parts"] = cm.read_parts(out, cm.scene_text(pack).encode())
     return dict(out=str(out/"window.json"),chapters=wanted,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
 
 
@@ -2976,7 +3013,7 @@ def _direct_pack(nd,bd,profile,state,parts,chunk):
     text = _chunk_source(parts,chunk)
     master = cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"]
     watch = state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
-    rows,_,_ = _window_glossary(project(master,state.get("edition_id"),chunk["chapters"]),watch,text)
+    rows,_,_ = _window_glossary(project(master,state.get("edition_id"),chunk["chapters"]),watch,text,compact=_compact_mode(chunk))
     # Reader anchors are contextual guidance, never source line coordinates.
     for rec in scoped_notes(cm.read_negative_keep(nd.parent.parent, nd),state,chunk["chapters"]):
         ch, scope = rec["chapter_id"], rec["scope"]
@@ -3056,7 +3093,7 @@ def cmd_w3_next(workspace,args):
             state["skip_sample"]=True
         if not (state.get("sample_guidance") or state.get("skip_sample")) and not set(selected)<=set(active[:5]):
             raise cm.UNTWError(cm.EXIT_CONFLICT,"SAMPLE_FIRST","Get feedback on first five chapters or use --direct when requested")
-        chunk = dict(chapters=selected,chunk_id=cid,status="assigned")
+        chunk = dict(chapters=selected,chunk_id=cid,status="assigned",pack_mode="compact_v1")
         if args.lines:
             first,last = args.lines
             if len(selected)!=1 or not 1<=first<=last<=len(parts[selected[0]].raw_bytes.splitlines()):
@@ -3110,6 +3147,7 @@ def cmd_w3_next(workspace,args):
                              "## Translate this section\n"+inputs["source"],"## Following passage, context only\n"+following])
         pack_bytes = content.encode()
         cm.atomic_write_bytes(file,pack_bytes,expected_before=None)
+        read_parts = cm.read_parts(folder,pack_bytes,direct=True)
         chunk.update(output_relpath=(folder/"translation.txt").relative_to(bd).as_posix(),
                      input_sha=cm.sha256_bytes(cm.dump_json_bytes(inputs)),pack_sha=cm.sha256_bytes(pack_bytes),
                      prefix=prefix.relative_to(bd).as_posix())
@@ -3119,7 +3157,7 @@ def cmd_w3_next(workspace,args):
         state["updated_at"] = cm.utc_now_iso()
         state.pop("w3_merged_sha",None)
         cm.atomic_write_json(bd/"BATCH_STATE.json",state)
-        return dict(pack=str(file),size_bytes=len(pack_bytes),text_chars=len(content),prefix=str(prefix),output=str(bd/chunk["output_relpath"]),chapters=selected)
+        return dict(pack=str(file),read_parts=read_parts,size_bytes=len(pack_bytes),text_chars=len(content),prefix=str(prefix),output=str(bd/chunk["output_relpath"]),chapters=selected)
 
 
 def cmd_w3_record(workspace,args):

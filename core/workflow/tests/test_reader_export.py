@@ -714,6 +714,25 @@ class TestW5Export(unittest.TestCase):
             self.assertIn("Notes:", end_txt)
             self.assertNotIn("[[note:", end_txt)
 
+    def test_reserved_prefix_after_custom_render(self):
+        with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
+            ws, nd = _build_workspace(Path(td).resolve())
+            bd = nd / "batches" / "C1_1"
+            (bd / "history").mkdir(parents=True)
+            (bd / "BATCH_STATE.json").write_text(json.dumps(_make_batch_state("SynNovel","C1_1",1,1)),encoding="utf8")
+            (bd / "Reader_CURRENT.txt").write_text("Chương 1: Arrival\nBody.\n   ****!\n",encoding="utf8")
+            tpl = nd/"template.json"
+            tpl.write_text(json.dumps(dict(chapter_header_template="*** {chapter} {title}",
+                chapter_header_no_title_template="*** {chapter}")), encoding="utf8")
+            args = ["--workspace", str(ws),"--json","w5-export","--novel","SynNovel","--chapters","1","--publish-only"]
+            rc,res = _run_export_cli(args+["--publish-format","custom","--custom-template",str(tpl),"--out-dir","ambiguous"])
+            self.assertEqual(res.get("code"),"AMBIGUOUS_CHAPTER_PREFIX",res)
+            self.assertFalse((nd/"exports"/"ambiguous").exists())
+            rc,res = _run_export_cli(args+["--publish-format","plain_txt","--out-dir","plain"])
+            self.assertEqual(rc,c.EXIT_OK,res)
+            self.assertFalse(res["publish_authorized"])
+            self.assertIn("****!",Path(res["exported_files"]["PUBLISH.txt"]["path"]).read_text(encoding="utf8"))
+
     def test_custom_templates_split_modes_and_channel_author_notes(self) -> None:
         with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
             ws, nd = _build_workspace(Path(td).resolve())

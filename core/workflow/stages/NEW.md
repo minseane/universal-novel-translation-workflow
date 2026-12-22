@@ -74,3 +74,5 @@ For an existing translation, ask once for any missing working rules and a favori
 4. Report what was set up, what was checked independently, remaining limits and the next W1 action. No second approval for unchanged choices.
 
 Which chapters shall we prepare first?
+
+On takeover, check the existing profile, edition, language pair and permission to use the source before creating anything.

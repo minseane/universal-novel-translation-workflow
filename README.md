@@ -16,7 +16,7 @@
 ![OS: Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square)
 ![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square)
 
-[Why Translators Use UNTW](#-why-translators-use-untw) · [Quick Start](#-quick-start) · [What Makes UNTW Different](#-what-makes-untw-different) · [Two Ways to Translate](#-two-ways-to-translate) · [Chat Commands](#-everyday-chat-commands) · [Genres and languages](#-language-and-genre-presets) · [FAQ](#-faq) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Quick Start PDF (EN)](docs/QUICK_START_EN.pdf) · [PDF (VI)](docs/QUICK_START_VI.pdf) · [Operator Guide](START_HERE.md)
+[Why Translators Use UNTW](#-why-translators-use-untw) · [Quick Start](#-quick-start) · [What Makes UNTW Different](#-what-makes-untw-different) · [Two Ways to Translate](#-two-ways-to-translate) · [Model settings](#choosing-a-model-and-managing-long-chats) · [Chat Commands](#-everyday-chat-commands) · [Genres and languages](#-language-and-genre-presets) · [FAQ](#-faq) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Quick Start PDF (EN)](docs/QUICK_START_EN.pdf) · [PDF (VI)](docs/QUICK_START_VI.pdf) · [Operator Guide](START_HERE.md)
 
 > 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly on GitHub or download and drop into your AI editor chat.
 
@@ -70,7 +70,13 @@ python -B untw.py --help
 - **Provide the essentials.** Give the book title, genre, source language, target language and original file.
 - **Share preferences if you have them.** Name your AI agent and any external translation app. Say how well you read the original and what voice you want in the translation.
 
-> NEW The Last Archmage, fantasy light novel, Japanese to English. I use Antigravity and translate directly here. I read some Japanese. Keep a light, conversational tone.
+**Quick start**
+
+> Guide me through NEW using this source file and suggest how to translate the book.
+
+**With specific preferences**
+
+> NEW The Last Archmage, fantasy, Japanese to English. I use Antigravity. I can’t read the source language. Keep the translation accurate and natural.
 
 Review and confirm the settings the assistant proposes before creating the project. If you plan to use an external app for a new book, name it during `NEW` so the workflow prepares the right files and guides you when it’s time to use it. For an existing project, resume with a stage, book title and chapter range.
 
@@ -84,7 +90,7 @@ Review and confirm the settings the assistant proposes before creating the proje
 2. In **Home**, click **Add more folders to sync** and select the extracted project folder. Wait for it to sync.
 3. Open Gemini Tasks on your computer, or on your phone if needed, with the same account. Send this message once to get the Skill setup instructions. Use your actual folder name if it differs from **UNTW**.
 
-> Open my UNTW Drive folder. Read docs/GEMINI_TASK_USER_SKILL.md and give me the shared instructions and Variant A to set up my UNTW Skill. Read only, do not write to Drive.
+> In my UNTW folder on Drive, read docs/GEMINI_TASK_USER_SKILL.md. Give me the shared instructions and Variant A for my UNTW Skill. Leave Drive unchanged.
 
 ### B. Use a phone only (no computer)
 
@@ -92,9 +98,11 @@ Review and confirm the settings the assistant proposes before creating the proje
 2. In Google Drive, tap **+** to create a folder. Open that folder, choose **Upload** and select the ZIP.
 3. Open Gemini Tasks on your phone with the same Google account. Send the message below using your folder’s name. Gemini checks the ZIP in temporary storage and gives you the Skill instructions.
 
-> I only use a phone. Check the ZIP (or installed copy) in my UNTW Drive folder, read docs/GEMINI_TASK_USER_SKILL.md, and give me the shared instructions and Variant B to set up my UNTW Skill. Read only, do not write to Drive.
+> I only use a phone. Check the ZIP or installed copy in my UNTW folder on Drive. Read docs/GEMINI_TASK_USER_SKILL.md and give me the shared instructions and Variant B for my UNTW Skill. Leave Drive unchanged.
 
-Save the Skill instructions the assistant provides in Gemini Tasks (see [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md)). After an upgrade (`upgrade`), repeat the matching request above once per account to update your saved Skill.
+Save the shared section and your chosen variant from the [Gemini Tasks guide](docs/GEMINI_TASK_USER_SKILL.md) in the UNTW Saved Skill in Gemini Tasks. Update it on each account after every upgrade.
+
+> “Gemini, update my UNTW Saved Skill from the latest GitHub release. Keep my current variant, A or B.”
 
 **Using several Google accounts to translate?**
 
@@ -104,7 +112,7 @@ Save the Skill instructions the assistant provides in Gemini Tasks (see [docs/GE
 
 **Every new Gemini Tasks chat, for both A and B.** Simply name the Skill and tell it what you want to do. For example:
 
-> UNTW, run W1 and W2 for The Last Archmage, chapters 11–20.
+> UNTW, run W1 and W2 for The Last Archmage, chapters 11–50.
 
 The AI reads your book data and saved progress on Drive to continue. You can switch between computer and phone without setting up the book again. If you sync Drive with a computer, wait for syncing to finish before switching devices. In Antigravity on your computer, open the project folder and give the stage, book and chapter range.
 
@@ -127,12 +135,12 @@ Enable **Remote Control** in Antigravity **Settings** on the computer. On your p
 - **Local & Private by Default:** Your manuscripts, glossaries, and settings stay on your own computer and are git-ignored by default. Optional AI hosts or Google Drive follow their own data policies when you choose to use them.
 - **Fix only what readers flagged:** Compare the original passage and the proposed edit, find similar mistakes elsewhere and choose which changes to keep. Try *“Keep ‘senpai’ in dialogue in chapters 12 and 15, keep my hand edits and export just those two chapters.”*
 - **Put notes where readers need them:** Explain a pun or cultural reference next to the phrase. Keep notes inline, collect them at the end of each chapter or hide them when exporting. EPUB readers can follow linked notes.
-- **Localize artwork.** Send a cover or image folder and ask “Translate the lettering into French and preserve the original art.” With suitable tools the AI saves separate copies in your chosen location or the novel’s artwork folder and links them for you.
+- **Localize artwork.** “Translate the cover and banner into French. Match the lettering, colors and layout. Change only the text. Keep faces and brushwork intact.” Save a separate copy and keep the original.
 - **Illustrate a scene.** Share a passage or name a moment. “An elderly mail carrier smiles as she holds out a letter sealed in red wax. A dragon bends down to take it gently between its teeth. Use ink and watercolor in a 3:2 landscape format.”
 - **Design a cover.** “Read chapters 1–100 and design a portrait cover. Hint at the main conflict without giving away the ending. Leave room for the title and check it at thumbnail size.”
-- **Keep a character consistent.** “Keep the face and outfit from image 1. Use the brushwork from image 2. Show her sipping tea by the railing.” For recurring characters, ask for a character sheet with views from several angles.
-- If the chat has no image tool, ask for a prompt and the order of the reference images to use in another tool. [See examples on page 6](docs/QUICK_START_EN.pdf#page=6).
-- **Download chapters from a Hako link:** Share a Hako series link (`ln.hako.vn`, `docln.net`, `docln.sbs`) so the assistant previews the table of contents first, then downloads the full series, chosen volumes, a chapter range, or individual chapters to `TXT`, `Markdown`, or `EPUB 3` (with notes inline, as endnotes, or stripped). Supports resuming, updating newly added chapters in the same folder, and rebuilding exports offline. Separate from managing a series you own on Hako, downloading applies only to publicly accessible or permitted content and respects copyright and access limits (stopping on rate limits or restricted chapters without bypassing locks or CAPTCHAs).
+- **Keep a character consistent.** “Use image 1 for the mail carrier’s face, hair and clothes. Match image 2’s ink and watercolor. Draw her in profile reading a letter on the dragon’s back.” For more scenes, request a character sheet.
+- **If the chat has no image tool.** Name the tool you plan to use, such as Google Flow, Nano Banana Web or Midjourney. “Write a Google Flow prompt for the mail carrier and the dragon. Include the aspect ratio, which images to upload in what order, what each image is for and which details to keep.” [See examples on page 6](docs/QUICK_START_EN.pdf#page=6).
+- **Download chapters from a Hako link.** Send the link, preview the contents and choose the full series, a volume or selected chapters in TXT, Markdown or EPUB. “Download chapters 10–25 as an EPUB and keep the notes.”
 - **Publish to Hako from your computer:** Back up a book you manage. Preview one chapter or post 1–20 new plain-text chapters at a time, up to 5 MB. Compare the draft with the live post and update only the passages you select; you can also ask to undo the assistant’s last text edit on a chapter if still identifiable (deleted chapters cannot be restored).
 - Upload images to [ImgBB](https://imgbb.com) or another direct image host. Send the AI one file with the HTML or direct image links and the matching passages. “Insert the images at those passages, post to Hako, and verify placement.”
 - **Manage chapters:** Edit the title, text or completion status, move chapters between volumes, reorder or delete them. Select several chapters within one volume for deletion. Hako handles each separately and may refer older ones to a moderator.
@@ -146,7 +154,7 @@ Enable **Remote Control** in Antigravity **Settings** on the computer. On your p
 
 After setup, every batch of chapters flows cleanly through **6 focused stages** — or take your reading copy right after W4 and use W5/W6 only when needed:
 
-> **Note:** Do not work on the same book at the same time (for example, running chapters 101–200 and chapters 201–300 on the same novel simultaneously), though you can run different books in parallel.
+> **Run only one batch at a time for each book.** Finish chapters 101–200 before starting 201–300. Different books can run in parallel.
 
 | Stage | Command | What It Does For Your Book |
 | :--- | :--- | :--- |
@@ -154,8 +162,14 @@ After setup, every batch of chapters flows cleanly through **6 focused stages** 
 | **2. Lock Names & Voice** | `W2` | Continue in the W1 chat to scan upcoming chapters for new characters, terms, genders, and dialogue pairs. Approve only what is new or ambiguous before translation starts. |
 | **3. Translate Your Way** | `W3` | Start a new chat to translate directly inside your editor (reviewing a 5-chapter sample first, or ask to go straight through), **or** use your external app and return the draft for checking. |
 | **4. Source Review & Independent QA** | `W4` | Start a new chat to review. The assistant checks the entire batch against the original, fixes related errors, and runs a genuine independent review on all edits and important passages that should stay unchanged before you confirm the reading copy. |
-| **5. Revise, Export & Publish** | `W5` | Start a new chat when revising the translation from feedback; if you only need the reading copy or an export (**EPUB 3**, **Markdown**, **TXT**, or custom splits; author notes kept by default unless you ask to hide them), ask right in your current chat. Supports Hako on request. |
-| **6. Learn & Improve for Future Batches** | `W6` | Capture recurring edits and style preferences for this book only so later chapters come out smoother. The AI will guide you when lessons are worth keeping. |
+| **5. Revise, Export & Publish** | `W5` | Start a new chat to give feedback. Export to **EPUB 3**, **Markdown**, **TXT** or custom splits. Author notes stay unless you ask to hide them. Hako publishing is available on request. |
+| **6. Learn & Improve for Future Batches** | `W6` | Capture recurring edits and style preferences for this book only so later chapters come out smoother. If there are lessons to save, run W6 in the W5 chat. |
+
+> **Get the reading copy and close the batch after W4.**
+> “Approve W4. Skip W5–W6. Send the reading copy for chapters 11–50 plus TXT for Hako / EPUB. Verify the files and close the batch. Don’t post online.”
+>
+> If you don’t need files, say “Approve W4 and close the batch. Skip W5–W6 and don’t export any files.”
+> The agent can save a clear, small lesson in place. Closing the batch does not start W6.
 
 <p align="center">
   <img alt="Universal Novel Translation Workflow Pipeline: Source Cleanup, Terms and Character Voice, Flexible Translation, Source and Independent Review, Revision and Publishing, and Learning" src="assets/untw-workflow-hero.svg" width="100%" />
@@ -174,6 +188,50 @@ Switch freely between bulk apps and direct AI translation on any batch — no re
 
 ---
 
+## Choosing a model and managing long chats
+
+Choose the model and Effort (reasoning level) for the Main Agent. Where supported, it assigns work to Subagents and selects their settings.
+
+- **Mid-tier · Balanced** · Helium, Sonnet. Use High for everyday work.
+- **High-tier · Premium** · Neon, Opus. Medium is usually enough. Save High for difficult cases.
+
+| Stage | Model | Effort and task |
+|---|---|---|
+| NEW · Complex story | High-tier | High. Prioritize names, relationships and narrative voice. |
+| W1–W2 · Source and terms | Mid-tier | High. Clean the source and agree on names and terms. |
+| W3 · Translate | Mid-tier | High. Follow the approved terms and narrative voice. |
+| W4 · Difficult review | High-tier | Medium. Compare the draft with the source and fix errors. |
+| W5 · Revise and export | Mid-tier | High. Apply feedback and export in your chosen format. |
+| W6 · In-depth review | High-tier | Medium. Use recurring mistakes to improve the next batch. |
+
+**XHigh can use more time and quota without improving the translation.**
+
+**When should I switch models?**  
+A cache lets the model reuse earlier parts of a chat. Switching models can make it read the whole chat again and use more quota. Wait for the reply to finish before changing settings.
+
+**Midway through a long task · Use /compact**  
+If your app supports it, use /compact at about 65–75% of context capacity. Avoid waiting until 85–90%. Ask the AI to check saved progress and repeat any decisions you made only in chat.
+
+> “Check the saved draft and continue translating.”
+
+**Between stages · Start a new chat**  
+Use a separate chat for each group.   W1–W2   →   W3   →   W4   →   W5–W6  
+Let the AI save your work first. If you use Drive, wait for it to sync before switching devices.
+
+> “W1 The Last Archmage, chapters 11–50.”
+
+**Rate limit (429) or lost connection**  
+Wait for your quota or connection to return, then continue in the same chat. You can keep your progress.
+
+> “Please continue.”
+
+**Three ways to save quota**  
+1. Use the model and Effort in the table. For quick questions, lower Effort on the same model.  
+2. Send corrections and feedback in one message. Identify each chapter and passage.  
+3. The cache may expire during a long break. If you finished a stage, start a new chat.
+
+---
+
 ## 💬 Everyday Chat Commands
 
 Talk naturally in your own language — or type any of these shortcuts:
@@ -187,7 +245,7 @@ Talk naturally in your own language — or type any of these shortcuts:
 | `W4` | Open a fresh chat to review against the original, run independent QA, and approve the reading copy. |
 | `W5` | Apply reader feedback, export clean **EPUB 3**, **Markdown**, **TXT**, or custom splits, or publish to Hako. |
 | `W6` | Turn recurring fixes into scoped style & glossary lessons for this book when useful. |
-| `upgrade` | Update UNTW safely without touching your novels or book settings (see [UPGRADE.md](UPGRADE.md)). |
+| `upgrade` | “Upgrade UNTW to the latest release on GitHub.” [UPGRADE.md](UPGRADE.md) |
 
 ---
 
@@ -223,7 +281,7 @@ See [presets/README.md](presets/README.md) for the full preset library. Presets 
 ## ❓ FAQ
 
 - **Do I have to repost a whole volume to fix one chapter on Hako?**  
-  Name the chapter and the change. For example, *“Update chapter 23, keep the images and notes and show me a preview.”* The assistant updates only the approved passages on the live post and can undo its last text edit if still identifiable (deleted chapters cannot be restored).
+  Name the chapter and the change. For example, *“In chapter 23, change Ann to Anne. Keep images and notes and show me a preview.”* The assistant updates only the approved passages on the live post and can undo its last text edit if still identifiable (deleted chapters cannot be restored).
 - **Which AI model or editor do I need?**  
   Any model and any AI editor you already use. UNTW is 100% model-neutral and ships ready-to-use editor files for **Antigravity, Claude Code, Codex CLI, Cursor, OpenCode, and GitHub Copilot**.
 - **Will my private manuscripts or drafts ever be uploaded or pushed to GitHub?**  

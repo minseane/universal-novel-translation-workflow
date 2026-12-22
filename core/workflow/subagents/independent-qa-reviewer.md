@@ -24,3 +24,5 @@ Independent reads independent.json covering actual integrated edits and conseque
 For large reviews use build-review-pkg --chapters even on the first pass. Supply the same complete KEEP input each time. The union of included_chapters must cover every required_chapters entry for the same draft, including KEEP-only chapters. Compare source and target in scene. Resolve terms as zero-based indices into this packet’s shared_terms. Never slice JSON by hand. Recheck late changes and related cases. The approval digest always covers the whole draft.
 
 Open the assigned packet directly. Compare before/after and KEEP. If source_sliced omits context use the disk paths or request --full-scenes. Leave orchestration documents to Main.
+
+Read every assigned read_part, checking changes, deletions, KEEP anchors and neighboring lines independently.

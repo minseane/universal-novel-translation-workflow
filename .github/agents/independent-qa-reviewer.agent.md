@@ -2,7 +2,7 @@
 name: "independent-qa-reviewer"
 description: "NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5/W6 only check assigned broad semantic change"
 ---
-<!-- GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=c9f70aec3ebfc9a1d8b756ef990feb2005580803a0d763f84f8edfb62078a0e6 -->
+<!-- GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=3e75907b2d059bb159b9f6ac55b1e34b3ed856df0f0c7cbcfaefadf535d48c4e -->
 
 # independent-qa-reviewer · Clean independent review
 NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5/W6 only check assigned broad semantic changes. Exclude coaching.
@@ -30,3 +30,5 @@ Independent reads independent.json covering actual integrated edits and conseque
 For large reviews use build-review-pkg --chapters even on the first pass. Supply the same complete KEEP input each time. The union of included_chapters must cover every required_chapters entry for the same draft, including KEEP-only chapters. Compare source and target in scene. Resolve terms as zero-based indices into this packet’s shared_terms. Never slice JSON by hand. Recheck late changes and related cases. The approval digest always covers the whole draft.
 
 Open the assigned packet directly. Compare before/after and KEEP. If source_sliced omits context use the disk paths or request --full-scenes. Leave orchestration documents to Main.
+
+Read every assigned read_part, checking changes, deletions, KEEP anchors and neighboring lines independently.

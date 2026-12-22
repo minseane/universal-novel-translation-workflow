@@ -1,7 +1,7 @@
 """Review actual text. Human decisions and independent reading take place in conversation."""
 from __future__ import annotations
 
-from core.workflow.helpers.terms import review_terms, old_names, target_context
+from core.workflow.helpers.terms import compact_term, review_terms, old_names, target_context
 from core.workflow.adapters._base import term_matches_in_text
 import difflib
 import json
@@ -83,8 +83,30 @@ def compact_scene(scene, changes):
         scene[key+"_sliced"] = first>0 or stop<len(lines)
 
 
+
+def review_text(packet):
+    """Keep the ordered material, including repeated anchors and real blank lines."""
+    rows = []
+    for item in packet["items"]:
+        n = item["chapter_id"]
+        if "keep" in item:
+            text = item["keep"]
+            require("line" in item and isinstance(text,str) and text != "", "Missing KEEP anchor or text")
+            rows.append(f"[KEEP C{n} L{item['line']}]\n"+(text if text.strip() else "[EMPTY LINE]"+text))
+        else:
+            require(all(k in item for k in ("before","after","before_line","after_line")), "Incomplete review item")
+            rows.append(f"[CHANGE C{n} L{item['before_line']} -> L{item['after_line']}]\n"
+                        + "Before: " + (item["before"] or "[INSERTION]") + "\nAfter: " + (item["after"] or "[DELETED]"))
+    # Compare the actual ordered rendering, including duplicate physical anchors.
+    expected = [f"[KEEP C{x['chapter_id']} L{x['line']}]\n"
+                + ("" if x["keep"].strip() else "[EMPTY LINE]") + x["keep"]
+                for x in packet["items"] if "keep" in x]
+    require([row for row in rows if row.startswith("[KEEP ")] == expected, "Incomplete KEEP review")
+    return "\n".join(rows)+"\n"+cm.scene_text(packet)
+
+
 def qa_term(term):
-    keys = ("source","source_variants","target","uses","past_clues","gender","decision_status",
+    keys = ("canonical_id","source","source_variants","target","uses","past_clues","gender","decision_status",
             "senses","remark","negative_guards","pronouns","address_notes","exceptions","ordinary_senses_note",
             "condition","context_condition","source_context_short","nicknames")
     result = {k:term[k] for k in keys if term.get(k)}
@@ -181,7 +203,7 @@ def process(workspace, args, nd, bd):
         cm.commit_files(nd, bd / "history", operation="begin-w4",
             batch_id=bd.name, targets=retained+[(draft, original), (meta, cm.dump_json_bytes(dict(**basis, chapters=scope)))],
             create_only=not resume, expected_before={**expected, bp:state_sha, base: basis["sha"], src: basis["source_sha"]})
-        return {"draft": str(draft), "chapters": scope, "base": base.name, "earlier_draft":str(archive) if resume else None}
+        return {"draft": str(draft), "must_read": [base.name, src.name, "staging/W4.txt"], "chapters": scope, "base": base.name, "earlier_draft":str(archive) if resume else None}
     meta_sha = cm.sha256_file(meta)
     info = cm.read_json_file(meta)
     require(all(info[key] == value for key, value in basis.items()),
@@ -222,7 +244,7 @@ def process(workspace, args, nd, bd):
                               or any(old_names(t, text, names))]
             refs = []
             for term in scene["terms"]:
-                term = qa_term(term)
+                term = qa_term(compact_term(term))
                 key = json.dumps(term,ensure_ascii=False,sort_keys=True)
                 if key not in indices:
                     indices[key] = len(shared)
@@ -241,6 +263,7 @@ def process(workspace, args, nd, bd):
         text = json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False)
         data = text.encode()
         cm.atomic_write_bytes(out / "independent.json", data, expected_before=None)
+        files = cm.read_parts(out,review_text(packet).encode())
         if not getattr(args,"json",True):
             for item in items[:5]:
                 if "after" not in item:
@@ -252,7 +275,8 @@ def process(workspace, args, nd, bd):
                 "keep":sum("keep" in x for x in items), "required_chapters":required,
                 "sliced_chapters":_sliced_chapters(scenes),
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),
-                "candidate_sha":digest,"independent_work_needed":bool(required)}
+                "candidate_sha":digest,"qa_input_rule":"Delta only: candidate_sha and chapter/line list. Review the neutral packet.",
+                "read_parts":files,"independent_work_needed":bool(required)}
     require(args.accept == digest, "Draft changed since presentation. Review affected text and ask about the new result.")
     targets = []
     if state:

@@ -225,3 +225,21 @@ def old_names(term, text, context=None):
         token = _fold_for_lang(old, lang)
         if token not in current and uncovered(token, body, labels):
             yield old
+
+def compact_term(term, *, linked=False):
+    """Project current authority without copying migration logs into the reading view."""
+    if linked or term.get("decision_status","approved") != "approved" or term.get("scope")=="contextual" or any(
+            term.get(k) for k in ("uses","condition","context_condition")):
+        return term
+    row = term.copy()
+    note = str(row.get("remark") or "")
+    if note.startswith("Migrated from historical milestones:"):
+        history, _, rest = note.partition("|")
+        if not has_unresolved_remark(history):
+            note = rest.lstrip()
+    if term.get("target_lock")=="ceo_lock" or term.get("authority_tier")=="ceo_locked":
+        note = "CEO_LOCK " + note
+    row["remark"] = note.strip()
+    if not has_unresolved_remark(note) and not term.get("negative_guards") and len(term.get("senses") or []) <= 1:
+        row.pop("source_context_short",None)
+    return row

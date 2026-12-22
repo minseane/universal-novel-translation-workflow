@@ -1362,7 +1362,17 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     else:
                         header_line = _safe_format_template(hdr_no_title_tpl, {"chapter": ch, "title": ""}, frozenset({"chapter", "title"}), label="chapter_header_no_title_template")
                     body_lines = [sb_repl if SCENE_BREAK_RE.match(ln) else ln.strip() for ln in body.splitlines()[1:] if ln.strip()]
-                    rendered_list.append((ch, header_line, header_line + p_sep + p_sep.join(body_lines) + "\n", pub_note_counts[ch]))
+                    rendered = header_line + p_sep + p_sep.join(body_lines) + "\n"
+                    rendered_list.append((ch, header_line, rendered, pub_note_counts[ch]))
+
+                if any(header.lstrip().startswith("***") for _,header,_,_ in rendered_list):
+                    for ch, header, content, _ in rendered_list:
+                        if not header.lstrip().startswith("***"):
+                            raise c.UNTWError(c.EXIT_CONFLICT,"AMBIGUOUS_CHAPTER_PREFIX",f"C{ch}: mixed chapter prefixes.")
+                        for number,line in enumerate(content.splitlines()[1:],2):
+                            if line.lstrip().startswith("***"):
+                                raise c.UNTWError(c.EXIT_CONFLICT,"AMBIGUOUS_CHAPTER_PREFIX",
+                                                  f"C{ch} L{number}: reserved *** in body. Use individual chapters.")
 
                 if split_mode == "per_chapter":
                     fn_tpl = str(custom_tpl.get("chapter_filename_template", "Chapter_{chapter:04d}" + ext))
@@ -1624,6 +1634,9 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
         "author_notes_stripped": author_notes_stripped,
         "author_note_warnings": author_note_warnings,
         "files": written_files,
+        "exported_files": {name: {"path": (out_dir/name).as_posix(), "sha256": digest}
+                           for name,digest in written_files.items()},
+        "publish_authorized": False,
         "out_dir": out_rel_novel,
         "zip_relpath": zip_rel_novel,
         "zip_sha256": zip_sha,

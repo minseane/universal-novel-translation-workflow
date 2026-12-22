@@ -75,3 +75,5 @@ For chapters 1 and 3 — batch start --novel ID --range 1-3 → batch check-sour
 Once the source is agreed, offer to check names and forms of address.
 
 For Chinese source only, inspect possible inserted watermarks “[零一二三四五六七八九十百千万]{2,5}” and stray ASCII question marks (?<=[一-鿿])\?(?=[一-鿿]). Read both sides first. Preserve genuine questions and the original source.
+
+Verify the requested range and both boundaries against the source, including on resume.

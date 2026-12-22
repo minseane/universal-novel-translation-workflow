@@ -2,7 +2,7 @@
 name: "w4-chunk-semantic-reviewer"
 description: "In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=00eab2749822cf3336a0186fee50f9bcfedf3a5e155cd6e07d520e352ec2354e -->
+<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=5ebe6941f7b295dbfa6b8abc91c38b1985326052f3c2132baad9ffec278ef0dc -->
 
 # Role Brief: `w4-chunk-semantic-reviewer` (`JOB3_REVIEW_ONLY`)
 
@@ -29,3 +29,5 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
   4. Flag self-contradictory or nonsensical multi-word compounds, awkward pleonasm, and homophone/character misreadings that clash with surrounding physical or narrative action, verifying immediately against `SOURCE`.
   5. Fix clear awkward prose directly; preserve intentional dialect, deliberate odd voice, wordplay, `Protected Choices`, and pure taste differences. Never ban words by density or frequency. Full w4-native reading follows bilingual review without a separate role file.
 - Return evidence from both texts, the meaning at risk, a proposed edit or a reason to retain the passage, and related scenes worth checking.
+
+Read bilingual read_parts in order. On continuation reload only changed static guidance.

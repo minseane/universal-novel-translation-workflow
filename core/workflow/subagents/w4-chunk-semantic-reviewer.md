@@ -23,3 +23,5 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
   4. Flag self-contradictory or nonsensical multi-word compounds, awkward pleonasm, and homophone/character misreadings that clash with surrounding physical or narrative action, verifying immediately against `SOURCE`.
   5. Fix clear awkward prose directly; preserve intentional dialect, deliberate odd voice, wordplay, `Protected Choices`, and pure taste differences. Never ban words by density or frequency. Full w4-native reading follows bilingual review without a separate role file.
 - Return evidence from both texts, the meaning at risk, a proposed edit or a reason to retain the passage, and related scenes worth checking.
+
+Read bilingual read_parts in order. On continuation reload only changed static guidance.

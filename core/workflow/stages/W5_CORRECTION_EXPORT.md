@@ -58,3 +58,7 @@ After patching and before w5-export, run one radar sweep-family per affected bat
 For artwork changes use the [artwork skill](../../../.agents/skills/untw-asset-localization/SKILL.md). Suggest [ImgBB](https://imgbb.com) or another image host when direct links are missing.
 Before creating an illustrated chapter, open the supplied link file or use complete pasted links. Check image count, order, direct HTTPS URLs and anchors. Ask only about gaps or conflicts.
 Keep layout intact on text edits. Guide layout changes on existing posts through the website. Distinguish user-reported fixes from placement verified by reading Hako back yourself.
+
+Use verified export paths directly. Check links and ZIP contents. Local export grants no publishing permission.
+
+Match the chapter scope and accepted Reader to the relevant export or publishing section of CLI_INTERFACE.md.

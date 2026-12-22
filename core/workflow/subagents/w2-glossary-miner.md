@@ -26,11 +26,4 @@ Emit compact 1-line JSON records using ONLY `"op": "new_term"` or `"op": "adjust
 6. **Concise Handoff (`<= 30` lines):** Report exact `covered_scope` (including zero-candidate chapters), unresolved ambiguities, and any `W3` continuity cues so interrupted dispatches reconcile cleanly without re-mining completed windows. Include original window paths and outstanding IDs even with no new terms.
    Include returning characters even without new terms. In the summary to Main distinguish each direction of address, register or honorifics from narrative reference. Cite the relevant scene and flag missing precedent for Main to look up. Keep these cues out of term JSONL.
 
-Main translates flat new_term → add and adjust_master → update after source review. Recheck 0-hit against variants and edition. Leave uncertain IP names for research, never approved. Use an open category and evidence-based gender or unknown. 
-`patch term --patch-file` (JSONL)
-```jsonl
-{"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
-{"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
-```
-
-Only add attested aliases with the same meaning and rendering. Retain valid older variants absent here. Separate differing honorifics, titles, model generations and short names.
+Read all read_parts in order. Resolve legacy_verify_ids in context even when there are no new terms.

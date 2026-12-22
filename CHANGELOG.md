@@ -5,6 +5,12 @@ UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.
 
+## [1.5.12] - 2026-12-23 — Candidate
+
+- Read long assignments in verified parts, preserve older assignments and flag unresolved terms in the current window.
+- Keep independent review anchors intact. Check exported chapter boundaries, delivery paths and leftover transaction stages.
+- Add a one-page guide to choosing models, changing chats and resuming work.
+
 ## [1.5.11] - 2026-12-22 — Candidate
 
 - Protect unresolved terms, identify W4 input snapshots and flag mixed quotation styles and potentially stale exports.

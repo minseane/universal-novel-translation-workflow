@@ -73,3 +73,5 @@ Before compaction, record open questions by chapter, scene, options and status i
 For large reviews use build-review-pkg --chapters even on the first pass. Supply the same complete KEEP input each time. The union of included_chapters must cover every required_chapters entry for the same draft, including KEEP-only chapters. Compare source and target in scene. Resolve terms as zero-based indices into this packet’s shared_terms. Never slice JSON by hand. Recheck late changes and related cases. The approval digest always covers the whole draft.
 
 Would you like the reading copy now or a further edit before export?
+
+Read read_parts. Reuse a reviewer across 2–3 related windows only while context stays light. For deltas send just candidate_sha and chapter/line coordinates with the neutral packet. Refresh reports against the final copy.

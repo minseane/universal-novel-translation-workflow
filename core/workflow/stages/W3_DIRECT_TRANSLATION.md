@@ -92,3 +92,7 @@ Assign a coherent round once to one translator working in sequence. Main records
 Apply the reader’s preferred grouping of speech and gestures from the first sample. Separate speakers, preserve shared title stems, image anchors and dialogue about breaks. Follow the approved scope for author notices. Avoid formatting marks in plain text.
 Pre-issued inputs cannot pick up new term decisions. Split at real dependencies and pass the updated choice and seam before continuing. Main groups updates and reopens only what needs checking.
 At draft handoff, say what was checked and suggest a fresh W4 session for bilingual review and editing.
+
+Assign the brief and ordered read_parts when available, otherwise the pack. Review temp_merged_files after intake. Cleanup requires permission.
+
+On resume, reconcile the selected lane, agreed sample and unrecorded_on_disk before assigning missing work.
