@@ -49,6 +49,14 @@ For **Gemini Tasks**, use the shared instructions plus **Variant A** (PC Hybrid)
 
 **Localize artwork.** Send a cover or image folder and ask “Translate the lettering into French and preserve the original art.” With suitable tools the AI saves separate copies in your chosen location or the novel’s artwork folder and links them for you.
 
+**Illustrate a scene.** Share a passage or name a moment. “An elderly mail carrier smiles as she holds out a letter sealed in red wax. A dragon bends down to take it gently between its teeth. Use ink and watercolor in a 3:2 landscape format.”
+
+**Design a cover.** “Read chapters 1–100 and design a portrait cover. Hint at the main conflict without giving away the ending. Leave room for the title and check it at thumbnail size.”
+
+**Keep a character consistent.** “Keep the face and outfit from image 1. Use the brushwork from image 2. Show her sipping tea by the railing.” For recurring characters, ask for a character sheet with views from several angles.
+
+If the chat has no image tool, ask for a prompt and the order of the reference images to use in another tool. [See examples on page 6](docs/QUICK_START_EN.pdf#page=6).
+
 ## Posting copies
 ### Optional Hako publishing
 

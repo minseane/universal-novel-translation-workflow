@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 22,
+  "rules_version": 23,
   "updated_at": "2026-12-22",
   "tracked_files": {
     ".agents/rules/untw-safety-invariants.md": {
@@ -204,12 +204,12 @@
       "bytes": 631
     },
     "README.md": {
-      "sha256": "69b28823dab7ad3123576acd694717823ef4c23976d139a5aedf22d3ab0d009a",
-      "bytes": 23744
+      "sha256": "a875db44f7ebad9d3d83fada1b01544e7f38f6a4baacc766b0ded63b15995635",
+      "bytes": 24590
     },
     "START_HERE.md": {
-      "sha256": "6edc6eafee3268d5603127c27ab1047f9faf344e12ef9eebd26d37be0ccecdd8",
-      "bytes": 15273
+      "sha256": "e4be320b213cdcb64ef72ad67e15fd6de4ec1a39cf895acbaad05535320d96c6",
+      "bytes": 16115
     },
     "THIRD_PARTY_LICENSES.md": {
       "sha256": "b7472d4fe4c40c723e8ad21b2e49e5921cc1bcec52a367fe092bbafff2c0d659",
@@ -584,12 +584,12 @@
       "bytes": 19274
     },
     "docs/QUICK_START_EN.pdf": {
-      "sha256": "c8cd7c964fbd734cf595ebdb417423e65fe2f28209397ee73392952538c1ea78",
-      "bytes": 164872
+      "sha256": "8057586647e8c8dee04dda6d9f67af5ee2cfc55badf991ff914c240e89af0291",
+      "bytes": 1781513
     },
     "docs/QUICK_START_VI.pdf": {
-      "sha256": "863535830e2b8c39d68f9800a1bac07b3df02d720bacb707168754f690a2d317",
-      "bytes": 186007
+      "sha256": "26d74582d43454aa02904af02615a7b879c85f19f01b5e1e587897d07b9ce089",
+      "bytes": 1799107
     },
     "harness_surfaces.json": {
       "sha256": "9fd3f8ef5e399f5d25576c8df763463b84e5fba45b2eec00dbd24614830c9df9",
