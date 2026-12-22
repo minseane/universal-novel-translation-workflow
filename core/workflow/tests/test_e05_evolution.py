@@ -126,6 +126,22 @@ class TestE05EvolutionUNTW(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertFalse(c.is_reparse_or_symlink(Path(d).resolve() / "absent.jsonl"))
 
+    def test_unresolved_window_identity(self):
+        from core.workflow.helpers.batch import _window_glossary
+        def line(cid, note):
+            return dict(canonical_id=cid, source="光", target="Light", remark=note,
+                        decision_status="approved", scope="global")
+        for note in ("verify exact official", "Verify if official", "cần kiểm tra", "cần xác minh",
+                     "cần đối chiếu", "chưa xác nhận", "tạm dịch", "needs research", "cần tra cứu",
+                     "cần kiểm chứng", "cần xác nhận", "verify spelling. Verified unrelated title"):
+            with self.subTest(note=note):
+                rows = _window_glossary([line("T1", note), line("T2", "Verified title"),
+                                         line("T3", "Named by the author")], [], "光")[0]
+                self.assertIn("T1", rows[0])
+                self.assertIn(note, rows[0])
+                self.assertNotIn("T2", rows[1])
+                self.assertNotIn("T3", rows[2])
+
     def test_pending_terms_masking_and_multilang_preservation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = _make_ws(Path(tmp).resolve())

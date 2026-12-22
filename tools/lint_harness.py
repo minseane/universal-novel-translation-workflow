@@ -90,6 +90,7 @@ SHADOW_GLOBAL_SKILLS = frozenset(
 EXPECTED_STRICT_SKILLS = frozenset(
     {
         "untw-asset-localization",
+        "untw-scene-illustrator",
         "untw-source",
         "untw-terminology",
         "untw-direct-translate",

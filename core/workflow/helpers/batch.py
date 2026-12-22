@@ -26,7 +26,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from core.workflow.helpers.terms import normalize_watch, review_terms, old_names, target_context
+from core.workflow.helpers.terms import has_unresolved_remark, normalize_watch, review_terms, old_names, target_context
 from core.workflow.adapters._base import (  # noqa: E402
     active_projected_terms,
     build_target_language_guidance,
@@ -2734,6 +2734,8 @@ def _window_glossary(terms,watchlist,text):
             hidden = ("global","unknown")
             meta = [str(term[k]) for k in ("gender","scope","remark","nicknames","ordinary_senses_note","source_context_short","pronouns","address_notes")
                     if term.get(k) and (k not in ("gender","scope") or term[k] not in hidden)]
+            if term.get("canonical_id") and has_unresolved_remark(term.get("remark")):
+                meta.insert(0, term["canonical_id"])
             mode = ""
         meta = list(dict.fromkeys(re.sub(r"\s*\| Prior: Migrated from [^|\n·;]+$", "",v).strip()
                                   for v in [*meta,*sense_notes(term)]))

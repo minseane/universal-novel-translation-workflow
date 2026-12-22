@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 20,
+  "rules_version": 21,
   "updated_at": "2026-12-22",
   "tracked_files": {
     ".agents/rules/untw-safety-invariants.md": {
@@ -27,6 +27,10 @@
       "sha256": "2836619c534cf5be3f0a7c23752765519c8e2ded1ef71fc4df0ec460db335543",
       "bytes": 3900
     },
+    ".agents/skills/untw-scene-illustrator/SKILL.md": {
+      "sha256": "97fa5ddeb7e7c620ea5ddc74f1cac606f4250f1d0ac63d945622d8cc264df237",
+      "bytes": 4331
+    },
     ".agents/skills/untw-source/SKILL.md": {
       "sha256": "170041e442d36b0d61c19e88bb7bc8870379a8a73152e8a833540b150f4c4535",
       "bytes": 2090
@@ -44,8 +48,8 @@
       "bytes": 3169
     },
     ".claude/agents/w2-glossary-miner.md": {
-      "sha256": "5c830016fa9c7fb198eba4b9e262f80e6963f2d680e5c25fa8321598f0328630",
-      "bytes": 5780
+      "sha256": "37d17c3864a23971a02665b28707d853657640b75e578b2e3fe5bd2842448ae3",
+      "bytes": 6158
     },
     ".claude/agents/w3-chunk-translator.md": {
       "sha256": "b3140236319186603afdf45740d10e2699808523fcb8e80c440aa30360836e94",
@@ -68,8 +72,8 @@
       "bytes": 3234
     },
     ".codex/agents/w2-glossary-miner.toml": {
-      "sha256": "dedfca5461fe5b5bc83c9aa577970e6cecaf2c7f578398b03e1f16c72085a9da",
-      "bytes": 5845
+      "sha256": "a5c8a06b2c2e773aa62b9020cfc970ae2165ce4288401077862c1c6493b987ed",
+      "bytes": 6223
     },
     ".codex/agents/w3-chunk-translator.toml": {
       "sha256": "858742c5335b06b080e11a5804f783e03f977c36ec33c0800ab349be688a78ff",
@@ -92,8 +96,8 @@
       "bytes": 3169
     },
     ".cursor/agents/w2-glossary-miner.md": {
-      "sha256": "5c830016fa9c7fb198eba4b9e262f80e6963f2d680e5c25fa8321598f0328630",
-      "bytes": 5780
+      "sha256": "37d17c3864a23971a02665b28707d853657640b75e578b2e3fe5bd2842448ae3",
+      "bytes": 6158
     },
     ".cursor/agents/w3-chunk-translator.md": {
       "sha256": "b3140236319186603afdf45740d10e2699808523fcb8e80c440aa30360836e94",
@@ -124,8 +128,8 @@
       "bytes": 3169
     },
     ".github/agents/w2-glossary-miner.agent.md": {
-      "sha256": "5c830016fa9c7fb198eba4b9e262f80e6963f2d680e5c25fa8321598f0328630",
-      "bytes": 5780
+      "sha256": "37d17c3864a23971a02665b28707d853657640b75e578b2e3fe5bd2842448ae3",
+      "bytes": 6158
     },
     ".github/agents/w3-chunk-translator.agent.md": {
       "sha256": "b3140236319186603afdf45740d10e2699808523fcb8e80c440aa30360836e94",
@@ -160,8 +164,8 @@
       "bytes": 3169
     },
     ".opencode/agents/w2-glossary-miner.md": {
-      "sha256": "5c830016fa9c7fb198eba4b9e262f80e6963f2d680e5c25fa8321598f0328630",
-      "bytes": 5780
+      "sha256": "37d17c3864a23971a02665b28707d853657640b75e578b2e3fe5bd2842448ae3",
+      "bytes": 6158
     },
     ".opencode/agents/w3-chunk-translator.md": {
       "sha256": "b3140236319186603afdf45740d10e2699808523fcb8e80c440aa30360836e94",
@@ -176,8 +180,8 @@
       "bytes": 2702
     },
     "AGENTS.md": {
-      "sha256": "b19c3678f500823951d827759a87f7a629648eca60587da2ef6c15e1001e58c9",
-      "bytes": 22606
+      "sha256": "98818ff0b3630ff3961430dcba99e0f1502d7e229a56823f7b6dd1a7f3b2d30f",
+      "bytes": 22757
     },
     "CHANGELOG.md": {
       "sha256": "20c5145d9b8077b108e0d2b0a35739c9e13993a24fd5f93139869ef8ea7afe76",
@@ -304,16 +308,16 @@
       "bytes": 9175
     },
     "core/workflow/helpers/batch.py": {
-      "sha256": "e14f51143ee018177f321d24ff62b2559b84ff9bcb6ffecbc7fa1ab4135918dd",
-      "bytes": 168654
+      "sha256": "4f8b6d6b0227b83c720fae1528f5d3f454b95e44a92e3a888532ffed2d62a987",
+      "bytes": 168817
     },
     "core/workflow/helpers/export.py": {
       "sha256": "60ab4e7524fbf618364276a759e2e017ba2261df9e9085880e2bad4f5433d929",
       "bytes": 80308
     },
     "core/workflow/helpers/guarded_patch.py": {
-      "sha256": "7697697637cbf117fc447b460983bbbf2e04e68ca704f02d83c91805ca4ca524",
-      "bytes": 37574
+      "sha256": "cdc08db37b6751348a7f1741e26012073066e659ab710477279be0fbf4191efd",
+      "bytes": 37684
     },
     "core/workflow/helpers/inline_notes.py": {
       "sha256": "d435432ae7d5b299b88ac5d41944a94156a3206086dd81c6c901a7e47508e4c7",
@@ -332,8 +336,8 @@
       "bytes": 15435
     },
     "core/workflow/helpers/terms.py": {
-      "sha256": "7c1b0b4f64e629ad8600cc89596812726604d07a51c816def119a27cf16f1da7",
-      "bytes": 10264
+      "sha256": "a11dfe91c7f7cacc9e00cbcbd29bc01045cd8cccbaaadb3a23e3eda0365cf493",
+      "bytes": 10617
     },
     "core/workflow/publishers/__init__.py": {
       "sha256": "d9183d3f817661319f8f7fb80eb90a8200316778424c6c0a60684dd5cb016091",
@@ -416,16 +420,16 @@
       "bytes": 7972
     },
     "core/workflow/stages/W2_TERMINOLOGY.md": {
-      "sha256": "51c2c25ddaadea46a8d0738b10ab8f45ceb01a3569a4cedd4cb7597235e937b8",
-      "bytes": 20424
+      "sha256": "8dc4e0f6615642e2d719500158f4005abf344927eca334d81256ac70cb9f4570",
+      "bytes": 21159
     },
     "core/workflow/stages/W3_DIRECT_TRANSLATION.md": {
       "sha256": "073d5bff76c0e6208f8487ed263ca2fce1f0fdea74ce84318b2c9d8a7e0c2109",
       "bytes": 12797
     },
     "core/workflow/stages/W4_READER_QA.md": {
-      "sha256": "d2a00dbc035011e1366c48b1e9748c47192ef569a5019b1bbe9b2544ebe957ef",
-      "bytes": 17095
+      "sha256": "ee5c2a990ac4d8e5c3aacb1de706f3a52f4c35708744ff4953c853b715a054ad",
+      "bytes": 17332
     },
     "core/workflow/stages/W5_CORRECTION_EXPORT.md": {
       "sha256": "00d6adc7836fe70a2fb7128784b5f787b972ccb99be1462a7e5ad1afde14b4e3",
@@ -444,8 +448,8 @@
       "bytes": 2834
     },
     "core/workflow/subagents/w2-glossary-miner.md": {
-      "sha256": "27e55c695a0d0bbe12dc3ab37b6d16487dba88659c6faea3665f6836ed8c4653",
-      "bytes": 5364
+      "sha256": "fe2a4dd8b463059e4d4e8a52c07efc698a2266c5290b0ace17ad96b4e904d1dc",
+      "bytes": 5742
     },
     "core/workflow/subagents/w3-chunk-translator.md": {
       "sha256": "2bb4fff6ed21a983405ad6d63d8b1d13a89a1732cd5d884bb94c5d23ec9181bd",
@@ -512,8 +516,8 @@
       "bytes": 30614
     },
     "core/workflow/tests/test_e05_evolution.py": {
-      "sha256": "806a8d09894683c337bb63fbefac04024b55e6a53371c020f32c5a11f11dfe09",
-      "bytes": 17134
+      "sha256": "81798eb1a295c5e37609ecbbc6f53c49cadecd96d16e28e96bbeff3c0447d94a",
+      "bytes": 18175
     },
     "core/workflow/tests/test_e2e_lifecycle.py": {
       "sha256": "65b9ea158555c51a86cae37710a67314d71b911df89474631fe3ada550bec11a",
@@ -548,8 +552,8 @@
       "bytes": 40656
     },
     "core/workflow/tests/test_reader_flow.py": {
-      "sha256": "d8f9b54e21c0145f2d7e732fbeb4071b8aa8a8ba7c6dd9d7d566293a1e22bee7",
-      "bytes": 43736
+      "sha256": "ff61583ccdd0d6caccd0f387bd7dc2b0d66b9a087bc0600a57c2ed08f0f01a0c",
+      "bytes": 45950
     },
     "core/workflow/tests/test_release.py": {
       "sha256": "099bc4e1d6b633ed0ddd0d9278815b554e45bcd5501a4c48b8f3f6eb1bc83793",
@@ -576,8 +580,8 @@
       "bytes": 18168
     },
     "docs/GEMINI_TASK_USER_SKILL.md": {
-      "sha256": "1c11b69ec0fcbdc4cd3149ae380e0c677a00cbc17bbd4181a2cb0556907686aa",
-      "bytes": 19241
+      "sha256": "0ba90b7072c4dfc1da6f34a80a5f4e7d366a015446f2f74a48078c2db13c80bc",
+      "bytes": 19274
     },
     "docs/QUICK_START_EN.pdf": {
       "sha256": "c8cd7c964fbd734cf595ebdb417423e65fe2f28209397ee73392952538c1ea78",
@@ -876,8 +880,8 @@
       "bytes": 83
     },
     "tools/lint_harness.py": {
-      "sha256": "055153455318f3cee1dd01f7df25b6b29b45a6dca432d47f5a5c35e54fc2b22f",
-      "bytes": 19998
+      "sha256": "5cb76ae6146c7014122697ff755123cc32225dec921f80969be52036576d1d2b",
+      "bytes": 20032
     },
     "tools/sync_agent_bridges.py": {
       "sha256": "e2214ce478e7755eb982db461871e4f360166200484098887bbc535d149141b6",

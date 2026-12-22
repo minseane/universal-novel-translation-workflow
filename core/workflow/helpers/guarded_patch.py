@@ -18,7 +18,7 @@ from typing import Any
 from core.workflow.helpers import _common as cm
 from core.workflow.tests import validate_schemas as vs
 from core.workflow.helpers.review import changes, export_warnings
-from core.workflow.helpers.terms import DIMENSIONS, next_id, set_use, live_glossary, sync_name
+from core.workflow.helpers.terms import DIMENSIONS, has_unresolved_remark, next_id, set_use, live_glossary, sync_name
 
 def _split_lines_keep_eol(text: str) -> list[tuple[str, str]]:
     """Split text into [(content_without_eol, eol)] strictly on ASCII CR/LF (matching bytes.splitlines)."""
@@ -370,6 +370,7 @@ def cmd_term(workspace, args):
             key, source = row.pop("canonical_id",None), row.pop("source",None)
             matches = [t for t in terms if (t["canonical_id"]==key if key else
                        source in [t["source"], *t.get("source_variants",[])])]
+            uses_changed = False
             scope = {k:row.pop(k) for k in (*DIMENSIONS,"from_chapter","through_chapter") if k in row}
             if scope.get("edition_id"):
                 check(scope["edition_id"] in {ed["edition_id"] for ed in profile["editions"]},"UNKNOWN_EDITION",scope["edition_id"])
@@ -388,7 +389,9 @@ def cmd_term(workspace, args):
                     check(source in [term["source"],*term.get("source_variants",[])],"SOURCE_MISMATCH",source)
                 if scope:
                     check(set(row)=={"target"},"SCOPED_TARGET","Only target may change in this interval")
+                    previous_uses = term.get("uses", [])
                     set_use(term,dict(scope,target=row.pop("target")))
+                    uses_changed = previous_uses != term["uses"]
             check("uses" not in row,"USE_INTERVAL","Set one interval per instruction")
             check(not any(x is None for x in scope.values()),"INVALID_SCOPE","Omit unused bounds")
             if op=="add" and "senses" not in row:
@@ -422,10 +425,9 @@ def cmd_term(workspace, args):
             term.update(row)
             if term.get("decision_status", "approved") == "approved":
                 check(not any(flags), "NEEDS_RESEARCH", f"Row {number} ({cid}): resolve research before approval")
-                if ("remark" in row or "decision_status" in row) and re.search(
-                        r"\b(?:cần (?:xác nhận|kiểm chứng|tra(?: cứu)?)|verify official|needs? research)\b",
-                        str(term.get("remark", "")), re.I):
-                    warnings.append(f"{cid}: verify unresolved remark before approval")
+                touched = "remark" in row or "decision_status" in row or uses_changed or previous != term.get("target")
+                if touched and has_unresolved_remark(term.get("remark")):
+                    warnings.append(f"{cid}: check possible open research in remark")
             if "target" in row and re.search(
                     r"[(（][^()（）]*(?:\bnick(?:name)?\b|source typo|biệt danh|tinh hồn|ghi chú|fan name)[^()（）]*[)）]",
                     str(term["target"]), re.I):

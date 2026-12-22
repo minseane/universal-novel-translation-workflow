@@ -6,6 +6,13 @@ import unicodedata
 DIMENSIONS = ("edition_id", "sense_id", "condition")
 
 
+def has_unresolved_remark(text):
+    """Flag possible open research, including legacy Vietnamese notes. Never decide approval."""
+    return bool(re.search(
+        r"\b(?:verify|needs? research|cần (?:xác nhận|xác minh|kiểm chứng|kiểm tra|đối chiếu|tra(?: cứu)?)|chưa xác nhận|tạm dịch)\b",
+        str(text or ""), re.I))
+
+
 def interval(row):
     lo, hi = row.get("from_chapter", 1), row.get("through_chapter")
     if type(lo) is not int or lo < 1 or hi is not None and (type(hi) is not int or hi < lo):

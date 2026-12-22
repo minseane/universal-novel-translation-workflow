@@ -217,6 +217,45 @@ class ReaderFlow(unittest.TestCase):
 
 
 
+    def test_debt_in_windows_direct_and_target_changes(self):
+        from types import SimpleNamespace
+        from core.workflow.helpers.batch import _direct_pack
+        source = "第1章 雨木\n雨木。\n第2章 雨木\n雨木。\n"
+        self.start("ja", "en", source)
+        path = self.bd/"staging"/"terms.json"
+        def patch(**row):
+            path.write_text(json.dumps(row), encoding="utf8")
+            return self.cli("patch term", "--patch-file", path)
+        evidence = "C1 · cần xác minh"
+        created = patch(op="add", source="雨木君", source_variants=["雨木"], target="Rain", remark=evidence)
+        cid = created["terms"][0]["canonical_id"]
+        def warns(reply):
+            return any(cid in w and "remark" in w for w in reply["warnings"])
+        self.assertTrue(warns(created))
+        out = self.bd/"staging"/"debt"
+        self.cli("batch slice-window", "--chapters", "1-2", "--mode", "w2-source", "--out-dir", out)
+        pack = json.loads((out/"window.json").read_bytes())
+        for chapter in ("1", "2"):
+            ref = pack["chapters"][chapter]["terms"][0]
+            self.assertIsInstance(ref, int)
+            self.assertIn(cid, pack["shared_terms"][ref])
+        profile = json.loads((self.nd/"NOVEL_PROFILE.json").read_bytes())
+        state = json.loads((self.bd/"BATCH_STATE.json").read_bytes())
+        direct = _direct_pack(self.nd, self.bd, profile, state,
+                              {1: SimpleNamespace(raw_bytes="雨木".encode())}, {"chapters": [1]})
+        self.assertIn(cid, direct["terms"][0])
+        def update(**fields):
+            return patch(op="update", canonical_id=cid, **fields)
+        self.assertFalse(warns(update(target="Rain")))
+        self.assertTrue(warns(update(target="Amaki")))
+        interval = dict(from_chapter=2, through_chapter=2)
+        self.assertTrue(warns(update(target="A", **interval)))
+        self.assertFalse(warns(update(target="A", **interval)))
+        self.assertTrue(warns(update(target="B", **interval)))
+        clean = update(remark="C1 · Verified name", target="Awa")
+        self.assertFalse(warns(clean))
+        self.assertEqual(clean["terms"][0]["remark"], "C1 · Verified name")
+
     def test_unresolved_and_advisory_terms(self):
         self.start("ja","en","第1章 星\n星が降る。\n第2章 夜\n雨が降った。\n")
         folder = self.nd/"staging"
