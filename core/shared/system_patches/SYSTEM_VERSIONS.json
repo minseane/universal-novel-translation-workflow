@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 21,
+  "rules_version": 22,
   "updated_at": "2026-12-22",
   "tracked_files": {
     ".agents/rules/untw-safety-invariants.md": {
@@ -8,8 +8,8 @@
       "bytes": 5096
     },
     ".agents/skills/untw-asset-localization/SKILL.md": {
-      "sha256": "b212bd0678de57f0a98861d4b5ec3d4ab6999bb4d1d618dcf2a00d12c0e6bc0a",
-      "bytes": 5184
+      "sha256": "c3a0508f0508f2dccd9261537fb84a792551d69e71824be69dea858dfa6e06e7",
+      "bytes": 6346
     },
     ".agents/skills/untw-direct-translate/SKILL.md": {
       "sha256": "ea6158c932706c0938c1d6ce39bd12818d189bb47c7950f3cbfc4246dfbe40e1",
@@ -28,8 +28,8 @@
       "bytes": 3900
     },
     ".agents/skills/untw-scene-illustrator/SKILL.md": {
-      "sha256": "97fa5ddeb7e7c620ea5ddc74f1cac606f4250f1d0ac63d945622d8cc264df237",
-      "bytes": 4331
+      "sha256": "ab506f02cc5c76ab1a359f071d8e9f3c5df4c26c1f5775742b3864c73becb34f",
+      "bytes": 7451
     },
     ".agents/skills/untw-source/SKILL.md": {
       "sha256": "170041e442d36b0d61c19e88bb7bc8870379a8a73152e8a833540b150f4c4535",

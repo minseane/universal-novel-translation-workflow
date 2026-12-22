@@ -22,6 +22,9 @@ For small, blurred or intricate art, zoom each relevant source region 2–4× **
 Separate the fill from the outline, shadow and glow. Sample the top and bottom of each line.
 Check for horizontal transitions too. White letters can have a violet-to-aqua outline.
 Match type family, stroke endings, weight, spacing and the texture of ink, brushwork and skin.
+Keep relative type sizes and visual hierarchy across title, subtitle, credits and small labels.
+Keep line breaks when they fit. For longer translations, reflow at natural breaks and adjust spacing before
+reducing type size. Stay legible within the original text bounds, clear of faces and key artwork.
 Identify what must remain untouched, including tiny ruby, imprints and writing on inset book covers.
 Zoom reveals existing information. If a glyph remains unreadable, seek a clearer source or ask about that detail.
 
@@ -41,14 +44,18 @@ For a standalone request use the supplied text and language. No project setup is
    Rebuild only the small background patch, lay out the replacement and render with a matching font.
    Check the rendered string for missing glyphs, stacked accents, shaping and reading direction.
    A bounding box alone cannot detect a missing glyph. Use a shaping-capable tool when necessary.
-   Preserve line spacing and avoid clipping accents or covering map boundaries.
+   Match line spacing where possible. Avoid clipping accents or covering map boundaries.
 3. **Painted lettering or complex texture.** Use an available image editor on a working copy.
+   Check this session for native editors and image MCP tools, including lazy-loaded ones.
    Limit the edit to the selected area. Give the editor exact strings, placement and protected regions.
    Describe the observed fill, outline transition, shadow, typography and grain separately.
+   Match solid or gradient fills and outlines, shadows and glow to the enlarged original.
+   Preserve paper grain, ink, matte skin and fabric, palette, sharpness and light outside the lettering.
+   Reject redrawn faces, plastic smoothing, extra saturation or invented sparkles.
    Work from the best existing result for small corrections, with the original as color reference.
-4. **Mixed artwork.** Edit the lettering locally, then composite protected regions from the original.
-   Align by shared landmarks. Measure the actual crop in pixels, keeping its aspect ratio.
-   Divide target width and height by their source counterparts and take the larger ratio.
+4. **Mixed artwork.** Prefer compositing just the edited lettering area onto a copy of the original.
+   A mask can leak. Restore any altered artwork from the source. Align landmarks and keep the crop's aspect ratio.
+   Measure the crop in pixels. Use the larger of the width and height scale factors (target divided by source).
    Above 1.35×, find a sharper matching original before pasting. Never enlarge a blurry cutout blindly.
    If none exists, edit at native resolution or reduce the output size when acceptable.
    For example, 580×326 to 1344×756 is about 2.32×. The same design at 1200×675 needs only 1.12×.
@@ -59,14 +66,18 @@ For a standalone request use the supplied text and language. No project setup is
 Reopen the actual output. Zoom 2–3× on both groups of regions.
 - Read every changed label against the approved text. Check marks, punctuation and old text bleeding through.
 - Compare protected lettering, faces, emblems, signatures and tiny details directly with the source.
+- Compare untouched art side by side at 2–3×. If color, line or texture drifts, use Method 4 to restore
+  the original regions within the 1.35× limit, then recheck the result.
 Check both sides of seams for halos, mismatched shadows, a sudden blur or an abrupt texture change.
 Use a pixel comparison outside the edited area when preserving a lossless source.
-Check the full composition at reading size too. Fix only the affected area and inspect the new export.
+Check legibility and composition at reading size and, for covers, at thumbnail size. Fix locally and inspect again.
 If a tool is unavailable, do what is possible and identify what remains unverified.
 
 ## Deliver
 
-Work sequentially in small groups of one to three. Stop on 429 or quota exhaustion.
+Work sequentially in small groups of one to three. Stop immediately on HTTP 429, HTTP 503 or quota exhaustion.
+On such a stop, if no tool preserves both art and lettering, or if the user remains dissatisfied,
+explain the limit and offer an external editing brief with approved text, original bounds, styling and protected areas.
 Keep originals intact. Save separate versions without overwriting completed files.
 Use the requested destination or novels/<id>/assets/covers, banners or illustrations under that same assets folder.
 For older projects create only the folder needed. Separate source/ and localized/ when useful.
