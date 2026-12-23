@@ -11,7 +11,7 @@ Map new_term/adjust_master to add/update with patch term --patch-file. Use real 
 ```json
 {"w4_watchlist":[{"term_source":"影","branch":"C","expected_target":"Shadow","ordinary_senses_note":"shadow of a tree"}]}
 ```
-For changes before RAW0, repeat project-w2-delivery then verify-w2-delivery --w2-decisions FILE with the full approved list, including [] to clear. Draft staging/w2_decisions.json does not supersede state. Inspect the table, style and saved watch. --style-file replaces the default, so include applicable canon and selected lore together. Keep scene decisions local.
+For changes before RAW0, repeat the lane’s delivery procedure using --w2-decisions FILE with the full approved list, including [] to clear. Draft staging/w2_decisions.json does not supersede state. Inspect the table, style and saved watch. --style-file replaces the default, so include applicable canon and selected lore together. Keep scene decisions local.
 
 
 In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order.
@@ -115,7 +115,7 @@ If one flat table suffices, preserve existing work. Before RAW0, switch only if 
   - Verify external packages via `python -B untw.py integrity verify-w2-delivery --novel <id> --batch <id> --out-dir <dir> [--w2-decisions <file>] [--out-zip <zip>]` (subsumes legacy `verify-w2-zip`; validates real TBL ZIP packaging when `--out-zip` is used, required files, source match, and representable senses per adapter).
   - Read the generated brief alongside the flat glossary: flat apps apply replacements without full context and can still misrender polysemy — test both senses on a sample or route sensitive passages to Direct.
 - **Same-Workspace Direct (`agent_direct`):**
-  - Uses local source, active brief, and live project knowledge directly. **Do NOT generate or require `lane_b_contract.json`, dummy source copies to fill a package, contract-hash-as-glossary, or external verified delivery before running Direct.** After approval, `integrity project-w2-delivery --adapter agent_direct` builds the brief in a fresh delivery directory. Only successful `integrity verify-w2-delivery --w2-decisions <approved table>` with the same novel, batch and directory records `delivery_id` and advances to W3. Check B/C, CAST and actual W3 input after every change.
+  - Uses local source, active brief, and live project knowledge directly. **Do NOT generate or require `lane_b_contract.json`, dummy source copies to fill a package, contract-hash-as-glossary, or external verified delivery before running Direct.** After approval, use `integrity project-w2-delivery --adapter agent_direct --w2-decisions FILE` in a fresh delivery directory to build, verify and pin the brief in one call. Without the flag, project only builds. To verify an existing delivery, use `integrity verify-w2-delivery --w2-decisions FILE` for the same book, batch and folder. Only successful verification pins `delivery_id` and advances to W3. Check B/C, CAST and the actual W3 input after changes.
   - When transferring work to another host/device, include the actual content that host lacks.
 - **Inspect What the Translator Actually Receives:** On initial delivery, after any decision change, or after switching lanes, open the emitted output (glossary/brief/sample window) and confirm that the intended meanings, conditions, and `Branch C` guidance actually arrive at the translation point — never infer delivery from item counts or synthetic receipts.
 - **CAST & Exact-Text Lookup Rules:**

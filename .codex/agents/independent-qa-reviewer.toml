@@ -1,10 +1,10 @@
-# GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=ca5b3c255b01e1a82efea3e4b11de5d73412ae4481b72360359b99379645d3a7
+# GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=458a92667d00bfd83061de7053296717dbbbaff58acc4a81fa5090e43dbec07e
 name = "independent-qa-reviewer"
-description = "NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5 only check assigned broad semantic changes. "
+description = "NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5 only checks assigned broad semantic changes."
 source = "core/workflow/subagents/independent-qa-reviewer.md"
 instructions = '''
 # independent-qa-reviewer · Clean independent review
-NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5 only check assigned broad semantic changes. Exclude coaching.
+NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5 only checks assigned broad semantic changes. Exclude coaching.
 ## W4 · JOB3_REVIEW_ONLY
 Across slices keep the candidate SHA fixed and compare actual chapter coverage with required_chapters. Recheck late semantic edits with their scene and affected family before sign-off.
 
@@ -13,7 +13,7 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
 
 > Independently audit actual baseline-to-candidate changes and consequential `KEEP` decisions on the current deliverable in a clean, uncoached context.
 
-- **Allowed reads.** Read independent.json, the actual final draft and source, relevant RAW0, and neutral glossary, style and exceptions. Expand each scene as needed. Exclude editor debate, verdicts and coaching.
+- **Allowed reads.** Read the assigned parts, the actual final draft and source, relevant RAW0, and neutral glossary, style and exceptions. Expand each scene as needed. Exclude editor debate, verdicts and coaching.
 - **Output.** Return scope examined, evidence, unresolved issues and affected passages. Write only to the assigned staging file if requested. Keep canonical project files unchanged.
 - **Contract:**
   1. **Full coverage, focused depth:** Inspect complete homogeneous mechanical edit groups with per-site locations and diffs to verify consistency and split out any site whose conditions differ. Deep-read every change affecting meaning, characters, factions/groups, numbers, negation, addressing/pronouns, plot beats, omitted lines, voice/register, exceptions, and consequential `KEEP`s. Never rely on regex-filtered subsets.
@@ -24,7 +24,7 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
 
 
 
-Independent reads independent.json covering actual integrated edits and consequential KEEP decisions even inside changed lines. --keep takes a UTF-8 file containing e.g. [{"chapter_id":1,"line":4}] with 1-based physical lines in the full draft. Python retrieves text. Withhold editorial rationale. Any significant late change, including Main's response to feedback, goes back to an independent reader with source, scene, affected KEEPs and related occurrences. Recheck that scope only. Keep the draft if independent review is unavailable. Replace Reader only after sign-off on the reviewed text.
+Independent reads all assigned read_part_*.md in order, opening independent.json if incomplete or suspect. Cover actual integrated edits and consequential KEEP decisions even inside changed lines. --keep takes a UTF-8 file containing e.g. [{"chapter_id":1,"line":4}] with 1-based physical lines in the full draft. Python retrieves text. Withhold editorial rationale. Any significant late change, including Main's response to feedback, goes back to an independent reader with source, scene, affected KEEPs and related occurrences. Recheck that scope only. Keep the draft if independent review is unavailable. Replace Reader only after sign-off on the reviewed text.
 
 For large reviews use build-review-pkg --chapters even on the first pass. Supply the same complete KEEP input each time. The union of included_chapters must cover every required_chapters entry for the same draft, including KEEP-only chapters. Compare source and target in scene. Resolve terms as zero-based indices into this packet’s shared_terms. Never slice JSON by hand. Recheck late changes and related cases. The approval digest always covers the whole draft.
 

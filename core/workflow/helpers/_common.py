@@ -1771,6 +1771,12 @@ def emit_result(payload: dict[str, Any], *, as_json: bool) -> None:
     if as_json:
         sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     else:
+        if "post_check" in payload:
+            fields = ("status", "workspace_version", "tag", "updated_count", "added_count", "removed_count",
+                      "saved_skill_changed", "hydration_refreshed", "core_hydration_zip_refresh",
+                      "backup_relpath", "post_check", "message")
+            print(json.dumps({k: payload[k] for k in fields if k in payload}, ensure_ascii=False, indent=2))
+            return
         if "chunks" in payload and "stage" in payload:
             chunks = payload["chunks"]
             unfinished = [x for x in chunks if x.get("status")!="validated"]
@@ -1780,10 +1786,12 @@ def emit_result(payload: dict[str, Any], *, as_json: bool) -> None:
                     "Resume review" if "staging/W4.txt" in payload.get("existing",[]) else
                     "Read current Reader" if "Reader_CURRENT.txt" in payload.get("existing",[]) else
                     "Continue "+str(stage))
-            payload = dict(batch=payload["batch_id"], stage=stage, next_step=todo, pending=payload["pending"],
-                           warnings=payload.get("warnings",[]),
-                           chunks=unfinished, validated=len(chunks)-len(unfinished),edition=payload["edition"],
-                           existing=payload["existing"],notes=payload.get("notes"))
+            payload = dict(payload, batch=payload["batch_id"], next_step=todo,
+                           chunks=unfinished, validated=len(chunks)-len(unfinished))
+            if payload.get("unrecorded_on_disk") and not payload.get("pending"):
+                payload["next_step"] = "Inspect unrecorded output before reassigning"
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return
         if "changed_count" in payload:
             payload = {k:v for k,v in payload.items() if k!="terms"}
         if "scenes" in payload:

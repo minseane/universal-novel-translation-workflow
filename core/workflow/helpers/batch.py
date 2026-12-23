@@ -2325,9 +2325,31 @@ def cmd_recover(workspace,args):
         return dict(recovered=results)
 
 
+def _open_batch(workspace, nd):
+    root = cm.assert_no_junction_escape(nd/"batches", nd)
+    opened, uncertain = [], []
+    for path in sorted(root.iterdir()) if root.is_dir() else ():
+        try:
+            folder = cm.assert_no_junction_escape(path, root)
+            if not folder.is_dir():
+                continue
+            state = cm.load_batch_state(workspace, folder)
+            if state.get("stage") in {"W1", "W2", "W3", "W4", "W5", "W6"}:
+                opened.append(path.name)
+            elif state.get("stage") != "CLOSED":
+                uncertain.append(path.name)
+        except (cm.UNTWError, OSError, ValueError, KeyError, TypeError):
+            uncertain.append(path.name)
+    if len(opened) != 1 or uncertain:
+        raise cm.UNTWError(cm.EXIT_CONFLICT, "BATCH_REQUIRED",
+                f"Specify --batch. Open: {opened}. Unresolved: {uncertain}")
+    return opened[0]
+
+
 def cmd_resume(workspace,args):
-    bd = cm.get_batch_dir(cm.get_novel_dir(workspace,args.novel),args.batch)
-    nd = bd.parents[1]
+    nd = cm.get_novel_dir(workspace,args.novel)
+    batch_id = _open_batch(workspace, nd) if args.batch is None else args.batch
+    bd = cm.get_batch_dir(nd,batch_id)
     warnings = list(cm.drive_issues(nd))
     if not (bd/"BATCH_STATE.json").exists():
         warnings.extend(cm.drive_issues(bd, {}))
@@ -2336,7 +2358,7 @@ def cmd_resume(workspace,args):
     if not (bd/"BATCH_STATE.json").exists() and (bd/"Reader_CURRENT.txt").is_file():
         profile = cm.load_novel_profile(workspace,nd)
         parts = cm.reader_chapters(nd,profile,None,batch_id=bd.name)
-        return dict(batch_id=bd.name,warnings=warnings,edition=profile["primary_edition_id"],
+        return dict(novel_id=nd.name,batch_id=bd.name,warnings=warnings,edition=profile["primary_edition_id"],
                     chapters=[x.chapter_num for x in parts],existing=[name for name in
                     ("Reader_CURRENT.txt","staging/W4.txt","SOURCE_CLEAN.txt") if (bd/name).is_file()],
                     pending=[str(p) for p in cm.pending_intents(nd)])
@@ -2345,7 +2367,9 @@ def cmd_resume(workspace,args):
                "staging/w3_newterms_merged.json") if (bd/name).is_file()]
     pending = [str(p) for p in cm.pending_intents(nd)]
     warnings.extend(cm.drive_issues(bd, state))
-    result = dict(batch_id=bd.name, edition=state["edition_id"], stage=state.get("stage"), warnings=warnings,
+    result = dict(novel_id=nd.name, batch_id=bd.name, edition=state["edition_id"], stage=state.get("stage"), warnings=warnings,
+                  chapter_range=state["chapter_range"], active_chapters=state["active_chapters"],
+                  w3_lane=state.get("w3_lane"), w3_adapter=state.get("w3_adapter"),
                   existing=actual, notes=state.get("notes"), pending=pending)
     chunks = state.get("w3_chunks", [])
     pending_outputs = []
@@ -2366,7 +2390,13 @@ def cmd_resume(workspace,args):
     if staging.is_dir():
         reads.extend("staging/"+p.name for p in sorted(staging.iterdir())
                      if "handoff" in p.name.casefold() and cm.assert_no_junction_escape(p, bd).is_file())
-    result["must_read"] = ["BATCH_STATE.json", *reads]
+    alerts = {x["chunk_id"]: len(x["warnings"]) for x in chunks if x.get("warnings")}
+    if alerts:
+        result["chunk_warnings"] = alerts
+    if (alerts or pending or warnings or state.get("notes") or not state.get("stage")
+            or any(x.get("status") != "validated" for x in chunks) or "staging/W4.txt" in actual):
+        reads.insert(0, "BATCH_STATE.json")
+    result["must_read"] = reads
     if (getattr(args, "json", False) and not getattr(args, "verbose", False)
             and "RAW0.txt" in actual and chunks
             and all(isinstance(chunk, dict) and chunk.get("status") == "validated" for chunk in chunks)):
@@ -2729,6 +2759,8 @@ def _brief(nd,bd,state):
             body = "\n".join(RULE_TAG_STRIP_RE.sub("",line) for line in active_style_lines(body))
             missing = [line for line in canon.splitlines() if line.strip() and line.strip() not in body]
             return body + ("\n\n## Current book guidance, check conflicts\n"+"\n".join(missing) if missing else "")
+    if name and not (bd/"RAW0.txt").exists() and (adapter == "agent_direct" or any(leaf in state.get("delivery_files", {}) for leaf in leaves)):
+        raise cm.UNTWError(cm.EXIT_CONFLICT, "DELIVERY_MISSING", f"Missing pinned brief in {folder}")
     return canon
 
 
@@ -2741,11 +2773,7 @@ def _compact_mode(chunk):
 
 
 def _window_glossary(terms,watchlist,text,*,compact=False,debt=None):
-    from core.workflow.adapters._base import _term_aliases, term_matches_in_text as present, sense_notes
-
-    def forms(item):
-        return _term_aliases({**item, "source": item.get("source") or item.get("term_source")})
-
+    from core.workflow.adapters._base import forms, watch_matches_term, sense_notes, term_matches_in_text as present
     hits = active_projected_terms(terms,source_text=text,include_branch_c=True)
     hits.sort(key=lambda term:-max(len(s) for s in forms(term) if present(s,text)))
     rows, seen = [], set()
@@ -2757,7 +2785,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None):
         label = " | ".join(v for v in forms(term) if not compact or present(v,text))
         mode = term.get("decision_status","approved")
         meta = [str(term[k]) for k in ("canonical_id","scope","gender","remark","nicknames","ordinary_senses_note","witness","source_context_short","condition","context_condition","pronouns","address_notes") if term.get(k)]
-        linked = [(i,item) for i,item in enumerate(watches) if set(forms(item)).intersection(forms(term))]
+        linked = [(i,item) for i,item in enumerate(watches) if watch_matches_term(item, term)]
         for i,item in linked:
             seen.add(i)
             other = item.get("expected_target")
@@ -3428,7 +3456,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     for name in ("resume", "close"):
         sp = sub.add_parser(name)
         sp.add_argument("--novel", required=True)
-        sp.add_argument("--batch", required=True)
+        sp.add_argument("--batch", required=(name == "close"))
         if name == "resume":
             sp.add_argument("--verbose", action="store_true", help="Include full W3 chunks in JSON even after validation")
         if name=="close":

@@ -21,7 +21,7 @@ Follow `core/workflow/stages/W4_READER_QA.md`:
 
 Start fresh. Read each target scene then its full source. Reconstruct sequence source-first for omissions and reordering. Follow a change of addressee to the reply. Check who participates in the specific action, including counterexamples. A previously accepted Reader stays readable during review.
 
-Independent reads independent.json covering actual integrated edits and consequential KEEP decisions even inside changed lines. --keep takes a UTF-8 file containing e.g. [{"chapter_id":1,"line":4}] with 1-based physical lines in the full draft. Python retrieves text. Withhold editorial rationale. Any significant late change, including Main's response to feedback, goes back to an independent reader with source, scene, affected KEEPs and related occurrences. Recheck that scope only. Keep the draft if independent review is unavailable. Replace Reader only after sign-off on the reviewed text.
+Independent reads all assigned read_part_*.md in order, opening independent.json if incomplete or suspect. Cover actual integrated edits and consequential KEEP decisions even inside changed lines. --keep takes a UTF-8 file containing e.g. [{"chapter_id":1,"line":4}] with 1-based physical lines in the full draft. Python retrieves text. Withhold editorial rationale. Any significant late change, including Main's response to feedback, goes back to an independent reader with source, scene, affected KEEPs and related occurrences. Recheck that scope only. Keep the draft if independent review is unavailable. Replace Reader only after sign-off on the reviewed text.
 
 Use the integrated w4-native window before Independent per W4. Main reads the stage once. Reviewers open their role, packet and relevant context only.
 

@@ -113,6 +113,7 @@ class AgentDirectAdapter(BaseAdapter):
         novel_profile: dict[str, Any],
         w2_decisions: dict[str, Any] | None = None,
         expected_source_sha: str | None = None,
+        source_clean_path: Path | None = None,
     ) -> list[str]:
         errors: list[str] = []
         brief_path = delivery_dir / "W3_DIRECT_BRIEF.md"
@@ -131,7 +132,7 @@ class AgentDirectAdapter(BaseAdapter):
 
         errors.extend(verify_target_language_guidance(brief_path, novel_profile))
 
-        local_src = _resolve_local_source_path(delivery_dir)
+        local_src = source_clean_path if source_clean_path is not None else _resolve_local_source_path(delivery_dir)
         if local_src is not None:
             try:
                 src_bytes = local_src.read_bytes()

@@ -16,6 +16,20 @@ _CHARACTER_CATEGORY_PREFIXES = frozenset({"character", "person"})
 _CJK_MAGNITUDE_SOURCES = frozenset({"zh", "ja", "ko"})
 
 
+def watch_matches_term(watch_item: dict, term: dict) -> bool:
+    """A pinned ID must agree with the supplied names. Legacy rows match by name."""
+    names = set(forms(watch_item))
+    wid = str(watch_item.get("canonical_id") or "").strip()
+    tid = str(term.get("canonical_id") or "").strip()
+    if wid and tid:
+        return wid == tid and (not names or bool(names.intersection(forms(term))))
+    return bool(names.intersection(forms(term)))
+
+
+def forms(item):
+    return _term_aliases({**item, "source": item.get("source") or item.get("term_source") or item.get("term_cn")})
+
+
 def _term_aliases(term: dict[str, Any]) -> list[str]:
     """Return verbatim deduplicated [source, *source_variants], handling null/malformed variants safely."""
     out: list[str] = []
@@ -507,24 +521,15 @@ def verify_projected_glossary_semantics(
 
     if w2_decisions is not None:
         watchlist_rows = normalize_watch(w2_decisions.get("w4_watchlist") or [])
-        watchlist_terms = {
-            str(w.get("term_source") or w.get("term_cn") or "").strip()
-            for w in watchlist_rows
-            if str(w.get("term_source") or w.get("term_cn") or "").strip()
-        }
-        branch_c_from_w2 = {
-            norm(str(w.get("term_source") or w.get("term_cn") or "").strip())
-            for w in watchlist_rows
-            if str(w.get("branch", "")).strip().upper() == "C"
-            and str(w.get("term_source") or w.get("term_cn") or "").strip()
-        }
+        branch_c_from_w2 = {norm(name) for w in watchlist_rows if str(w.get("branch", "")).strip().upper() == "C"
+                            for name in forms(w)}
         if check_pairs and branch_c_from_w2:
             for bc_tok in sorted(branch_c_from_w2):
                 if bc_tok in by_src:
                     errors.append(f"Branch C term from w2_decisions {bc_tok!r} MUST be omitted from {artifact_label}")
         for term in terms:
             if term.get("decision_status") in {"branch_b_watchlist", "branch_c_watchlist"}:
-                if any(term_matches_in_text(v,source_text) for v in _term_aliases(term)) and not watchlist_terms.intersection(_term_aliases(term)):
+                if any(term_matches_in_text(v,source_text) for v in _term_aliases(term)) and not any(watch_matches_term(w, term) for w in watchlist_rows):
                     errors.append(f"Branch B/C term {term.get('source')!r} missing from w4_watchlist")
     return errors
 

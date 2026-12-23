@@ -812,6 +812,31 @@ class ReadDeliveryTests(unittest.TestCase):
 import unittest
 
 class TestRevision13(unittest.TestCase):
+    def test_watch_identity_across_delivery_and_windows(self):
+        from core.workflow.helpers import batch, integrity, terms
+        from core.workflow.adapters import _base
+        term = dict(canonical_id="T1", source="Rose", target="R", decision_status="branch_b_watchlist")
+        for name, aliases, wid, valid in [("Rose", [], "T1", True), ("Rosa", ["Rose"], "T1", True),
+                                          ("Rosa", [], "T1", False), ("Rose", [], "T2", False),
+                                          ("Rose", [], None, True)]:
+            row = dict(term_source=name, branch="B", source_variants=aliases,
+                       expected_target="R", ordinary_senses_note="CHECK_FLOWER")
+            if wid:
+                row["canonical_id"] = wid
+            watch = terms.normalize_watch([row], strict=True)
+            self.assertEqual(_base.watch_matches_term(watch[0], term), valid)
+            self.assertEqual(integrity._watch_issues([term], watch, "Rosemary"), ([], []))
+            self.assertEqual(integrity._watch_issues([term], watch, "Rose")[0], [] if valid else ["T1"])
+            errors = _base.verify_projected_glossary_semantics(projected_pairs=(), master_glossary={"terms":[term]},
+                artifact_label="brief", source_text="Rose", w2_decisions={"w4_watchlist":watch}, check_pairs=False)
+            self.assertEqual(bool(errors), not valid)
+            rows, _, _ = batch._window_glossary([term], watch, "Rose", compact=True)
+            self.assertEqual("CHECK_FLOWER" in rows[0], valid)
+        errors = _base.verify_projected_glossary_semantics(projected_pairs=[("Rose","R")], master_glossary={"terms":[]},
+            artifact_label="flat", source_text="Rose", w2_decisions={"w4_watchlist":[dict(term_source="Rosa",
+            source_variants=["Rose"], branch="C")]})
+        self.assertTrue(errors)
+
     def test_estimates_keep_and_numbering(self):
         from types import SimpleNamespace
         from core.workflow.helpers import review, _common as c, batch
