@@ -2476,7 +2476,7 @@ def read_parts(folder, data, *, direct=False, verify=False):
     return files
 
 
-def scene_text(pack):
+def scene_text(pack, *, numbered=False):
     """Resolve shared indices before presentation. Native scenes only carry target text."""
     def render(value):
         return value if isinstance(value,str) else json.dumps(value,ensure_ascii=False,separators=(",",":"))
@@ -2496,6 +2496,8 @@ def scene_text(pack):
             if key == "terms":
                 rows.extend(render(v) for v in val if type(v) is not int)
             elif key in ("source","target","context_only"):
+                if numbered and key in ("source","target"):
+                    val = "".join(f"[L{j}] {line}" for j,line in enumerate(val.splitlines(True),scene[key+"_line"]))
                 rows.append(f"### {key} {scene.get(key+'_line','')}\n{val}")
             elif val or val == 0:
                 rows.append(f"{key}: {render(val)}")

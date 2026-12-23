@@ -62,3 +62,5 @@ Keep layout intact on text edits. Guide layout changes on existing posts through
 Use verified export paths directly. Check links and ZIP contents. Local export grants no publishing permission.
 
 Match the chapter scope and accepted Reader to the relevant export or publishing section of CLI_INTERFACE.md.
+
+Export and narrow fixes need no QA. Use one QA for broad semantic changes. Verify actual coverage with examples to change and to preserve.

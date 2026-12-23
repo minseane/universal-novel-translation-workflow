@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.13 (2026-12-24)
+
+Source-linked QA, pooled terminology research, dialogue checks, W6 review, verified one-step upgrade and weekly reminders.
+
+
 UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
 1. **Tier 1 (Same-Day Hotfix):** Data loss, `POSTED` protection, crash recovery, or security fixes.
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.

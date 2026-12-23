@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=5ebe6941f7b295dbfa6b8abc91c38b1985326052f3c2132baad9ffec278ef0dc
+# GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=f69aec896d3c0045061a48c9b7de4413ffb966cb6aac4a590067dcfba5183479
 name = "w4-chunk-semantic-reviewer"
 description = "In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order."
 source = "core/workflow/subagents/w4-chunk-semantic-reviewer.md"
@@ -30,4 +30,6 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
 - Return evidence from both texts, the meaning at risk, a proposed edit or a reason to retain the passage, and related scenes worth checking.
 
 Read bilingual read_parts in order. On continuation reload only changed static guidance.
+
+Use [L<n>] within its own file. Send doubts to Main for pooled research. Check recurrent families and serious reversals from the batch start, including earlier slices and exceptions.
 '''

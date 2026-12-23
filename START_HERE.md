@@ -45,7 +45,7 @@ Open every delivered file and verify chapter headings, first and last lines, not
 
 In the next chat, name the book folder and the next task. `batch resume` is read-only and reports exact state before any write; after an interruption, the assistant reconciles existing sessions, read-only transcripts, and on-disk files (**RESUME FIRST — RE-DISPATCH LAST**) instead of repeating finished slices. If a write was interrupted with a pending WAL intent, keep both copies and compare them before running explicit recovery (`batch recover`).
 
-For **Gemini Tasks**, use the shared instructions plus **Variant A** (PC Hybrid) or **Variant B** (phone-only) in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). You do **not** need to pre-split source files into 100-chapter / 8 MB chunks just to use Google Drive; only prepare smaller chapter slices on PC if your phone cannot open a very large file. Temporary sandbox drafts can disappear—authorize an interim save separately if needed. At session end, review the verified files, exact destination, and replacements before confirming Drive upload; approving wording alone does not authorize uploading. Work sequentially on the same book between PC and Cloud, and replace the entire saved Skill once per account after upgrading.
+For **Gemini Tasks**, use the shared instructions plus **Variant A** (PC Hybrid) or **Variant B** (phone-only) in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). You do **not** need to pre-split source files into 100-chapter / 8 MB chunks just to use Google Drive; only prepare smaller chapter slices on PC if your phone cannot open a very large file. Temporary sandbox drafts can disappear—authorize an interim save separately if needed. At session end, review the verified files, exact destination, and replacements before confirming Drive upload; approving wording alone does not authorize uploading. Work sequentially on the same book between PC and Cloud. When the template changes, the AI updates the Saved Skill if available or gives you the replacement.
 
 **Localize artwork.** Send a cover or image folder and ask “Translate the lettering into French and preserve the original art.” With suitable tools the AI saves separate copies in your chosen location or the novel’s artwork folder and links them for you.
 
@@ -96,7 +96,7 @@ All novel commands accept `--novel <id>` (and `--batch <id>` where batch-scoped)
 
 ## Keep your book settings
 
-You can ask for shorter replies, a different review preference, or scoped conventions for a specific arc anytime. All book data (`novels/<novel_id>/`) and personal preferences (`user_config/`) stay separate from UNTW Core. When you are ready to update UNTW, ask `upgrade` to preview the release files against your installation and verify your backup first. See [Upgrading](UPGRADE.md) before switching versions.
+You can ask for shorter replies, a different review preference, or scoped conventions for a specific arc anytime. All book data (`novels/<novel_id>/`) and personal preferences (`user_config/`) stay separate from UNTW Core. Ask “Upgrade UNTW” to apply a clean update in one turn. See [Upgrading](UPGRADE.md).
 
 ## Output Ownership
 

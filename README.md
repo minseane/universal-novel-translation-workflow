@@ -100,7 +100,7 @@ Review and confirm the settings the assistant proposes before creating the proje
 
 > I only use a phone. Check the ZIP or installed copy in my UNTW folder on Drive. Read docs/GEMINI_TASK_USER_SKILL.md and give me the shared instructions and Variant B for my UNTW Skill. Leave Drive unchanged.
 
-Save the shared section and your chosen variant from the [Gemini Tasks guide](docs/GEMINI_TASK_USER_SKILL.md) in the UNTW Saved Skill in Gemini Tasks. Update it on each account after every upgrade.
+Save the shared section and your chosen variant from the [Gemini Tasks guide](docs/GEMINI_TASK_USER_SKILL.md) in the UNTW Saved Skill in Gemini Tasks. When the template changes, the AI updates the Saved Skill if available or gives you the replacement. Ask “Upgrade UNTW” to apply a clean update in one turn. New releases are checked at most once a week by default.
 
 > “Gemini, update my UNTW Saved Skill from the latest GitHub release. Keep my current variant, A or B.”
 

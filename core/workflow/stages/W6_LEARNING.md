@@ -41,7 +41,7 @@ Keep three concerns strictly separate:
 Match claims strictly to evidence:
 - **Saved only:** Explain the lesson, its scope and a practical example. Keep internal files and identifiers private.
 - **Checked downstream package:** Report what the next consumer will see.
-- **Improved translation/workflow:** Claim **only** after observed use on a past failure, a fresh analogous scene with different wording, or a discriminating exception. Reusing the next real batch is valid — do not mandate A/B tests, independent QA, or scorecard files. State limitations immediately whenever the next stage has not run yet.
+- **Improved translation/workflow:** Claim **only** after observed use on a past failure, a fresh analogous scene with different wording, or a discriminating exception. Reusing the next real batch is valid — do not mandate A/B tests or scorecard files. State limitations immediately whenever the next stage has not run yet.
 
 Even after corrections, compare the actual RAW0 passage, delivered brief and current reading copy before deciding whether the translation or a later edit introduced the issue.
 
@@ -50,3 +50,5 @@ Name the next chapter and the decisions that carry forward.
 Match rule_id, speakers, range and effective period before merging in place. Check the last two KEEP records against the Reader. Use absolute_line with file-wide L<n> or a unique anchor_quote. Never copy a compound locator.
 
 Verify accepted lessons and related cases. The stage field alone cannot prove completion.
+
+Before any durable lesson Main sends the relevant proposed style, lore, profile and exception diffs and glossary patch term --check-only preview directly by message to one independent QA inheriting Main. No draft file. Check root cause, actual coverage, counterexamples, consistency across targets, branches and time, and missed lessons. Anchor by volume and chapter or chapter plus short excerpt. Write only after approval, verify results, delta ≤1. Exempt read-only work and narrow W4/W5 notes with no rule change.

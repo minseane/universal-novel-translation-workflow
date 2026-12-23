@@ -25,3 +25,5 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
 - Return evidence from both texts, the meaning at risk, a proposed edit or a reason to retain the passage, and related scenes worth checking.
 
 Read bilingual read_parts in order. On continuation reload only changed static guidance.
+
+Use [L<n>] within its own file. Send doubts to Main for pooled research. Check recurrent families and serious reversals from the batch start, including earlier slices and exceptions.

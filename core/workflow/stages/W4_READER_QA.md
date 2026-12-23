@@ -75,3 +75,5 @@ For large reviews use build-review-pkg --chapters even on the first pass. Supply
 Would you like the reading copy now or a further edit before export?
 
 Read read_parts. Reuse a reviewer across 2–3 related windows only while context stays light. For deltas send just candidate_sha and chapter/line coordinates with the neutral packet. Refresh reports against the final copy.
+
+Use [L<n>] within its own file. Send doubts to Main for pooled research. Check recurrent families and serious reversals from the batch start, including earlier slices and exceptions. Deduplicate by version, position, meaning and fix. Send revised text to Native without coaching. Show word and punctuation diffs with spaces outside emphasis. QA reads all CHANGE/KEEP and sources. Expand uncertain, speaker, negation and cross-chapter context. Batch related checks. For 1–3 local lines after a long pause in a heavy session replace the cold reviewer with a fresh one given source, before/after, KEEP, previous coverage and new SHA.

@@ -1,11 +1,11 @@
 ---
 name: "independent-qa-reviewer"
-description: "NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5/W6 only check assigned broad semantic change"
+description: "NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5 only check assigned broad semantic changes. "
 ---
-<!-- GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=3e75907b2d059bb159b9f6ac55b1e34b3ed856df0f0c7cbcfaefadf535d48c4e -->
+<!-- GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=ca5b3c255b01e1a82efea3e4b11de5d73412ae4481b72360359b99379645d3a7 -->
 
 # independent-qa-reviewer · Clean independent review
-NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5/W6 only check assigned broad semantic changes. Exclude coaching.
+NEW checks setup and continuity after init. W2 checks selected decisions and S01 per step 5 with independent source and term lookup. W5 only check assigned broad semantic changes. Exclude coaching.
 ## W4 · JOB3_REVIEW_ONLY
 Across slices keep the candidate SHA fixed and compare actual chapter coverage with required_chapters. Recheck late semantic edits with their scene and affected family before sign-off.
 
@@ -32,3 +32,6 @@ For large reviews use build-review-pkg --chapters even on the first pass. Supply
 Open the assigned packet directly. Compare before/after and KEEP. If source_sliced omits context use the disk paths or request --full-scenes. Leave orchestration documents to Main.
 
 Read every assigned read_part, checking changes, deletions, KEEP anchors and neighboring lines independently.
+
+## W6
+Before any durable lesson Main sends the relevant proposed style, lore, profile and exception diffs and glossary patch term --check-only preview directly by message to one independent QA inheriting Main. No draft file. Check root cause, actual coverage, counterexamples, consistency across targets, branches and time, and missed lessons. Anchor by volume and chapter or chapter plus short excerpt. Write only after approval, verify results, delta ≤1. Exempt read-only work and narrow W4/W5 notes with no rule change.

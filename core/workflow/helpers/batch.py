@@ -1509,7 +1509,7 @@ def cmd_probe_source(args: Any, workspace: Path) -> dict[str, Any]:
 
     src_lang_pr = str(getattr(args, "source_lang", None) or (profile.get("source_language") if isinstance(profile, dict) else None) or "zh")
     vol_stats_pr = _compute_source_volume_stats(spans, raw, source_lang=src_lang_pr)
-    return {
+    result = {
         "status": "OK",
         "source_path": str(src_path),
         "sha256": raw_sha,
@@ -1542,6 +1542,14 @@ def cmd_probe_source(args: Any, workspace: Path) -> dict[str, Any]:
             "sampled_chapters": sample_indices,
         },
     }
+    if getattr(args,"summary",False):
+        result["total_headings_count"]=len(ch_nums)
+        result["unique_chapter_count"]=len(set(ch_nums))
+        result["reset_positions"]=[k+2 for k,(a,b) in enumerate(zip(ch_nums,ch_nums[1:])) if b<a]
+        for k,v in list(result.items()):
+            if isinstance(v,list) and len(v)>100:
+                result[k]=dict(count=len(v),first=v[:5],last=v[-5:])
+    return result
 
 
 class _EpubHtmlToText(HTMLParser):
@@ -2878,13 +2886,14 @@ def cmd_slice_window(workspace,args):
     cm.atomic_write_bytes(out/"window.json",data,expected_before=None)
     if debt is not None:
         snapshot["legacy_verify_ids"] = sorted(debt)
-    snapshot["read_parts"] = cm.read_parts(out, cm.scene_text(pack).encode())
+    snapshot["read_parts"] = cm.read_parts(out, cm.scene_text(pack,numbered=args.mode=="w4-semantic").encode())
     return dict(out=str(out/"window.json"),chapters=wanted,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
 
 
 def cmd_reduce_staging(workspace,args):
     bd = cm.get_batch_dir(cm.get_novel_dir(workspace,args.novel),args.batch)
     rows, unresolved, seen = [], [], {}
+    research = {}
     for filename in args.inputs:
         file = cm.check_input_path(filename, workspace, novel_id=args.novel)
         for row in _read_rows(file):
@@ -2901,6 +2910,11 @@ def cmd_reduce_staging(workspace,args):
                 key = term.get("term_source") or term.get("term_cn") or term.get("source")
                 value = term.get("proposed_target") or term.get("expected_target") or term.get("target")
                 key = (key, *(str(term.get(k) or row.get(k) or "") for k in ("canonical_id","meaning","sense_id","edition_id","scope","condition","context_condition","question")))
+                if key[0] and (not value or row.get("needs_research") or term.get("needs_research")):
+                    group = research.setdefault((key[1] or key[0],*key[2:8]),[])
+                    pos = rows.index(row)+1 if row in rows else len(rows)+1
+                    if pos not in group:
+                        group.append(pos)
                 if not value or row.get("needs_research") or term.get("needs_research") or row.get("op") not in ("new_term","adjust_master","watchlist","add","upsert","update","delete") or not key[0]:
                     unresolved.append(dict(file=file.name,unknown=row))
                 else:
@@ -2929,7 +2943,8 @@ def cmd_reduce_staging(workspace,args):
             raise cm.UNTWError(cm.EXIT_USAGE,"MISSING_OUTPUT","Supply --out")
         out = cm.new_output(args.out,bd/"staging",workspace,novel_id=args.novel)
         cm.atomic_write_bytes(out,cm.dump_jsonl_bytes(rows),expected_before=None)
-    return dict(status="REVIEW" if unresolved else "OK",resolve_first=unresolved,items=len(rows),written=not args.check_only)
+    return dict(status="REVIEW" if unresolved else "OK",resolve_first=unresolved,items=len(rows),written=not args.check_only,
+                **({"research_groups":[dict(root=k[0],rows=v) for k,v in research.items()]} if args.stage=="w2" else {}))
 
 
 
@@ -2987,7 +3002,7 @@ def _read_output(bd, chunk):
     return data.decode()
 
 
-def _context(parts,nd,bd,profile,state,chunk):
+def _context(parts,nd,bd,profile,state,chunk,prior_id=None,style=None):
     first = chunk["chapters"][0]
     start = (chunk.get("lines") or [1])[0]
     prev = first if start>1 else first-1
@@ -3000,6 +3015,14 @@ def _context(parts,nd,bd,profile,state,chunk):
         elif c.get("lines") and c["lines"][1]!=len(parts[prev].raw_bytes.splitlines()):
             continue
         return _read_output(bd,c)[-1600:]
+    if prior_id:
+        previous = next((c for c in state["w3_chunks"] if c["chunk_id"]==prior_id),None)
+        if (previous and previous["status"]=="assigned" and previous["chapters"][-1]==prev
+                and prior_id!=chunk["chunk_id"]
+                and (previous.get("lines") or [0,len(parts[prev].raw_bytes.splitlines())])[1]
+                    == (start-1 if start>1 else len(parts[prev].raw_bytes.splitlines()))
+                and previous.get("prefix") and previous["prefix"].split("/")[-1]=="brief_"+cm.sha256_bytes(style.encode())[:16]+".md"):
+            return "Continue only after translating "+prior_id+" in this session. If unavailable, request reissue."
     if start>1:
         chunk["check_seam"] = True
         return "Check previous passage · source\n"+b"".join(parts[first].raw_bytes.splitlines(True)[:start-1]).decode()[-1600:]
@@ -3114,7 +3137,7 @@ def cmd_w3_next(workspace,args):
                 if not chunk.get("lines") or not prev.get("lines") or not (last<prev["lines"][0] or first>prev["lines"][1]):
                     raise cm.UNTWError(cm.EXIT_CONFLICT,"CHUNK_OVERLAP",prev["chunk_id"])
         inputs = _direct_pack(nd,bd,profile,state,parts,chunk)
-        context = _context(parts,nd,bd,profile,state,chunk)
+        context = _context(parts,nd,bd,profile,state,chunk,getattr(args,"same_worker_prev",None),inputs["style"])
         if args.check_only:
             return dict(chapters=selected,characters=len(inputs["source"]),context=context)
         root = cm.assert_no_junction_escape(bd/"staging"/"w3_chunks",bd)
@@ -3307,6 +3330,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_sa.add_argument("--paths", nargs="+", required=True)
 
     p_pr = sub.add_parser("probe-source")
+    p_pr.add_argument("--summary",action="store_true",help="Short preview of large chapter lists")
     p_pr.add_argument("--chapters",help="Check exact requested IDs without creating a batch")
     p_pr.add_argument("--source", required=True)
     p_pr.add_argument("--novel", default=None)
@@ -3444,6 +3468,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             sp.add_argument("--direct",action="store_true",help="Only on user request to skip sample")
             sp.add_argument("--check-only",action="store_true")
             sp.add_argument("--reissue",action="store_true")
+            sp.add_argument("--same-worker-prev",metavar="CHUNK_ID",help="Same live worker, contiguous assigned predecessor only")
         else:
             sp.add_argument("--output",required=True)
             sp.add_argument("--newterms")

@@ -142,6 +142,9 @@ def _git_tracked_files(repo_root: Path) -> list[str]:
             and not d.endswith(".egg-info")
         ]
         rel_dir = Path(dirpath).relative_to(repo_root)
+        if rel_dir.as_posix()=="core/shared/system_patches/backups":
+            dirnames.clear()
+            continue
         if rel_dir.parts and rel_dir.parts[0] == "novels":
             if len(rel_dir.parts) == 1:
                 dirnames[:] = [d for d in dirnames if d == "_template"]

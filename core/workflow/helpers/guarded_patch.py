@@ -255,7 +255,7 @@ def _find_related_compound_review_candidates(
     mg_terms: list[dict[str, Any]],
     changed_sources: set[str],
     *,
-    cap: int = 50,
+    cap: int | None = None,
 ) -> list[dict[str, Any]]:
     """Advisory-only check: surface active compound terms containing an updated root source whose target differs."""
     if not changed_sources:
@@ -309,7 +309,7 @@ def _find_related_compound_review_candidates(
                     "note": "Review whether this compound should align with the updated root term or stay a valid contextual/distinct-entity exception (never auto-edited).",
                 }
             )
-            if len(out) >= cap:
+            if cap is not None and len(out) >= cap:
                 return out
     return out
 
@@ -456,7 +456,7 @@ def cmd_term(workspace, args):
                     fields.append("decision_status")
                 if fields:
                     warnings.append(f"{cid} → {t['canonical_id']} {t['source']}: check {', '.join(fields)}")
-        return dict(warning_count=len(set(warnings)),changed_count=len(set(changed)),warnings=list(dict.fromkeys(warnings)),written=not args.check_only,related=related,terms=[t for t in terms if t["canonical_id"] in changed])
+        return dict(warning_count=len(set(warnings)),changed_count=len(set(changed)),related_count=len(related),warnings=list(dict.fromkeys(warnings)),written=not args.check_only,related=related,terms=[t for t in terms if t["canonical_id"] in changed])
 
 
 def _check_detached_out_path(out_path: Path, reader_path: Path, workspace: Path, nd: Path | None) -> Path:

@@ -173,7 +173,7 @@ class ReleaseChecks(unittest.TestCase):
     def test_init_asset_folders(self):
         for folder in ("covers", "banners", "illustrations"):
             p = Path(__file__).resolve().parents[3] / "novels/_template/assets" / folder
-            self.assertEqual((p / ".gitkeep").read_bytes(), b"")
+            self.assertEqual((p / ".gitkeep").read_bytes(), b"# keep\n")
 
     def test_os_noise_and_stage_guidance(self):
         with tempfile.TemporaryDirectory() as td:
@@ -314,3 +314,35 @@ class ReleaseChecks(unittest.TestCase):
         top_cleaned, _, _ = export.process_author_notes(top_text, {"strip_in_publish": True}, chapter_num=10)
         self.assertIn(prose1, top_cleaned)
         self.assertIn(prose2, top_cleaned)
+
+# Release 13 cases
+import unittest
+
+class TestRevision13(unittest.TestCase):
+    def test_release_digest_and_weekly_check(self):
+        import tempfile,json
+        from pathlib import Path
+        from unittest.mock import patch
+        from core.workflow.helpers import integrity as i
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d).resolve()
+            (path/"user_config").mkdir()
+            (path/"core/shared/system_patches").mkdir(parents=True)
+            f = path/"user_config/USER_PREFERENCES.json"
+            f.write_text('{"preserve":"ok"}',encoding="utf8")
+            tag = "v1.8.1"
+            with patch.object(i,"_latest_release",return_value=({"tag_name":tag},True)) as request:
+                self.assertEqual(i._check_reminder(path,preview=True),{"due":True})
+                request.assert_not_called()
+                self.assertTrue(i._check_reminder(path)["available"])
+                self.assertFalse(i._check_reminder(path)["due"])
+                request.assert_called_once()
+            self.assertEqual(json.loads(f.read_text(encoding="utf8"))["preserve"],"ok")
+            name = i._PRODUCT+"-1.8.1-source.zip"
+            data = {"SHA256SUMS.txt":("0"*64+"  "+name).encode(),name:b"abc"}
+            info = dict(tag_name=tag,assets=[dict(name=k,size=len(v),browser_download_url=i._RELEASE+tag+"/"+k) for k,v in data.items()])
+            with patch.object(i,"_latest_release",return_value=(info,True)), patch.object(i,"_fetch_release",side_effect=lambda url,n:data[url.split("/")[-1]]):
+                with self.assertRaisesRegex(ValueError,"SHA-256"):
+                    i._download_release(path,path)
+                self.assertFalse((path/name).exists())
+

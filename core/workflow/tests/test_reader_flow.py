@@ -807,3 +807,35 @@ class ReadDeliveryTests(unittest.TestCase):
         for value in (None, False, True, "future"):
             with self.assertRaises(cm.UNTWError):
                 batch._compact_mode({"pack_mode":value})
+
+# Release 13 cases
+import unittest
+
+class TestRevision13(unittest.TestCase):
+    def test_estimates_keep_and_numbering(self):
+        from types import SimpleNamespace
+        from core.workflow.helpers import review, _common as c, batch
+        scene = dict(source="a\nb\nc",target="A\nB\nC",source_line=7,target_line=21)
+        keep = dict(chapter_id=1,keep="B",line=22)
+        packet = dict(chapters={1:scene},items=[keep,keep])
+        base = {1:SimpleNamespace(raw_bytes=b"A\nB\nC",start_line=21)}
+        snippets = review._reading_sources(packet["items"],packet["chapters"],base)
+        self.assertEqual(snippets, ["Source [L8]: b"]*2)
+        flat = review.review_text(packet,snippets)
+        self.assertEqual(flat.count("[KEEP C1 L22]\nB\nSource [L8]: b"),2)
+        self.assertIn("[L22] B",c.scene_text(packet,numbered=True))
+        changes = [dict(chapter_id=1,before="A",after="",before_line=21,after_line=21),
+                   dict(chapter_id=1,before="",after="C",before_line=23,after_line=23)]
+        projected = review._reading_sources([keep,*changes],packet["chapters"],base)
+        self.assertTrue(all("ESTIMATED" in row for row in projected))
+        scene["source"]="a\n\nc"
+        self.assertIn("ESTIMATED",review._reading_sources([keep],packet["chapters"],base)[0])
+        prefix = "brief_"+c.sha256_bytes(b"x")[:16]+".md"
+        prev = dict(status="assigned",chapter_id=1,chapters=[1],chunk_id="A",prefix=prefix)
+        def context(cid):
+            ch = dict(chapters=[2],chunk_id="B")
+            batch._context(base,None,None,None,dict(w3_chunks=[prev]),ch,cid,"x")
+            return ch.get("check_seam",False)
+        self.assertFalse(context("A"))
+        self.assertTrue(context("X"))
+

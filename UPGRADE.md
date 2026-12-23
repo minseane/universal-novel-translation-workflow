@@ -1,12 +1,15 @@
 # Upgrading UNTW Safely (`upgrade`)
 
-Pause any active writes, save a verified backup, and note the last release you can reopen cleanly. Ask:
+Ask your assistant to update UNTW.
 
-> `upgrade` — fetch or inspect the official UNTW release ZIP, preview the proposed changes, and keep my books, glossaries, and local choices untouched.
+> Upgrade UNTW to the latest official release.
 
-After upgrading, reopen the launcher (`python -B untw.py --version` and `python -B untw.py diagnose --json`) and inspect a recent passage and paused batch state. If anything differs unexpectedly, stop and compare against your backup before restoring.
+The assistant handles these steps. Use `upgrade --latest` for a requested upgrade or add `--check-only` for a preview. If the installed launcher predates this flag, use the verified release launcher and ZIP procedure below. On the first writable turn, `upgrade --check-reminder` checks at most once every seven days by default. Mention a newer version in one line at the end of the first reply. Never run this in read-only mode.
 
-For **Gemini Tasks**, updating the Drive folder does **not** update a saved Skill automatically. After the Core upgrade commits, replace the entire saved Skill once per Google account using the [shared instructions and Variant A or B](docs/GEMINI_TASK_USER_SKILL.md), and confirm any Drive upload separately. If a host restricts editing saved Skills automatically, the assistant reports the exact manual step for the account owner.
+Use upgrade --latest with verified release metadata and SHA-256. For an explicit upgrade, preflight and apply in one turn if clean (no active write, pending WAL, local conflict or removal). A preview request stays read-only. Stop on ambiguity, preserve backups and book data. Check --version and diagnose --json, plus hydrate on Cloud. No developer suites or book inspection.
+Hybrid uses the PC as authority, then waits for sync. In an established four-file Cloud workspace, replace only the launcher, workspace marker, Core cache and system manifest (last). Never reduce a full installation to four files. In a full Cloud installation, batch managed changes with the same ID, archive and rollback safeguards as normal saves. Keep old IDs until verified. Do not upload a sandbox workspace.
+At final IDs verify every changed file's unique name, parent, size and raw non-Docs type. Compare all available SHA-256 or MD5 metadata to local bytes in batches. Read back individual missing checksums. If the host exposes none at all, avoid bulk downloads over 20 files. Always read back SHA-256 for all four critical files and every suspect file. Any mismatch stops completion. Hydrate the downloaded cache into an empty folder against the independent live manifest and require MATCH. Report reduced coverage when checksums are unavailable.
+Compare saved_skill_sha256 to the previous template. If changed, update this account's saved Skill automatically when supported, preserving A/B and user choices. Verify by reading it back. Otherwise supply the exact replacement if needed. Leave an unchanged Skill alone.
 
 ## Official Release Source & Public Boundary
 
@@ -67,11 +70,11 @@ Keep a verified backup of the installation and its books. Stop all writers and r
    ```text
    python -B untw.py upgrade --workspace "<TARGET>" --zip "<ZIP>" --check-only --json
    ```
-   Review every addition, replacement, proposed removal, and local conflict.
+   Resolve conflicts before applying. A clean preview needs no second approval for a requested upgrade.
    - If a managed file was edited or removed locally, UNTW stops the transaction and reports the conflict.
    - For other older installations missing prior hashes, pass `--base-dir "<PRIOR_CLEAN>"` when a matching prior release copy is available—keeping permanent `CLEAN`/`OLD` folders or downloading two ZIPs is **not** required by default. If provenance remains unclear, keep your local customization and inspect the un-updated file manually.
    - If essential Core files are missing or damaged, do not perform a partial install—use **B2** to extract a clean sibling folder beside the existing workspace.
-2. **Apply only after approving the preview:**
+2. **Apply the verified release in the same turn if clean.**
    ```text
    python -B untw.py integrity --workspace "<TARGET>" upgrade-zip --zip "<ZIP>" --json
    ```
@@ -84,14 +87,14 @@ Keep a verified backup of the installation and its books. Stop all writers and r
    python -B untw.py integrity --workspace "<TARGET>" upgrade-recover --json
    ```
    *(Pass the pending upgrade/journal ID if prompted by `diagnose --json`.)* Stop on any unexpected file state. Once recovery completes or the journal closes, rolling back further requires your verified pre-upgrade backup compared carefully against any later edits.
-5. **Reopen and verify:**
-   Run `python -B untw.py --version` and `python -B untw.py diagnose --workspace "<TARGET>" --json`, reopen your active book, glossary, Reader, and paused work, and confirm the before/after versions plus any remaining conflicts before resuming translation.
+5. **Verify the installed version and health.**
+   Run `python -B untw.py --version` and `python -B untw.py diagnose --workspace "<TARGET>" --json`. For Cloud, also verify hydration.
 
 ### B2. Clean Sibling-Folder Fallback (Class 0 Bootstrap)
 
 1. If Python cannot launch `untw.py` (or essential Core files are missing), extract the verified official release ZIP into a fresh sibling folder (for example, `UNTW_vNext/`).
 2. Copy **only** your protected `novels/<your_novel_id>/` directories and `user_config/` files into the fresh folder.
-3. Verify the fresh folder with Step 3 of Path A (`--version`, `diagnose --json`, `lint --strict`, `bridges --check`, tests) and reopen a recent chapter before retiring the old folder.
+3. Check the new folder with the runtime checks above before switching. Keep the backup.
 
 ## Keeping Settings for Existing Books
 

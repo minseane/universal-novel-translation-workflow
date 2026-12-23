@@ -77,3 +77,5 @@ Once the source is agreed, offer to check names and forms of address.
 For Chinese source only, inspect possible inserted watermarks “[零一二三四五六七八九十百千万]{2,5}” and stray ASCII question marks (?<=[一-鿿])\?(?=[一-鿿]). Read both sides first. Preserve genuine questions and the original source.
 
 Verify the requested range and both boundaries against the source, including on resume.
+
+Use probe-source --summary on large sources. Check the intended layout before fixing the working text and hashes. Preserve original bytes, verse, indentation with meaning and deliberate line breaks.

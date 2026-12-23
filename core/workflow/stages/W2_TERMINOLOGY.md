@@ -43,7 +43,7 @@ Narrow with --through-chapter, --edition-id, --sense-id or --condition. “From 
    - Workers MUST see actual sentences and speakers even on sentences with zero glossary hits. Titles, regex and reduced rows are leads only. State any unread range and resume there. Main need not reread fully reviewed windows.
 2. **Capture in Context & Group Research:**
    - For compounds or revisions, check window terms first. Query the base name or alias for that edition and chapter. Check the matching entry’s `remark`, `senses` and conditions against the scene and `CANON_STYLE.md`. A substring alone does not identify an entity.
-   - Record forms, variants, sense, proposed target and distinguishing cues. Group by entity and sense. Miners (or Main when working alone) check every case needing outside evidence on the authorized web, without a term cap. Use only short public queries. Main reports unresolved access or tool gaps to the user.
+   - Record forms, variants, sense, proposed target and distinguishing cues. Group by entity and sense. In 2B, miners (or Main when working alone) check every case needing outside evidence on the authorized web, without a term cap. Use only short public queries. Main reports unresolved access or tool gaps to the user.
    - Compare true names, official titles, roles, nicknames, impostors, homonyms, parodies, and ordinary-word senses. Track **both directions of address** (`A -> B` ≠ `B -> A`), self-reference, quoted speech, role transitions, and chronology. Compare like directions across scenes. Distinguish a change in tone from a change of address before carrying a project note into translation.
    - Leave genuinely unknown attributes (such as unconfirmed gender) blank rather than guessing. Keep high-impact terms even if they appear only once; omit one-off ordinary expressions that are better handled directly in the scene.
 3. **IP & Canon Verification:**
@@ -148,3 +148,6 @@ Main translates flat new_term → add and adjust_master → update after source 
 
 Only add attested aliases with the same meaning and rendering. Retain valid older variants absent here. Separate differing honorifics, titles, model generations and short names.
 Preserve attested first use, source excerpts and open research through conversion. Check warning_count and related terms. Reconcile legacy_verify_ids by ID before sign-off.
+
+In 2A read the whole slice, headings and legacy_verify_ids without web search. Mark sense, evidence location, aliases and needs_research even for risky singletons. Main pools with reduce-staging by identity, sense and edition using one-based research_groups rows. Keep homonyms distinct. In 2B one owner checks all open questions per root, starting with target community usage and checking original, official sources and context. Skip 2B when nothing needs research.
+Use one QA including legacy debt, contradictory notes and applicable B/C coverage before delivery. For bulk patch term capture stdout bytes once, inspect all warnings and related ID pairs and compare returned terms in groups. Never repeat a write after truncated display.

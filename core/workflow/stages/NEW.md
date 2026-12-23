@@ -76,3 +76,5 @@ For an existing translation, ask once for any missing working rules and a favori
 Which chapters shall we prepare first?
 
 On takeover, check the existing profile, edition, language pair and permission to use the source before creating anything.
+
+Agree on two levels during setup. Check named entities, systems and IP against established target usage, the edition and user choices. Translate ordinary prose naturally. Distinguish source layout from requested output.

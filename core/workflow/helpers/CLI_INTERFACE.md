@@ -216,3 +216,5 @@ After approval, `integrity project-w2-delivery --adapter agent_direct` builds th
 Use sync for mapped edits. For approved same-volume append packets, repeat --packet in one manage invocation. On interruption reconcile before retrying. Only use replace_source_variants: true with an explicit replacement list to remove old aliases.
 
 Read assigned read_parts in sequence, otherwise use the pack. Always read the Direct brief. Resume lists must_read and any unrecorded_on_disk IDs. Check legacy_verify_ids and warning_count at W2. Review the current candidate_sha. Link only verified exported_files or zip_relpath. Local export returns publish_authorized false.
+
+Use `upgrade --latest` for a requested update, `--check-only` for preview or `upgrade --zip FILE` offline. `upgrade --check-reminder --json` is optional on writable sessions only. `hydrate --json` verifies a separate manifest. Use `probe-source --summary` for large lists. `reduce-staging` returns one-based research_groups in W2. `w3-next --same-worker-prev ID` requires contiguous work in one session. Use `--reissue` without it after interruption.

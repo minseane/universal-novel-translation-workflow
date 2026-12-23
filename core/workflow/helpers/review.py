@@ -84,7 +84,37 @@ def compact_scene(scene, changes):
 
 
 
-def review_text(packet):
+def _reading_sources(items, scenes, before):
+    """Anchor to the unsliced chapter. Never infer a precise translation after a split."""
+    import bisect
+    shifted = {x["chapter_id"] for x in items if "before" in x and
+               len(x["before"].splitlines()) != len(x["after"].splitlines())}
+    views = {}
+    for n, scene in scenes.items():
+        src, dst = (scene[k].splitlines() for k in ("source","target"))
+        a,b = ([i for i,x in enumerate(ls) if x.strip()] for ls in (src,dst))
+        views[n] = src, a, b, len(src)==len(dst) and a==b and len(dst)==len(before[n].raw_bytes.splitlines())
+    out = []
+    for item in items:
+        n = item["chapter_id"]
+        scene = scenes[n]
+        src,a,b,aligned = views[n]
+        k = item.get("after_line",item.get("line")) - scene["target_line"]
+        value = item.get("keep",item.get("after",""))
+        width = max(1,len(value.splitlines()))
+        exact = (aligned and n not in shifted and 0<=k<len(src) and src[k].strip() and value.strip()
+                 and (("keep" in item) or (item["before_line"]-before[n].start_line==k
+                 and len(item["before"].splitlines())==width and item["before"].strip())))
+        if exact and max(len(value),len(src[k])) <= 12*max(1,min(len(value),len(src[k]))):
+            out.append("Source [L%d]: "%(scene["source_line"]+k)+"\n".join(src[k:k+width]))
+        else:
+            rank = int(bisect.bisect_left(b,k)*len(a)/max(1,len(b)))
+            near = a[max(0,rank-2):rank+width+2]
+            out.append("[ESTIMATED SOURCE] "+" ".join(f"[L{scene['source_line']+j}] {src[j]}" for j in near))
+    return out
+
+
+def review_text(packet, sources=None):
     """Keep the ordered material, including repeated anchors and real blank lines."""
     rows = []
     for item in packet["items"]:
@@ -102,6 +132,10 @@ def review_text(packet):
                 + ("" if x["keep"].strip() else "[EMPTY LINE]") + x["keep"]
                 for x in packet["items"] if "keep" in x]
     require([row for row in rows if row.startswith("[KEEP ")] == expected, "Incomplete KEEP review")
+    if sources is not None:
+        rows = [row+"\n"+anchor for row,anchor in zip(rows,sources,strict=True)]
+        packet = dict(packet,chapters={n:{k:v for k,v in scene.items() if k not in ("source","target")}
+                                      for n,scene in packet["chapters"].items()})
     return "\n".join(rows)+"\n"+cm.scene_text(packet)
 
 
@@ -225,6 +259,7 @@ def process(workspace, args, nd, bd):
             require(selected and selected.issubset(scope), "Review selection outside scope")
             items = [row for row in items if row["chapter_id"] in selected]
             scenes = {n:v for n,v in scenes.items() if n in selected}
+        sources = None if getattr(args,"full_scenes",False) else _reading_sources(items,scenes,before)
         shared, indices = [], {}
         out = cm.new_output(args.out_dir, bd / "staging", workspace, novel_id=nd.name)
         require(not out.exists(), "Use a fresh review output directory")
@@ -263,7 +298,7 @@ def process(workspace, args, nd, bd):
         text = json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False)
         data = text.encode()
         cm.atomic_write_bytes(out / "independent.json", data, expected_before=None)
-        files = cm.read_parts(out,review_text(packet).encode())
+        files = cm.read_parts(out,review_text(packet,sources).encode())
         if not getattr(args,"json",True):
             for item in items[:5]:
                 if "after" not in item:

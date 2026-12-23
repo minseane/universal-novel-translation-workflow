@@ -847,6 +847,16 @@ class TestW5Export(unittest.TestCase):
             export.verify_epub3_export_gate(tampered.getvalue(), "vi", 1)
         self.assertEqual(ctx.exception.code, "EPUB3_FOOTNOTE_BACKLINK_BROKEN")
 
+# Release 13 cases
+import unittest
+
+class TestRevision13(unittest.TestCase):
+    def test_preserve_markdown_projection(self):
+        from core.workflow.helpers import export
+        text = export._render_markdown_chapters([(1,"Chapter 1","Chapter 1\n\nAlpha\nBeta")]).decode()
+        self.assertIn("Alpha",text)
+        self.assertIn("Beta",text)
+
 
 if __name__ == "__main__":
     unittest.main()

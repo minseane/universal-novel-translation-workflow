@@ -104,7 +104,7 @@ def _print_help() -> None:
     try:
         from core import __version__ as _ver
     except Exception:
-        _ver = "1.5.12"
+        _ver = "1.5.13"
     sys.stdout.write(
         f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
@@ -355,6 +355,7 @@ def hydrate(argv):
     parser = argparse.ArgumentParser(prog="untw.py hydrate")
     for key in ("zip","target-dir","live-system-versions"):
         parser.add_argument("--"+key,required=True,type=Path)
+    parser.add_argument("--json",action="store_true")
     opt = parser.parse_args(argv)
     target = opt.target_dir.absolute()
     try:
@@ -402,7 +403,10 @@ def hydrate(argv):
             "--action","check-live-manifest","--live-system-versions",str(opt.live_system_versions.resolve()),"--json"],
             cwd=target,env={**os.environ,"UNTW_ROOT":str(target)}).returncode
     except (OSError,KeyError,TypeError,ValueError,RuntimeError,zipfile.BadZipFile) as exc:
-        print("HYDRATION_REJECTED",exc,file=sys.stderr)
+        if opt.json:
+            print(json.dumps(dict(status="ERROR",code="HYDRATION_REJECTED",message=str(exc))))
+        else:
+            print("HYDRATION_REJECTED",exc,file=sys.stderr)
         return 2
 
 

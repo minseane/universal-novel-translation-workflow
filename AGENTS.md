@@ -1,6 +1,6 @@
 # AGENTS.md — Universal Novel Translation Workflow (UNTW)
 
-In each workflow, read its optional user_config/USER_PREFERENCES.json. Save only confirmed durable choices directly, preserving existing fields. Read legacy lang_proficiency, write language_proficiency. Do not sync, store secrets, permissions or book data. Ask about real conflicts only. NEW requires independent review after every setup.
+At session start in each workflow, read its optional user_config/USER_PREFERENCES.json. Save only confirmed durable choices directly, preserving existing fields. Read legacy lang_proficiency, write language_proficiency. Do not sync, store secrets, permissions or book data. Ask about real conflicts only. NEW requires independent review after every setup. Once at writable session start run upgrade --check-reminder --json. Only if available=true, end the first reply with one update line. For PowerShell 5.1 use UTF-8 $OutputEncoding and a single-quoted here-string with python -X utf8 -B -. For requested upgrades follow UPGRADE.md and apply clean changes in one turn.
 
 
 **Start with the requested result.** Match the project, edition and unfinished work to real files and batch resume. Open the corresponding stage in core/workflow/stages and the matching .agents/skills brief. A missing index or a mistyped slug is not a new novel. Draft feedback belongs to W4. A correction to an accepted chapter goes to W5. Export directly for an export-only request.
@@ -13,11 +13,11 @@ One Main writes per novel. Finish batches sequentially within it. For each indep
 |---|---|---|
 | NEW | Main for simple setup, 1–2 for complex takeover | Exactly 1 independent reviewer after init |
 | W1 | Main, auditor for dirty or ambiguous sources | User signs off |
-| W2 | Main up to 25–30k. One cluster by default, PC 50–65k source per round, Tasks 60–80k, slices 25–40k | Required except unchanged batches without outstanding verification or isolated questions outside a batch. Do not prime first review. Reuse the reviewer for a small delta, delta ≤1 |
-| W3 Direct | One for the 5-chapter sample, reuse once approved. Chunks 5–6.5k, send a coherent round of about 35–40k source characters in one handoff. Reuse for a light second round with continuity and accurate recall | 0, fresh W4 session for either lane |
-| W4 | Bilingual ≤5 chapters Main. 100–130k bilingual characters or one family per round. Hunter 0–1, max 2 for separate large families. Reuse for a light second round. Target-only 400–500k characters per session with overlap | Review actual diff and consequential KEEP, about 150–250 decisions then recheck changes. Delta ≤1. Disclose empty scope |
-| W5, W6 | Main, at most one helper per stage for families spanning hundreds of chapters | 0, max 1 for broad meaning changes |
-
+| W2 | Main ≤30k. 2A read 30–45k/slice without search. Pool then 2B by research roots, ≤20 Main, 21–70 one, >70 split 2–3 | Required except unchanged batches without outstanding verification or isolated questions outside a batch. Do not prime first review. Reuse the reviewer for a small delta, delta ≤1 |
+| W3 Direct | One translator for sample of 5, ≤10 chapters including sample. 5–8k/chunk, 30–38k/cluster. Sequential within clusters, parallel across clusters | 0, fresh W4 session for either lane |
+| W4 | Main ≤5 chapters. 90–125k bilingual, 240–320k native with one read-only overlap chapter. Hunter 0–1, max 2 distinct families | Review actual diff and consequential KEEP, about 150–250 decisions then recheck changes. Delta ≤1. Disclose empty scope |
+| W5 | Main, one helper for wide impact | 0, one QA for broad semantic edits |
+| W6 | Main sends proposed diff in a message before writing | 1 lead QA inherit, delta ≤1. Exempt read-only or narrow W4/W5 notes with no rule change |
 
 For syntax open core/workflow/helpers/CLI_INTERFACE.md. novels/<id>/ → NOVEL_PROFILE.json, MASTER_GLOSSARY.json, CANON_STYLE.md, DOMAIN_ERRORS_AND_LORE.md, NEGATIVE_KEEP.jsonl, CHAPTER_MAP.csv. novels/<id>/batches/<batch_id>/ → BATCH_STATE.json, SOURCE_CLEAN.txt, deliveries/, staging/, RAW0.txt, Reader_CURRENT.txt. Open only the inputs relevant at this stage. List the batch directories first, then run batch resume with --novel and --batch. If no listing is available use a known path or ask for the Reader location instead of guessing batch names.
 
@@ -62,7 +62,7 @@ All novel-scoped helpers take `--novel <id>` and, where batch-scoped, `--batch <
 | [`/w6`](core/workflow/stages/W6_LEARNING.md) | Dedicated session for full retrospective learning; small obvious project lessons may be applied in place. | Do not require W6 after every export. Update only authorized project files; report actual verified value and limits. | See the matching stage and helpers/CLI_INTERFACE.md |
 | [Create artwork](.agents/skills/untw-scene-illustrator/SKILL.md) or [localize lettering](.agents/skills/untw-asset-localization/SKILL.md) | New scenes, characters, covers or banners, or text on existing artwork, maps and image folders | Read the matching skill on demand | Use available image tools |
 | `/upgrade` | Crash-safe in-place Core upgrade from official release ZIP (`0` novel bytes copied) and workspace diagnostics. | Diagnose read-only before recovery or upgrade. Keep Core maintenance separate from novel W6 work. | `untw.py upgrade --zip <file>` · `untw.py diagnose [--novel <id>] --json` · `untw.py batch resume` (read-only) · `untw.py batch recover --novel <id> --intent <filename>` · `untw.py lint --strict` · `untw.py bridges --check` |
-
+ |
 - **Distinguish W4 vs W5 by Purpose:** If a reader reports a defect while W4 is actively reviewing C601–700, investigate the cause, sweep same-cause loci, fix it, and finish the full C601–700 W4 pass — do not open a new session, extra gate, or separate Reader state. If the reader asks weeks later to fix that passage and re-export C620–630, run W5 scoped to that exact request. Same scene-first editing method, different scope.
 - **Adaptive `/new` Intake:** After Turn 1 core intake, use at most 2 normal supplemental turns (ask host IDE only when unknown; combine Gemini Tasks / Remote Control into one turn; ask optional publishing/crawler adapter setup only when the user self-declares using one; never ask for account counts or shared-workspace preference by default). Keep runtime host capabilities and live Drive access session-only.
 
