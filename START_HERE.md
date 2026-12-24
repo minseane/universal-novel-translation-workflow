@@ -4,7 +4,7 @@
 
 ## Start with a scene
 
-Open the folder containing `untw.py` in an AI app that can read files and run Python (`3.11`–`3.15`, standard library only). For phone-only use, follow Variant B in [Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md). On the first task, the assistant verifies what your host can actually run (files, Python commands, subagents, lookup) without bypassing OS or editor confirmations.
+On a computer, use the [UNTW setup message](README.md#set-up-on-a-computer) and open the folder containing `untw.py` in an AI app with file access and Python 3.11–3.15 (standard library only). For Gemini Tasks, send one of the [two setup messages](docs/GEMINI_TASK_USER_SKILL.md). The assistant checks available tools on the first task.
 
 During `NEW`, the assistant runs up to two focused discovery turns (routine clarifications do not count as extra turns), confirms the proposed setup **once before initializing**, creates the project once, verifies it once, and shows the next step. Try a request adapted to your book and language pair:
 
@@ -45,7 +45,11 @@ Open every delivered file and verify chapter headings, first and last lines, not
 
 In the next chat, name the book folder and the next task. `batch resume` is read-only and reports exact state before any write; after an interruption, the assistant reconciles existing sessions, read-only transcripts, and on-disk files (**RESUME FIRST — RE-DISPATCH LAST**) instead of repeating finished slices. If a write was interrupted with a pending WAL intent, keep both copies and compare them before running explicit recovery (`batch recover`).
 
-For **Gemini Tasks**, use the shared instructions plus **Variant A** (PC Hybrid) or **Variant B** (phone-only) in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). You do **not** need to pre-split source files into 100-chapter / 8 MB chunks just to use Google Drive; only prepare smaller chapter slices on PC if your phone cannot open a very large file. Temporary sandbox drafts can disappear—authorize an interim save separately if needed. At session end, review the verified files, exact destination, and replacements before confirming Drive upload; approving wording alone does not authorize uploading. Work sequentially on the same book between PC and Cloud. When the template changes, the AI updates the Saved Skill if available or gives you the replacement.
+**Variant A** pairs Antigravity on your computer with Gemini Tasks through Google Drive sync. **Variant B** is for phone-only use with Gemini Tasks and Google Drive. You do **not** need to pre-split source files into 100-chapter / 8 MB chunks just to use Google Drive; only prepare smaller chapter slices on PC if your phone cannot open a very large file. Temporary sandbox drafts can disappear—authorize an interim save separately if needed. The assistant saves authorized changes at session end and reports the verified files and destination. Approving wording alone does not authorize uploads. Work sequentially on the same book between PC and Cloud. When the template changes, the AI updates the Saved Skill if available or gives you the replacement.
+
+From the Google account that owns the UNTW folder, share the entire folder with the other Google account you use for Gemini Tasks and give it **Editor** access. Sign in to Gemini Tasks with the other account. Ask Gemini to set up its own UNTW Saved Skill for the shared folder using the same variant as the owner’s account. The other account can use NEW and W1–W6 as usual in the shared folder. You can work on different books in parallel. **Never run two sessions on the same book at once.** For example, after translating on your phone, wait for Drive to sync before starting the next batch on your computer.
+
+For a reading copy, ask “Send me a Google Docs reading copy of chapters 11–50.”
 
 **Localize artwork.** Send a cover or image folder and ask “Translate the lettering into French and preserve the original art.” With suitable tools the AI saves separate copies in your chosen location or the novel’s artwork folder and links them for you.
 
@@ -73,7 +77,7 @@ Upload images to [ImgBB](https://imgbb.com) or another direct image host. Send t
 | Publish and revise | Create one chapter or upload a batch of 1–20 plain-text chapters up to 5 MB. Update existing chapters by ID, move or reorder chapters, and create, edit, reposition, or remove notes. |
 | Manage volumes and deletions | Create, rename, and reorder volumes. Delete only empty volumes. Send one deletion request per chapter ID and distinguish a pending moderator request from a confirmed deletion. Never remove comments automatically. |
 
-**Mobile-Only** users prepare readable exports and post manually in a browser. With **Hybrid**, hand the bundle to the PC and verify its SHA-256 separately before use. **On PC**, authenticated actions require Playwright and a local browser profile outside synced folders. Keep passwords and cookies out of packets, chat, and Drive.
+**Mobile-Only** users prepare readable exports and post manually in a browser. With **Hybrid**, ask Gemini Tasks to save the Hako TXT package to Drive. On your PC, ask the AI to open the synced folder, verify the package SHA-256 and post the approved chapters. **On PC**, authenticated actions require Playwright and a local browser profile outside synced folders. Keep passwords and cookies out of packets, chat, and Drive.
 
 Review the target and proposed changes before submission. After each submission, the assistant re-reads the live server state; if the outcome is uncertain or drifted, it stops to reconcile without blindly retrying. Exporting a file leaves publication status unchanged.
 

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 26,
+  "rules_version": 27,
   "updated_at": "2026-12-24",
   "tracked_files": {
     ".agents/rules/untw-safety-invariants.md": {
@@ -204,12 +204,12 @@
       "bytes": 631
     },
     "README.md": {
-      "sha256": "e07ae4abba53b152661bf8a0cc4c7d67e48c39e1b08e3f4b8b5dc5c09309c5e8",
-      "bytes": 27254
+      "sha256": "174b5d557406da13d8c5f81614be76f18f74a1b2ac4753cff8946734ccc5b3d2",
+      "bytes": 26787
     },
     "START_HERE.md": {
-      "sha256": "6a1b16acfbfba1074221c8c31f98142f48c7168f1746371ed3a7b76194446680",
-      "bytes": 15933
+      "sha256": "94fc2b232344a7cb9aca8e90712cbf83ec1b4b8423ad7cfd34a324353eeb73ce",
+      "bytes": 16664
     },
     "THIRD_PARTY_LICENSES.md": {
       "sha256": "b7472d4fe4c40c723e8ad21b2e49e5921cc1bcec52a367fe092bbafff2c0d659",
@@ -220,8 +220,8 @@
       "bytes": 3818
     },
     "UPGRADE.md": {
-      "sha256": "4b4cfc79eb9c58eb2d20dc86f3a65696a102b05fca1990fab66d4cf34eb1f44e",
-      "bytes": 11839
+      "sha256": "fb71786302b91e92532b8c445b563875f2dcb304acb337bc383749bfc7b0f58f",
+      "bytes": 13264
     },
     "assets/untw-cover-banner.png": {
       "sha256": "4c58678f66162b8280fda305a51fc3629aef5c3cab80dcd029fd6f9409627053",
@@ -432,8 +432,8 @@
       "bytes": 18470
     },
     "core/workflow/stages/W5_CORRECTION_EXPORT.md": {
-      "sha256": "c5f39c6e99ed55c4ffdf33a637ee0d59676922d8aacb06511e81f05e53b8a5fd",
-      "bytes": 11185
+      "sha256": "6af774ef03490d20ae981b9a32cac3b46dfd6de67849e7595e0f7cc9d20b826e",
+      "bytes": 11420
     },
     "core/workflow/stages/W6_LEARNING.md": {
       "sha256": "db005628cfd66af453890eb7c4d9239bb9e3df17b67f3587ee34cb07b2d55576",
@@ -580,16 +580,16 @@
       "bytes": 18168
     },
     "docs/GEMINI_TASK_USER_SKILL.md": {
-      "sha256": "f3abd24d3e7ddd3c9e2917ae0dd54aeb5e0df15d153077d15a986dff8aa88dbd",
-      "bytes": 20738
+      "sha256": "00d61db3e95be5831ca72142a7bc8077dcc541afc91e2c4d7f8b9847a642f459",
+      "bytes": 25052
     },
     "docs/QUICK_START_EN.pdf": {
-      "sha256": "d4f2c5bf676eab1c3cc14c983f59fcfd00d24f0192617038fa279378d8652ad3",
-      "bytes": 1833234
+      "sha256": "da87022ad1b91a8ac125643e512d3a0f6f7d79a8503bd504194e601d260b5c06",
+      "bytes": 1871743
     },
     "docs/QUICK_START_VI.pdf": {
-      "sha256": "6650ade002164c7da3d4c6653d18bf3b374d78a5d01ca3258ca9a9cfdee22262",
-      "bytes": 1853458
+      "sha256": "e2c18439fc5b8035aa2c77c73465ae01dbe2bebaa13c9ab9a2b77bcef9cf3486",
+      "bytes": 1887543
     },
     "harness_surfaces.json": {
       "sha256": "9fd3f8ef5e399f5d25576c8df763463b84e5fba45b2eec00dbd24614830c9df9",

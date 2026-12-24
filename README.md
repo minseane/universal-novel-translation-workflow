@@ -48,12 +48,12 @@ Translating 5 chapters with AI is easy. Translating a 500-chapter webnovel or li
 
 Open Antigravity, Codex or another AI app and send this message.
 
-> Check for Python 3.11–3.15 and install it if needed. Download UNTW from <https://github.com/minseane/universal-novel-translation-workflow>, unzip it and show me how to open its folder.
+> Check for Python 3.11–3.15 and install it if needed. Download and verify the latest UNTW release from https://github.com/minseane/universal-novel-translation-workflow and extract it into a new UNTW folder. Show me how to open the project and get started.
 
 <details>
 <summary>Prefer to download it yourself?</summary>
 
-Open the **Releases** page at [UNTW Releases](https://github.com/minseane/universal-novel-translation-workflow/releases/latest), scroll down to **Assets (downloadable files)**, download the file ending in `-source.zip`, unzip it into a short folder such as **UNTW**, then use **Open Folder** in your AI app. You need Python 3.11–3.15. If you are unsure how to do this, just **send the GitHub link to your AI** to download the ZIP for you, then ask it to extract the files straight into a folder on your computer or **Google Drive** (if your AI is connected to your Google Drive account, which also works for phone users).
+Open [UNTW on GitHub](https://github.com/minseane/universal-novel-translation-workflow), select the latest release under **Releases**, scroll down to **Assets (downloadable files)**, download the file ending in `-source.zip`, unzip it into a short folder such as **UNTW**, then use **Open Folder** in your AI app. You need Python 3.11–3.15.
 
 ```bash
 git clone https://github.com/minseane/universal-novel-translation-workflow.git
@@ -82,39 +82,37 @@ Review and confirm the settings the assistant proposes before creating the proje
 
 ### Gemini Tasks and Google Drive
 
-**For people using a Google account.**
+**Variant A** pairs Antigravity on your computer with Gemini Tasks through Google Drive sync. **Variant B** is for phone-only use with Gemini Tasks and Google Drive.
 
-### A. Use Antigravity on a computer and Gemini Tasks
+### A. Antigravity on your computer + Gemini Tasks with Google Drive sync
 
 1. Install and open [Google Drive for desktop](https://www.google.com/drive/download/). Sign in with the Google account you will use in Gemini Tasks.
 2. In **Home**, click **Add more folders to sync** and select the extracted project folder. Wait for it to sync.
-3. Open Gemini Tasks on your computer, or on your phone if needed, with the same account. Send this message once to get the Skill setup instructions. Use your actual folder name if it differs from **UNTW**.
+3. Open Gemini Tasks with that account and send this message. Substitute your folder name if it differs from **UNTW**.
 
-> In my UNTW folder on Drive, read docs/GEMINI_TASK_USER_SKILL.md. Give me the shared instructions and Variant A for my UNTW Skill. Leave Drive unchanged.
+> Read docs/GEMINI_TASK_USER_SKILL.md in my UNTW folder on Drive. Create or update my UNTW Saved Skill for this account using the shared instructions and Variant A. Leave Drive unchanged.
 
-### B. Use a phone only (no computer)
+### B. Phone only · Set up directly on Google Drive
 
-1. On your phone, open the **Releases** page at [UNTW Releases](https://github.com/minseane/universal-novel-translation-workflow/releases/latest), scroll down to **Assets (downloadable files)**, and download the file ending in `-source.zip` (or **send the GitHub link to your AI** connected to **Google Drive** to download the ZIP for you, then ask it to extract the files straight into your Drive folder).
-2. In Google Drive, tap **+** to create a folder. Open that folder, choose **Upload** and select the ZIP.
-3. Open Gemini Tasks on your phone with the same Google account. Send the message below using your folder’s name. Gemini checks the ZIP in temporary storage and gives you the Skill instructions.
+Send this message in Gemini Tasks to set up the folder and Saved Skill together.
 
-> I only use a phone. Check the ZIP or installed copy in my UNTW folder on Drive. Read docs/GEMINI_TASK_USER_SKILL.md and give me the shared instructions and Variant B for my UNTW Skill. Leave Drive unchanged.
+> Set up the latest UNTW release from https://github.com/minseane/universal-novel-translation-workflow using docs/GEMINI_TASK_USER_SKILL.md in the source ZIP. Find or create my UNTW Drive folder. Create or update my UNTW Saved Skill with the shared section and Variant B. Show me how to start.
 
-Save the shared section and your chosen variant from the [Gemini Tasks guide](docs/GEMINI_TASK_USER_SKILL.md) in the UNTW Saved Skill in Gemini Tasks. When the template changes, the AI updates the Saved Skill if available or gives you the replacement. Ask “Upgrade UNTW” to apply a clean update in one turn. New releases are checked at most once a week by default.
+See the [Gemini Tasks guide](docs/GEMINI_TASK_USER_SKILL.md). When the template changes, the AI updates the Saved Skill if available or gives you the replacement. Ask “Upgrade UNTW” to apply a clean update in one turn. New releases are checked at most once a week by default.
 
 > “Gemini, update my UNTW Saved Skill from the latest GitHub release. Keep my current variant, A or B.”
 
 **Using several Google accounts to translate?**
 
-1. From the owner’s Drive account, choose **Share** on the **main project folder**. For setup A, use the folder already synced with your computer.
-2. Add each Gmail address or Google account you want to use, choose **Editor** access and send the invitation.
-3. Sign in to Gemini Tasks with **each Google account you want to translate with**. Set up each Skill once using **A for computer use** or **B for phone-only use**. Name the **shared folder (UNTW)** so each account can continue working on the same project without setting it up again.
+1. From the Google account that owns the UNTW folder, share the entire folder with the other Google account you use for Gemini Tasks and give it **Editor** access.
+2. Sign in to Gemini Tasks with the other account. Ask Gemini to set up its own UNTW Saved Skill for the shared folder using the same variant as the owner’s account.
+3. The other account can use NEW and W1–W6 as usual in the shared folder. You can work on different books in parallel. **Never run two sessions on the same book at once.**
 
 **Every new Gemini Tasks chat, for both A and B.** Simply name the Skill and tell it what you want to do. For example:
 
-> UNTW, run W1 and W2 for The Last Archmage, chapters 11–50.
+> **UNTW, run W1 and W2 for The Last Archmage, chapters 11–50.**
 
-The AI reads your book data and saved progress on Drive to continue. You can switch between computer and phone without setting up the book again. If you sync Drive with a computer, wait for syncing to finish before switching devices. In Antigravity on your computer, open the project folder and give the stage, book and chapter range.
+The AI reads your book data and saved progress on Drive to continue. You can switch between computer and phone without setting up the book again. For example, after translating on your phone, wait for Drive to sync before starting the next batch on your computer. In Antigravity on your computer, open the project folder and give the stage, book and chapter range.
 
 ### Antigravity Remote Control
 
@@ -166,7 +164,7 @@ After setup, every batch of chapters flows cleanly through **6 focused stages** 
 | **6. Learn & Improve for Future Batches** | `W6` | Capture recurring edits and style preferences for this book only so later chapters come out smoother. If there are lessons to save, run W6 in the W5 chat. |
 
 > **Get the reading copy and close the batch after W4.**
-> “Approve W4. Skip W5–W6. Send the reading copy for chapters 11–50 plus TXT for Hako / EPUB. Verify the files and close the batch. Don’t post online.”
+> “Approve W4. Skip W5–W6. Send the reading copy for chapters 11–50 plus TXT for Hako / EPUB. Verify the files and close the batch.”
 >
 > If you don’t need files, say “Approve W4 and close the batch. Skip W5–W6 and don’t export any files.”
 > The agent can save a clear, small lesson in place. Closing the batch does not start W6.
@@ -193,30 +191,30 @@ Switch freely between bulk apps and direct AI translation on any batch — no re
 Choose the model and Effort (reasoning level) for the Main Agent. Where supported, it assigns work to Subagents and selects their settings.
 
 - **Mid-tier · Balanced** · Helium, Sonnet. Use High for everyday work.
-- **High-tier · Premium** · Neon, Opus. Medium is usually enough. Save High for difficult cases.
+- **High-tier · Premium** · Neon, Opus. Default to Medium. Use High for NEW and in-depth W6 reviews.
 
 | Stage | Model | Effort and task |
 |---|---|---|
-| NEW · Complex story | High-tier | High. Prioritize names, relationships and narrative voice. |
+| NEW | High-tier | High. Prioritize names, relationships and narrative voice. |
 | W1–W2 · Source and terms | Mid-tier | High. Clean the source and agree on names and terms. |
 | W3 · Translate | Mid-tier | High. Follow the approved terms and narrative voice. |
-| W4 · Difficult review | High-tier | Medium. Compare the draft with the source and fix errors. |
+| W4 · Review | High-tier | Medium. Check the translation against the source and fix errors. |
 | W5 · Revise and export | Mid-tier | High. Apply feedback and export in your chosen format. |
-| W6 · In-depth review | High-tier | Medium. Use recurring mistakes to improve the next batch. |
+| W6 · Lessons learned | High-tier | Medium. Use High for errors recurring across batches. |
 
 **XHigh can use more time and quota without improving the translation.**
 
 **When should I switch models?**  
-A cache lets the model reuse earlier parts of a chat. Switching models can make it read the whole chat again and use more quota. Wait for the reply to finish before changing settings.
+Avoid switching models mid-chat. You may lose the cache and spend more quota rereading the chat. The cache may also expire after a long break. Wait for the reply to finish before changing the model or Effort.
 
 **Midway through a long task · Use /compact**  
-If your app supports it, use /compact at about 65–75% of context capacity. Avoid waiting until 85–90%. Ask the AI to check saved progress and repeat any decisions you made only in chat.
+If supported, use /compact at 65–75% of the context window. Avoid waiting until 85–90%. Ask the AI to check saved progress, then remind it of decisions you made only in chat.
 
 > “Check the saved draft and continue translating.”
 
-**Between stages · Start a new chat**  
-Use a separate chat for each group.   W1–W2   →   W3   →   W4   →   W5–W6  
-Let the AI save your work first. If you use Drive, wait for it to sync before switching devices.
+**When should I start a new chat?**  
+Start a new chat for W1, W3, W4 and W5. Keep W2 in the W1 chat and W6 in the W5 chat.  
+Let the AI save your progress before switching chats. Wait for Drive to sync before resuming on another device.
 
 > “W1 The Last Archmage, chapters 11–50.”
 
@@ -225,10 +223,11 @@ Wait for your quota or connection to return, then continue in the same chat. You
 
 > “Please continue.”
 
-**Three ways to save quota**  
-1. Use the model and Effort in the table. For quick questions, lower Effort on the same model.  
-2. Send corrections and feedback in one message. Identify each chapter and passage.  
-3. The cache may expire during a long break. If you finished a stage, start a new chat.
+**Four ways to save quota**  
+1. Choose the model and Effort for each stage from the table.  
+2. For quick questions, lower Effort on the same model to reuse the cache.  
+3. Group questions, errors and feedback in one message. Identify each chapter and passage.  
+4. Follow the advice above on new chats. A full context can waste quota and make the AI less effective.  
 
 ---
 
@@ -320,5 +319,5 @@ python -B -W error::DeprecationWarning -m unittest discover -s core/workflow/tes
 - **Software License:** GNU Affero General Public License v3.0 only (**`AGPL-3.0-only`**) — see [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - **Output Ownership:** UNTW claims no copyright or copyleft over user source texts, glossaries, style guides, or translated outputs solely because they were generated or processed with UNTW. All rights and obligations in the underlying source works, third-party materials, and any output containing substantial portions of UNTW program code remain governed by their respective terms.
 
-W5 · On Cloud use `publish export-bundle` to prepare a Hako folder.
-Transfer the entire folder to PC for verification. Export does not publish.
+W5 · In Gemini Tasks, ask “Export chapters 101–200 as Hako-ready TXT files. Save the whole package to Drive and send me the folder link.” Use `publish export-bundle` to include the chapter files and verification data.
+On your computer, ask the AI to open the synced folder, verify the full package and post the chapters to Hako after you approve the preview.

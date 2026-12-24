@@ -33,6 +33,9 @@ For a full terminology audit, start from glossary entries actually present in th
 
 Match export to the requested Reader, selected chapters, format and note treatment. Re-read the actual text, including manual changes. Use a new directory and, if requested, a new ZIP. A prior deferral grants no permission.
 
+For a requested Google Docs reading copy, follow the [Saved Skill](../../../docs/GEMINI_TASK_USER_SKILL.md) with the selected Reader, chapters and notes. Send the verified link. Exclude links and `.gdoc` shortcuts from file bundles.
+
+
 ```text
 python -B untw.py export w5-export --novel Demo --batch C1_3 --chapters 1,3 --publish-only --publish-format plain_txt --note-mode keep --out-dir novels/Demo/batches/C1_3/exports/selected
 ```
