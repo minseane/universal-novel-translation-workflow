@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1 (2026-12-25)
+
+Clarified translation guidance for numbers, names, repetition and incomplete sources. Gemini Tasks now distinguishes project Skills and tracks each Drive replacement. Refresh your UNTW Saved Skill.
+
 ## 2.0.0 (2026-12-24)
 
 UNTW 2.0.0 is a major redesign. The upgrade backs up and retires superseded workflow files and refreshes new-novel templates while leaving your novels untouched. You can still make small edits or export a finished novel immediately. After the upgrade, choose which novels to organize now or wait until you resume translation. The assistant backs up each selected novel, organizes its glossary and notes, and requests an independent review. Names, forms of address and existing translations stay intact.

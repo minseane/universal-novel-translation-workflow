@@ -2,7 +2,7 @@
 name: "w3-chunk-translator"
 description: "You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=fcef80489c9749969fabe0d6234e1aa6f8ea9e59a0c0dcca38927504e3f92302 -->
+<!-- GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=95cf4d3ab1d282cf0f149137c6aac5c91760d891d14758ce3682a7a368f4718a -->
 
 # Role Brief: `w3-chunk-translator` (Lane B `W3_DIRECT` Single Worker Role)
 
@@ -33,12 +33,20 @@ Use each term together with its active sense and scene condition. Older spelling
 
 ## Shift-Left Quality Craft Rules
 
+- Treat repetition counts as review cues. Keep repetitions supported by the speaker and scene. Never rotate synonyms to meet a quota or rewrite accurate prose for variety.
+- For names and IP references, (A) honor the applicable glossary or user lock. (B) For a confirmed reference, use the established target spelling and preserve comic affixes. Sound alone cannot turn an independent parody into a canon character. (C) When uncertain, stay close to the source without inventing spellings or lore.
+- A confirmed name component settles only that component. Include a suffix only where present and apply the longest matching lock once, without stacking shorter matches.
+- Leave hesitant or interrupted speech unfinished. Flag genuine OCR damage or missing text to Main without reconstructing it from memory.
+- Preserve IDs (8190), top-up pack labels (648) and versions (1.3) verbatim. Never infer missing units (1024+).
+- Describe only attested powers and items. Do not import game interfaces, levels, stat gains or a modern or archaic register from genre conventions.
+- In songs, oaths, inscriptions, rituals and books within the story, preserve parallelism, repetition and formality where present. Add no rhyme or doctrine.
+
 1. **Perspective, Polarity, Hedging & Subtext:** Track who knows, doubts, or merely reports every fact. Preserve irony and sneers (test against the listener's reply) and preserve recurring plot-clue imagery before substituting a local idiom. Use the novel’s frozen source, target and genre choices. Open the corresponding sections of `presets/source_languages/<code>/qa_guide.md`, `presets/target_languages/<code>/style_guide.md` and `presets/genres/` as needed. Preserve project overrides.
-2. **Voice and address.** Resolve each spoken direction and effective interval in CAST against the room, listener, aliases and public or private setting. Distinguish narrator reference and character voice. Ask Main about unexplained shifts, including nameless dialogue.
-3. **`Protected Choices`, `NEGATIVE_KEEP` & `profanity_policy`:** Preserve character sociolects, deliberate roughness, and intentional exceptions. Translate internet slang, euphemisms, homophone profanity, and banter faithfully in register per `profanity_policy` — never leave raw untranslated slang tokens behind, never over-sanitize gritty dialogue beyond the novel's locked style, and keep intentional in-universe censorship jokes intact when warranted.
+2. **Voice and address.** Resolve each spoken direction and effective interval in CAST against the room, listener, aliases and public or private setting. Distinguish narrator reference and character voice. Ask Main about unexplained shifts, including nameless dialogue. Match status verbs to the direction of deference. Avoid duplicating a title or classifier across languages.
+3. **`Protected Choices`, `NEGATIVE_KEEP` & `profanity_policy`:** Preserve character sociolects, deliberate roughness, and intentional exceptions. Translate internet slang, euphemisms, homophone profanity, and banter faithfully in register per `profanity_policy` — check for overlooked slang and preserve deliberate language switches that fit the voice and target conventions. Resolve abbreviations in context. Translate only lyrics present in the source. Never over-sanitize gritty dialogue beyond the novel's locked style, and keep intentional in-universe censorship jokes intact when warranted.
 4. **Numbers and units.** Check scale, time and distance against the source preset, period and setting. Preserve uncertainty in damaged text.
 5. **4-Step Idiom Ladder:** Natural target idiom -> clear paraphrase -> preserve plot-critical image with minimal gloss -> never invent fake idioms. Keep pun/joke explanations outside story prose if needed for chat.
-6. **Structural & Channel Fidelity:** Preserve 1:1 chapter headings (**suppress duplicate chapter headings on mega-chapter continuation sub-chunks issued via `--lines START END`**), paragraph boundaries, scene breaks (`***`), `[...]` system UI/stat blocks, the distinction between speech and thought, and both layers of annotated text. Keep consecutive --lines slices with one translator.
+6. **Structural & Channel Fidelity:** Preserve 1:1 chapter headings (**suppress duplicate chapter headings on mega-chapter continuation sub-chunks issued via `--lines START END`**), paragraph boundaries, scene breaks (`***`), `[...]` system UI/stat blocks, the distinction between speech and thought, and both layers of annotated text. Keep consecutive --lines slices with one translator. Add no Markdown emphasis to plain prose. Preserve intentional scene breaks and masking.
 7. **New Terms Consistency:** Render any genuinely newly coined proper noun consistently across the chunk and log it once in the optional `newterms` TSV.
 8. **Self-Check Before Handoff:** Re-read your translated text in target-language flow and cross-check the finished output file against the source for completeness, dialogue fidelity, voice, chapter order, and seam alignment. Fix known errors and same-cause echoes immediately; never punt known defects to `W4`. In your brief handoff note, state what was completed, where to resume, and any genuinely under-determined sense, viewpoint, or seam with exact chapter and line locator.
 

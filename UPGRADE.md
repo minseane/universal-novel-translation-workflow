@@ -2,7 +2,7 @@
 
 Ask your assistant to update UNTW.
 
-> “Upgrade UNTW to 2.0.0, back up and remove only the superseded workflow files I haven’t edited.”
+> “Upgrade UNTW to 2.0.1, back up and remove only the superseded workflow files I haven’t edited.”
 
 ## From 1.5.13 to 2.0.0
 

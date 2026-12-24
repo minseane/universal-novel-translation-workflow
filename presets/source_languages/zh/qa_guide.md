@@ -24,6 +24,7 @@
 
 - **`[HARD]` Encoding Fallback Priority:** `utf-8-sig` -> `utf-8` -> `gb18030` (strict superset of `gbk`/`gb2312`) -> `big5` (Traditional Taiwan/HK raws). Verify `0` `U+FFFD` replacement characters before accepting `SOURCE_CLEAN`.
 - **OCR Digit & Punctuation Corruption:** Scanned/OCR sources turn `0` into `口` or `〇`, `1` into `l/I`, `—` into `-`, or drop closing quotes. Normalize only structural chapter headers/markers during W1 cleaning — NEVER silently rewrite ambiguous story prose without logging an editorial exception.
+- Even after clean decoding, inspect possible inserted watermarks “[零一二三四五六七八九十百千万]{2,5}” and stray ASCII question marks (?<=[一-鿿])\?(?=[一-鿿]). Check 景553元, 游-戏, missing units or symbols (4 16秒, lost @), damaged emoticons, split names and trailing noise in context. Keep genuine questions, codes and memes such as 648 or 233.
 - **Classic `false_heading_guards`:**
   - Quoted dialogue starting with a chapter string: `“第一百二十章里写得清清楚楚……”` (must NOT split chapter!).
   - Ordinary narrative ordinals matching `第X回/节/章`: `第三节车厢` (carriage #3), `第一回见面` (the first time meeting), `第一章的笔记`.
@@ -36,6 +37,7 @@
 1. **Pervasive Pro-Drop (`[HARD]`):** Chinese routinely omits grammatical subjects and objects across 3–6 clauses once a topic is established. Never blindly assign omitted subjects to the most recently mentioned noun; trace the active agent chain across the full paragraph (`prev_scene` + current scene).
 2. **Action Direction & Agent/Material Markers (`把 / 被 / 给 / 由 / 用 / 以`):**
    - `由 A 用 B 制作` = made **by A** **using B** — LLMs frequently swap agent `A` and material `B` in long nested modifiers!
+   - Check the reply before interpreting rhetorical negatives (`难道不… / 岂不是… / 哪有不…`). In `A 和/与/跟 B`, distinguish joint actors from a participant acting with or toward another. Narrative `你` can be generic.
    - `A 被 B 抢走了 C` = A had C stolen by B (malefactive passive); avoid clunky literal passives in target languages where active voice is natural, while preserving who suffered the loss.
 3. **Tenseless Verbs & Aspect Particles (`了 / 着 / 过 / 在 / 将`):**
    - Chinese marks aspect rather than morphological tense. When translating into tense-marked target languages (`en`, `es`, `pt`, `fr`, `de`, `ru`, `it`, `ja`, `ko`, `ar`, `tr`, `hi`), lock the baseline narrative tense (`past` vs `present`) once at `NEW` and track flashback/future markers (`曾经`, `当年`, `早晚`, `即将`) explicitly so tense does not drift mid-scene.
@@ -62,7 +64,8 @@
 ## 5. Proper Nouns, Polysemy (`Branch A/B/C`) & Longest-Match Compounds
 
 - **Never Guess Readings From Pinyin Alone:** Multi-reading surnames and characters (`单 Shàn`, `解 Xiè`, `查 Zhā`, `区 Ōu`, `曾 Zēng`, `乐 Yuè`, `仇 Qiú`, `朴 Piáo`, `重 Zhòng/Chóng`, `长 Cháng/Zhǎng`, `朝 Cháo/Zhāo`) affect Pinyin, Sino-Vietnamese, Sino-Korean, and Palladius transliteration alike. Verify by Hanzi + surname usage!
-- **Foreign Names in Hanzi Transcription:** Distinguish native Chinese names from phonetic transcriptions of Western/Japanese/Korean/IP names (`亚瑟`, `艾尔`, `克苏鲁`, `莎士比亚`). Apply `proper_noun_strategy_by_source.zh` in the target preset (`pinyin`, `sino_vietnamese`, `palladius`, `teochew/pinyin-thai`, `revised_romanization`/`hanja`, etc.) without forcing Chinese-style romanization onto clearly Western/IP names!
+- **Foreign Names in Hanzi Transcription:** Distinguish native Chinese names from phonetic transcriptions of Western/Japanese/Korean/IP names (`亚瑟`, `艾尔`, `克苏鲁`, `莎士比亚`). Apply `proper_noun_strategy_by_source.zh` in the target preset (`pinyin`, `sino_vietnamese`, `palladius`, `teochew/pinyin-thai`, `revised_romanization`/`hanja`, etc.) without forcing Chinese-style romanization onto clearly Western/IP names! For a familiar `小X / 阿X / 老X` referring to a known foreign name, keep the nickname tied to its locked stem and tone instead of retranscribing the isolated syllable.
+- Check what `者 / 人 / 组` denotes. An agent may be nonhuman. A sentient `骨人` differs from inert bones. `列车组` can mean the crew rather than the train, while `电池组` is a battery pack.
 - **3-Branch Polysemy Discipline (`[HARD]`):**
   - `Branch A` (unambiguous locked terms): apply **longest-match first** so short components (`农场主`, `清风`) never fracture longer compounds (`六道之千手农场主`, `清风明月剑`).
   - `Branch B` (proper noun + ordinary word: `深渊`, `虚空`, `道`, `灵气`): list in `Master usage_note` with ordinary-sense notes so literal uses stay lowercase/ordinary.
@@ -73,10 +76,15 @@
 
 ## 6. Numerals, Units, Currency, Idioms & Internet Memes
 
+- For `倍`, distinguish the final multiple from the increment. Starting at 10, `增至三倍` yields 30 and `增加了三倍` yields 40. Keep exchange rates (`1点兑4元`, four yuan per point) distinct from decimals (`1.4元`).
+- Read `萬一` in a conditional as “in case”, `一成不变` as “unchanging” and `数万人` as an estimate of tens of thousands.
+- `两个字/四个字` counts written characters. Preserve the joke and any significant count without forcing the target syllable count. Otherwise “those words” may suffice.
+
 - **`[HARD]` Magnitude Trap (`10×` Fatal Error):**
   - `一万 / 萬` = **10,000** (`10^4`). `W / w` in modern Chinese web slang (`3.5W`, `10w`) = **`万` = 10,000** (NOT thousand `K`!).
   - `一亿 / 億` = **100,000,000** (`10^8` — one hundred million). **NEVER translate `一亿` as `1 billion / 1 tỷ / 1 miliar / 1 миллиард / 1 milliard / 1 Milliarde / 1 مليار / 1 अरब`!** `十亿` = `1 billion` (`10^9`).
-- **Fractions & Approximations:** `一成 / 三成 / 九成九` = `10% / 30% / 99%` (`1/10` increments); `小半` = **less than half** (NOT more than half!); `大半` = **more than half / most of**.
+- **Fractions & Approximations:** `一成 / 三成 / 九成 / 九成九` = `10% / 30% / 90% / 99%` when quantitative; `小半` = **less than half** (NOT more than half!); `大半` = **more than half / most of**.
+- When context supports colloquial omission of the next place value, read `九千八 / 一万二 / 两千五` as 9,800 / 12,000 / 2,500.
 - **Time & Traditional Units:** `一个小时` = `1 hour`, whereas `一个时辰` = **`2 hours`** (`12时辰 = 24h`); `一刻` = `15 minutes`; `三更` = the 3rd night watch (`23:00–01:00`, NOT `3 AM`!); `一斤` = `500g` (modern) or `16两` (ancient — `半斤八两` = six of one, half a dozen of the other); `一里` ≈ `500m` (Chinese *li*, NOT English mile `1.6km`!); `石` (`dàn`) = grain/salary volume unit (not "stone/rock"); `码` = colloquial driving speed (`km/h`) vs yard vs `起码` (at least).
 - **Four-Character Idioms (`成语`) & Internet Memes (`玩梗`):** Translate **communicative function** in context (mockery, praise, shock, deadpan irony). Preserve the literal image only when it ties into a motif, pun, or clue. Do NOT insert `(Translator's note: this is a Chinese pun...)` into body prose (`[HARD]`).
 
@@ -85,7 +93,7 @@
 ## 7. Onomatopoeia, Dialogue Rhythm & Punctuation
 
 - **Chinese Sound Words (`拟声词`):** `咚咚`, `哗啦`, `咔嚓`, `啪`, `嗡`, `嗖`, `噗嗤` — render with natural target-language sound verbs or idiomatic SFX rather than raw Pinyin or awkward repetition.
-- **Dialogue & Nested Quotes:** Mainland uses `“...”` with nested `‘...’`; Taiwan/HK uses `「...」` with nested `『...』`. System windows/scripture/forum banners use `【...】` and `《...》` (book/skill/document titles). Convert to target typography per target preset while keeping UI/in-story document boundaries crisp.
+- **Dialogue & Nested Quotes:** Mainland uses `“...”` with nested `‘...’`; Taiwan/HK uses `「...」` with nested `『...』`. System windows/scripture/forum banners use `【...】` and `《...》` (book/skill/document titles). Convert to target typography per target preset while keeping UI/in-story document boundaries crisp. Preserve the effect of deliberately open asides such as `（笑` and `（悲` without leaving empty brackets.
 - **Sentence-Final Modal Particles (`啊 / 呢 / 吧 / 嘛 / 呀 / 哟 / 呗 / 呵`):** Carry crucial emotional nuance (coaxing, exasperation, resignation, sarcasm, mild threat). Never drop them wholesale into robotic flat statements, and never render them with the same mechanical tag every time.
 
 ---

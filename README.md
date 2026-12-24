@@ -244,7 +244,7 @@ Talk naturally in your own language — or type any of these shortcuts:
 | `W4` | Open a fresh chat to review against the original, run independent QA, and approve the reading copy. |
 | `W5` | Apply reader feedback, export clean **EPUB 3**, **Markdown**, **TXT**, or custom splits, or publish to Hako. |
 | `W6` | Turn recurring fixes into scoped style & glossary lessons for this book when useful. |
-| `upgrade` | “Upgrade UNTW to 2.0.0, back up and remove only the superseded workflow files I haven’t edited.” [UPGRADE.md](UPGRADE.md) |
+| `upgrade` | “Upgrade UNTW to 2.0.1, back up and remove only the superseded workflow files I haven’t edited.” [UPGRADE.md](UPGRADE.md) |
 
 ---
 

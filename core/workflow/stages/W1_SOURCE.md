@@ -32,10 +32,11 @@ Compare both sides of suspect headings, VIP stubs, ruby, breaks and author notes
 
 ## 2. Targeted Witness Comparison & Carrying Doubts Forward
 
-- **Consult Secondary Sources Only When Needed:** Open `SOURCE/WITNESSES/` ONLY when the primary source shows missing text, suspected OCR errors, conflicting numerals/order, or consequential edition differences.
+- **Consult Secondary Sources Only When Needed:** Open `SOURCE/WITNESSES/` ONLY when the primary source shows missing text, suspected OCR errors, conflicting numerals/order, or consequential edition differences. Align by at least two independent scene cues (speakers, actions, dialogue), never line numbers or scrape order. Shared anomalies do not prove author error. Restore only the verified span from the right edition. Avoid copying whole sentences from pages with anti-copy noise.
 - **No Auto-Deletion or Parallel Fallback Translation:** Never delete a witness file automatically and never translate two fallback editions in parallel.
 - **Real `TITLE_ONLY` vs Blocked Page / `BODY_MISSING`:** Distinguish a genuinely title-only chapter from a VIP anti-theft stub, blocked scraper page, or stripped body using **scene context, witness comparison, and user confirmation** — NEVER certify completeness by character-count ratio or a synthetic receipt.
-- **Carry real uncertainty forward.** Give the chapter, short source anchor and consequence for translation. Separate an intentional fragment from missing text.
+- With an intact body and a missing, prefixed, misnumbered or duplicate heading, distinguish the printed number from the chapter key. Match work, author, edition and adjacent chapters. A contents list confirms only a title. Preserve originals. Resolve duplicate keys on an evidenced working copy before rebuilding the map. Never force CSV edits or renumber for neatness.
+- **Carry real uncertainty forward.** Give the chapter, short source anchor and consequence for translation. Separate an intentional fragment from missing text. When asking for help, give the chapter title or number, approximate percentage if known, the suspect text and one actual sentence on either side when available. Briefly explain the meaning in the reader’s language and request only the needed excerpt.
 
 ---
 
@@ -74,7 +75,7 @@ For chapters 1 and 3 — batch start --novel ID --range 1-3 → batch check-sour
 
 Once the source is agreed, offer to check names and forms of address.
 
-For Chinese source only, inspect possible inserted watermarks “[零一二三四五六七八九十百千万]{2,5}” and stray ASCII question marks (?<=[一-鿿])\?(?=[一-鿿]). Read both sides first. Preserve genuine questions and the original source.
+Even clean decoding can hide inserted digits or hyphens, missing units or symbols, damaged emoticons, split names or trailing junk. Read both sides and consult the source preset. Preserve genuine questions, codes, versions, memes, emoticons, wordplay and deliberate masking.
 
 Verify the requested range and both boundaries against the source, including on resume.
 

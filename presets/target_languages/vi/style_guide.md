@@ -32,6 +32,7 @@ Vietnamese has one of the richest **asymmetric social pronoun systems** in the w
 - **`[HARD]` Lock Directed Pairs + Shift Triggers in `CAST_RELATIONS.json`:** Never map source `you / 你 / あなた / 너` onto a single flat `tôi – bạn`! Record exact `Speaker -> Addressee` pairs and `Chapter Range` transitions (`tôi – anh` -> `em – anh` after confession; `tại hạ – đạo hữu` -> `ta – ngươi` on betrayal; `tôi – cậu` -> `tao – mày` in rage).
 - **Third-Person Distance Calibration:** Distinguish warm/close (`anh`, `cô`, `cậu`, `em`, `ông`, `bà`), classical/neutral distance (`hắn`, `nàng`, `y`, `chàng`), contemptuous/rough (`gã`, `ả`, `tên đó`, `lão`), inanimate/monster (`nó`), and **divine reverence (`Ngài` for `祂` or revered deities/monarchs)**.
 - **Kinship Precision (`[HARD]`):** Distinguish paternal vs maternal elders (`bác` older uncle/aunt, `chú` father's younger brother, `cô` father's sister, `cậu` mother's brother, `dì` mother's sister) — never collapse all older men into `chú`!
+- Check rank and direction in `ban tặng` vs `dâng lên`. Follow established address order (e.g. `Đại nhân + name`, `title + đại nhân`). Avoid doubled titles or classifiers such as `anh Minh ca`, `Ngài Đấng` or `Núi X Sơn`.
 - **Anti-Stereotype Rule (`[HARD]`):** Never guess romantic roles (`anh – em`) or character gender from genre tags (`danmei/romance`) alone; if the source intentionally conceals gender, use names, titles, or natural Vietnamese subject ellipsis until canon confirms.
 
 ---

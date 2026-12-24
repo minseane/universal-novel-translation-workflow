@@ -62,6 +62,8 @@ For artwork changes use the [artwork skill](../../../.agents/skills/untw-asset-l
 Before creating an illustrated chapter, open the supplied link file or use complete pasted links. Check image count, order, direct HTTPS URLs and anchors. Ask only about gaps or conflicts.
 Keep layout intact on text edits. Guide layout changes on existing posts through the website. Distinguish user-reported fixes from placement verified by reading Hako back yourself.
 
+Only for a requested single-chapter paste into the Hako body field, omit the title and use one line break between prose paragraphs with no extra blank lines. Preserve deliberate layouts. Leave batch exports unchanged.
+
 Use verified export paths directly. Check links and ZIP contents. Local export grants no publishing permission.
 
 Match the chapter scope and accepted Reader to the relevant export or publishing section of CLI_INTERFACE.md.

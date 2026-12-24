@@ -102,7 +102,7 @@ All novel commands accept `--novel <id>` (and `--batch <id>` where batch-scoped)
 
 You can ask for shorter replies, a different review preference, or scoped conventions for a specific arc anytime. All book data (`novels/<novel_id>/`) and personal preferences (`user_config/`) stay separate from UNTW Core. 
 
-> “Upgrade UNTW to 2.0.0, back up and remove only the superseded workflow files I haven’t edited.”
+> “Upgrade UNTW to 2.0.1, back up and remove only the superseded workflow files I haven’t edited.”
 
 UNTW 2.0.0 is a major redesign. The upgrade backs up and retires superseded workflow files and refreshes new-novel templates while leaving your novels untouched. You can still make small edits or export a finished novel immediately. After the upgrade, choose which novels to organize now or wait until you resume translation. The assistant backs up each selected novel, organizes its glossary and notes, and requests an independent review. Names, forms of address and existing translations stay intact. See [Upgrading](UPGRADE.md).
 

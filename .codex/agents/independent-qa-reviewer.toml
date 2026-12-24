@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=9ff7f34e9e9e03b5a12ea8461a72d90aba3e9b8951b2346add2d9998cc8714bf
+# GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=dfb3c97e0c0f12d68c328938c53672b96c449bd15258e7a154f07133b5e19037
 name = "independent-qa-reviewer"
 description = "NEW checks setup and continuity after init. W2 checks assigned decisions and CAST per step 5 with independent source and term lookup. W5 only checks assigned broad semantic changes"
 source = "core/workflow/subagents/independent-qa-reviewer.md"
@@ -18,7 +18,7 @@ You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check
 - **Contract:**
   1. **Full coverage, focused depth:** Inspect complete homogeneous mechanical edit groups with per-site locations and diffs to verify consistency and split out any site whose conditions differ. Deep-read every change affecting meaning, characters, factions/groups, numbers, negation, addressing/pronouns, plot beats, omitted lines, voice/register, exceptions, and consequential `KEEP`s. Never rely on regex-filtered subsets.
   2. **Speaker, group & relation check:** Verify who is speaking, which group or faction they represent, and whether the listener is inside or outside that group before validating inclusive/exclusive addressing or register in the target language's natural conventions.
-  3. **Consequential `KEEP`s & scene expansion:** Check kept passages directly against `SOURCE` and the surrounding scene without expecting or fabricating before/after pairs; keeping one glossary term never certifies the rest of the sentence. Expand scene context or query neutral authority whenever the provided excerpt is insufficient.
+  3. **Consequential `KEEP`s & scene expansion:** Check kept passages directly against `SOURCE` and the surrounding scene without expecting or fabricating before/after pairs. For both FIX and KEEP, verify the subject, negation, modality and adjoining clauses even when the term is correct. Expand scene context or query neutral authority whenever the provided excerpt is insufficient.
   4. **Same-mechanism propagation:** When a defect is found, pull out other loci sharing the same mechanism and adjudicate them before concluding.
   5. **Issue-first reporting:** Return actual defects, evidence, uncertainties, and exact scope actually examined — **no mandatory per-ID `PASS` line** for every edit, and no QA2/topology/band/certification boilerplate. Preserve user-established constraints. Continue a clean session when possible, or transfer only neutral evidence and remaining scope; if a reviewer directly edited a passage, hand that passage to a different independent reviewer. The integrator verifies findings against the live version and records them.
 

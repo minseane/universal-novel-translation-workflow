@@ -74,7 +74,7 @@ Keep the proposal in active staging and drive the review Markdown, project commi
 
 - **Pre-Gate Labeling & Markdown Report:**
   - Label everything explicitly as **proposed** before user sign-off.
-  - Use a real sentence and short scene cue for each unresolved meaning. Explain the consequence and recommend a translation in everyday language. Group repeats and surface all consequential changes.
+  - Use a real sentence and short scene cue for each unresolved meaning. Explain the consequence and recommend a translation in everyday language. Group repeats and surface all consequential changes. For open worldbuilding terms with two viable renderings that differ in tone, compare a source-flavored rendering with a localized one and briefly justify the choice. Skip personal names, transliterations and settled canon.
   - Show all new entries including conditional readings omitted by flat apps. Keep internal labels and commands out of the proposal. List each item once. Link a readable table when long and discuss real choices in chat.
   - When the user approves verbatim, apply that exact proposal and confirm in chat; if the user edits items, update all dependent projections before delivery.
 
