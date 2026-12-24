@@ -36,7 +36,7 @@
 1. **Expanding Flat `I / you` Into Pronoun-Rich Targets (`[HARD]` — Highest-Impact `en -> *` Trap!):**
    - English uses ONE universal `I` and ONE universal `you` across emperors, lovers, bitter enemies, siblings, strangers, and gods!
    - When translating into **`vi`, `ja`, `ko`, `th`, `id`, `ru`, `fr`, `de`, `es`, `pt`, `it`, `ar`, `tr`, `hi`**, LLMs routinely default to a single stiff pronoun pair (`tôi – bạn`, `あなた`, `당신`, `вы`, `vous`, `usted`) for EVERY character!
-   - `[HARD]` Build the **Pair-Wise Pronoun & Formality Matrix (`A -> B` ≠ `B -> A`)** in `CANON_STYLE.md` using age, rank, emotional closeness, and context cues (contractions, surname vs first name, `sir/ma'am`, slang vs formal diction in English!).
+   - `[HARD]` Build the **Pair-Wise Pronoun & Formality Matrix (`A -> B` ≠ `B -> A`)** in `CAST_RELATIONS.json` using age, rank, emotional closeness, and context cues (contractions, surname vs first name, `sir/ma'am`, slang vs formal diction in English!).
    - **Translating `you` into `ja` / `ko` / `vi`:** Remember English uses `you` constantly (`"Do you want coffee?"`), whereas `ja` (`あなた` sounds cold/wifely!) and `ko` (`당신` can sound confrontational!) prefer **name + title or zero-pronoun**, and `vi` requires exact kinship/relationship pronouns (`anh / em / cậu / mày / ngài`).
 2. **Singular `they` (Gender-Neutral / Non-Binary / Unrevealed Identity — `[HARD]`):**
    - English `they/them` serves THREE distinct functions: (a) plural group, (b) generic/unknown single person (*"Someone left their cloak"*), (c) deliberately non-binary character or masked mystery figure!

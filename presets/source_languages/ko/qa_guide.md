@@ -124,3 +124,5 @@ Modern Korean is written almost entirely in **Hangul-only orthography (`한글�
   - [ ] All Murim Hanja homophones (`화산`, `마교`, `기/검기`, `내공`) verified against genre glossary; `0` mixed RR/Pinyin drift.
   - [ ] All `만 / 억 / 조` magnitudes verified (`1억` = 100 million, NEVER 1 billion).
   - [ ] Speech-level transitions (`반말 <-> 존댓말 <-> 하오체`) and Konglish false friends audited.
+
+Check the scale before rendering `1만` (10,000) or `1억` (100,000,000). Verify the speaker at a change between `반말`, `존댓말` and `하오체`.

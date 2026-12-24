@@ -290,7 +290,7 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         out.setdefault("w3_chunks", [])
         out.setdefault("chapters", {})
 
-    elif kind == "MASTER_GLOSSARY":
+    elif kind == "MASTER_GLOSSARY" and out.get("schema_version") == 1:
         from core.workflow.helpers.terms import live_glossary
         out = live_glossary(out)
         terms = out.get("terms")
@@ -328,7 +328,7 @@ def validate_document(
     if not isinstance(payload, dict):
         return [f"{kind}: root payload must be a JSON object"]
     data = apply_legacy_defaults(kind, payload) if apply_defaults else payload
-    versioned = kind in {"WORKSPACE", "NOVEL_PROFILE"} and data.get("schema_version") == 2
+    versioned = kind in {"WORKSPACE", "NOVEL_PROFILE", "MASTER_GLOSSARY"} and data.get("schema_version") == 2
     schema = load_schema(kind + ".v2" if versioned else kind)
     errors = validate_against_schema(data, schema, "$")
     if kind == "NOVEL_PROFILE" and not errors:

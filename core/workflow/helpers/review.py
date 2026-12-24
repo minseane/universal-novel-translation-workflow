@@ -9,7 +9,7 @@ from uuid import uuid4
 from core.workflow.helpers import _common as cm
 
 
-from core.workflow.helpers.terms import scoped_notes
+from core.workflow.helpers.terms import scoped_notes, relations_for, validate_master, _fold_for_lang
 
 def require(ok, detail):
     if not ok:
@@ -84,7 +84,7 @@ def compact_scene(scene, changes):
 
 
 
-def _reading_sources(items, scenes, before):
+def _reading_sources(items, scenes, before, evidence=None):
     """Anchor to the unsliced chapter. Never infer a precise translation after a split."""
     import bisect
     shifted = {x["chapter_id"] for x in items if "before" in x and
@@ -106,10 +106,14 @@ def _reading_sources(items, scenes, before):
                  and (("keep" in item) or (item["before_line"]-before[n].start_line==k
                  and len(item["before"].splitlines())==width and item["before"].strip())))
         if exact and max(len(value),len(src[k])) <= 12*max(1,min(len(value),len(src[k]))):
+            if evidence is not None:
+                evidence.setdefault(n, []).extend(src[k:k+width])
             out.append("Source [L%d]: "%(scene["source_line"]+k)+"\n".join(src[k:k+width]))
         else:
             rank = int(bisect.bisect_left(b,k)*len(a)/max(1,len(b)))
             near = a[max(0,rank-2):rank+width+2]
+            if evidence is not None:
+                evidence.setdefault(n, []).extend(src[j] for j in near)
             out.append("[ESTIMATED SOURCE] "+" ".join(f"[L{scene['source_line']+j}] {src[j]}" for j in near))
     return out
 
@@ -142,16 +146,107 @@ def review_text(packet, sources=None):
 def qa_term(term):
     keys = ("canonical_id","source","source_variants","target","uses","past_clues","gender","decision_status",
             "senses","remark","negative_guards","pronouns","address_notes","exceptions","ordinary_senses_note",
-            "condition","context_condition","source_context_short","nicknames")
+            "condition","context_condition","source_context_short","nicknames","voice","usage_note","locked")
     result = {k:term[k] for k in keys if term.get(k)}
     if result.get("gender") in ("unknown","not_applicable"):
         result.pop("gender")
     if result.get("decision_status")=="approved":
         result.pop("decision_status")
     senses = result.get("senses",[])
-    if len(senses)==1 and senses[0].get("meaning")==term["target"] and senses[0].get("usage_type") in ("proper","proper_noun"):
+    if (len(senses)==1 and senses[0].get("meaning")==term["target"] and senses[0].get("usage_type") in ("proper","proper_noun")
+            and not (term.get("uses") or term.get("usage_note") or term.get("locked") or term.get("voice"))):
         result.pop("senses")
     return result
+
+
+def _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source=None):
+    """Select against the delivered scene and real evidence, never the formatted anchor labels."""
+    from collections import defaultdict
+    rows = defaultdict(list)
+    for item in items:
+        rows[item["chapter_id"]].append(item)
+    terms, edition = master["terms"], state.get("edition_id")
+    shared, indices = [], {}
+    for num, scene in scenes.items():
+        scene["exceptions"] = scoped_notes(notes, state, [num])
+        scene["baseline_line"] = before[num].start_line
+        changes = rows[num]
+        # Match CAST on the complete chapter. Compact only the material delivered to QA.
+        full_source, full_target = scene["source"], scene["target"]
+        if evidence is not None:
+            compact_scene(scene, changes)
+        src = "\n".join([scene["source"], *(evidence or {}).get(num, [])])
+        dst = "\n".join([scene["target"], *(x[k] for x in changes for k in ("before","after","keep") if k in x)])
+        linked = set()
+        if master.get("schema_version") == 2:
+            previous = (source or {}).get(num-1)
+            tail = previous.raw_bytes.decode()[-1600:] if previous else ""
+            relations = relations_for(nd, terms, edition, [num], full_source+"\n"+full_target+"\n"+dst, tail)
+            if relations:
+                scene["relations"] = relations
+                linked = {cid for edge in relations for side in ("from","to") for cid in edge[side].get("ids",[])}
+        active = list(review_terms(terms, edition, num))
+        names = target_context(active, dst, profile)
+        refs = []
+        for term in active:
+            bound = term.get("canonical_id") in linked
+            if not (bound or any(term_matches_in_text(v, src) for v in [term["source"], *term.get("source_variants",[])] if v)
+                    or any(term_matches_in_text(_fold_for_lang(v, names[1]), names[0]) for v in [term["target"], *(u["target"] for u in term.get("uses",[]))] if v)
+                    or any(old_names(term, dst, names))):
+                continue
+            row = qa_term(compact_term(term, linked=bound))
+            key = json.dumps(row, ensure_ascii=False, sort_keys=True)
+            if key not in indices:
+                indices[key] = len(shared)
+                shared.append(row)
+            refs.append(indices[key])
+        scene["terms"] = refs
+    return shared
+
+
+QA_ITEMS = 250
+QA_READING_BYTES = 320_000
+
+
+def _review_groups(packet, sources):
+    """Greedy whole chapters. Measure exactly what is rendered, including shared terms and KEEP."""
+    chapters, items = packet["chapters"], packet["items"]
+    if not chapters:
+        return [(packet, sources)]
+    if sources is not None:
+        require(len(sources) == len(items), "Missing review evidence")
+    def subset(selected):
+        indexes = [i for i, item in enumerate(items) if item["chapter_id"] in selected]
+        return (dict(packet, chapters=selected, items=[items[i] for i in indexes]),
+                None if sources is None else [sources[i] for i in indexes])
+    groups, current = [], {}
+    for num, scene in chapters.items():
+        trial = {**current, num: scene}
+        if current:
+            view, anchors = subset(trial)
+            if len(view["items"]) > QA_ITEMS or len(review_text(view, anchors).encode()) > QA_READING_BYTES:
+                groups.append(subset(current))
+                trial = {num: scene}
+        current = trial
+    groups.append(subset(current))
+    return groups
+
+
+def _write_review(out, packet, sources):
+    groups = _review_groups(packet, sources)
+    summary, files = [], []
+    for i, (view, anchors) in enumerate(groups, 1):
+        folder = out if len(groups)==1 else out / f"qa_{i:03d}"
+        if folder != out:
+            folder.mkdir()
+        body = review_text(view, anchors).encode()
+        paths = cm.read_parts(folder, body)
+        files.extend(paths)
+        count = len(view["items"])
+        summary.append(dict(chapters=list(view["chapters"]), items=count, reading_bytes=len(body),
+                            oversized_chapter=count>QA_ITEMS or len(body)>QA_READING_BYTES,
+                            read_parts=paths))
+    return files, summary
 
 
 def independent_items(before, after, source, scope, keep):
@@ -259,35 +354,20 @@ def process(workspace, args, nd, bd):
             require(selected and selected.issubset(scope), "Review selection outside scope")
             items = [row for row in items if row["chapter_id"] in selected]
             scenes = {n:v for n,v in scenes.items() if n in selected}
-        sources = None if getattr(args,"full_scenes",False) else _reading_sources(items,scenes,before)
-        shared, indices = [], {}
+        evidence = None if getattr(args, "full_scenes", False) else {}
+        sources = None if evidence is None else _reading_sources(items, scenes, before, evidence)
         out = cm.new_output(args.out_dir, bd / "staging", workspace, novel_id=nd.name)
         require(not out.exists(), "Use a fresh review output directory")
-        out.mkdir(parents=True)
-        knowledge = [str(nd / name) for name in ("MASTER_GLOSSARY.json","CANON_STYLE.md","DOMAIN_ERRORS_AND_LORE.md","NEGATIVE_KEEP.jsonl") if (nd/name).is_file()]
+        master_path = cm.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json", nd)
+        master = cm.read_json_file(master_path) if master_path.exists() else {"terms":[]}
+        names = ["MASTER_GLOSSARY.json","CANON_STYLE.md","DOMAIN_ERRORS_AND_LORE.md","NEGATIVE_KEEP.jsonl"]
+        if master.get("schema_version")==2:
+            errors = validate_master(workspace, nd, master)
+            require(not errors, str(errors[:1]))
+            names.append("CAST_RELATIONS.json")
+        knowledge = [str(nd / name) for name in names if (nd/name).is_file()]
         notes = scoped_notes(cm.read_negative_keep(workspace,nd),state,scenes.keys())
-        terms = cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"] if (nd/"MASTER_GLOSSARY.json").exists() else []
-        for num,scene in scenes.items():
-            scene["exceptions"] = scoped_notes(notes,state,[num])
-            scene["baseline_line"] = before[num].start_line
-            text = before[num].raw_bytes.decode() + "\n" + scene["target"]
-            active = list(review_terms(terms, state.get("edition_id"), num))
-            names = target_context(active, text, profile)
-            scene["terms"] = [t for t in active
-                              if any(v and term_matches_in_text(v, scene["source"]) for v in [t["source"],*t.get("source_variants",[])])
-                              or any(v and v in text for v in [t["target"],*(u["target"] for u in t.get("uses",[]))])
-                              or any(old_names(t, text, names))]
-            refs = []
-            for term in scene["terms"]:
-                term = qa_term(compact_term(term))
-                key = json.dumps(term,ensure_ascii=False,sort_keys=True)
-                if key not in indices:
-                    indices[key] = len(shared)
-                    shared.append(term)
-                refs.append(indices[key])
-            scene["terms"] = refs
-            if not getattr(args,"full_scenes",False):
-                compact_scene(scene,[x for x in items if x["chapter_id"]==num])
+        shared = _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source)
         packet = dict(items=items, chapters=scenes, shared_terms=shared, knowledge=knowledge,
                       source=str(src), target=str(draft), baseline=str(base),
                       profile=str(nd/"NOVEL_PROFILE.json"), edition=state.get("edition_id"))
@@ -297,8 +377,9 @@ def process(workspace, args, nd, bd):
             packet["raw0"] = str(raw)
         text = json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False)
         data = text.encode()
+        out.mkdir(parents=True)
         cm.atomic_write_bytes(out / "independent.json", data, expected_before=None)
-        files = cm.read_parts(out,review_text(packet,sources).encode())
+        files, groups = _write_review(out, packet, sources)
         if not getattr(args,"json",True):
             for item in items[:5]:
                 if "after" not in item:
@@ -311,7 +392,7 @@ def process(workspace, args, nd, bd):
                 "sliced_chapters":_sliced_chapters(scenes),
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),
                 "candidate_sha":digest,"qa_input_rule":"Delta only: candidate_sha and chapter/line list. Review the neutral packet.",
-                "read_parts":files,"independent_work_needed":bool(required)}
+                "read_parts":files,"review_groups":groups,"independent_work_needed":bool(required)}
     require(args.accept == digest, "Draft changed since presentation. Review affected text and ask about the new result.")
     targets = []
     if state:

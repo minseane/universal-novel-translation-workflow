@@ -79,3 +79,10 @@ Lock ONE Chinese script + regional lexical register at `NEW` — **NEVER run nai
 - [ ] `0` `翻译腔` markers (excessive `的` chains, redundant `他的/一个`, unnatural `被` passives, canned *"哦我的上帝"*).
 - [ ] `0` Japanese Kanji false friends (`手紙/勉強/娘/怪我/人参`) and `0` `billion -> 一亿` `10×` errors.
 - [ ] `他 / 她 / 它 / 祂` accurate against `Cast Gender Block` and divine entity list.
+
+## Pair-specific examples for setup, terminology and translation
+
+  - **`zh -> vi`:** Check `他/她/它/祂` (`祂 -> Ngài`), directed pair-wise pronoun dynamics (`CAST_RELATIONS.json`), Sino-Vietnamese vs contemporary native Vietnamese balance by genre, `亿 -> trăm triệu` (never `tỷ`), and platform traps (Fanqie PUA `U+E000..U+F8FF`, JJWXC `作话`, Qidian `二合一`, 69shuba heading quirks).
+   - **`ko -> zh`:** Verify exact Hanja roots before locking Murim names/sects/skills (`화산파 -> 华山派`, `검기 -> 剑气`, `마교 -> 魔教`), transliterate RoFan Western names consistently (`클로드 -> 克劳德`), and capture `존댓말 -> 반말` or `하오체` shifts.
+  - **`ko -> zh`:** Read clause-final negation/modality (`~지 않았다`, `~할 뻔했다`) before rendering, separate `'...'` thoughts from `"..."` dialogue, and keep `翻译腔` out of Chinese prose.
+   - **`ko -> zh`:** Read clause-final negation and modality (`~지 않았다`, `~할 뻔했다`) before translating long pre-nominal modifiers; avoid stiff `翻译腔` (`的` chains, redundant `他的/一个`, unnatural `被` passives).

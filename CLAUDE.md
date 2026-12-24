@@ -4,7 +4,7 @@ Read `AGENTS.md` and `.agents/rules/untw-safety-invariants.md` in full before ex
 
 - Canonical rules & command map: `@AGENTS.md`
 - Safety invariants: `@.agents/rules/untw-safety-invariants.md`
-- Skills: `.agents/skills/untw-*/SKILL.md`
+- Follow the requested stage in `core/workflow/stages/`, including W1 for `/clean-source`. Delegate using `core/workflow/subagents/`. Load the two artwork skills only for still images. See `UPGRADE.md` before an update or v1 resumption.
 - Generated Claude subagents: `.claude/agents/*.md` (verify via `python -B tools/sync_agent_bridges.py --check`)
 - CLI & recovery: `python -B untw.py --help` · read-only `diagnose --json` and `batch resume` · explicit WAL recovery `batch recover --novel <id> --intent <filename>` · release upgrades via `integrity upgrade-zip` / `upgrade-recover` (no retired `system-recover` or update-reminder gates).
 - Host permissions: verify real file, shell, subagent, and lookup access on the first task; never infer usability from listed tool names or bypass host confirmations.

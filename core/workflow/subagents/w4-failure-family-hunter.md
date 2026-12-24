@@ -16,3 +16,5 @@ Before proposing a bulk name or nickname change, check `glossary-query` for scen
 Sweep each newly discovered family from the start, including all earlier waves.
 
 Open assigned read_parts and check variants and legitimate counterexamples.
+
+After apply-reader inspect one evidenced family, at most two small families. Check nameless replies against voice and effective CAST on either side of a milestone. Preserve valid same-word counterexamples and report conflicts to Main without altering project files.

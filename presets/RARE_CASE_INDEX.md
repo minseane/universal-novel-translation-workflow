@@ -12,7 +12,7 @@
 - **Evidence Required:** `batch probe-source` or `batch check-source` findings naming affected chapters/editions plus concrete text/chapter diffs across `SOURCE/WITNESSES/`.
 - **Method.** Compare the primary edition with a witness only at disputed passages. Keep each edition separate and continue from the last aligned event.
 - **Negative Example:** Silently concatenating two editions without pinning provenance, or patching a missing chapter from memory without witness text.
-- **Active Consumer:** `core/workflow/stages/W1_SOURCE.md`, `.agents/skills/untw-source/SKILL.md`
+- **Active Consumer:** `core/workflow/stages/W1_SOURCE.md`
 
 ### `RC-02` — Hybrid-Genre Tone / Register Clash
 - **Trigger:** Active chapters blend sharply contrasting narrative registers (e.g., archaic cultivation/Murim court speech colliding with modern workplace slang, sci-fi technical logs, or fourth-wall system humor) that single-genre defaults flatten.
@@ -24,7 +24,7 @@
 ### `RC-03` — Cross-Batch Polysemy Drift & Late Proper-Noun Collision
 - **Trigger:** An established term in `MASTER_GLOSSARY.json` or an approved prior `Reader` acquires a distinct contextual meaning, homograph collision, or faction-specific alias in a new batch.
 - **Evidence Required:** Matching context excerpts from prior canon (`Reader` / `MASTER_GLOSSARY.json`) alongside the colliding passage in `SOURCE_CLEAN.txt`.
-- **Handling Protocol:** Apply **3-Branch Polysemy Routing** in `W2`: unambiguous entity rename (`adjust_master` preserving `canonical_id`), context-scoped `Branch B` (`w4_watchlist` + ordinary-sense note), or high-collision `Branch C` (omitted from flat auto-replace while delivered with full scene conditions to Lane B Direct and `W4`). Use longest-match to locate overlapping entries, never to adjudicate sense blindly; escalate genuinely competing evidence-backed readings at the `W2` gate.
+- **Handling Protocol:** Apply **3-Branch Polysemy Routing** in `W2`: unambiguous entity rename (`adjust_master` preserving `canonical_id`), context-scoped `Branch B` (`Master usage_note` + ordinary-sense note), or high-collision `Branch C` (omitted from flat auto-replace while delivered with full scene conditions to Lane B Direct and `W4`). Use longest-match to locate overlapping entries, never to adjudicate sense blindly; escalate genuinely competing evidence-backed readings at the `W2` gate.
 - **Negative Example:** Running blind `Replace All` in `W4`/`W5` across all occurrences of an ambiguous root word, or forcing a poem title (`Thơ Hoàn Hồn`) and an ordinary verb phrase (`hoàn hồn`) to share one rigid string.
 - **Active Consumer:** `core/workflow/stages/W2_TERMINOLOGY.md`, `core/workflow/stages/W3_DIRECT_TRANSLATION.md`, `core/workflow/stages/W4_READER_QA.md`
 

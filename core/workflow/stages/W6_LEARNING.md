@@ -1,7 +1,7 @@
 # Stage `W6` — Learn Enough for the Novel, Fix the Real Cause
 
-Record lasting decisions where they are used. Edit CANON_STYLE.md directly for voice and address or DOMAIN_ERRORS_AND_LORE.md for lore and pitfalls. Read the relevant one. Use patch term for names and intervals. NEGATIVE_KEEP.jsonl is contextual advice. Update obsolete exceptions. For repeated errors distinguish wrong knowledge from missing delivery or misuse. Check a contrasting case. Report Core defects separately.
-Revise S01 in place, one relationship or shared rule per line. Distinguish narrative reference from directed address. Preserve valid milestones and exceptions. Merge duplicates, retire superseded wording in the active brief and check both a return scene and a legitimate change of perspective.
+Record lasting decisions where they are used. Edit CANON_STYLE.md directly for narrative style and examples or DOMAIN_ERRORS_AND_LORE.md for lore and pitfalls. Read the relevant one. Use patch term for names, voice and intervals. NEGATIVE_KEEP.jsonl is contextual advice. Update obsolete exceptions. For repeated errors distinguish wrong knowledge from missing delivery or misuse. Check a contrasting case. Report Core defects separately.
+Use patch relation by stable ID in CAST_RELATIONS.json for each attested direction or shared condition. Distinguish narrative reference from directed address. Preserve valid milestones and exceptions. Merge duplicates, retire superseded wording in the active brief and check both a return scene and a legitimate change of perspective.
 
 `python -B untw.py batch glossary-query --novel demo --chapters 1 --query 星川`
 
@@ -14,7 +14,7 @@ Draw from what worked well, user feedback, false-positive/over-corrected edits, 
 |---|---|---|
 | `NEW`, takeover | Correct edition, active reader copy, wrong mixin, misunderstood voice -> `NOVEL_PROFILE` or `CANON_STYLE.md` (recording effective scope). | Reopen the novel and confirm AI inherits choices and patterns without re-surveying. Never modify the shared preset library. |
 | `W1` | Repeated headings, mid-scene dividers, side-chapter numbering, OCR confusion -> profile, false-heading guards, `CHAPTER_MAP.csv`, or source notes. | Check parser output on the past failure plus nearby true headings/scene breaks and the next range. Never auto-resplit history or mutate original `SOURCE`. |
-| `W2` | Aliases, ordinary senses, nicknames, IP conditions, relationship direction, role-change milestones -> `MASTER_GLOSSARY.json` and `CANON_STYLE.md`. | Query via variants and long compounds; confirm Direct, app, or W4 packages still receive the condition. |
+| `W2` | Aliases, ordinary senses, nicknames, IP conditions, relationship direction, role-change milestones -> `MASTER_GLOSSARY.json` and `CAST_RELATIONS.json`. | Query via variants and long compounds; confirm Direct, app, or W4 packages still receive the condition. |
 | `W3` | POV, humor/wordplay, voice shifts across settings, scene-bridging lines, intentional dual names for one character -> `CANON_STYLE.md` for conventions, `DOMAIN_ERRORS_AND_LORE.md` for specific traps. | Check fresh analogous scenes with different wording (re-translating the old line only proves example reuse). |
 | `W4` | Identifying speaker groups, mis-grouped families, correct lines frequently false-flagged -> `DOMAIN_ERRORS_AND_LORE.md` or active review instructions; use `NEGATIVE_KEEP.jsonl` only to protect a specific passage. | Open the QA scene and confirm the exception survives while adjacent real defects remain visible. |
 | `W5` | Single-channel style preference, author-note policy, note rendering, forward-only rename scope -> `export_profile`, `author_note_policy`, novel conventions, or existing destination config. | Inspect the rendered output for that channel while `Reader` and other destinations stay unchanged. Never learn posting/delete consent or credentials from prior runs. |
@@ -52,3 +52,5 @@ Match rule_id, speakers, range and effective period before merging in place. Che
 Verify accepted lessons and related cases. The stage field alone cannot prove completion.
 
 Before any durable lesson Main sends the relevant proposed style, lore, profile and exception diffs and glossary patch term --check-only preview directly by message to one independent QA inheriting Main. No draft file. Check root cause, actual coverage, counterexamples, consistency across targets, branches and time, and missed lessons. Anchor by volume and chapter or chapter plus short excerpt. Write only after approval, verify results, delta ≤1. Exempt read-only work and narrow W4/W5 notes with no rule change.
+
+For a v2 relationship change, include the `patch relation --check-only` result in the same direct diff. Test a change of audience and an exception at the next relevant appearance after writing.

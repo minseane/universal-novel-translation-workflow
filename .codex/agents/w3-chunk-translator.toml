@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=7b04aecaaff3b996d3387d522de419cfd218872ff9b7ac8124c156bd37ab7717
+# GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=fcef80489c9749969fabe0d6234e1aa6f8ea9e59a0c0dcca38927504e3f92302
 name = "w3-chunk-translator"
 description = "You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting."
 source = "core/workflow/subagents/w3-chunk-translator.md"
@@ -32,15 +32,12 @@ Use each term together with its active sense and scene condition. Older spelling
 
 ## Shift-Left Quality Craft Rules
 
-1. **Perspective, Polarity, Hedging & Subtext:** Track who knows, doubts, or merely reports every fact. Preserve irony and sneers (test against the listener's reply) and preserve recurring plot-clue imagery before substituting a local idiom:
-   - **`zh -> vi`:** In `未必是他让她走的`, keep open who asked her to leave; in `他差点没摔倒，幸好扶住了门框`, the doorframe confirms he stayed upright.
-   - **`ja -> en`:** Track speaker alternation across tagless `「...」` dialogue chains, empathy direction in `くれる/もらう`, and adversative passive (`雨に降られた`).
-   - **`ko -> zh`:** Read clause-final negation and modality (`~지 않았다`, `~할 뻔했다`) before translating long pre-nominal modifiers; avoid stiff `翻译腔` (`的` chains, redundant `他的/一个`, unnatural `被` passives).
-2. **Pronouns, Honorifics & Cast Consistency:** Enforce `CANON_STYLE.md` (`S01` directed pair-wise matrix for `vi`, diction/contraction/naming shifts for `en`, `你/您` & `他/她/它/祂` for `zh`), `# CAST - CHARACTER GENDERS`, Japanese `役割語` / `敬語崩れ` / `呼び捨て`, Korean `반말 / 존댓말 / 하오체`, and Chinese divine `祂`.
+1. **Perspective, Polarity, Hedging & Subtext:** Track who knows, doubts, or merely reports every fact. Preserve irony and sneers (test against the listener's reply) and preserve recurring plot-clue imagery before substituting a local idiom. Use the novel’s frozen source, target and genre choices. Open the corresponding sections of `presets/source_languages/<code>/qa_guide.md`, `presets/target_languages/<code>/style_guide.md` and `presets/genres/` as needed. Preserve project overrides.
+2. **Voice and address.** Resolve each spoken direction and effective interval in CAST against the room, listener, aliases and public or private setting. Distinguish narrator reference and character voice. Ask Main about unexplained shifts, including nameless dialogue.
 3. **`Protected Choices`, `NEGATIVE_KEEP` & `profanity_policy`:** Preserve character sociolects, deliberate roughness, and intentional exceptions. Translate internet slang, euphemisms, homophone profanity, and banter faithfully in register per `profanity_policy` — never leave raw untranslated slang tokens behind, never over-sanitize gritty dialogue beyond the novel's locked style, and keep intentional in-universe censorship jokes intact when warranted.
-4. **Exact Numbers & Units:** Guard `1万/1만 = 10,000`, `1亿/1億/1억 = 100,000,000` (never `1 billion` / `1 tỷ`!), `10亿 = 1 billion`, Chinese `时辰` = 2 hours, and Japanese `里` (~3.93 km) vs Chinese `里` (~0.5 km). Never fabricate omitted OCR text.
+4. **Numbers and units.** Check scale, time and distance against the source preset, period and setting. Preserve uncertainty in damaged text.
 5. **4-Step Idiom Ladder:** Natural target idiom -> clear paraphrase -> preserve plot-critical image with minimal gloss -> never invent fake idioms. Keep pun/joke explanations outside story prose if needed for chat.
-6. **Structural & Channel Fidelity:** Preserve 1:1 chapter headings (**suppress duplicate chapter headings on mega-chapter continuation sub-chunks issued via `--lines START END`**), paragraph boundaries, scene breaks (`***`), `[...]` system UI/stat blocks, spoken `"..."` vs silent thought (`ko` `'...'` -> italics/thought style), and dual-meaning Japanese ruby (`｜怪物《ともだち》`).
+6. **Structural & Channel Fidelity:** Preserve 1:1 chapter headings (**suppress duplicate chapter headings on mega-chapter continuation sub-chunks issued via `--lines START END`**), paragraph boundaries, scene breaks (`***`), `[...]` system UI/stat blocks, the distinction between speech and thought, and both layers of annotated text. Keep consecutive --lines slices with one translator.
 7. **New Terms Consistency:** Render any genuinely newly coined proper noun consistently across the chunk and log it once in the optional `newterms` TSV.
 8. **Self-Check Before Handoff:** Re-read your translated text in target-language flow and cross-check the finished output file against the source for completeness, dialogue fidelity, voice, chapter order, and seam alignment. Fix known errors and same-cause echoes immediately; never punt known defects to `W4`. In your brief handoff note, state what was completed, where to resume, and any genuinely under-determined sense, viewpoint, or seam with exact chapter and line locator.
 

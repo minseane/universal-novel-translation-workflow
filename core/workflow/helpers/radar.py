@@ -15,7 +15,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from core.workflow.helpers.terms import normalize_watch, review_terms, old_names, _fold_for_lang, uncovered, target_context, current_labels
+from core.workflow.helpers.terms import normalize_watch, review_terms, old_names, _fold_for_lang, uncovered, target_context, current_labels, watch_rows, validate_master
 from core.workflow.adapters._base import term_matches_in_text, _term_aliases
 from core.workflow.helpers import _common as c  # noqa: E402
 from core.workflow.tests import validate_schemas as vs  # noqa: E402
@@ -136,6 +136,18 @@ def _get_arinashi_pairs(punct: dict[str, Any], eff: dict[str, Any], dst_base: st
     return (quote_pair, ("«", "»"), ("「", "」"), ("『", "』"), ("【", "】"), ("[", "]"), ("(", ")"))
 
 
+def _valid_spans(token, view):
+    """Boundary checks belong to each occurrence in this exact source/target view."""
+    from core.workflow.adapters._base import _has_valid_boundaries, _leading_boundary_class, _trailing_boundary_class
+    left, right = _leading_boundary_class(token), _trailing_boundary_class(token)
+    start = view.find(token) if token else -1
+    while start >= 0:
+        end = start + len(token)
+        if _has_valid_boundaries(view, start, end, left, right):
+            yield start, end
+        start = view.find(token, start+1)
+
+
 def scan_chapter_pair(
     *,
     chapter_id: int,
@@ -233,8 +245,18 @@ def scan_chapter_pair(
     if punct.get("flag_fullwidth_ellipsis", default_flag_cjk) and FW_ELLIPSIS_RE.search(dst_body):
         _add("fullwidth_ellipsis", "warning", "Fullwidth ellipsis '……' detected; prefer '...'")
 
-    if dst_base not in {"zh", "ja"} and not profile.get("preserve_fullwidth_lenticular_brackets", False) and ("【" in dst_body or "】" in dst_body):
-        _add("fullwidth_lenticular_bracket", "warning", "Fullwidth '【】' detected while preserve_fullwidth_lenticular_brackets=false")
+    # Compare punctuation in the corresponding paragraph only. Keep uncertain matches visible.
+    src_paras = [ln.strip() for ln in src_body.splitlines() if ln.strip()]
+    dst_paras = [ln.strip() for ln in dst_body.splitlines() if ln.strip()]
+    aligned_pairs = list(zip(src_paras, dst_paras)) if src_paras and len(src_paras)==len(dst_paras) else None
+    if dst_base not in {"zh", "ja"} and not profile.get("preserve_fullwidth_lenticular_brackets", False):
+        for i, line in enumerate(dst_paras):
+            if not ("【" in line or "】" in line):
+                continue
+            paired = aligned_pairs[i][0] if aligned_pairs else ""
+            if line.count("【") != line.count("】") or line.count("【") > min(paired.count("【"), paired.count("】")):
+                _add("fullwidth_lenticular_bracket", "warning", f"Check '【】' in paragraph {i+1} against the source.", line)
+                break
 
     ws_rx = UNUSUAL_WS_ALLOW_NBSP_RE if punct.get("allow_nbsp", False) else UNUSUAL_WS_NO_NBSP_RE
     if punct.get("flag_unusual_whitespace", True) and ws_rx.search(dst_body):
@@ -312,10 +334,7 @@ def scan_chapter_pair(
                         _add("mid_sentence_prefix_capitalization", "warning", f"Check mid-sentence capitalized generic prefix: {m_pref.group(0)!r}", s)
                         break
 
-    # Paragraph alignment (used by Magnitude & Source-Pair Stale Error Gate)
-    src_paras = [ln.strip() for ln in src_body.splitlines() if ln.strip()]
-    dst_paras = [ln.strip() for ln in dst_body.splitlines() if ln.strip()]
-    aligned_pairs = list(zip(src_paras, dst_paras)) if src_paras and len(src_paras) == len(dst_paras) else None
+    # Use the same paragraph alignment for magnitude and stale terms.
 
     # 7b. Colloquial CJK Shorthand Numerals in Prose (三百五 -> 350, 两千五 -> 2500, 一万五 -> 15000; headings keep colloquial_shorthand=False)
     if src_base == "zh":
@@ -481,19 +500,11 @@ def scan_chapter_pair(
     for al, dst_t in active_alias_specs:
         view = term_text(al, raw_body)
         covered_spans = spans_by_view[view is raw_body]
-        if not term_matches_in_text(al, view):
-            continue
-        pos = 0
         uncovered_hit = False
-        while True:
-            idx = view.find(al, pos)
-            if idx < 0:
-                break
-            end_idx = idx + len(al)
-            if not any(cs <= idx and end_idx <= ce for cs, ce in covered_spans):
+        for idx, end_idx in _valid_spans(al, view):
+            if not any(cs <= idx and end_idx <= ce and ce-cs > len(al) for cs, ce in covered_spans):
                 covered_spans.append((idx, end_idx))
                 uncovered_hit = True
-            pos = idx + len(al)
         if uncovered_hit and not term_matches_in_text(_fold_for_lang(dst_t, dst_lang),dst_body_folded):
             key = (al, dst_t)
             if key not in seen_lm_missing:
@@ -522,7 +533,6 @@ def scan_chapter_pair(
         ]
         aliases = [a for a in aliases if a]
         if aliases and not any(term_matches_in_text(a,raw_source) for a in aliases):
-            other_text = dst_body_folded
             if grounded_phrases is None:
                 grounded_phrases = []
                 for longer in master_terms:
@@ -530,10 +540,10 @@ def scan_chapter_pair(
                     if (phrase and phrase in dst_body_folded and longer.get("decision_status","approved")=="approved"
                         and any(v and term_matches_in_text(v,raw_source) for v in [longer.get("source"),*longer.get("source_variants",[])])):
                         grounded_phrases.append(phrase)
-            for phrase in grounded_phrases:
-                if dst_f in phrase:
-                    other_text = other_text.replace(phrase," "*len(phrase))
-            if not term_matches_in_text(dst_f,other_text):
+            covered = [span for phrase in grounded_phrases if dst_f in phrase
+                       for span in _valid_spans(phrase, dst_body_folded)]
+            if not any(not any(a <= i and j <= b for a,b in covered)
+                       for i,j in _valid_spans(dst_f, dst_body_folded)):
                 continue
             seen_rev_leak.add(dst_f)
             _add(
@@ -556,9 +566,13 @@ def scan_chapter_pair(
                 break
 
     # 11d. Stray doubled brackets ([[...]], 【【...】】, ((...)), 《《...》》)
-    m_dbl = re.search(r"\[\[|\]\]|【【|】】|\(\(|\)\)|《《|》》", dst_body)
-    if m_dbl:
-        _add("double_bracket", "info", f"Doubled bracket artifact {m_dbl.group(0)!r} detected (advisory)", m_dbl.group(0))
+    for i, line in enumerate(dst_paras):
+        paired = aligned_pairs[i][0] if aligned_pairs else ""
+        hit = next((mark for mark in re.findall(r"\[\[|\]\]|【【|】】|\(\(|\)\)|《《|》》", line)
+                    if mark not in ("【【","】】","《《","》》") or line.count(mark)>paired.count(mark)), None)
+        if hit:
+            _add("double_bracket", "info", f"Doubled bracket artifact {hit!r} in paragraph {i+1} (advisory)", hit)
+            break
 
     # 11e. Duplicate normalized paragraph >= 60 chars inside same chapter
     seen_para_norms: set[str] = set()
@@ -598,7 +612,12 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
 
     profile = c.load_json_validated(nd / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
     bstate = c.load_batch_state(workspace,bd) if (bd/"BATCH_STATE.json").exists() else {}
-    mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+    mg = c.load_json_validated(c.assert_no_junction_escape(nd / "MASTER_GLOSSARY.json", nd), "MASTER_GLOSSARY")
+    v2 = mg.get("schema_version")==2
+    if v2:
+        errors = validate_master(workspace, nd, mg)
+        if errors:
+            raise c.UNTWError(c.EXIT_USAGE, "INVALID_MASTER_GLOSSARY", str(errors[0]))
 
     src_bytes = c.read_bytes_strict(bd / "SOURCE_CLEAN.txt")
     if getattr(args,"draft",False) and not (bd/"staging/W4.txt").is_file():
@@ -618,7 +637,7 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
     scope = c.draft_scope(bd)
     if scope is not None:
         bstate["active_chapters"] = sorted(scope)
-    if "w4_watchlist" not in bstate:
+    if not v2 and "w4_watchlist" not in bstate:
         from core.workflow.helpers.batch import _watch
         bstate["w4_watchlist"] = _watch(bd)
     keep_records=scoped_notes(c.read_negative_keep(workspace,nd),bstate)
@@ -627,6 +646,7 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
         if ch not in src_spans or ch not in rdr_spans:
             all_findings.append({"chapter_id": ch, "check": "chapter_missing", "severity": "blocking", "detail": f"Chapter {ch} missing in source or reader", "snippet": ""})
             continue
+        current = list(review_terms(mg.get("terms", []), bstate.get("edition_id"), ch))
         start=len(all_findings)
         all_findings.extend(
             scan_chapter_pair(
@@ -635,8 +655,8 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
                 reader_text=rdr_spans[ch].normalized_text,
                 raw0_text=r0_spans[ch].normalized_text if ch in r0_spans else None,
                 profile=profile,
-                master_terms=list(review_terms(mg.get("terms", []),bstate.get("edition_id"),ch)),
-                watchlist=bstate.get("w4_watchlist", []),
+                master_terms=current,
+                watchlist=watch_rows(current) if v2 else bstate.get("w4_watchlist", []),
                 workspace=workspace,
             )
         )

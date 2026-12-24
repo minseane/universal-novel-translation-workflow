@@ -572,5 +572,84 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
             self.assertEqual(GenericCsvMdAdapter().verify_delivery(delivery_dir=csv_dir, master_glossary=mg, novel_profile=profile), [])
 
 
+    def test_v2_app_columns_relations_and_context_are_the_delivery(self):
+        profile = _make_profile("zh", "en")
+        row = dict(category="title.rank", decision_status="approved")
+        master = dict(schema_version=2, novel_id=profile["novel_id"], terms=[
+            dict(row, canonical_id="T1", source="星守", source_variants=["星卫"], target="Warden",
+                 gender="female", voice="Measured and dry", locked=True,
+                 remark="Confirmed in C1 (w2_windows/C1_2/read_part_03.md)."),
+            dict(row, canonical_id="T2", source="雪", target="Snow", decision_status="branch_b_watchlist",
+                 usage_note="Only for the courier", gender="neutral"),
+            dict(row, canonical_id="T3", source="林", target="Lin", decision_status="branch_c_watchlist",
+                 usage_note="Family name only"),
+            dict(row, canonical_id="T4", source="月", target="Moon", scope="chapter",
+                 uses=[dict(from_chapter=2, through_chapter=2, target="Moon")], remark="C2–2 → Moon"),
+            dict(row, canonical_id="T5", source="风", target="Wind", usage_note="A safehouse"),
+            dict(row, canonical_id="T6", source="风", target="Feng", usage_note="A surname")],
+            relations=[{"id": "R1", "from": {"ids": ["T1"]}, "to": {"ids": ["T2"]},
+                        "from_ch": 2, "through_ch": None, "self": "I", "call": "Captain"}])
+        config = dict(format="csv", filename="mapped.csv", columns=[
+            dict(header=h, field=h) for h in ("source", "target", "info", "variants")])
+        channels = [
+            (TBLAdapter(), None, "BATCH_GLOSSARY.json", "STYLE.yaml", "STYLE.yaml"),
+            (AiNieeAdapter(), None, "prompt_dictionary.json", "TRANSLATOR_BRIEF.md", "TRANSLATOR_BRIEF.md"),
+            (LinguaGachaAdapter(), None, "glossary.json", "TRANSLATOR_BRIEF.md", "TRANSLATOR_BRIEF.md"),
+            (GalTranslAdapter(), None, "GPT字典.txt", "TRANSLATOR_BRIEF.md", "TRANSLATOR_BRIEF.md"),
+            (GenericCsvMdAdapter(), None, "glossary.csv", "style_brief.md", "cast_gender.md"),
+            (CustomDeclarativeAdapter(), config, "mapped.csv", "style_brief.md", "cast_gender.md"),
+            (CustomDeclarativeAdapter(), dict(config, include_style_md=False),
+             "mapped.csv", "cast_gender.md", "cast_gender.md"),
+            (CustomDeclarativeAdapter(), dict(config, include_cast_gender_md=False),
+             "mapped.csv", "style_brief.md", "style_brief.md"),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            src = root / "source.txt"
+            src.write_bytes("第1章 雪\n星卫望向林中。\n第2章 月\n风。\n".encode())
+            for i, (adapter, cfg, table_file, brief_file, cast_file) in enumerate(channels):
+                with self.subTest(adapter=adapter.adapter_id, index=i):
+                    folder = root / str(i)
+                    args = dict(master_glossary=master, novel_profile=profile)
+                    adapter.serialize_delivery(out_dir=folder, source_clean_path=src, style_text="Never omit dialogue.",
+                                               batch_id="C1_2", adapter_config=cfg, **args)
+                    def verify():
+                        return adapter.verify_delivery(delivery_dir=folder, **args)
+                    self.assertEqual(verify(), [])
+                    self.assertEqual((folder/"SOURCE_CLEAN.txt").read_bytes(), src.read_bytes())
+                    flat = (folder/table_file).read_text(encoding="utf8")
+                    self.assertIn("female", flat)
+                    self.assertIn("星卫", flat)
+                    for word in ("雪", "林", "月", "风"):
+                        self.assertNotIn(word, flat)
+                    brief = (folder/brief_file).read_text(encoding="utf8")
+                    cast = (folder/cast_file).read_text(encoding="utf8")
+                    if table_file == "BATCH_GLOSSARY.json":
+                        self.assertEqual(brief.splitlines()[0], "translation: |-")
+                        self.assertTrue(all(line.startswith("  ") or not line for line in brief.splitlines()[1:]))
+                        self.assertEqual(json.loads(flat)["terms"], [
+                            dict(category="title", source="星守|星卫", target="Warden", gender="female")])
+                    for clue in ("Only for the courier", "Family name only", "C2–2", "A surname",
+                                 "A safehouse", "Locked", "Never omit dialogue."):
+                        self.assertIn(clue, brief)
+                    for clue in ("# CAST & RELATIONS", "C2–∞", "Warden → Snow", "Captain", "Measured and dry", "neutral"):
+                        self.assertIn(clue, cast)
+                    self.assertNotIn("female", cast)
+                    self.assertIn("Confirmed in C1 (C1–2).", brief)
+                    self.assertNotIn("w2_windows/", brief)
+                    if cfg and i > 5:
+                        self.assertEqual({p.name for p in folder.iterdir()},
+                                         {"SOURCE_CLEAN.txt", "mapped.csv", brief_file, "custom_adapter_manifest.json"})
+                    for name, token, error in ((brief_file, "Only for the courier", "W2_CONTEXT_MISSING"),
+                                                (cast_file, "Captain", "W2_CAST_MISSING"),
+                                                (cast_file, "Measured and dry", "W2_CAST_MISSING"),
+                                                (table_file, "female", "W2_CAST_MISSING")):
+                        p = folder / name
+                        original = p.read_bytes()
+                        p.write_bytes(original.replace(token.encode(), b"male"))
+                        self.assertTrue(any(error in item for item in verify()), token)
+                        p.write_bytes(original)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,11 +16,9 @@ from typing import Any
 from core.workflow.adapters._base import (
     BaseAdapter,
     _term_aliases,
-    active_projected_terms,
-    build_cast_block,
+    app_guidance,
+    verify_app_gender,
     build_target_language_guidance,
-    contextual_notes,
-    scene_readable_terms,
     verify_cast_block,
     verify_context,
     verify_projected_glossary_semantics,
@@ -136,10 +134,8 @@ class CustomDeclarativeAdapter(BaseAdapter):
         dest_data = c.assert_no_junction_escape(out_dir / str(adapter_config["filename"]), out_dir)
         c.atomic_write_bytes(dest_src, src_bytes, allowed_root=out_dir)
 
-        raw_terms = master_glossary.get("terms") or []
-        terms = active_projected_terms(raw_terms, source_text=src_text, include_branch_c=False)
-        readable_terms = scene_readable_terms(raw_terms, source_text=src_text)
-        notes = list(contextual_notes(readable_terms))
+        gender_column = any(col["field"] in ("gender", "info") for col in adapter_config["columns"])
+        terms, notes, cast_block = app_guidance(master_glossary, src_text, gender_column=gender_column)
         clean_style = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
         context_block = (
             "Use the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
@@ -175,6 +171,11 @@ class CustomDeclarativeAdapter(BaseAdapter):
         written = {"source_clean": dest_src, "glossary": dest_data}
         include_style = bool(adapter_config.get("include_style_md", True))
         include_cast = bool(adapter_config.get("include_cast_gender_md", True))
+        if master_glossary.get("schema_version") == 2:
+            if include_style and not include_cast and cast_block:
+                clean_style += "\n\n" + cast_block.strip()
+            if include_cast and not include_style:
+                cast_block = "\n\n".join(p for p in (clean_style, context_block, build_target_language_guidance(novel_profile), cast_block.strip()) if p) + "\n"
         if include_style:
             ds = c.assert_no_junction_escape(out_dir / "style_brief.md", out_dir)
             target_guidance = build_target_language_guidance(novel_profile)
@@ -185,7 +186,7 @@ class CustomDeclarativeAdapter(BaseAdapter):
             dc = c.assert_no_junction_escape(out_dir / "cast_gender.md", out_dir)
             c.atomic_write_bytes(
                 dc,
-                (build_cast_block(raw_terms, source_text=src_text) or "# CAST - CHARACTER GENDERS\n(none)\n").encode("utf-8"),
+                (cast_block or "# CAST - CHARACTER GENDERS\n(none)\n").encode("utf-8"),
                 allowed_root=out_dir,
             )
             written["cast_gender"] = dc
@@ -403,13 +404,42 @@ class CustomDeclarativeAdapter(BaseAdapter):
 
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
-        style_path = delivery_dir / "style_brief.md"
-        cast_path = delivery_dir / "cast_gender.md"
-        errors.extend(verify_context(style_path, master_glossary, src_text))
-        if obj.get("include_style_md") or style_path.is_file():
+        if master_glossary.get("schema_version") == 2:
+            include_style, include_cast = obj.get("include_style_md"), obj.get("include_cast_gender_md")
+            style_path = delivery_dir / ("style_brief.md" if include_style else "cast_gender.md")
+            cast_path = delivery_dir / ("cast_gender.md" if include_cast else "style_brief.md")
+            if not (include_style or include_cast):
+                return ["W2_CONTEXT_MISSING: enable style or cast for the book's instructions"]
+            for flag, filename in ((include_style, "style_brief.md"), (include_cast, "cast_gender.md")):
+                if bool(flag) != (delivery_dir / filename).is_file():
+                    errors.append(f"W2_CONFIG_MISMATCH: {filename}")
+            gender_cols = [(i, h, f) for i, (h, f) in enumerate(col_defs) if f in ("gender", "info")]
+            if gender_cols:
+                gender_rows = []
+                for row in parsed_json_rows or parsed_csv_rows or []:
+                    if not row:
+                        continue
+                    def cell(i, h):
+                        return row.get(h, "") if isinstance(row, dict) else row[i]
+                    names = [cell(src_idx, src_hdr)]
+                    for i, h in var_cols:
+                        names.extend(cell(i, h).split("|"))
+                    for i, h, field in gender_cols:
+                        value = str(cell(i, h))
+                        gender = value.rpartition("(")[2].removesuffix(")") if field == "info" else value
+                        gender_rows.extend((alias, gender) for alias in names if alias)
+                errors.extend(verify_app_gender(master_glossary, src_text, gender_rows))
+            errors.extend(verify_context(style_path, master_glossary, src_text))
             errors.extend(verify_target_language_guidance(style_path, novel_profile))
-        if obj.get("include_cast_gender_md") or cast_path.is_file():
-            errors.extend(verify_cast_block(cast_path, master_glossary, src_text))
+            errors.extend(verify_cast_block(cast_path, master_glossary, src_text, gender_column=bool(gender_cols)))
+        else:
+            style_path = delivery_dir / "style_brief.md"
+            cast_path = delivery_dir / "cast_gender.md"
+            errors.extend(verify_context(style_path, master_glossary, src_text))
+            if obj.get("include_style_md") or style_path.is_file():
+                errors.extend(verify_target_language_guidance(style_path, novel_profile))
+            if obj.get("include_cast_gender_md") or cast_path.is_file():
+                errors.extend(verify_cast_block(cast_path, master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(
                 projected_pairs=projected_pairs,

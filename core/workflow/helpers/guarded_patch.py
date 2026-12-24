@@ -18,7 +18,7 @@ from typing import Any
 from core.workflow.helpers import _common as cm
 from core.workflow.tests import validate_schemas as vs
 from core.workflow.helpers.review import changes, export_warnings
-from core.workflow.helpers.terms import DIMENSIONS, has_unresolved_remark, next_id, set_use, live_glossary, sync_name
+from core.workflow.helpers.terms import DIMENSIONS, has_unresolved_remark, next_id, set_use, live_glossary, sync_name, validate_master, sparse, overlap
 
 def _split_lines_keep_eol(text: str) -> list[tuple[str, str]]:
     """Split text into [(content_without_eol, eol)] strictly on ASCII CR/LF (matching bytes.splitlines)."""
@@ -319,6 +319,33 @@ def _meanings(term):
             for s in term.get("senses") or [] if isinstance(s,dict) and s.get("meaning")}
 
 
+def cmd_relation(workspace, args):
+    from core.workflow.helpers.batch import _dump_one_record_per_line_json_bytes
+    nd = cm.get_novel_dir(workspace,args.novel)
+    payload = read_input(args,workspace,nd)
+    rows = payload if isinstance(payload,list) else [payload]
+    check(rows and all(isinstance(r,dict) and isinstance(r.get("id"),str) for r in rows)
+          and len({r["id"] for r in rows})==len(rows),"INVALID_RELATION","Supply unique relation IDs")
+    with cm.novel_commit_lock(nd):
+        path = cm.assert_no_junction_escape(nd/"CAST_RELATIONS.json",nd)
+        master = cm.read_json_file(nd/"MASTER_GLOSSARY.json")
+        check(master.get("schema_version")==2,"MIGRATE_FIRST",nd.name)
+        sha = cm.sha256_file(path)
+        doc = cm.read_json_file(path)
+        errors = validate_master(workspace,nd,master,cast=doc)
+        check(not errors,"INVALID_RELATION",str(errors[:3]))
+        by_id = {r["id"]:r for r in doc["relations"]}
+        by_id.update((r["id"],r) for r in rows)
+        doc["relations"] = list(by_id.values())
+        errors = validate_master(workspace,nd,master,cast=doc)
+        check(not errors,"INVALID_RELATION",str(errors[:3]))
+        data = _dump_one_record_per_line_json_bytes(doc)
+        if not args.check_only:
+            cm.commit_files(nd,nd/"history",operation="relation",targets=[(path,data)],expected_before={path:sha})
+            check(cm.read_bytes_strict(path)==data,"READBACK_FAILED",str(path))
+        return dict(written=not args.check_only,ids=[r["id"] for r in rows],before_sha=sha,after_sha=cm.sha256_bytes(data))
+
+
 def cmd_term(workspace, args):
     nd = cm.get_novel_dir(workspace,args.novel)
     path = cm.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json",nd)
@@ -340,8 +367,9 @@ def cmd_term(workspace, args):
         sha = cm.sha256_file(path)
         doc = cm.read_json_file(path)
         check(doc["novel_id"]==nd.name,"WRONG_PROJECT",str(path))
-        errors = vs.validate_document("MASTER_GLOSSARY",live_glossary(doc))
+        errors = validate_master(workspace,nd,doc)
         check(not errors,"INVALID_GLOSSARY",str(errors[:3]))
+        v2 = doc.get("schema_version")==2
         terms = doc["terms"]
         profile = cm.load_novel_profile(workspace,nd)
         changed, warnings, renamed = [], [], {}
@@ -370,12 +398,19 @@ def cmd_term(workspace, args):
             key, source = row.pop("canonical_id",None), row.pop("source",None)
             matches = [t for t in terms if (t["canonical_id"]==key if key else
                        source in [t["source"], *t.get("source_variants",[])])]
+            proposed_target = row.get("target")
             uses_changed = False
             scope = {k:row.pop(k) for k in (*DIMENSIONS,"from_chapter","through_chapter") if k in row}
             if scope.get("edition_id"):
                 check(scope["edition_id"] in {ed["edition_id"] for ed in profile["editions"]},"UNKNOWN_EDITION",scope["edition_id"])
             if op=="add":
-                check(not scope, "SCOPE_NOT_ALLOWED_ON_ADD", f"Row {number}: add first, then update the interval by ID")
+                if scope and v2:
+                    check("uses" not in row and row.get("target"),"INVALID_SCOPE","Supply one interval or uses")
+                    scope.setdefault("from_chapter", 1)
+                    row["uses"] = [dict(scope,target=row["target"])]
+                    row.setdefault("scope","chapter" if scope.get("from_chapter") and scope.get("from_chapter")==scope.get("through_chapter") else "arc")
+                else:
+                    check(not scope, "SCOPE_NOT_ALLOWED_ON_ADD", f"Row {number}: add first, then update the interval by ID")
                 check(isinstance(source, str) and source.strip(), "MISSING_SOURCE", f"Row {number}: source required")
                 row["provenance"] = str(row.get("provenance") or "").strip() or "manual_patch"
                 check(not matches,"CHECK_NEW_TERM",f"Row {number}: {source} {key}, existing IDs {sorted(owners.get(source,set()) | {t['canonical_id'] for t in matches})}. Update by ID or disambiguate the sense.")
@@ -385,14 +420,18 @@ def cmd_term(workspace, args):
             else:
                 check(op=="update" and len(matches)==1,"SELECT_ONE_TERM",str([(t["canonical_id"],t["source"],t["target"]) for t in matches]))
                 term=matches[0]
+                check(not (term.get("locked") or term.get("authority_tier")=="ceo_locked"
+                           or term.get("target_lock")=="ceo_lock"),"LOCKED_TERM",term["canonical_id"])
                 if key and source:
                     check(source in [term["source"],*term.get("source_variants",[])],"SOURCE_MISMATCH",source)
                 if scope:
-                    check(set(row)=={"target"},"SCOPED_TARGET","Only target may change in this interval")
+                    check(set(row)=={"target"} or v2 and set(row)=={"target","usage_note"},
+                          "SCOPED_TARGET","Supply the scoped target and optionally its v2 usage_note")
                     previous_uses = term.get("uses", [])
-                    set_use(term,dict(scope,target=row.pop("target")))
+                    set_use(term,dict(scope,**row))
+                    row.clear()
                     uses_changed = previous_uses != term["uses"]
-            check("uses" not in row,"USE_INTERVAL","Set one interval per instruction")
+            check(v2 and op=="add" or "uses" not in row,"USE_INTERVAL","Set one interval per instruction")
             check(not any(x is None for x in scope.values()),"INVALID_SCOPE","Omit unused bounds")
             if op=="add" and "senses" not in row:
                 row=_normalize_adopted_term({**row,"source":source,"canonical_id":term["canonical_id"]},len(terms)-1)
@@ -428,25 +467,43 @@ def cmd_term(workspace, args):
                 touched = "remark" in row or "decision_status" in row or uses_changed or previous != term.get("target")
                 if touched and has_unresolved_remark(term.get("remark")):
                     warnings.append(f"{cid}: check possible open research in remark")
-            if "target" in row and re.search(
+            if proposed_target is not None and re.search(
                     r"[(（][^()（）]*(?:\bnick(?:name)?\b|source typo|biệt danh|tinh hồn|ghi chú|fan name)[^()（）]*[)）]",
-                    str(term["target"]), re.I):
+                    str(proposed_target), re.I):
                 warnings.append(f"{cid}: check possible editorial note in target")
             if previous and previous != term["target"]:
                 renamed[cid] = previous
                 if "senses" not in row:
                     sync_name(term,previous)
-            if re.search(r"(?<!\d)/(?!\d)",str(term.get("target",""))):
+            if any(re.search(r"(?<!\d)/(?!\d)", str(label)) for label in (term.get("target"), proposed_target)):
                 warnings.append(f"{cid}: check alternatives in target")
             check(isinstance(term.get("target"),str) and term["target"].strip(),"EMPTY_TARGET","Research before approval")
             changed.append(term["canonical_id"])
         check(len({t["canonical_id"] for t in terms})==len(terms),"DUPLICATE_ID",str(path))
         doc["updated_at"]=cm.utc_now_iso()
-        errors = vs.validate_document("MASTER_GLOSSARY",live_glossary(doc))
+        errors = validate_master(workspace,nd,doc)
         check(not errors,"INVALID_GLOSSARY",str(errors[:3]))
+        stored = doc
+        if v2:
+            from core.workflow.helpers.batch import _dump_one_record_per_line_json_bytes
+            stored = dict(doc,terms=[sparse(t) for t in terms])
+            current = set(changed)
+            groups = {}
+            for t in terms:
+                if t["decision_status"]!="deprecated":
+                    groups.setdefault(t["target"],[]).append(t)
+            for t in terms:
+                cid = t["canonical_id"]
+                if cid in current and t["decision_status"]!="deprecated":
+                    for other in groups[t["target"]]:
+                        if other is not t and overlap(t,other):
+                            warnings.append(f"DUPLICATE_TARGET_WARNING {cid} / {other['canonical_id']}")
+            data = _dump_one_record_per_line_json_bytes(stored)
+        else:
+            data = cm.dump_json_bytes(doc)
         if not args.check_only:
-            cm.commit_files(nd,nd/"history",operation="term",targets=[(path,cm.dump_json_bytes(doc))],expected_before={path:sha})
-            check(cm.read_json_file(path)==doc,"READBACK_FAILED",str(path))
+            cm.commit_files(nd,nd/"history",operation="term",targets=[(path,data)],expected_before={path:sha})
+            check(cm.read_json_file(path)==stored,"READBACK_FAILED",str(path))
         related = _find_related_compound_review_candidates(terms,{t["source"] for t in terms if t["canonical_id"] in changed})
         for cid,old in renamed.items():
             for t in terms:
@@ -625,14 +682,16 @@ def build_parser():
     p.add_argument("--workspace")
     p.add_argument("--json",action="store_true")
     sub=p.add_subparsers(dest="subcommand",required=True)
-    for name in ("term","apply-reader","bulk-replace"):
+    for name in ("term","relation","apply-reader","bulk-replace"):
         sp=sub.add_parser(name)
         sp.add_argument("--json",action="store_true",default=argparse.SUPPRESS)
-        sp.add_argument("--novel",required=name=="term")
+        sp.add_argument("--novel",required=name in ("term","relation"))
         sp.add_argument("--check-only",action="store_true",help="Preview without writing content")
         if name!="bulk-replace":
             sp.add_argument("--patch-file",help="Approved JSON/JSONL. term: new_term → add, adjust_master → update. Use source, target, category and gender. Aliases merge unless replace_source_variants is true.")
             sp.add_argument("--stdin",action="store_true",help="UTF-8 JSON object or list")
+        if name=="relation":
+            continue
         if name=="term":
             op=sp.add_mutually_exclusive_group()
             op.add_argument("--add",action="store_true")
@@ -668,7 +727,7 @@ def _dispatch(argv):
     workspace=cm.resolve_workspace(args.workspace)
     with cm.helper_lease(workspace,op="patch"):
         try:
-            result=(cmd_term if args.subcommand=="term" else cmd_apply_reader)(workspace,args)
+            result=({"term":cmd_term,"relation":cmd_relation}.get(args.subcommand,cmd_apply_reader))(workspace,args)
         except (ValueError, re.error) as exc:
             raise cm.UNTWError(cm.EXIT_USAGE,"INVALID_INPUT",str(exc)) from exc
     return cm.EXIT_OK, result, bool(args.json)

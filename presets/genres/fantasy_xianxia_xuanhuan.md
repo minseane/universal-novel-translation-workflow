@@ -11,7 +11,7 @@ Fantasy and cultivation novels fail primarily through **entity & tier drift acro
 - **`[HARD]` Lock the Power-Tier Ladder Verbatim From Source:** Record the exact novel's realm stages, sub-stages, mana/qi tiers, artifact grades, currencies, and sect ranks in `MASTER_GLOSSARY.json` during `W2`. **NEVER substitute a memorized cultivation ladder from another famous series!**
 - **`[HARD]` Longest-Match Compounds:** Sort glossary slices longest-match first so multi-word techniques, artifacts, and sect titles never get broken apart by shorter component entries (`Azure Lotus Sword Art` before `Azure Lotus`).
 - **`[STYLE_OPTION]` Naming & Transliteration Strategy (3D `Source × Target × Genre` Interaction):**
-  - **Sino-sphere & SE-Asian Targets (`vi`, `ko`, `ja`, `th`, `id`):** Decide explicitly at `NEW` between classic cultural reading (`Hán–Việt`, Sino-Korean `음독`, Kanji+ruby, Teochew/Hokkien *silat*) vs modern phonetic Pinyin/RR — NEVER mix both inside the same novel!
+  - Choose a consistent naming tradition in NEW using the applicable language presets. Preserve deliberately distinct identities.
   - **Western & Cyrillic/Arabic/Indic Targets (`en`, `es`, `pt`, `fr`, `de`, `it`, `ru`, `ar`, `tr`, `hi`):** Decide once between **Pinyin/RR + Translated Titles** (`Golden Core Stage`, `Secte du Mont Hua`, `Стадия Золотого Ядра`, `स्वर्ण क्रोड`) vs **Full Romanization/Transcription** (`Jindan`, `Murim`). For Korean **Murim**, lock Korean RR (`Hwasan`, `Murim`) vs Chinese Pinyin (`Huashan`, `Wulin`) vs Translated (`Mount Hua`) ONCE at `NEW`!
 
 ---
@@ -19,7 +19,7 @@ Fantasy and cultivation novels fail primarily through **entity & tier drift acro
 ## 2. Voice, Hierarchy & Archaic Register Calibration
 
 - **`[DEFAULT]` Contrastive Register by Social Station:**
-  - *Elders, Sect Masters, Sovereigns, Immortals:* Measured, authoritative, dignified cadence; in T–V/archaic-capable targets, unlock the elevated tier (`de` `Ihr`, `it` `Voi`, `ko` `하오체`, `th` `ข้า/ท่าน/ขอรับ`, `vi` `bản tọa / lão phu / tiền bối`, `ja` `わし/余`).
+  - *Elders, Sect Masters, Sovereigns, Immortals* often use measured, authoritative cadence. Map rank and intimacy through the target guide.
   - *Outer Disciples, Wandering Rogues, Tavern Banter:* Brisk, grounded, earthy dialogue — avoid pumping stiff mock-Shakespearean prose into casual market scenes!
   - *Action & Combat:* Tight sentences, kinetic verbs, clean spatial choreography; avoid bloated adjective chains.
 - **`[HARD]` Directed Seniority Matrix (`A -> B` ≠ `B -> A`):** Martial brotherhoods (`Senior Brother / Junior Sister` / `师兄` / `사형`) follow **order of entry into the sect**, NOT biological age. Record public-vs-private shifts and betrayal shifts (`Senior Brother` -> full name / hostile pronoun).
@@ -29,7 +29,7 @@ Fantasy and cultivation novels fail primarily through **entity & tier drift acro
 ## 3. Recurring Genre Failure Families & Counter-Examples
 
 1. **Numeric Magnitude Drift (`[HARD]`):** Cultivation lifespans, army counts, auction bids, and spirit-stone treasuries routinely run into `万` (`10^4`) and `亿/億/억` (`10^8` — 100 million, NEVER 1 billion / `billón` / `miliar` / `миллиард` / `milliard` / `अरब`!). Check every large figure!
-2. **Ordinary-Word vs Technique/Realm Polysemy (`Branch B/C`):** Words like *dao/way*, *qi/air*, *realm*, *tribulation*, *core*, *abyss*, or *breakthrough* appear in both technical cultivation senses and ordinary prose — put them in `W4_WATCHLIST` rather than blind global replacement!
+2. **Ordinary-Word vs Technique/Realm Polysemy (`Branch B/C`):** Words like *dao/way*, *qi/air*, *realm*, *tribulation*, *core*, *abyss*, or *breakthrough* appear in both technical cultivation senses and ordinary prose — put them in `Master usage_note` rather than blind global replacement!
 3. **Homophone Traps (`ko` Murim & `zh`):** Hangul-only `화산` (`Mount Hua` vs *volcano*) and `마교` (`Demonic Cult` vs *magic school*), or `zh` `灵气` (ambient spiritual energy) vs `灵器` (spirit-tier artifact) require genre-aware disambiguation.
 4. **Right vs Wrong Pattern:**
    - *Wrong:* Drifting `金丹期` across chapters as `"Golden Core Period"` (Ch. 5) -> `"Gold Pill Stage"` (Ch. 42) -> `"Jindan Realm"` (Ch. 90), and using modern corporate politeness (`Sie` / `Lei` / `해요체` / `tôi – bạn`) for an ancient sect patriarch.

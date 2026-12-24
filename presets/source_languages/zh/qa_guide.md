@@ -50,7 +50,7 @@
   - `[HARD]` Maintain `Cast Gender Block` in `MASTER_GLOSSARY.json`; **never let AI infer gender by stereotype** (aggressive = he, gentle = she — empirically documented failure mode in danmei/webnovel AI studies).
   - `[HARD]` Preserve **`祂`** as an elevated divine pronoun/honorific in target languages that support it (e.g., `Ngài` in `vi`, capitalized `He/It/They` or elevated register in `en`/`ru`/`ar`/`es`), unless the speaker is deliberately blaspheming (`[EXCEPTION]`).
 - **Flat `我 / 你 / 您` into High-Pronoun Targets (`vi`, `ja`, `ko`, `th`, `id`, `ru`, `fr`, `de`, `es`, `ar`, `hi`):**
-  - Chinese `你` hides massive social distance, kinship, sect seniority, and court rank; the shift from `您` to `你` (or vice versa) is a major plot/relationship milestone. Track directed pairs (`A -> B` ≠ `B -> A`) and shift triggers in `CANON_STYLE.md`.
+  - Chinese `你` hides massive social distance, kinship, sect seniority, and court rank; the shift from `您` to `你` (or vice versa) is a major plot/relationship milestone. Track directed pairs (`A -> B` ≠ `B -> A`) and shift triggers in `CAST_RELATIONS.json`.
 - **Relational Titles & Kinship Traps:**
   - `师兄 / 师姐 / 师弟 / 师妹` follow **order of entry into the sect**, NOT biological age!
   - `哥 / 姐` frequently function as social/workplace/romantic/fandom honorifics, not biological siblings.
@@ -65,8 +65,8 @@
 - **Foreign Names in Hanzi Transcription:** Distinguish native Chinese names from phonetic transcriptions of Western/Japanese/Korean/IP names (`亚瑟`, `艾尔`, `克苏鲁`, `莎士比亚`). Apply `proper_noun_strategy_by_source.zh` in the target preset (`pinyin`, `sino_vietnamese`, `palladius`, `teochew/pinyin-thai`, `revised_romanization`/`hanja`, etc.) without forcing Chinese-style romanization onto clearly Western/IP names!
 - **3-Branch Polysemy Discipline (`[HARD]`):**
   - `Branch A` (unambiguous locked terms): apply **longest-match first** so short components (`农场主`, `清风`) never fracture longer compounds (`六道之千手农场主`, `清风明月剑`).
-  - `Branch B` (proper noun + ordinary word: `深渊`, `虚空`, `道`, `灵气`): list in `W4_WATCHLIST` with ordinary-sense notes so literal uses stay lowercase/ordinary.
-  - `Branch C` (1–2 char traps: `影`, `公子`, `有毒`, `高达`, player usernames that are common nouns): NEVER globally lock — track in `W4_WATCHLIST` only.
+  - `Branch B` (proper noun + ordinary word: `深渊`, `虚空`, `道`, `灵气`): list in `Master usage_note` with ordinary-sense notes so literal uses stay lowercase/ordinary.
+  - `Branch C` (1–2 char traps: `影`, `公子`, `有毒`, `高达`, player usernames that are common nouns): NEVER globally lock — track in `Master usage_note` only.
 - **Traditional vs Simplified Conversion Traps:** Never run blind `zh-Hant <-> zh-Hans` character conversion on raw text — one-to-many merges (`发 -> 發/髮`, `后 -> 後/后`, `干 -> 乾/幹/干`, `面 -> 麵/面`, `里 -> 裡/里`, `钟 -> 鐘/鍾`) corrupt proper names and historical titles!
 
 ---
@@ -119,3 +119,5 @@
   - [ ] All `万 / 亿 / W / 成 / 时辰 / 更 / 石` magnitudes audited (`0` `10×` errors).
   - [ ] `Branch B/C` polysemous terms separated from locked `Branch A` compounds (`longest-match first`).
   - [ ] `祂` vs `他/她/它` verified against `Cast Gender Block` and deity list; `差点没` / `不是…而是` / hedging intact.
+
+Check the period for `里` (about 0.5 km in modern usage) and `时辰` (two hours). Distinguish `1万` (10,000), `1亿` (100,000,000) and `10亿` (1,000,000,000).

@@ -4,7 +4,7 @@
 Implements 5 deterministic sensors:
   S01_ENTRYPOINT             UTF-8 entry point and thin bridges
   S02_BRIDGE_SYNC_0_SYMLINK  0 symlinks/junctions (3.11-safe), 0 case collisions, bridge parity
-  S03_NO_SHADOWING           Exactly 7 untw-* skills at root .agents/skills/, 0 global shadowing
+  S03_NO_SHADOWING           Exactly two artwork skills at root .agents/skills/, 0 global shadowing
   S04_SURFACE_GUARD          harness_surfaces.json, THIRD_PARTY_NOTICES.json SPDX allowlist,
                              0 nested conflicting LICENSE*/COPYING*/NOTICE*, 0 >=3.12-only AST APIs
   S05_ZERO_STUBS_AND_LEAKS   Zero stubs, zero private/legacy/personal-path leaks on filenames & contents,
@@ -91,12 +91,6 @@ EXPECTED_STRICT_SKILLS = frozenset(
     {
         "untw-asset-localization",
         "untw-scene-illustrator",
-        "untw-source",
-        "untw-terminology",
-        "untw-direct-translate",
-        "untw-reader-qa",
-        "untw-file-integrity",
-        "untw-lesson-repair",
     }
 )
 
@@ -259,7 +253,11 @@ def run_lint(repo_root: Path, *, strict: bool, scan_archives: list[Path] | None 
         errors.append("S03_NO_SHADOWING: forbidden core/.agents/skills/ directory exists")
     skills_dir = repo_root / ".agents" / "skills"
     if skills_dir.is_dir():
-        found_skills = {p.name for p in skills_dir.iterdir() if p.is_dir()}
+        # v1.5.13 retires managed files only. Its six empty directories are inert.
+        retired = {"untw-" + key for key in ("direct-translate", "file-integrity",
+                   "lesson-repair", "reader-qa", "source", "terminology")}
+        found_skills = {p.name for p in skills_dir.iterdir() if p.is_dir()
+                        and (p.name not in retired or is_reparse_or_symlink(p) or any(p.iterdir()))}
         for sk in sorted(found_skills):
             if sk in SHADOW_GLOBAL_SKILLS:
                 errors.append(f"S03_NO_SHADOWING: forbidden shadowed global skill {sk!r}")
@@ -280,6 +278,29 @@ def run_lint(repo_root: Path, *, strict: bool, scan_archives: list[Path] | None 
             )
     elif strict:
         errors.append("S03_NO_SHADOWING: missing root .agents/skills/ directory")
+
+    if strict:
+        stages = {"NEW", "W1_SOURCE", "W2_TERMINOLOGY", "W3_DIRECT_TRANSLATION",
+                  "W4_READER_QA", "W5_CORRECTION_EXPORT", "W6_LEARNING"}
+        roles = {"w1-source-auditor", "w2-glossary-miner", "w3-chunk-translator",
+                 "w4-chunk-semantic-reviewer", "w4-failure-family-hunter", "independent-qa-reviewer"}
+        for folder, stems in (("stages", stages), ("subagents", roles)):
+            folder_path = repo_root / "core" / "workflow" / folder
+            expected = {stem + ".md" for stem in stems}
+            actual = {p.name for p in folder_path.glob("*.md") if p.is_file() and p.stat().st_size}
+            if actual != expected:
+                errors.append(f"S01_ENTRYPOINT: expected {sorted(expected)} in {folder}, got {sorted(actual)}")
+        if agents_md.is_file():
+            for stage in stages:
+                target = f"core/workflow/stages/{stage}.md"
+                if f"]({target})" not in entry:
+                    errors.append(f"S01_ENTRYPOINT: missing stage route {target}")
+            for name in EXPECTED_STRICT_SKILLS:
+                target = f".agents/skills/{name}/SKILL.md"
+                if f"]({target})" not in entry:
+                    errors.append(f"S03_NO_SHADOWING: missing artwork route {target}")
+            if "[`/clean-source`](core/workflow/stages/W1_SOURCE.md)" not in entry:
+                errors.append("S01_ENTRYPOINT: missing standalone W1 clean-source route")
 
     # S04: Surface guard, license/SPDX compliance, nested LICENSE* guard, Python 3.11 AST check
     surfaces_file = repo_root / "harness_surfaces.json"

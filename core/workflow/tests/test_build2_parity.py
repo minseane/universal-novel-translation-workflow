@@ -78,6 +78,7 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
                     "change_history": [],
                     "remark": remark,
                 }
+            mg["schema_version"] = 1  # Historical authority fields in this fixture
             mg["terms"] = [
                 _uterm("T1", "天剑", "Thiên Kiếm", "entity.item", "global", 1, "Line1\nPipe|Cell"),
                 _uterm("T2", "天剑宗", "Tông Môn Huyền Kiếm", "entity.org", "global", 1),
@@ -285,7 +286,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.5.13")
+        self.assertEqual(pyp["project"]["version"], "2.0.0")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)

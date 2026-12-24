@@ -21,7 +21,7 @@
 ## 2. `一人称`, `役割語` (Role Language) & `敬語` Matrix (`[HARD]`)
 
 Japanese readers expect **sharp, distinct character voices** encoded through first-person pronouns, sentence endings, and politeness registers — failing this makes translated fiction feel lifeless and "translated" (`翻訳調`):
-- **Lock Each Character's `一人称` & `語尾` in `CANON_STYLE.md`:**
+- **Lock Each Character's `一人称` & `語尾` in `voice` in Master:**
   - Protagonist/males: `俺` (rough/casual), `僕` (gentle/youthful), `私` (formal/composed), `わし` (elder), `余` (monarch/deity).
   - Females: `私` (neutral/elegant), `あたし` (lively/casual), `わたくし` (noble/lady).
   - `[HARD]` **NEVER let a character randomly drift between `俺` and `僕` or `私`** unless shifting deliberately between public/formal and private/relaxed speech (`Shift Trigger`)!

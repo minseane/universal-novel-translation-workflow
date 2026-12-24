@@ -67,3 +67,5 @@ Use verified export paths directly. Check links and ZIP contents. Local export g
 Match the chapter scope and accepted Reader to the relevant export or publishing section of CLI_INTERFACE.md.
 
 Export and narrow fixes need no QA. Use one QA for broad semantic changes. Verify actual coverage with examples to change and to preserve.
+
+Small edits and TXT, Hako or EPUB re-exports on v1 use the approved snapshot directly. Do not prompt for migration or create CAST. For a correction involving two meanings, consult W2 on that distinction and return to the requested sentence. Assign independent review for broad meaning changes.

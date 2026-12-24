@@ -153,6 +153,7 @@ class TestV110R15Regressions(unittest.TestCase):
             )
             nd = ws / "novels" / "f_demo"
             mg = c.load_json_validated(nd / "MASTER_GLOSSARY.json", "MASTER_GLOSSARY")
+            mg["schema_version"] = 1  # Historical authority fields in this fixture
             mg["terms"] = [
                 _term("T1", "青云", "Thanh Vân", sense_meaning="mây xanh", negative_guards=["chỉ dùng cho tên tông môn"]),
                 _term("T2", "青云宗长老", "Trưởng Lão Thanh Vân Tông", lock="ceo_lock", variants=["青云长老"]),

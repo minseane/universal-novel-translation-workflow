@@ -23,7 +23,7 @@
 - **`[HARD]` Lock Period-Accurate Offices & Peerage in `MASTER_GLOSSARY.json`:**
   - Verify era-specific civil offices, military ranks, noble peerage ladders (`Duke / Marquess / Count / Viscount / Baron` or dynasty-specific offices), harem/consort tiers, and legitimate-vs-concubine status (`primary wife / consort / concubine / legitimate heir / illegitimate child`).
   - **NEVER mix institutions from different dynasties or centuries** unless the author explicitly built an alternate-history composite!
-  - In T–V/honorific-capable target languages (`de` `Ihr`, `it` `Voi`, `ko` `하오체/하십시오체`, `vi` `Trẫm/Thần/Hạ quan/Mạt tướng/Bản cung/Thần thiếp`, `th` `ราชาศัพท์`, `ja` `余/某/殿`), enforce strict rank asymmetry (`A -> B` ≠ `B -> A`) — a single misranked pronoun breaks court hierarchy!
+  - Track rank asymmetry in both directions. Compare court, battlefield and private address using the selected target preset.
 - **Courtesy Names vs Given Names & Era Names:** Respect naming taboos (addressing peers by courtesy name `字`, superiors by title, subordinates/enemies by bare given name); do NOT "correct" fictionalized historical dates or timelines in body prose!
 
 ---

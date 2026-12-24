@@ -9,14 +9,13 @@ from typing import Any
 from core.workflow.adapters._base import (
     BaseAdapter,
     _term_aliases,
-    active_projected_terms,
+    app_guidance,
+    app_terms,
+    verify_app_gender,
     retention_tokens_for,
     post_targets,
     post_conflict,
-    build_cast_block,
     build_target_language_guidance,
-    contextual_notes,
-    scene_readable_terms,
     verify_cast_block,
     verify_context,
     verify_projected_glossary_semantics,
@@ -46,10 +45,7 @@ class AiNieeAdapter(BaseAdapter):
         dest_src = out_dir / "SOURCE_CLEAN.txt"
         dest_src.write_bytes(src_bytes)
 
-        raw_terms = master_glossary.get("terms") or []
-        terms = active_projected_terms(raw_terms, source_text=src_text, include_branch_c=False)
-        readable_terms = scene_readable_terms(raw_terms, source_text=src_text)
-        notes = list(contextual_notes(readable_terms))
+        terms, notes, cast_block = app_guidance(master_glossary, src_text)
         clean_style = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
         context_block = (
             "Use the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
@@ -95,7 +91,7 @@ class AiNieeAdapter(BaseAdapter):
                         }
                     )
 
-        for t in readable_terms:
+        for t in app_terms(master_glossary, src_text)[1]:
             neg_guards = [str(ng).strip() for ng in (t.get("negative_guards") or []) if isinstance(ng, str) and ng.strip()]
             if neg_guards:
                 guard_notes.append(f"- `{t['source']}` → `{t['target']}`: do not force on {', '.join(f'`{g}`' for g in neg_guards)}")
@@ -114,7 +110,6 @@ class AiNieeAdapter(BaseAdapter):
         ):
             files[key].write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-        cast_block = build_cast_block(raw_terms, source_text=src_text)
         target_guidance = build_target_language_guidance(novel_profile)
         guard_block = ""
         if guard_notes:
@@ -189,6 +184,8 @@ class AiNieeAdapter(BaseAdapter):
         src_text = src_bytes.decode("utf-8", errors="strict")
         projected_pairs = [(row["src"], row["dst"]) for row in parsed_tables.get("prompt_dictionary.json", [])]
         brief_path = delivery_dir / "TRANSLATOR_BRIEF.md"
+        errors.extend(verify_app_gender(master_glossary, src_text,
+            ((row["src"], row["info"].partition("gender=")[2].split(",", 1)[0]) for row in parsed_tables["prompt_dictionary.json"])))
         errors.extend(verify_context(brief_path, master_glossary, src_text))
         errors.extend(verify_target_language_guidance(brief_path, novel_profile))
         errors.extend(verify_cast_block(brief_path, master_glossary, src_text))
@@ -208,7 +205,9 @@ class AiNieeAdapter(BaseAdapter):
         approved_post: set[tuple[str, str]] = set()
         locked_targets = post_targets(master_glossary)
         locked_sources: set[str] = set()
-        for t in master_glossary.get("terms") or []:
+        post_terms = (app_terms(master_glossary, src_text)[0] if master_glossary.get("schema_version") == 2
+                      else master_glossary.get("terms") or [])
+        for t in post_terms:
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
             tgt = str(t.get("target", ""))

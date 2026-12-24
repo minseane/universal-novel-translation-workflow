@@ -23,7 +23,7 @@ French typography has strict non-breaking spacing (`espace insécable`) rules th
 
 ## 2. Pronouns (`tu / vous`), Narrative Tense Lock (`passé simple`) & Inflection (`[HARD]`)
 
-- **Directed `tu` / `vous` Matrix (`[HARD]`):** Lock every character pair (`A -> B` ≠ `B -> A`) in `CANON_STYLE.md` — **tutoiement (`tu`)** vs **vouvoiement (`vous`)** carries immense emotional and social weight in French! Compare the same direction across scenes. A formal request and a private invitation can both use `vous` (« Pourriez-vous patienter ? » then « Vous venez ? »). Dropping from `vous` to `tu` (`passer au tutoiement`) is a major narrative milestone that MUST be preserved accurately.
+- **Directed `tu` / `vous` Matrix (`[HARD]`):** Lock every character pair (`A -> B` ≠ `B -> A`) in `CAST_RELATIONS.json` — **tutoiement (`tu`)** vs **vouvoiement (`vous`)** carries immense emotional and social weight in French! Compare the same direction across scenes. A formal request and a private invitation can both use `vous` (« Pourriez-vous patienter ? » then « Vous venez ? »). Dropping from `vous` to `tu` (`passer au tutoiement`) is a major narrative milestone that MUST be preserved accurately.
 - **`[STYLE_OPTION]` Narrative Past Tense Lock (CRITICAL French Literary Choice!):**
   - **`passé simple` + `imparfait`** (`Il ouvrit la porte. La pluie tombait.`): One standard literary option for third-person novels, fantasy, xianxia, historical, and literary fiction.
   - **`passé composé` + `imparfait`** (`J'ai ouvert la porte.`) or **literary present (`présent de narration`)**: Equally valid literary options for contemporary first-person urban/YA/light novels or immediate suspense voices.

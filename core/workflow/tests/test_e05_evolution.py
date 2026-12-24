@@ -95,6 +95,7 @@ def _seed_batch(
     _write_json(nd / "NOVEL_PROFILE.json", prof)
 
     mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
+    mg["schema_version"] = 1  # Historical authority fields in this fixture
     mg["terms"] = terms if terms is not None else [
         _make_term("T1", "林青", "Lin Qing", gender="male", scope="global"),
         _make_term("T2", "星澜殿", "Starwave Hall", category="entity.location", gender="unknown", scope="arc"),

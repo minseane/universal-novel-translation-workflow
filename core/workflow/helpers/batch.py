@@ -169,36 +169,16 @@ def _dump_compact_json_bytes(obj: Any) -> bytes:
     return (json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
 
 
-def _dump_one_record_per_line_json_bytes(doc: dict[str, Any], *, max_line_bytes: int = 1024) -> bytes:
-    """Emit valid strict JSON with compact 1-record-per-line list elements (lines <= max_line_bytes UTF-8)."""
-    lines: list[str] = ["{"]
-    items = list(doc.items())
-    for idx, (k, v) in enumerate(items):
-        comma = "," if idx < len(items) - 1 else ""
-        k_json = json.dumps(k, ensure_ascii=False, allow_nan=False)
-        if isinstance(v, list) and v and all(isinstance(el, dict) for el in v):
-            lines.append(f"  {k_json}: [")
-            for j, el in enumerate(v):
-                el_comma = "," if j < len(v) - 1 else ""
-                one_ln = "    " + json.dumps(el, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + el_comma
-                if len(one_ln.encode("utf-8")) <= max_line_bytes:
-                    lines.append(one_ln)
-                else:
-                    pretty_el = json.dumps(el, ensure_ascii=False, indent=2, allow_nan=False).splitlines()
-                    for pi, pln in enumerate(pretty_el):
-                        suf = el_comma if pi == len(pretty_el) - 1 else ""
-                        lines.append("    " + pln + suf)
-            lines.append(f"  ]{comma}")
-        else:
-            one_kv = f"  {k_json}: " + json.dumps(v, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + comma
-            if len(one_kv.encode("utf-8")) <= max_line_bytes:
-                lines.append(one_kv)
-            else:
-                pretty_v = json.dumps(v, ensure_ascii=False, indent=2, allow_nan=False).splitlines()
-                lines.append(f"  {k_json}: " + pretty_v[0])
-                for pi, pln in enumerate(pretty_v[1:], 1):
-                    suf = comma if pi == len(pretty_v) - 1 else ""
-                    lines.append("  " + pln + suf)
+def _dump_one_record_per_line_json_bytes(doc):
+    """Strict JSON. Each record stays on one physical line, even for long notes."""
+    def encode(value):
+        return json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+    lines = ["{"]
+    for i,(k,v) in enumerate(doc.items()):
+        body = encode(v)
+        if isinstance(v,list) and v:
+            body = "[\n    " + ",\n    ".join(map(encode,v)) + "\n  ]"
+        lines.append("  "+encode(k)+": "+body+("," if i+1<len(doc) else ""))
     lines.append("}")
     return ("\n".join(lines) + "\n").encode("utf-8")
 
@@ -719,6 +699,8 @@ def cmd_init_novel(args: Any, workspace: Path) -> dict[str, Any]:
         mg["terms"] = []
         c.atomic_write_json(stage_dir / "MASTER_GLOSSARY.json", mg, allowed_root=novels_root)
 
+        cast = c.read_json_file(stage_dir / "CAST_RELATIONS.json")
+        c.atomic_write_json(stage_dir / "CAST_RELATIONS.json", dict(cast, novel_id=novel_id), allowed_root=novels_root)
         os.rename(stage_dir, target_dir)
     except Exception:
         if stage_dir.exists():
@@ -2397,10 +2379,12 @@ def cmd_resume(workspace,args):
             or any(x.get("status") != "validated" for x in chunks) or "staging/W4.txt" in actual):
         reads.insert(0, "BATCH_STATE.json")
     result["must_read"] = reads
-    if (getattr(args, "json", False) and not getattr(args, "verbose", False)
-            and "RAW0.txt" in actual and chunks
-            and all(isinstance(chunk, dict) and chunk.get("status") == "validated" for chunk in chunks)):
-        result.update(chunk_count=len(chunks), validated_count=len(chunks), pending_intents=len(pending))
+    if (getattr(args,"json",False) and not getattr(args,"verbose",False) and chunks and
+            (state.get("stage") or "RAW0.txt" in actual and all(x.get("status")=="validated" for x in chunks))):
+        unfinished = [x["chunk_id"] for x in chunks if x.get("status")!="validated"]
+        result.update(chunk_count=len(chunks),validated_count=len(chunks)-len(unfinished),pending_intents=len(pending))
+        if unfinished:
+            result["unfinished_chunks"] = unfinished
     else:
         result["chunks"] = chunks
     return result
@@ -2731,6 +2715,9 @@ def _brief(nd,bd,state):
     """Prefer explicit delivery. Don't resolve ambiguities by timestamp."""
     canon = "\n".join(RULE_TAG_STRIP_RE.sub("",line) for line in active_style_lines(cm.read_utf8_strict(nd/"CANON_STYLE.md")))
     name = state.get("delivery_id")
+    if state.get("w3_adapter")=="agent_direct" and not state.get("delivery_files") and (
+            not name or state.get("w2_verified")) and cm.read_json_file(nd/"MASTER_GLOSSARY.json").get("schema_version")==2:
+        return canon
     if name:
         folder = cm.assert_no_junction_escape(bd/"deliveries"/cm.validate_safe_id(name,"delivery"),bd)
         roots = [folder]
@@ -2784,7 +2771,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None):
     for term in hits:
         label = " | ".join(v for v in forms(term) if not compact or present(v,text))
         mode = term.get("decision_status","approved")
-        meta = [str(term[k]) for k in ("canonical_id","scope","gender","remark","nicknames","ordinary_senses_note","witness","source_context_short","condition","context_condition","pronouns","address_notes") if term.get(k)]
+        meta = [str(term[k]) for k in ("canonical_id","scope","gender","remark","nicknames","ordinary_senses_note","witness","source_context_short","condition","context_condition","pronouns","address_notes","voice","usage_note") if term.get(k)]
         linked = [(i,item) for i,item in enumerate(watches) if watch_matches_term(item, term)]
         for i,item in linked:
             seen.add(i)
@@ -2800,11 +2787,13 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None):
             if compact:
                 term = compact_term(term)
             hidden = ("global","unknown")
-            meta = [str(term[k]) for k in ("gender","scope","remark","nicknames","ordinary_senses_note","source_context_short","pronouns","address_notes")
+            meta = [str(term[k]) for k in ("gender","scope","remark","nicknames","ordinary_senses_note","source_context_short","pronouns","address_notes","voice","usage_note")
                     if term.get(k) and (k not in ("gender","scope") or term[k] not in hidden)]
             if term.get("canonical_id") and has_unresolved_remark(term.get("remark")):
                 meta.insert(0, term["canonical_id"])
             mode = ""
+        if term.get("locked"):
+            meta.append("CEO_LOCK")
         meta = list(dict.fromkeys(re.sub(r"\s*\| Prior: Migrated from [^|\n·;]+$", "",v).strip()
                                   for v in [*meta,*sense_notes(term)]))
         lead = "only in the intended sense →" if conditional else "→"
@@ -2816,6 +2805,31 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None):
                         f"{item.get('remark','')} {item.get('ordinary_senses_note','')} {item.get('condition') or item.get('context_condition','')} {item.get('witness','')} {item.get('source_context_short','')}")
             seen.add(i)
     return rows,len(hits),len(seen)
+
+
+def _authority(nd):
+    from core.workflow.helpers.terms import validate_master
+    doc = cm.read_json_file(cm.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json",nd))
+    if doc.get("schema_version")==2:
+        errors = validate_master(nd.parent.parent, nd, doc)
+        if errors:
+            raise cm.UNTWError(cm.EXIT_USAGE,"INVALID_AUTHORITY",str(errors[:3]))
+    return doc
+
+
+def _cast_lines(nd,master,state,chapters,text,parts,first_line=1,profile=None,tail=""):
+    from core.workflow.helpers.terms import relations_for
+    if master.get("schema_version")!=2:
+        return []
+    first = chapters[0]
+    if first-1 in parts:
+        tail = parts[first-1].raw_bytes.decode()[-1600:]
+    elif profile is not None and first > 1 and first_line == 1:
+        tail = _previous(nd,profile,state,first)
+    if first_line>1:
+        tail = (tail + b"".join(parts[first].raw_bytes.splitlines(True)[:first_line-1]).decode())[-1600:]
+    rows = relations_for(nd,master["terms"],state.get("edition_id"),chapters,text,tail)
+    return ["CAST " + json.dumps(r,ensure_ascii=False,separators=(",",":")) for r in rows]
 
 
 def _watch(bd):
@@ -2857,9 +2871,10 @@ def cmd_slice_window(workspace,args):
         cm.atomic_write_bytes(out/"window.json",data,expected_before=None)
         snapshot["read_parts"] = cm.read_parts(out, cm.scene_text(pack).encode())
         return dict(out=str(out/"window.json"),chapters=order,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
-    terms = cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"]
+    master = _authority(nd)
+    terms = master["terms"]
     records = scoped_notes(cm.read_negative_keep(workspace,nd),state,wanted)
-    watch = state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
+    watch = [] if master.get("schema_version")==2 else state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
     for n in wanted:
         s = src[n]
         row = rows[n] = dict(source=s.raw_bytes.decode(),source_line=s.start_line)
@@ -2869,6 +2884,8 @@ def cmd_slice_window(workspace,args):
                        protected=cm.protected_spans(records,part))
         context = list(review_terms(terms,state.get("edition_id"),n)) if w4 else project(terms,state.get("edition_id"),[n])
         row["terms"] = _window_glossary(context,watch,row["source"],compact=True,debt=debt)[0]
+        prior = _previous(nd,profile,state,n) if n-1 not in src else ""
+        row["terms"].extend(_cast_lines(nd,master,state,[n],row["source"],src,tail=prior))
         if w4:
             names = target_context(context, row["target"], profile)
             for term in context:
@@ -2884,7 +2901,7 @@ def cmd_slice_window(workspace,args):
             if n-1 in src:
                 row["context_only"] = src[n-1].raw_bytes.decode()[-1600:]
             else:
-                row["context_only"] = _previous(nd,profile,state,n)
+                row["context_only"] = prior
     def paths():
         for root in (bd,bd/"staging",nd):
             for name in ("w3_newterms_merged.json","W1_NOTES.md","DOMAIN_ERRORS_AND_LORE.md"):
@@ -2906,6 +2923,8 @@ def cmd_slice_window(workspace,args):
         for row in rows.values():
             row["terms"] = [shared.get(v,v) for v in row["terms"]]
     pack["chapters"] = pack.pop("chapters")
+    if debt:
+        pack["legacy_verify_ids"] = sorted(debt)
     if args.radar:
         data = _radar_rows(cm.check_input_path(args.radar, workspace, novel_id=nd.name))
         pack["radar"] = [r for r in data if r.get("chapter_id") in wanted or r.get("chapter_id") is None]
@@ -2918,9 +2937,158 @@ def cmd_slice_window(workspace,args):
     return dict(out=str(out/"window.json"),chapters=wanted,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
 
 
+
+def cmd_migrate_novel(workspace,args):
+    """Migrate one selected novel. The verified archive retains the exact v1 snapshots."""
+    import io, zipfile
+    from core.workflow.helpers.terms import sparse, validate_master, next_id
+    from core.workflow.adapters._base import watch_matches_term
+
+    nd = cm.get_novel_dir(workspace,args.novel)
+    def require(ok, message):
+        if not ok:
+            raise cm.UNTWError(cm.EXIT_CONFLICT,"MIGRATION_REVIEW",str(message))
+
+    def member(rel):
+        return cm.assert_no_junction_escape(nd/rel,nd)
+
+    with cm.novel_commit_lock(nd) if args.apply else contextlib.nullcontext():
+        mp = member("MASTER_GLOSSARY.json")
+        cp = member("CAST_RELATIONS.json")
+        doc = cm.read_json_file(mp)
+        require(doc.get("novel_id")==nd.name,mp)
+        if doc.get("schema_version")==2:
+            errors = validate_master(workspace, nd, doc)
+            require(not errors,errors[:3])
+            return dict(status="NOOP",novel_id=nd.name,written=False)
+        require(doc.get("schema_version")==1 and not os.path.lexists(cp),"Expected v1 with no independent CAST")
+        files = {member(k):None for k in ("MASTER_GLOSSARY.json","CANON_STYLE.md","DOMAIN_ERRORS_AND_LORE.md","NOVEL_PROFILE.json")}
+        before = {p:cm.read_bytes_strict(p) for p in files}
+        require(cm.read_json_file(mp)==doc,"Master changed while reading")
+        raw = doc["terms"]
+        terms = live_glossary(doc)["terms"]
+        for old,t in zip(raw,terms):
+            if old.get("authority_tier")=="ceo_locked" or old.get("target_lock")=="ceo_lock":
+                t["locked"] = True
+            if t.get("decision_status","").startswith("branch_"):
+                note = t.get("remark") or t.get("source_context_short")
+                if note:
+                    t["usage_note"] = note
+                    if t.get("remark")==note:
+                        t.pop("remark")
+        result = dict(status="PREVIEW",novel_id=nd.name,source_terms=len(raw),
+                      locked=sum(bool(t.get("locked")) for t in terms),written=False)
+        changes, history, review = {}, [], []
+        for bd in sorted(member("batches").iterdir()) if member("batches").is_dir() else ():
+            bp = member(bd/"BATCH_STATE.json")
+            if not bp.is_file():
+                continue
+            state = cm.read_json_file(bp)
+            require(state.get("novel_id")==nd.name and state.get("batch_id")==bd.name,bp)
+            watches = state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
+            history.extend((state["batch_id"],w) for w in watches)
+            if state.get("stage") not in ("W2","W3"):
+                continue
+            require(not state.get("w3_chunks") and not (bd/"RAW0.txt").exists(),
+                    f"Finish assigned chunks or reconcile the delivery first: {bd.name}")
+            if state.get("delivery_id") or state.get("delivery_files"):
+                pins = state.get("delivery_files",{})
+                require(state.get("w3_adapter")=="agent_direct" and state.get("delivery_id")=="w2_tbl_preview"
+                        and set(pins)=={"SOURCE_CLEAN.txt","STYLE.yaml","BATCH_GLOSSARY.json"}
+                        and pins["SOURCE_CLEAN.txt"]==state.get("source_clean_sha"),"Previously issued delivery: "+bd.name)
+                for k,digest in pins.items():
+                    path = member(bd/k if k=="SOURCE_CLEAN.txt" else bd/"deliveries"/k)
+                    require(cm.sha256_file(path)==digest,"Changed preview: "+k)
+                state.pop("delivery_files")
+                state.pop("delivery_id")
+                result["detached_preview"] = bd.name
+            if watches:
+                ch = state["active_chapters"]
+                for w0 in normalize_watch(watches,strict=True):
+                    hits = [t for t in terms if watch_matches_term(w0,t)]
+                    note = w0["ordinary_senses_note"]
+                    wanted = w0["expected_target"]
+                    src = w0["term_source"]
+                    if len(note)==240:
+                        review.append(dict(source=src,check="note boundary"))
+                    if not hits:
+                        require(w0["branch"]=="C","Reconcile unbound B: "+src)
+                        terms.append(dict(canonical_id=next_id(terms,nd.name),source=src,
+                                          source_variants=w0.get("source_variants",[]),target=wanted,
+                                          decision_status="branch_c_watchlist",category="term.general",scope="arc",
+                                          usage_note=note,provenance=bd.name,uses=[dict(edition_id=state["edition_id"],
+                                          from_chapter=min(ch),through_chapter=max(ch),target=wanted)]))
+                    else:
+                        require(len(hits)==1,"Resolve ambiguous identity: "+src)
+                        term = hits[0]
+                        if wanted!=term["target"] or note not in term.get("usage_note",""):
+                            review.append(dict(source=src,id=term["canonical_id"],check="compare historical decision"))
+                            rule = dict(edition_id=state["edition_id"],from_chapter=min(ch),through_chapter=max(ch),
+                                        condition=note,target=wanted)
+                            if rule not in term.get("uses",[]):
+                                require(not term.get("locked"),"Locked: "+term["canonical_id"])
+                                term.setdefault("uses",[]).append(rule)
+            if "w4_watchlist" in state or bd.name==result.get("detached_preview"):
+                before[bp]=cm.read_bytes_strict(bp)
+                state.pop("w4_watchlist",None)
+                changes[bp]=cm.dump_json_bytes(state)
+        result.update(watch_count=len(history),added=len(terms)-len(raw),review=review)
+        patch = cm.read_json_file(cm.check_input_path(args.patch_file,workspace,novel_id=nd.name)) if args.patch_file else {}
+        require(isinstance(patch,dict) and set(patch)<={"terms","relations","canon_style","domain_errors","profile_notes"},"Unexpected patch fields")
+        known = {t["canonical_id"]:t for t in terms}
+        changed = set()
+        for row in patch.get("terms",[]):
+            require(isinstance(row,dict) and set(row)<={"canonical_id","voice","usage_note","uses","senses"},"Invalid term correction")
+            key = row.get("canonical_id")
+            require(key in known and key not in changed,key)
+            changed.add(key)
+            require(not known[key].get("locked") or not ({"uses","senses"} & row.keys()),"Locked: "+key)
+            known[key].update(row)
+        cast = dict(schema_version=1,novel_id=nd.name,relations=patch.get("relations",[]))
+        dest = dict(doc,schema_version=2,updated_at=cm.utc_now_iso(),terms=[sparse(t) for t in terms])
+        issues = validate_master(workspace,nd,dest,cast=cast)
+        changes[mp] = _dump_one_record_per_line_json_bytes(dest)
+        changes[cp] = _dump_one_record_per_line_json_bytes(cast)
+        for field,filename in (("canon_style","CANON_STYLE.md"),("domain_errors","DOMAIN_ERRORS_AND_LORE.md")):
+            if field in patch:
+                require(isinstance(patch[field],str) and patch[field].strip(),field)
+                changes[member(filename)]=patch[field].encode("utf-8")
+        if "profile_notes" in patch:
+            pp = member("NOVEL_PROFILE.json")
+            require(isinstance(patch["profile_notes"],str),"Invalid profile notes")
+            changes[pp]=cm.dump_json_bytes(dict(cm.read_json_file(pp),notes=patch["profile_notes"]))
+        style = member("CANON_STYLE.md")
+        result.update(issues=issues,master_bytes=len(changes[mp]),cast_count=len(cast["relations"]),
+                      canon_bytes=len(changes.get(style,before[style])),qa_required=True)
+        if not args.apply:
+            return result
+        require(not issues,issues[:10])
+        # Write and read back one immutable copy before touching the working files.
+        archive = member("history/migration_v1_"+cm.sha256_bytes(before[mp])[:16]+".zip")
+        archive.parent.mkdir(parents=True,exist_ok=True)
+        if not archive.exists():
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_DEFLATED) as z:
+                for p,data in before.items():
+                    z.writestr(p.relative_to(nd).as_posix(),data)
+            cm.atomic_write_bytes(archive,buf.getvalue(),allowed_root=nd,expected_before=None)
+        with zipfile.ZipFile(io.BytesIO(cm.read_bytes_strict(archive))) as z:
+            require(len(z.namelist())==len(before) and all(
+                z.read(p.relative_to(nd).as_posix())==data for p,data in before.items()),"Backup mismatch")
+        expected = {p:cm.sha256_bytes(data) for p,data in before.items()}
+        expected[cp] = None
+        cm.commit_files(nd,nd/"history",operation="migrate_novel",targets=list(changes.items()),expected_before=expected)
+        require(all(cm.read_bytes_strict(p)==data for p,data in changes.items()),"Migration readback mismatch")
+        result.update(status="REVIEW",written=True,backup=str(archive),backup_sha256=cm.sha256_file(archive))
+        return result
+
+
 def cmd_reduce_staging(workspace,args):
     bd = cm.get_batch_dir(cm.get_novel_dir(workspace,args.novel),args.batch)
     rows, unresolved, seen = [], [], {}
+    emit = getattr(args,"emit_2b_packs",False)
+    if emit and args.stage!="w2":
+        raise cm.UNTWError(cm.EXIT_USAGE,"W2_ONLY","Research packs require --stage w2")
     research = {}
     for filename in args.inputs:
         file = cm.check_input_path(filename, workspace, novel_id=args.novel)
@@ -2951,7 +3119,7 @@ def cmd_reduce_staging(workspace,args):
                     missing = []
                     if (row["op"] == "watchlist" or any(obj.get("branch") in ("B", "C") for obj in (row, term))):
                         if not any(isinstance(obj.get(k), str) and obj[k].strip() for obj in (row, term)
-                                   for k in ("ordinary_senses_note", "condition", "context_condition")):
+                                   for k in ("ordinary_senses_note", "condition", "context_condition", "usage_note")):
                             missing.append("ordinary_senses_note")
                     if row["op"] == "adjust_master" and not any(
                             isinstance(obj.get("canonical_id"), str) and obj["canonical_id"].strip() for obj in (row, term)):
@@ -2971,8 +3139,25 @@ def cmd_reduce_staging(workspace,args):
             raise cm.UNTWError(cm.EXIT_USAGE,"MISSING_OUTPUT","Supply --out")
         out = cm.new_output(args.out,bd/"staging",workspace,novel_id=args.novel)
         cm.atomic_write_bytes(out,cm.dump_jsonl_bytes(rows),expected_before=None)
-    return dict(status="REVIEW" if unresolved else "OK",resolve_first=unresolved,items=len(rows),written=not args.check_only,
-                **({"research_groups":[dict(root=k[0],rows=v) for k,v in research.items()]} if args.stage=="w2" else {}))
+    result = dict(status="REVIEW" if unresolved else "OK",resolve_first=unresolved,
+                  items=len(rows),written=not args.check_only)
+    if emit:
+        roots = {}
+        for key,indices in research.items():
+            roots.setdefault(key[0],[]).extend(indices)
+        def category(root):
+            row = rows[roots[root][0]-1]
+            return str(row.get("term",row).get("category") or "")
+        groups = [dict(root=k,rows=sorted(set(roots[k]))) for k in sorted(roots,key=category)]
+        result["research_packs"] = [groups[i:i+65] for i in range(0,len(groups),65)]
+        result["root_count"] = len(groups)
+        if not args.check_only:
+            result["rows_file"] = str(out)
+            result["resolve_first"] = [dict(file=item["file"],row=rows.index(item["unknown"])+1)
+                                       if "unknown" in item else item for item in unresolved]
+    elif args.stage=="w2":
+        result["research_groups"] = [dict(root=k[0],rows=v) for k,v in research.items()]
+    return result
 
 
 
@@ -2982,7 +3167,11 @@ def resolve_w2_material(novel_dir,batch_dir,bs_doc,*,historical=False):
     from core.workflow.adapters._base import _term_aliases as forms
     src = cm.read_bytes_strict(batch_dir/"SOURCE_CLEAN.txt")
     master = cm.read_json_file(novel_dir/"MASTER_GLOSSARY.json")
-    terms = active_projected_terms(project(master["terms"],bs_doc.get("edition_id"),bs_doc.get("active_chapters")), source_text=src.decode(), include_branch_c=True)
+    texts = None
+    if master.get("schema_version")==2:
+        profile = cm.load_novel_profile(novel_dir.parent.parent,novel_dir)
+        texts = {n:p.raw_bytes.decode() for n,p in cm.indexed_chapters(src,profile,"source").items()}
+    terms = active_projected_terms(project(master["terms"],bs_doc.get("edition_id"),bs_doc.get("active_chapters"),texts=texts), source_text=src.decode(), include_branch_c=True)
     values = [dict(row,source="|".join(forms(row))) for row in terms]
     return {"SOURCE_CLEAN.txt":src, "BATCH_GLOSSARY.json":cm.dump_json_bytes({"terms":values})}, "current_project"
 
@@ -2998,7 +3187,7 @@ def cmd_switch_w3_lane(workspace,args):
         if (bd/"RAW0.txt").exists():
             raise cm.UNTWError(cm.EXIT_CONFLICT,"RAW0_ALREADY_BOUND","Keep the received translation")
         if state.get("w3_adapter")!=adapter or state.get("w3_lane")!=args.lane:
-            for key in ("delivery_id","delivery_files","w3_merged_sha"):
+            for key in ("delivery_id","delivery_files","w3_merged_sha","w2_verified"):
                 state.pop(key,None)
             state.update(w3_lane=args.lane,w3_adapter=adapter,updated_at=cm.utc_now_iso())
             cm.atomic_write_json(bd/"BATCH_STATE.json",state)
@@ -3062,9 +3251,15 @@ def _context(parts,nd,bd,profile,state,chunk,prior_id=None,style=None):
 
 def _direct_pack(nd,bd,profile,state,parts,chunk):
     text = _chunk_source(parts,chunk)
-    master = cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"]
-    watch = state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
-    rows,_,_ = _window_glossary(project(master,state.get("edition_id"),chunk["chapters"]),watch,text,compact=_compact_mode(chunk))
+    master = _authority(nd)
+    watch = [] if master.get("schema_version")==2 else state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
+    numbers = chunk["chapters"]
+    texts = None
+    if master.get("schema_version")==2:
+        texts = {n:text if chunk.get("lines") else parts[n].raw_bytes.decode() for n in numbers}
+    terms = project(master["terms"],state.get("edition_id"),numbers,texts=texts)
+    rows,_,_ = _window_glossary(terms,watch,text,compact=_compact_mode(chunk))
+    rows.extend(_cast_lines(nd,master,state,numbers,text,parts,chunk.get("lines",[1])[0],profile))
     # Reader anchors are contextual guidance, never source line coordinates.
     for rec in scoped_notes(cm.read_negative_keep(nd.parent.parent, nd),state,chunk["chapters"]):
         ch, scope = rec["chapter_id"], rec["scope"]
@@ -3094,6 +3289,9 @@ def cmd_w3_next(workspace,args):
         profile = cm.load_novel_profile(workspace,nd)
         state = cm.load_batch_state(workspace,bd)
         source = cm.read_bytes_strict(bd/"SOURCE_CLEAN.txt")
+        verified = state.get("w2_verified")
+        if verified and verified.get("source_clean_sha")!=cm.sha256_bytes(source):
+            raise cm.UNTWError(cm.EXIT_CONFLICT,"W2_SOURCE_CHANGED","Verify the revised W2 source first")
         if state.get("w3_adapter")!="agent_direct" or cm.sha256_bytes(source)!=state.get("source_clean_sha") or (bd/"RAW0.txt").exists():
             raise cm.UNTWError(cm.EXIT_CONFLICT,"CHECK_DIRECT_INPUT","Check lane, source and received RAW0")
         parts = cm.indexed_chapters(source,profile,"source")
@@ -3458,7 +3656,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
         sp.add_argument("--novel", required=True)
         sp.add_argument("--batch", required=(name == "close"))
         if name == "resume":
-            sp.add_argument("--verbose", action="store_true", help="Include full W3 chunks in JSON even after validation")
+            sp.add_argument("--verbose", action="store_true", help="Include full W3 chunk details in JSON")
         if name=="close":
             sp.add_argument("--completed",choices=("preparation","draft","reader"),default="reader")
 
@@ -3470,11 +3668,19 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     sp.add_argument("--out-dir", required=True)
     sp.add_argument("--radar")
 
+    sp = sub.add_parser("migrate-novel")
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--patch-file", help="Reviewed one-novel migration JSON")
+    action = sp.add_mutually_exclusive_group(required=True)
+    action.add_argument("--dry-run", action="store_true")
+    action.add_argument("--apply", action="store_true")
+
     sp = sub.add_parser("reduce-staging")
     sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
     sp.add_argument("--stage", required=True, choices=["w2", "w4", "w4-qa"])
     sp.add_argument("--inputs", nargs="+", required=True)
+    sp.add_argument("--emit-2b-packs",action="store_true",help="Group W2 research by root, referencing rows in the output JSONL")
     sp.add_argument("--out", default=None, help="Write JSON Lines (.jsonl)")
     sp.add_argument("--check-only",action="store_true")
 
@@ -3525,7 +3731,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     common = {
         "start":cmd_start,"close":cmd_close,"resume":cmd_resume,"recover":cmd_recover,
         "switch-w3-lane":cmd_switch_w3_lane,"w3-next":cmd_w3_next,"w3-record":cmd_w3_record,
-        "slice-window":cmd_slice_window,"reduce-staging":cmd_reduce_staging,
+        "slice-window":cmd_slice_window,"reduce-staging":cmd_reduce_staging,"migrate-novel":cmd_migrate_novel,
         "begin-w4":review.run,"build-review-pkg":review.run,"accept-w4":review.run
     }
     with c.helper_lease(workspace,op="batch:"+args.subcmd):

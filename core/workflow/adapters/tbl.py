@@ -11,11 +11,9 @@ from core.workflow.adapters._base import (
     BaseAdapter,
     VALID_CAST_GENDERS,
     _term_aliases,
-    active_projected_terms,
-    build_cast_block,
+    app_guidance,
+    verify_app_gender,
     build_target_language_guidance,
-    contextual_notes,
-    scene_readable_terms,
     verify_cast_block,
     verify_context,
     verify_projected_glossary_semantics,
@@ -92,10 +90,7 @@ class TBLAdapter(BaseAdapter):
         dest_source = out_dir / "SOURCE_CLEAN.txt"
         dest_source.write_bytes(src_bytes)
 
-        raw_terms = master_glossary.get("terms") or []
-        terms = active_projected_terms(raw_terms, source_text=src_text, include_branch_c=False)
-        readable_terms = scene_readable_terms(raw_terms, source_text=src_text)
-        notes = list(contextual_notes(readable_terms))
+        terms, notes, cast_block = app_guidance(master_glossary, src_text)
         clean_style = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
         context_block = (
             "Use the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
@@ -130,7 +125,6 @@ class TBLAdapter(BaseAdapter):
             newline="\n",
         )
 
-        cast_block = build_cast_block(raw_terms, source_text=src_text)
         body_parts = [clean_style, context_block]
         target_guidance = build_target_language_guidance(novel_profile)
         if target_guidance:
@@ -187,6 +181,8 @@ class TBLAdapter(BaseAdapter):
             if alias
         ]
         style_path = delivery_dir / "STYLE.yaml"
+        errors.extend(verify_app_gender(master_glossary, src_text,
+            ((a, item.get("gender")) for item in bg["terms"] for a in item["source"].split("|"))))
         errors.extend(verify_context(style_path, master_glossary, src_text))
         errors.extend(verify_target_language_guidance(style_path, novel_profile))
         errors.extend(verify_cast_block(style_path, master_glossary, src_text))

@@ -10,11 +10,9 @@ from typing import Any
 from core.workflow.adapters._base import (
     BaseAdapter,
     _term_aliases,
-    active_projected_terms,
-    build_cast_block,
+    app_guidance,
+    verify_app_gender,
     build_target_language_guidance,
-    contextual_notes,
-    scene_readable_terms,
     verify_cast_block,
     verify_context,
     verify_projected_glossary_semantics,
@@ -43,10 +41,7 @@ class GenericCsvMdAdapter(BaseAdapter):
         dest_src = out_dir / "SOURCE_CLEAN.txt"
         dest_src.write_bytes(src_bytes)
 
-        raw_terms = master_glossary.get("terms") or []
-        terms = active_projected_terms(raw_terms, source_text=src_text, include_branch_c=False)
-        readable_terms = scene_readable_terms(raw_terms, source_text=src_text)
-        notes = list(contextual_notes(readable_terms))
+        terms, notes, cast_block = app_guidance(master_glossary, src_text)
         clean_style = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
         context_block = (
             "Use the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
@@ -83,7 +78,6 @@ class GenericCsvMdAdapter(BaseAdapter):
         dest_style = out_dir / "style_brief.md"
         dest_style.write_text("\n\n".join(p for p in style_parts if p) + "\n", encoding="utf-8", newline="\n")
 
-        cast_block = build_cast_block(raw_terms, source_text=src_text)
         dest_cast = out_dir / "cast_gender.md"
         dest_cast.write_text(cast_block or "# CAST - CHARACTER GENDERS\n(none)\n", encoding="utf-8", newline="\n")
         return {"source_clean": dest_src, "glossary_csv": dest_csv, "style_brief": dest_style, "cast_gender": dest_cast}
@@ -123,6 +117,8 @@ class GenericCsvMdAdapter(BaseAdapter):
         src_text = src_bytes.decode("utf-8", errors="strict")
         style_path = delivery_dir / "style_brief.md"
         cast_path = delivery_dir / "cast_gender.md"
+        errors.extend(verify_app_gender(master_glossary, src_text,
+            ((a, row[3]) for row in rows[1:] for a in [row[0], *row[4].split("|")] if a)))
         errors.extend(verify_context(style_path, master_glossary, src_text))
         errors.extend(verify_target_language_guidance(style_path, novel_profile))
         errors.extend(verify_cast_block(cast_path, master_glossary, src_text))

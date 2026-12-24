@@ -298,6 +298,7 @@ class ReaderFlow(unittest.TestCase):
 
     def test_release_alias_merge_replace_and_nested_update(self):
         self.start("ja","en","第1章 星\n星が降る。\n第2章 夜\n雨が降った。\n")
+        self.seed_v1_master()
         stage=self.nd/"staging"
         stage.mkdir(exist_ok=True)
         file=stage/"terms.json"
@@ -418,6 +419,7 @@ class ReaderFlow(unittest.TestCase):
         def run(group,action,*args,**kw):
             return self.cli(group+" "+action,*args,**kw)
         run("batch","init-novel","--source-lang","zh","--target-lang","vi","--w3-lane","agent_direct")
+        self.seed_v1_master()
         self.bd = self.nd/"batches"/"C1_3"
         run("batch","start","--range","1-3")
         src = self.nd/"SOURCE"/"ORIGINAL"/"test.txt"
@@ -498,8 +500,14 @@ class ReaderFlow(unittest.TestCase):
         self.assertEqual(export._stitch_reader_bytes(parts[1:3],"compact"),b"B\nC\n\n")
 
 
+    def seed_v1_master(self):
+        # Legacy batches keep their separate W2 decisions and add/update rules.
+        (self.nd/"MASTER_GLOSSARY.json").write_bytes(c.dump_json_bytes(dict(
+            schema_version=1, novel_id=self.nd.name, updated_at="2026-01-01T00:00:00Z", terms=[])))
+
     def test_reassign_unfilled_part_keep_context_and_merge_bytes(self):
         self.start("ja","en","第1章 星\n星が降る。\n駅に着いた。\n第2章 夜\n雨が降った。\n")
+        self.seed_v1_master()
         rows = []
         for name, src, dst, guard in [("T1","明星","Myojo","The newspaper."),("T2","星川","Hoshikawa","The student.")]:
             term = _sample_term(name,src,dst)
@@ -560,8 +568,64 @@ class ReaderFlow(unittest.TestCase):
         (folder/"extra.txt").write_bytes(b"other")
         self.cli("integrity verify-w2-delivery", "--out-dir", folder, error="WRONG_DELIVERY_MEMBERS")
 
+    def test_v2_reader_basis_keep_cast_and_real_reading(self):
+        self.start("ja","en","第1章 Book\n雪。\n昔。\n第2章 End\n雪。\n")
+        reader, stage = self.bd/"Reader_CURRENT.txt", self.stage
+        def batch(action, *args):
+            return self.cli("batch "+action, *args)
+        text = "Chapter 1: Book\nSnow.\nEarlier.\nChapter 2: End\nSnow.\n"
+        reader.write_bytes(text.encode())
+        (self.bd/"RAW0.txt").write_bytes(text.replace("Earlier","RAW_DIFFERENT").encode())
+        master = dict(schema_version=2, updated_at="2026-01-01T00:00:00Z", novel_id=self.nd.name, terms=[
+            dict(canonical_id="A", source="雪", target="Snow", category="entity.character",
+                 decision_status="branch_b_watchlist", voice="formal speech", usage_note="Name only", locked=True),
+            dict(canonical_id="B", source="師", target="Teacher", category="entity.character",
+                 decision_status="approved", voice="terse reply")])
+        edge = {"from":{"ids":["A"]},"to":{"ids":["B"]},"id":"e1","from_ch":1,"through_ch":1,"call":"Sir"}
+        (self.nd/"MASTER_GLOSSARY.json").write_bytes(json.dumps(master).encode())
+        (self.nd/"CAST_RELATIONS.json").write_bytes(json.dumps(dict(schema_version=1, novel_id=self.nd.name,
+                                                                  relations=[edge])).encode())
+        batch("begin-w4")
+        draft = stage/"W4.txt"
+        self.assertEqual(draft.read_bytes(), reader.read_bytes())
+        draft.write_bytes(text.replace("Earlier","Later").encode())
+        keep = stage/"intent.json"
+        keep.write_bytes(json.dumps([dict(chapter_id=2,line=5,text="Snow.",verdict="HIDDEN")]*2).encode())
+        out = stage/"independent"
+        report = batch("build-review-pkg", "--keep", keep, "--out-dir", out)
+        packet = json.loads((out/"independent.json").read_bytes())
+        flat = b"".join(Path(f).read_bytes().split(b"\n",1)[1] for f in report["read_parts"]).decode()
+        self.assertEqual(report["required_chapters"], [1,2])
+        self.assertEqual(report["changes"],1)
+        self.assertEqual(report["keep"],2)
+        self.assertEqual(flat.count("[KEEP C2 L5]"),2)
+        self.assertIn("Before: Earlier.",flat)
+        self.assertNotIn("RAW_DIFFERENT",flat)
+        self.assertNotIn("HIDDEN",flat)
+        self.assertTrue(any(p.endswith("CAST_RELATIONS.json") for p in packet["knowledge"]))
+        self.assertEqual(packet["chapters"]["1"]["relations"], [edge])
+        self.assertNotIn("relations", packet["chapters"]["2"])
+        for value in ('"call":"Sir"', 'formal speech', 'terse reply', 'Name only', '"locked":true'):
+            self.assertIn(value,flat)
+        self.assertEqual(len(flat.encode()),report["review_groups"][0]["reading_bytes"])
+        expanded = batch("build-review-pkg","--full-scenes","--keep",keep,"--out-dir",stage/"whole")
+        whole = b"".join(Path(f).read_bytes() for f in expanded["read_parts"]).decode()
+        self.assertIn("### source",whole)
+        self.assertIn("### target",whole)
+        self.assertIn("昔。",whole)
+        # The stage's v1 decision file must never override v2 even on a hit.
+        old = dict(term_source="雪", branch="B", expected_target="STALE", ordinary_senses_note="OLD")
+        (stage/"w2_decisions.json").write_bytes(json.dumps(dict(w4_watchlist=[old])).encode())
+        path = stage/"scan.jsonl"
+        self.cli("radar scan","--draft","--out",path)
+        findings = path.read_text(encoding="utf8")
+        self.assertNotIn("STALE",findings)
+        self.assertIn("w4_watchlist_hit",findings)
+        self.assertIn("Snow",findings)
+
     def test_ja_en_conditional_term_and_feedback(self):
         self.start("ja","en","第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。｜聖遺物《いぶつ》だ。\n")
+        self.seed_v1_master()
         token = _sample_term("A1","星","Star")
         token.update(decision_status="branch_c_watchlist",scope="global",negative_guards=["Keep stars in the sky literal."])
         p = self.stage/"proposal.jsonl"
@@ -752,6 +816,60 @@ from core.workflow.helpers import _common as cm, batch, review
 
 
 class ReadDeliveryTests(unittest.TestCase):
+    def test_whole_chapter_groups_include_utf8_shared_and_keep(self):
+        items = [dict(chapter_id=n, line=2, keep="雪"*30000+"\n") for n in (1,2,3)]
+        packet = dict(items=items, chapters={n:dict(terms=[0]) for n in (1,2,3)},
+                      shared_terms=[dict(usage_note="名"*30000)])
+        sources = ["anchor-%d"%n for n in (1,2,3)]
+        with tempfile.TemporaryDirectory() as temp:
+            paths, groups = review._write_review(Path(temp),packet,sources)
+            self.assertEqual([g["chapters"] for g in groups],[[1,2],[3]])
+            self.assertEqual(paths,[p for g in groups for p in g["read_parts"]])
+            for group in groups:
+                body = b"".join(Path(p).read_bytes().split(b"\n",1)[1] for p in group["read_parts"])
+                self.assertEqual(len(body),group["reading_bytes"])
+                self.assertIn("名".encode()*30000, body)
+                for n in (1,2,3):
+                    self.assertEqual(f"anchor-{n}".encode() in body, n in group["chapters"])
+        packet["items"] = [dict(chapter_id=n, line=3, keep="\r\n") for n in (1,2,3) for _ in range(126)]
+        packs = review._review_groups(packet,None)
+        self.assertEqual([len(p["items"]) for p,_ in packs],[126,126,126])
+
+    def test_source_evidence_old_label_and_scope(self):
+        from types import SimpleNamespace
+        scene = dict(source="雪\n",target="Dawn\n",source_line=1,target_line=2)
+        evidence = {4:["月"]}
+        changes = [dict(chapter_id=4,before="Earlier\n",after="Dawn\n",before_line=2,after_line=2)]
+        terms = [dict(canonical_id="one", source="月", target="Moon", decision_status="approved"),
+                 dict(canonical_id="two", source="夜", target="Dark", decision_status="approved",
+                      uses=[dict(from_chapter=1,through_chapter=3,target="Earlier"),
+                            dict(from_chapter=6,target="Future")]),
+                 dict(canonical_id="three", source="雪", target="Snow", decision_status="approved",
+                      scope="chapter",uses=[dict(from_chapter=5,through_chapter=5,target="Name")])]
+        result = review._prepare_scenes(None,dict(terms=terms),{}, {},changes,{4:scene},
+                                        {4:SimpleNamespace(start_line=1)},[],evidence)
+        self.assertEqual([r["canonical_id"] for r in result],["one","two"])
+        self.assertEqual(result[1]["past_clues"],["Earlier"])
+
+    def test_radar_occurrences_and_aligned_brackets(self):
+        from core.workflow.helpers import radar
+        terms = [dict(source="X中",target="Long"),dict(source="中",target="Short")]
+        def scan(src, dst, master=terms):
+            return radar.scan_chapter_pair(chapter_id=1,source_text="C1\n"+src,reader_text="C1\n"+dst,
+                raw0_text=None,profile=dict(source_language="zh",target_language="vi",effective_config={}),
+                master_terms=master,watchlist=[])
+        for body, missing in [("X中 và 中",True),("X中 và AX中",True),("AX中 và X中",True),
+                              ("X中 và X中",False),("他中語",True)]:
+            self.assertEqual(any(a["check"]=="glossary_longest_match" and "'Short'" in a["detail"]
+                                 for a in scan(body,"Long")), missing, body)
+        labels = [dict(source="龍",target="X中文名稱"),dict(source="人",target="中文名稱")]
+        self.assertTrue(any(x["check"]=="reverse_glossary_leak" for x in scan("龍","X中文名稱 AX中文名稱",labels)))
+        for reader, warning in [("【【Name】】\nFine",False),("Fine\n【【Name】】",True),
+                                ("《《Name》》\nFine",False),("Fine\n《《Name》》",True)]:
+            src = ("【【甲】】" if "【" in reader else "《《甲》》")+"\n乙"
+            self.assertEqual(any(x["check"]=="double_bracket" for x in scan(src,reader,[])),warning)
+        self.assertTrue(any(x["check"]=="fullwidth_lenticular_bracket" for x in scan("【甲】\n乙","A\n【B】",[])))
+
     def test_verified_read_parts(self):
         with tempfile.TemporaryDirectory() as d:
             folder = Path(d).resolve()

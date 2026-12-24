@@ -57,7 +57,7 @@ def mismatches(terms):
             and t["senses"][0]["meaning"]!=t["target"]]
 
 
-def project(terms, edition=None, chapters=None, *, include_deprecated=False):
+def project(terms, edition=None, chapters=None, *, include_deprecated=False, texts=None):
     """Return copies. Conditional or mixed mappings belong in notes, never a flat table."""
     numbers = tuple(chapters or ())
     result = []
@@ -66,25 +66,38 @@ def project(terms, edition=None, chapters=None, *, include_deprecated=False):
             if include_deprecated:
                 result.append(term)
             continue
+        restricted = term.get("scope") in ("chapter","arc","batch")
+        # v1 arc rows without intervals used the legacy default. v2 rejects these on load.
         if not term.get("uses"):
             result.append(term)
             continue
         rules = [r for r in term["uses"] if not edition or r.get("edition_id",edition)==edition]
         active, labels = [], set()
+        covered = set()
         for number in numbers or (None,):
+            if number and texts is not None:
+                body = texts.get(number,"")
+                from core.workflow.adapters._base import term_matches_in_text
+                if not any(term_matches_in_text(word,body) for word in [term["source"], *term.get("source_variants",[])] if word):
+                    continue
             matches = [r for r in rules if number is None or
                        r.get("from_chapter",1) <= number and (r.get("through_chapter") is None or number <= r["through_chapter"])]
             if number and edition:
                 matches = [r for r in matches if r.get("edition_id") or not any(
                     x.get("edition_id") and all(r.get(k)==x.get(k) for k in DIMENSIONS[1:]) for x in matches)]
-            if not number or not any(not (r.get("condition") or r.get("sense_id")) for r in matches):
+            if number and restricted and not matches:
+                continue
+            covered.add(number)
+            if not restricted and (not number or not any(not (r.get("condition") or r.get("sense_id")) for r in matches)):
                 labels.add(term["target"])
             for r in matches:
                 labels.add(r["target"])
                 if r not in active:
                     active.append(r)
+        if numbers and not covered:
+            continue
         t = dict(term, uses=active)
-        if len(labels)==1:
+        if len(labels)==1 and not (restricted and (not numbers or set(numbers)!=covered)):
             t["target"] = next(iter(labels))
             if t["target"] != term["target"]:
                 if term.get("senses"):
@@ -93,10 +106,10 @@ def project(terms, edition=None, chapters=None, *, include_deprecated=False):
                 sync_name(t, term["target"])
         else:
             t["decision_status"] = "branch_c_watchlist"
-            if term["target"] not in labels:
+            if labels and term["target"] not in labels:
                 t["target"] = " / ".join(sorted(labels))
-        notes = [f"C{r.get('from_chapter',1)}–{r.get('through_chapter','∞')} "
-                 + " ".join(str(r[k]) for k in DIMENSIONS if r.get(k)) + " → " + r["target"] for r in active]
+        notes = [f"C{r.get('from_chapter',1)}–{r.get('through_chapter') or '∞'} "
+                 + " ".join(str(r[k]) for k in DIMENSIONS if r.get(k)) + " → " + r["target"] + (" · "+r["usage_note"] if r.get("usage_note") else "") for r in active]
         if notes:
             t["remark"] = " · ".join(filter(None,[term.get("remark"), *notes]))
         result.append(t)
@@ -123,6 +136,8 @@ def scoped_notes(records, state, numbers=None):
 
 def live_glossary(doc):
     """Read pre-upgrade projects without rewriting or losing their archive."""
+    if isinstance(doc,dict) and doc.get("schema_version")==2:
+        return doc
     retired = {"target_lock","authority_tier","version","owner","occurrences_by_batch","change_history"}
     if isinstance(doc,dict) and isinstance(doc.get("terms"),list):
         return dict(doc,terms=[{k:v for k,v in row.items() if k not in retired} if isinstance(row,dict) else row for row in doc["terms"]])
@@ -169,7 +184,7 @@ def review_terms(terms, edition, number):
     for raw in live_glossary({"terms": terms})["terms"]:
         for term in project([raw], edition, [number]):
             labels = [raw["target"]]
-            labels.extend(u["target"] for u in raw.get("uses", []) if u.get("edition_id",edition)==edition)
+            labels.extend(u["target"] for u in raw.get("uses", []) if u.get("edition_id",edition)==edition and u.get("from_chapter",1)<=number)
             labels.extend(v.get("stale_target") if isinstance(v,dict) else v for v in raw.get("deprecated_targets",[]))
             active = {term["target"], *(u["target"] for u in term.get("uses",[]))}
             past = sorted({v for v in labels if isinstance(v,str) and v.strip()} - active)
@@ -237,9 +252,152 @@ def compact_term(term, *, linked=False):
         history, _, rest = note.partition("|")
         if not has_unresolved_remark(history):
             note = rest.lstrip()
-    if term.get("target_lock")=="ceo_lock" or term.get("authority_tier")=="ceo_locked":
+    if term.get("locked") or term.get("target_lock")=="ceo_lock" or term.get("authority_tier")=="ceo_locked":
         note = "CEO_LOCK " + note
     row["remark"] = note.strip()
     if not has_unresolved_remark(note) and not term.get("negative_guards") and len(term.get("senses") or []) <= 1:
         row.pop("source_context_short",None)
     return row
+
+
+def sparse(term):
+    """Remove only representations with the same default. Validate before trimming."""
+    row = dict(term)
+    if row.get("gender") == "unknown":
+        row.pop("gender")
+    if row.get("scope") == "global":
+        row.pop("scope")
+    if row.get("source_variants"):
+        row["source_variants"] = [x for x in row["source_variants"] if x != row["source"]]
+    return {k: v for k,v in row.items() if v not in (None, "", [])}
+
+
+def term_issues(doc, editions):
+    seen = set()
+    for t in doc["terms"]:
+        cid = t["canonical_id"]
+        if cid in seen or any(not t[k].strip() for k in ("canonical_id","source","target","category")):
+            yield f"{cid}: duplicate ID or empty field"
+        seen.add(cid)
+        if t["decision_status"].startswith("branch_") and not t.get("usage_note","").strip():
+            yield f"{cid}: B/C requires usage_note"
+        scope = t.get("scope","global")
+        uses = t.get("uses",[])
+        if scope in ("arc","chapter","batch") and not uses:
+            yield f"{cid}: missing scoped uses"
+        prior = {}
+        for use in sorted(uses, key=lambda r: r.get("from_chapter",1)):
+            lo, hi = use.get("from_chapter",1), use.get("through_chapter")
+            if (hi is not None and hi < lo or scope == "chapter" and hi != lo or
+                    scope == "batch" and hi is None or
+                    scope in ("arc","chapter","batch") and ("from_chapter" not in use or
+                    len(editions)>1 and "edition_id" not in use)):
+                yield f"{cid}: invalid {scope} interval or missing edition"
+            if "edition_id" in use and use["edition_id"] not in editions:
+                yield f"{cid}: unknown edition"
+            if use.get("sense_id") and use["sense_id"] not in {s["sense_id"] for s in t.get("senses",[])}:
+                yield f"{cid}: unknown sense"
+            key = tuple(use.get(k) for k in DIMENSIONS)
+            if prior.get(key,0) >= lo:
+                yield f"{cid}: overlapping intervals"
+            prior[key] = hi or float("inf")
+
+
+def _schema_errors(workspace, kind, doc):
+    from core.workflow.tests import validate_schemas as vs
+    return vs.validate_document(kind,doc)
+
+
+def cast_issues(workspace, doc, master, editions):
+    errors = _schema_errors(workspace, "CAST_RELATIONS", doc)
+    if errors:
+        return errors
+    if doc["novel_id"] != master["novel_id"]:
+        return ["CAST belongs to another novel"]
+    ids = {t["canonical_id"] for t in master["terms"]}
+    seen = set()
+    for edge in doc["relations"]:
+        key = edge["id"]
+        if key in seen or not key.strip():
+            errors.append(f"{key}: invalid relation ID")
+        seen.add(key)
+        if edge["through_ch"] is not None and edge["through_ch"] < edge["from_ch"]:
+            errors.append(f"{key}: invalid range")
+        if edge.get("edition_id") and edge["edition_id"] not in editions:
+            errors.append(f"{key}: unknown edition")
+        if not any(edge.get(k,"").strip() for k in ("self","call","note")):
+            errors.append(f"{key}: missing address rule")
+        for side in ("from","to"):
+            who = edge[side]
+            if not (who.get("ids") or who.get("triggers")) or set(who.get("ids",[])) - ids:
+                errors.append(f"{key}: unknown {side} or missing triggers")
+    return errors
+
+
+def validate_master(workspace, nd, doc, *, cast=None):
+    from core.workflow.helpers import _common as cm
+    errors = _schema_errors(workspace, "MASTER_GLOSSARY", live_glossary(doc))
+    if errors or doc.get("schema_version") != 2:
+        return errors
+    if doc["novel_id"] != nd.name:
+        return ["Master belongs to another novel"]
+    editions = {e["edition_id"] for e in cm.load_novel_profile(workspace,nd)["editions"]}
+    errors.extend(term_issues(doc, editions))
+    if cast is None:
+        path = cm.assert_no_junction_escape(nd/"CAST_RELATIONS.json",nd)
+        if not path.is_file():
+            return ["Missing CAST_RELATIONS.json"]
+        cast = cm.read_json_file(path)
+    return errors + cast_issues(workspace, cast, doc, editions)
+
+
+def relations_for(novel_dir, terms, edition, chapters, text="", prev_tail=""):
+    """Select only active directed rules. A pinned rule still respects its interval."""
+    from core.workflow.helpers import _common as cm
+    path = cm.assert_no_junction_escape(novel_dir/"CAST_RELATIONS.json",novel_dir)
+    if not path.is_file():
+        if cm.read_json_file(novel_dir/"MASTER_GLOSSARY.json").get("schema_version")==2:
+            raise ValueError("Missing CAST_RELATIONS.json")
+        return []
+    data = cm.read_bytes_strict(path)
+    from core.workflow.tests.validate_schemas import strict_json_loads
+    doc = strict_json_loads(data.decode("utf-8"))
+    if doc.get("novel_id") != novel_dir.name or doc.get("schema_version") != 1:
+        raise ValueError("Invalid CAST identity")
+    if not doc["relations"]:
+        return []
+    refs = {t["canonical_id"]:t for t in terms}
+    from core.workflow.adapters._base import term_matches_in_text
+    scene = prev_tail[-1600:] + "\n" + text
+    def present(who):
+        words = list(who.get("triggers",[]))
+        for cid in who.get("ids",[]):
+            t = refs.get(cid)
+            if not t:
+                raise ValueError("Unknown CAST reference: "+cid)
+            words.extend([t["source"],t["target"],*t.get("source_variants",[])])
+            if t.get("uses"):
+                for active in project([t], edition, chapters):
+                    words.extend(rule["target"] for rule in active["uses"])
+        return any(term_matches_in_text(word,scene) for word in words if word)
+    return [edge for edge in doc["relations"] if
+            edge.get("edition_id",edition) == edition and
+            any(edge["from_ch"] <= n and (edge["through_ch"] is None or n <= edge["through_ch"]) for n in chapters)
+            and (len(data)<=4096 or edge.get("pin") or present(edge["from"]) and present(edge["to"]))]
+
+def watch_rows(projected):
+    """Legacy reader shape, computed only from active Master decisions."""
+    return [{"term_source":t["source"],"canonical_id":t["canonical_id"],
+             "source_variants":t.get("source_variants",[]),"expected_target":t["target"],
+             "branch":t["decision_status"][7].upper(),
+             "ordinary_senses_note":t.get("usage_note") or t.get("remark","")}
+            for t in projected if t.get("decision_status","").startswith("branch_")]
+
+
+def overlap(a,b):
+    def ranges(t):
+        return t["uses"] if t.get("scope") in ("chapter","arc","batch") else [{}]
+    return any((not x.get("edition_id") or not y.get("edition_id") or x["edition_id"]==y["edition_id"])
+               and (x.get("through_chapter") or float("inf"))>=y.get("from_chapter",1)
+               and (y.get("through_chapter") or float("inf"))>=x.get("from_chapter",1)
+               for x in ranges(a) for y in ranges(b))

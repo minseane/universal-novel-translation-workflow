@@ -1,10 +1,10 @@
 # Stage `W3` — Translation Execution (`Lane A` External App & `Lane B` Direct)
 
 Open actual packets after sample changes. Read relevant lore in context. Compare suggested terms with the source scene and active intervals. Pass unresolved alternatives to W4.
-Before dispatch compare effective S01 lines with the delivered brief, including characters absent from the sample. A new line does not displace stale wording. Refresh the affected delivery through the usual path and reopen the actual input. Separate speech, thought and narration at re-entry.
+Before dispatch compare active CAST with the issued input, including characters absent from the sample. A new line does not displace stale wording. Refresh the affected delivery through the usual path and reopen the actual input. Separate speech, thought and narration at re-entry.
 
 
-Check scope and files returned by an external app. For Direct one translator finishes the first five chapters or the full shorter range unless the user waived sampling. Carry the approved passage and feedback forward. Dispatch consecutive chunks together, use the actual target tail as context and write only new text. A fresh worker needs scene context and provisional terms. w3-record validates the chunk. Preserve good work and inspect suspect joins. Bind RAW0 once.
+Check scope and files returned by an external app. For Direct one translator finishes the first five chapters or the full shorter range unless the user waived sampling. Carry the approved passage and feedback forward. Dispatch consecutive chunks together, use the actual target tail as context and write only new text. A fresh worker needs scene context and provisional terms. w3-record validates the chunk. Preserve good work and inspect suspect joins. Before explaining a warning, Main compares the flagged source and translation. If only counts are available, locate the differences or report what remains unchecked. Bind RAW0 once.
 
 `python -B untw.py batch w3-next --novel demo --batch C1_2 --chunk-id a --chapters 1`
 
@@ -31,13 +31,10 @@ Activated when the batch runs `agent_direct`. `w3-chunk-translator` is the **onl
 
 ### Translation Craft & Translator Self-Check
 
-Do not insert `—` or paired `— ... —` for asides. Keep a dash only for a real break in the source that reads naturally in the target language. Respect the chosen dialogue convention. In Vietnamese, never use `——` and use a single `—` only exceptionally. Prefer flowing prose or `, : ; . ... (...)`.
+Use the novel’s frozen source, target and genre choices. Open the corresponding sections of `presets/source_languages/<code>/qa_guide.md`, `presets/target_languages/<code>/style_guide.md` and `presets/genres/` as needed. Preserve project overrides. Follow the target convention for dashes, dialogue and interruptions.
 Choose interjections by speaker and mood. Keep deliberate echoes and catchphrases, and revise mechanical repetition.
 - Read the lead-in and enough surrounding scene to track who is observing, speaking, and aware of each fact.
-- Preserve subtext, negation and polarity, degree of certainty, irony/sarcasm, action pacing, and boundaries between narration, dialogue, and silent thought:
-  - **`zh -> vi`:** Preserve open attribution in `未必是他让她走的` and intact footing in `他差点没摔倒，幸好扶住了门框`; hold directed pair-wise pronouns (`S01`) and `profanity_policy` register.
-  - **`ja -> en`:** Track speaker alternation across tagless `「...」` chains, preserve dual-meaning ruby (`｜怪物《ともだち》`), and register sudden `呼び捨て` or `敬語` drops.
-  - **`ko -> zh`:** Read clause-final negation/modality (`~지 않았다`, `~할 뻔했다`) before rendering, separate `'...'` thoughts from `"..."` dialogue, and keep `翻译腔` out of Chinese prose.
+- Preserve subtext, negation and polarity, degree of certainty, irony/sarcasm, action pacing, and boundaries between narration, dialogue, and silent thought.
 - Re-read translated sentences in natural target flow and fix issues immediately. Lookups and revisiting earlier lines are allowed without spawning a polishing chain. Keep pun/joke explanations outside story prose if needed for chat.
 - **Before Handing Back:** The translator cross-checks the actual output file against the source for completeness, dialogue fidelity, voice, chapter order, and seam flow — repairing known defects immediately, checking earlier lines for the same root cause, and flagging related threads. Never push known defects to `W4`.
 - Forward genuinely under-determined passages (unresolvable source anomalies, ambiguous speakers, or intentional departures) to `W4` in the existing handoff with **chapter, short locator, and exact issue** (a chat remark alone will not reach a fresh `W4` session).
@@ -45,7 +42,7 @@ Choose interjections by speaker and mood. Keep deliberate echoes and catchphrase
 ### Sample-First Calibration (Samples Must Actually Govern Later Chunks)
 - For each Direct batch, one translator drafts the first five in-scope chapters (all if shorter). Wait for feedback and approval before continuing unless the user explicitly asks to skip the sample.
 - Once the user chooses a voice/style, update the affected sample chapters, place the locked decision **plus a revised sample excerpt** into the guidance file passed via `--sample-guidance <file>`, and refresh any affected projections.
-- Reuse the sample translator while its continuity remains clear; NEVER let a worker holding an outdated brief continue in the old voice.
+- Keep the sample translator in one cluster. If the sample alone exceeds the soft target, finish the sample and stop that translator. Never proceed with stale guidance.
 - Do NOT equate sample chapter count with chunk size. When opening a new worker stream, the translator checks its opening lines against the real sample. Main spot-checks where useful without mandating a re-read of one chapter per worker or opening a second sample gate.
 - Do NOT force `work_order_id` churn merely because brief or canon metadata updated.
 
@@ -87,7 +84,7 @@ Start a fresh session for bilingual review.
 
 Record dialogue quote style, title casing and an example in sample_guidance.md after sample approval. Supply --sample-guidance. Before intake read two nonblank lines on each side of every merge seam, expanding for speaker changes. Check \n{3,}, straight quotes and —— against target conventions. Repair, record and merge affected chunks again. Read staging/w3_newterms_merged.json if present. Preserve its Drive path and pass it to W4 when terms or check is populated. Preserve accepted RAW0.
 
-Parallelize independent clusters. Translate sequentially inside each. Limit the sample translator to 10 chapters including the first 5. Assign a coherent round once to one translator working in sequence. Main records completed chunks in order before the next dependent round. Only a valid recorded immediate predecessor supplies target context. Inspect any byte changes before reissue. Pass every check_seam to W4, even within chapters. Use --same-worker-prev ID only for contiguous preassigned chunks in the same live session with the same worker and brief. After a switch, lost context or interruption use --reissue without it and recheck the seam.
+Parallelize independent clusters. Translate sequentially inside each. Keep consecutive --lines slices with the same translator. Check the target tail for continuity and the source tail for CAST. Verify the issued input and pack_sha, since --check-only only previews scope. Assign a coherent round once to one translator working in sequence. Main records completed chunks in order before the next dependent round. Only a valid recorded immediate predecessor supplies target context. Inspect any byte changes before reissue. Pass every check_seam to W4, even within chapters. Use --same-worker-prev ID only for contiguous preassigned chunks in the same live session with the same worker and brief. After a switch, lost context or interruption use --reissue without it and recheck the seam.
 
 Apply the reader’s preferred grouping of speech and gestures from the first sample. Separate speakers, preserve shared title stems, image anchors and dialogue about breaks. Follow the approved scope for author notices. Avoid formatting marks in plain text.
 Pre-issued inputs cannot pick up new term decisions. Split at real dependencies and pass the updated choice and seam before continuing. Main groups updates and reopens only what needs checking.

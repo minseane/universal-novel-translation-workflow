@@ -476,5 +476,67 @@ class TestMultilangAndAdapters(unittest.TestCase):
             self.assertTrue(any("w4_watchlist" in e for e in AgentDirectAdapter().verify_delivery(delivery_dir=ad_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d_miss)))
 
 
+    def test_master_v2_direct_and_real_tbl_handoff(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as temp:
+            ws = _ws(Path(temp).resolve())
+            prefix = ["--workspace", str(ws)]
+            novel = ["--novel", "LaneV2"]
+            flags = [*novel, "--batch", "C1_2"]
+            batch._dispatch([*prefix, "init-novel", *novel, "--source-lang", "zh", "--target-lang", "en",
+                             "--w3-lane", "agent_direct"])
+            nd = ws/"novels"/"LaneV2"
+            bd = nd/"batches"/"C1_2"
+            batch._dispatch([*prefix, "start", *novel, "--range", "1-2", "--w3-lane", "agent_direct"])
+            src = nd/"SOURCE"/"ORIGINAL"/"book.txt"
+            src.write_bytes("第1章 约定\n星守看着月亮。\n第2章 雪\n星守挥手。\n".encode())
+            batch._dispatch([*prefix, "check-source", *flags, "--source", str(src), "--build-map"])
+            master = nd/"MASTER_GLOSSARY.json"
+            doc = json.loads(master.read_bytes())
+            self.assertEqual(doc["schema_version"], 2)
+            row = dict(category="entity.character", decision_status="approved")
+            doc["terms"] = [
+                dict(row, canonical_id="T1", source="星守", target="Warden", voice="Short replies"),
+                dict(row, canonical_id="T2", source="雪", target="Snow", decision_status="branch_c_watchlist"),
+                dict(row, canonical_id="T3", source="月", target="Moon", scope="chapter",
+                     uses=[dict(from_chapter=2, through_chapter=2, target="OFF_SCENE")])]
+            state = bd/"BATCH_STATE.json"
+            before = state.read_bytes()
+            verify = [*prefix, "verify-w2-delivery", *flags]
+            master.write_bytes(json.dumps(doc).encode())
+            with self.assertRaises(c.UNTWError) as bad:
+                integrity._dispatch(verify)
+            self.assertIn("T2", str(bad.exception))
+            self.assertEqual(before, state.read_bytes())
+            doc["terms"][1]["usage_note"] = "The courier only"
+            master.write_bytes(json.dumps(doc).encode())
+            stale = bd/"staging"/"w2_decisions.json"
+            stale.write_bytes(b"{malformed legacy decision")
+            with self.assertRaises(c.UNTWError) as rejected:
+                integrity._dispatch([*verify, "--w2-decisions", str(stale)])
+            self.assertEqual(rejected.exception.code, "W2_MASTER_ONLY")
+            self.assertEqual(before, state.read_bytes())
+            integrity._dispatch(verify)
+            actual = json.loads(state.read_bytes())
+            self.assertEqual(actual["stage"], "W3")
+            for key in ("delivery_id", "delivery_files", "w4_watchlist"):
+                self.assertNotIn(key, actual)
+            self.assertFalse(list((bd/"deliveries").glob("**/W3_DIRECT_BRIEF.md")))
+            for key, path in (("master_sha256", master), ("cast_sha256", nd/"CAST_RELATIONS.json"),
+                              ("source_clean_sha", bd/"SOURCE_CLEAN.txt")):
+                self.assertEqual(actual["w2_verified"][key], hashlib.sha256(path.read_bytes()).hexdigest())
+            batch._dispatch([*prefix, "switch-w3-lane", *flags, "--lane", "external_adapter", "--adapter", "tbl"])
+            folder = bd/"deliveries"/"table"
+            integrity._dispatch([*prefix, "project-w2-delivery", *flags, "--out-dir", str(folder)])
+            integrity._dispatch([*verify, "--out-dir", str(folder)])
+            self.assertEqual(json.loads((folder/"BATCH_GLOSSARY.json").read_bytes())["terms"],
+                             [dict(category="character", source="星守", target="Warden")])
+            style = (folder/"STYLE.yaml").read_text(encoding="utf8")
+            self.assertNotIn("OFF_SCENE", style)
+            self.assertIn("The courier only", style)
+            self.assertIn("Short replies", style)
+            self.assertNotIn("w4_watchlist", json.loads(state.read_bytes()))
+
+
 if __name__ == "__main__":
     unittest.main()

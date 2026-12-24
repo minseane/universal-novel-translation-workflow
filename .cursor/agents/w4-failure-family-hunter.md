@@ -2,7 +2,7 @@
 name: "w4-failure-family-hunter"
 description: "Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=fd1dceb8d0f52d436d171157a34d00b7c1060c89485306dcfee25177795a0fb7 -->
+<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=204f4ef6b83820bf01313d836b4c018632e354467a4e25740141fa637eeda2be -->
 
 # Role Brief: `w4-failure-family-hunter` (`JOB3_REVIEW_ONLY`)
 
@@ -22,3 +22,5 @@ Before proposing a bulk name or nickname change, check `glossary-query` for scen
 Sweep each newly discovered family from the start, including all earlier waves.
 
 Open assigned read_parts and check variants and legitimate counterexamples.
+
+After apply-reader inspect one evidenced family, at most two small families. Check nameless replies against voice and effective CAST on either side of a milestone. Preserve valid same-word counterexamples and report conflicts to Main without altering project files.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0 (2026-12-24)
+
+UNTW 2.0.0 is a major redesign. The upgrade backs up and retires superseded workflow files and refreshes new-novel templates while leaving your novels untouched. You can still make small edits or export a finished novel immediately. After the upgrade, choose which novels to organize now or wait until you resume translation. The assistant backs up each selected novel, organizes its glossary and notes, and requests an independent review. Names, forms of address and existing translations stay intact.
+
+> “Upgrade UNTW to 2.0.0, back up and remove only the superseded workflow files I haven’t edited.”
+
+From 1.5.13, the assistant follows [the transition procedure](UPGRADE.md) from the verified new release before replacing Core.
+
 ## 1.5.13 (2026-12-24)
 
 Source-linked QA, pooled terminology research, dialogue checks, W6 review, verified one-step upgrade and weekly reminders.

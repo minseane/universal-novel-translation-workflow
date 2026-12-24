@@ -244,7 +244,7 @@ Talk naturally in your own language — or type any of these shortcuts:
 | `W4` | Open a fresh chat to review against the original, run independent QA, and approve the reading copy. |
 | `W5` | Apply reader feedback, export clean **EPUB 3**, **Markdown**, **TXT**, or custom splits, or publish to Hako. |
 | `W6` | Turn recurring fixes into scoped style & glossary lessons for this book when useful. |
-| `upgrade` | “Upgrade UNTW to the latest release on GitHub.” [UPGRADE.md](UPGRADE.md) |
+| `upgrade` | “Upgrade UNTW to 2.0.0, back up and remove only the superseded workflow files I haven’t edited.” [UPGRADE.md](UPGRADE.md) |
 
 ---
 
@@ -286,7 +286,7 @@ See [presets/README.md](presets/README.md) for the full preset library. Presets 
 - **Will my private manuscripts or drafts ever be uploaded or pushed to GitHub?**  
   No. Every novel lives in git-ignored `novels/<your_novel>/`. Optional AI hosts or Google Drive follow their own data policies when you choose to use them.
 - **Can I customize translation rules without losing them when UNTW updates?**  
-  Yes. Your novels, glossaries, and book-specific preferences stay safely separated from core updates — run `upgrade` anytime and see [UPGRADE.md](UPGRADE.md). If you ever run into an unrecoverable system error, ask the AI to summarize the error details so you can report it on GitHub or notify the developer.
+  Yes. [Upgrading](UPGRADE.md) updates Core and the templates used for new novels. Then choose which older novels to back up, organize and review independently, or wait until you resume translating. Minor edits and re-exports remain available immediately.
 - **How ready are the built-in language and genre presets?**  
   The built-in language and genre presets (see [presets/README.md](presets/README.md)) provide ready-to-use starting points that you can tailor to each book as you translate.
 - **Does the `AGPL-3.0-only` software license apply to my translated novel?**  

@@ -150,7 +150,10 @@ def term_matches_in_text(token: str, text: str) -> bool:
     """Return True if token occurs verbatim in text with script-aware word boundaries."""
     if not token or not text:
         return False
-    text = term_text(token, text)
+    return _matches(token, term_text(token, text))
+
+
+def _matches(token, text):
     lead_cls = _leading_boundary_class(token)
     trail_cls = _trailing_boundary_class(token)
     tlen = len(token)
@@ -384,16 +387,144 @@ def scene_readable_terms(
     return active_projected_terms(master_terms, source_text=source_text, include_branch_c=True)
 
 
+
+def app_terms(glossary, source):
+    """Split once by resolution. A shared alias cannot become a global replacement."""
+    active = active_projected_terms(glossary.get("terms", []), source_text=source, include_branch_c=True)
+    if glossary.get("schema_version") != 2:
+        return [t for t in active if t.get("decision_status") != "branch_c_watchlist"], active
+    from collections import Counter
+    owners = Counter(name for t in active for name in forms(t))
+    flat, readable = [], []
+    for term in active:
+        ambiguous = any(owners[name] > 1 for name in forms(term))
+        conditional = (term.get("decision_status") != "approved" or ambiguous
+                       or term.get("scope", "global") != "global" or term.get("uses")
+                       or term.get("condition") or term.get("negative_guards") or len(term.get("senses") or []) > 1)
+        if not conditional:
+            flat.append(term)
+        readable.append(dict(term, _context_only=bool(conditional), _homonym=ambiguous))
+    return flat, readable
+
+
+def _line(value):
+    if isinstance(value, (tuple, list)):
+        return ", ".join(_line(x) for x in value)
+    if isinstance(value, dict):
+        return ", ".join(f"{k}={_line(v)}" for k, v in value.items() if v)
+    return " ".join(str(value or "").split())
+
+
+def _relation_line(edge, names):
+    def endpoint(side):
+        labels = [names.get(cid, cid) for cid in side.get("ids", [])]
+        labels += [side.get("name"), *(side.get("triggers") or [])]
+        return " / ".join(dict.fromkeys(_line(label) for label in labels if label))
+    start, end = edge["from_ch"], edge.get("through_ch")
+    span = f"C{start}" if end == start else f"C{start}–{end or '∞'}"
+    rule = [f"{key}={_line(edge[key])}" for key in ("self", "call", "condition", "note") if edge.get(key)]
+    return f"- {span} · {endpoint(edge['from'])} → {endpoint(edge['to'])} · " + " · ".join(rule)
+
+
+def _app_note_text(value):
+    """Keep chapter evidence in place of private staging links. The Master retains the original."""
+    text = _line(value)
+    return re.sub(r"\bw2_windows[/\\]C(\d+)_(\d+)[/\\]read_part_\d+\.md(?:\s*&\s*read_part_\d+\.md)*",
+                  r"C\1–\2", text)
+
+
+def _app_notes(terms):
+    for term in terms:
+        details = []
+        if term["_context_only"]:
+            details.append("Context only")
+        if term["_homonym"]:
+            details.append(term["canonical_id"])
+        if term.get("locked"):
+            details.append("Locked")
+        details.extend(term.get(k) for k in ("usage_note", "condition"))
+        for s in term.get("senses") or []:
+            if s.get("meaning") == term["target"] and len(term["senses"]) == 1 and not s.get("condition"):
+                continue
+            details.append(" ".join(_line(s.get(k)) for k in ("sense_id", "usage_type", "meaning", "condition") if s.get(k)))
+        if term.get("negative_guards"):
+            details.append("Avoid " + _line(term["negative_guards"]))
+        details.extend(term.get(k) for k in ("exceptions", "source_context_short", "scene_note"))
+        details.append(_app_remark(term.get("remark") or "", term["source"], term["target"]))
+        details = list(dict.fromkeys(_app_note_text(d) for d in details if d))
+        if details:
+            # The flat table already conveys unambiguous approved targets and aliases.
+            if term["_context_only"]:
+                label = " | ".join(forms(term)) + " → " + term["target"]
+            else:
+                label = term["source"]
+            yield f"- {label} · " + " · ".join(details)
+
+
+def app_guidance(glossary, source, *, gender_column=True):
+    """Use only actual app fields. Keep v1 brief output stable for pinned deliveries."""
+    flat, readable = app_terms(glossary, source)
+    if glossary.get("schema_version") != 2:
+        return flat, list(contextual_notes(readable)), build_cast_block(glossary.get("terms", []), source_text=source)
+    notes = ["Check the source for omissions, negation, uncertainty, numbers, units and longer matching expressions. Preserve speaker direction and use target-language punctuation. Output only the translation.", *_app_notes(readable)]
+    rows = []
+    for t in readable:
+        attrs = []
+        if t.get("gender") in VALID_CAST_GENDERS and (t["_context_only"] or not gender_column):
+            attrs.append(t["gender"])
+        for key in ("voice", "nicknames", "pronouns", "address_notes"):
+            if t.get(key):
+                attrs.append(key + "=" + _line(t[key]))
+        if attrs:
+            name = f"{t['target']} ({t['source']})"
+            if t["_context_only"]:
+                attrs.append("Context only")
+            if t["_homonym"]:
+                attrs.append(t["canonical_id"])
+            rows.append(f"- {name} · " + " · ".join(attrs))
+    names = {t["canonical_id"]: t["target"] for t in readable}
+    names.update(glossary.get("relation_names", {}))
+    rows.extend(_relation_line(edge, names) for edge in glossary.get("relations", []))
+    cast = "# CAST & RELATIONS\n" + "\n".join(rows) + "\n" if rows else ""
+    return flat, notes, cast
+
+
+def verify_app_gender(glossary, source, rows, *, normalize=str):
+    """Check parsed flat columns before relying on them to omit gender from CAST."""
+    if glossary.get("schema_version") != 2:
+        return []
+    expected = {normalize(name): t["gender"] for t in app_terms(glossary, source)[0]
+                if t.get("gender") in VALID_CAST_GENDERS for name in forms(t)}
+    actual = {}
+    for name, gender in rows:
+        actual.setdefault(name, set()).add(gender)
+    return [f"W2_CAST_MISSING: {name} ({gender})" for name, gender in expected.items()
+            if actual.get(name) != {gender}]
+
+
+def verify_app_cast(path, glossary, source, *, gender_column=True):
+    block = app_guidance(glossary, source, gender_column=gender_column)[2]
+    if not block:
+        return []
+    if not path.is_file():
+        return ["W2_CAST_MISSING: select a delivery with a channel for voice and relations"]
+    actual = {line.strip() for line in path.read_text(encoding="utf-8").splitlines()}
+    return [f"W2_CAST_MISSING: {row}" for row in block.splitlines() if row.strip() and row.strip() not in actual]
+
+
 def verify_context(path: Path, glossary: dict[str, Any], source: str) -> list[str]:
     """Verify all scene-relevant contextual notes (including Branch C, guards, aliases, scene cues) reached the brief/STYLE."""
-    terms = scene_readable_terms(glossary.get("terms") or [], source_text=source)
-    notes = list(contextual_notes(terms))
+    if glossary.get("schema_version") == 2:
+        notes = app_guidance(glossary, source)[1]
+    else:
+        terms = scene_readable_terms(glossary.get("terms") or [], source_text=source)
+        notes = list(contextual_notes(terms))
     if not notes:
         return []
     if not path.is_file():
         return ["W2_CONTEXT_MISSING: select a delivery with a translator brief for conditional terms"]
     actual = {line.strip() for line in path.read_text(encoding="utf-8").splitlines()}
-    return [f"W2_CONTEXT_MISSING: {line.split(' → ')[0]}" for line in notes if line.strip() not in actual]
+    return [f"W2_CONTEXT_MISSING: {line.split(' → ')[0]}" for line in notes if line.strip() and line.strip() not in actual]
 
 
 def verify_target_language_guidance(path: Path, novel_profile: dict[str, Any] | None) -> list[str]:
@@ -414,8 +545,11 @@ def verify_cast_block(
     source: str,
     *,
     limit: int | None = None,
+    gender_column: bool = True,
 ) -> list[str]:
     """Verify active scene characters actually arrived in the cast/brief delivery."""
+    if glossary.get("schema_version") == 2:
+        return verify_app_cast(path, glossary, source, gender_column=gender_column)
     expected_cast = build_cast_block(glossary.get("terms") or [], limit=limit, source_text=source)
     expected_lines = [ln.strip() for ln in expected_cast.splitlines() if ln.strip().startswith("- ")]
     if not expected_lines:
@@ -464,6 +598,21 @@ def verify_projected_glossary_semantics(
 
     norm = normalize_token or (lambda s: s)
     terms = [t for t in (master_glossary.get("terms") or []) if isinstance(t, dict)]
+    if master_glossary.get("schema_version") == 2:
+        if w2_decisions is not None:
+            errors.append("W2_MASTER_ONLY: v2 decisions belong in Master")
+        if not check_pairs:
+            return errors
+        terms = app_terms(master_glossary, source_text)[0]
+        expected_pairs = {(norm(name), norm(t["target"])) for t in terms for name in forms(t)}
+        projected_pairs = list(projected_pairs)
+        actual_pairs = set(projected_pairs)
+        if actual_pairs != expected_pairs or len(actual_pairs) != len(projected_pairs):
+            errors.append(f"W2_FLAT_DRIFT: {artifact_label} contains missing, unexpected or duplicate mappings")
+        # v2 compares the entire mapping including every alias, unlike the legacy subset check.
+        if len({s for s, _ in actual_pairs}) != len(actual_pairs) or any(not s.strip() or not d.strip() for s, d in actual_pairs):
+            errors.append(f"W2_FLAT_DRIFT: {artifact_label} contains ambiguous or empty mappings")
+        return errors
     by_src: dict[str, set[str]] = {}
 
     if check_pairs:
@@ -542,6 +691,8 @@ def active_projected_terms(
 ) -> list[dict[str, Any]]:
     """Filter active non-deprecated terms (omitting Branch C short forms by default for flat app replacement tables)."""
     selected: list[dict[str, Any]] = []
+    # Strip Japanese readings once for a large batch. Preserve explicit ruby keys.
+    plain = reading_text(source_text) if source_text is not None else ""
     for term in master_terms or []:
         if not isinstance(term, dict):
             continue
@@ -554,7 +705,7 @@ def active_projected_terms(
         if not aliases:
             continue
         if source_text is not None:
-            if not any(term_matches_in_text(al, source_text) for al in aliases):
+            if not any(_matches(al, term_text(al, source_text) if "《" in al else plain) for al in aliases):
                 continue
         selected.append(term)
     selected.sort(key=lambda t: (-len(str(t.get("source", ""))), str(t.get("canonical_id", "")), str(t.get("source", ""))))
@@ -766,14 +917,15 @@ class BaseAdapter(abc.ABC):
 
 def retention_tokens_for(glossary, source):
     """Expected literal tokens from the projected master, independent of the delivered files."""
-    terms = active_projected_terms(glossary.get("terms", []), source_text=source, include_branch_c=False)
+    terms = app_terms(glossary, source)[0]
     return {s for t in terms for s in _term_aliases(t) if s and s == t["target"]}
 
 
 def post_targets(glossary, normalize=str):
     return sorted({normalize(t["target"]) for t in glossary.get("terms", [])
             if isinstance(t, dict) and t.get("target")
-            and t.get("decision_status", "approved") in {"approved", "branch_b_watchlist"}})
+            and (t.get("decision_status", "approved") in {"approved", "branch_b_watchlist"}
+                 or glossary.get("schema_version") == 2 and t.get("decision_status") != "deprecated")})
 
 
 def post_conflict(targets, old, new):

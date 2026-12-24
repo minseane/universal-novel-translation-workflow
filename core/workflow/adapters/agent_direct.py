@@ -1,4 +1,4 @@
-"""Lane B (`agent_direct`) W2 -> W3_DIRECT adapter bridge (emits W3_DIRECT_BRIEF.md only)."""
+"""Legacy v1 Lane B (`agent_direct`) W2 -> W3_DIRECT adapter bridge (emits W3_DIRECT_BRIEF.md only)."""
 
 from __future__ import annotations
 
@@ -75,6 +75,9 @@ class AgentDirectAdapter(BaseAdapter):
         batch_id: str,
         adapter_config: dict[str, Any] | None = None,
     ) -> dict[str, Path]:
+        if master_glossary.get("schema_version") == 2:
+            # Current Direct input belongs to batch.w3-next. No parallel delivery.
+            return {}
         out_dir.mkdir(parents=True, exist_ok=True)
         src_bytes = source_clean_path.read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
@@ -115,6 +118,8 @@ class AgentDirectAdapter(BaseAdapter):
         expected_source_sha: str | None = None,
         source_clean_path: Path | None = None,
     ) -> list[str]:
+        if master_glossary.get("schema_version") == 2:
+            return ["Use integrity verify-w2-delivery on the current Direct batch"]
         errors: list[str] = []
         brief_path = delivery_dir / "W3_DIRECT_BRIEF.md"
         if not brief_path.is_file():

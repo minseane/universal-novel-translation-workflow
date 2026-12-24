@@ -30,7 +30,7 @@ Modern game/system novels weave **distinct text channels** inside the same chapt
 ## 3. Pacing, Comedy, Honorifics & Dual-Layer Devices
 
 - **`[DEFAULT]` Light-Novel / Mobile Webnovel Rhythm:** Respect short 1-line comedic beats, rapid-fire banter (`ボケ/ツッコミ`), and solo cliffhanger lines (`[Level Up!]`, `He died.`). Do NOT fuse crisp dialogue exchanges into heavy literary blocks!
-- **`[HARD]` Dual-Layer Ruby & Meta-Linguistic Wordplay (`ja` / `zh` / `ko`):** Watch for kanji+furigana skill names (`｜絶望の一撃《ラスト・ホープ》` — literal meaning vs chanted attack name!) and embedded pop-culture/song/anime allusions. Consult `ruby_policy` so the hidden layer is never silently deleted.
+- **Layered readings and wordplay.** A skill’s visible name may contradict its spoken name. Check the source guide, frozen rendering policy and cultural allusions before resolving a joke or hidden clue.
 - **`[STYLE_OPTION]` Honorific Policy:** Lock `retain_suffix` (`-san/-senpai/-nim`) vs `localize` vs `adaptive_hybrid` once at `NEW` and enforce 100% across all chapters.
 
 ---
@@ -39,7 +39,7 @@ Modern game/system novels weave **distinct text channels** inside the same chapt
 
 1. **System Box / Skill Name Drift:** Translating `[Shadow Step]` as `[Bước Bóng Tối]` in Ch. 3 and `[Ảnh Bộ]` in Ch. 18 — lock ALL recurring skills, titles, and passive traits in `MASTER_GLOSSARY.json` (`longest-match first`).
 2. **Slang vs Literal Polysemy (`Branch C`):** Gaming terms that double as ordinary words (`broken` / `有毒` / `破防` / `tank` / `carry` / `farming`) — render as gamer slang in chat/commentary, and as **literal combat/physical meaning** inside battle logs (`[EXCEPTION]`: *"defense broken"* in a combat log is NOT *"salty/triggered"*!).
-3. **Player Usernames Colliding With Prose:** Player handles shaped like ordinary nouns (*"Beef Noodles"*, *"Calculus"*, *"Unemployed"*) MUST go in `W4_WATCHLIST` (`Branch C`), NEVER global lock!
+3. **Player Usernames Colliding With Prose:** Player handles shaped like ordinary nouns (*"Beef Noodles"*, *"Calculus"*, *"Unemployed"*) require a scoped `usage_note` in Master when the ordinary meaning also occurs (Branch C).
 4. **Counter-Example (`[EXCEPTION]`):** If a System or Constellation speaks with a **snarky, sarcastic, or glitchy personality**, preserve its quirky voice — do NOT force every system into robotic monotone!
 5. **Ambiguous Case:** Character speaking in two realities in the same scene (roleplaying an archaic sovereign to NPCs while whispering modern gamer slang to party members) — maintain dual register cleanly per addressee!
 

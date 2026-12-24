@@ -57,7 +57,7 @@ Grounded in JSEL 2025 (*English Linguistic Traces in Thai Human vs LLM Translati
 | 5 | **Classifier Omission / Mismatch (`ลักษณนาม`)** | `en`: *"Three swords and two elders"* | `สามดาบและสองผู้อาวุโส` (Word-order & classifier error!) | `กระบี่สามเล่มและผู้อาวุโสสองท่าน` (Noun + Number + Classifier: `เล่ม`, `ท่าน`, `คน`, `ตัว`, `เม็ด`, `ก้อน`!) |
 
 - **Counter-Example (`[EXCEPTION]`):** `ถูก` passive IS natural and required for **adversative/unwanted actions** (`เขาถูกศัตรูลอบโจมตี` = *"he was ambushed by enemies"*). Do NOT ban `ถูก` mechanically!
-- **Ambiguous Case:** English/Chinese `you` when a character speaks ambiguously between teasing and serious hierarchy — Thai pronouns force a choice (`เจ้า` vs `ท่าน`, `เธอ` vs `คุณ`), so verify speaker dynamics from `prev_scene` and `CANON_STYLE.md` before locking.
+- **Ambiguous Case:** English/Chinese `you` when a character speaks ambiguously between teasing and serious hierarchy — Thai pronouns force a choice (`เจ้า` vs `ท่าน`, `เธอ` vs `คุณ`), so verify speaker dynamics from `prev_scene` and `CAST_RELATIONS.json` before locking.
 
 ---
 
@@ -66,7 +66,7 @@ Grounded in JSEL 2025 (*English Linguistic Traces in Thai Human vs LLM Translati
 - **From `zh`:** Leverage `หมื่น` (`万`) & `แสน` (`十万`) directly, guard `一亿 -> ร้อยล้าน` (NEVER `พันล้าน`!); lock Pinyin-Thai vs Teochew wuxia names; keep rich ancient pronouns (`ข้า/เจ้า/ท่าน/ข้าน้อย/ขอรับ/เจ้าค่ะ`) for xianxia/court; render `祂` with divine register (`พระองค์`).
 - **From `ja`:** Map `役割語` (`俺/僕/私/わし`) and `敬語` effortlessly onto Thai's rich pronoun/particle layers (`ผม/ฉัน/ข้า/พี่/รุ่นพี่/ครับ/ค่ะ/ขอรับ`); decode *wasei-eigo* (`マンション` = อะพาร์ตเมนต์/คอนโด); preserve dual-meaning ruby.
 - **From `ko`:** Map `반말/존댓말/하오체` and `형/오빠/누나/언니` smoothly onto `พี่/น้อง/กู-มึง/ผม-คุณ/ข้า-เจ้า`; separate `'...'` thoughts from `"..."` speech; guard `1억 -> ร้อยล้าน`; keep Murim terms consistent.
-- **From `en`:** Strip English-calqued `ถูก/โดย` passives, `มัน` (*it*) overuse, and `ของ` (*of*) stacking; put **Noun + Number + Classifier (`ลักษณนาม`)** in proper Thai order; expand flat `I/you` via the directed `S01` matrix; map `1 billion -> หนึ่งพันล้าน`.
+- **From `en`:** Strip English-calqued `ถูก/โดย` passives, `มัน` (*it*) overuse, and `ของ` (*of*) stacking; put **Noun + Number + Classifier (`ลักษณนาม`)** in proper Thai order; expand flat `I/you` via the directed `CAST_RELATIONS.json` matrix; map `1 billion -> หนึ่งพันล้าน`.
 
 ---
 

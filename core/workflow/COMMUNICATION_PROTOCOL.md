@@ -49,3 +49,7 @@ Never repeat a failed fix without new evidence, and never retry an unresolved re
 Only for Hako Cloud → PC handoff, add one separate technical line.
 
 `bundle_sha256 = <SHA-256>`
+
+## During upgrades
+
+After a verified Core change, ask once in the same chat using the display names of all confirmed v1 books. For example, “Would you like me to back up, organize and independently check either of your older novels, North Wind and The Crossing, now or wait until you resume translation?” Silence defers the choice. Ask again only about a deferred book on W1–W4 resumption, unless already authorized. Skip the question on NOOP, preview, no v1 books, minor W5 edits or re-export. Report Core and each selected book separately.

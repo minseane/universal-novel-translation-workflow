@@ -34,7 +34,7 @@ Never mash these three sub-genres into one generic "spooky" vocabulary:
 - **`[HARD]` Lock Core Genre Choices Once at `NEW`:**
   - Apocalypse/Survival: lock ONE term for undead/mutants (`zombie` vs `corpse-fiend`/`tang thi`), cores, abilities, safe zones, and points so chapters never drift.
   - Folk Horror: translate cultural idioms by **functional dread**, never comedy-inducing literalisms (e.g., `zh` `鬼打墙` = phantom-loop / spirit-blinded path, NOT *"ghost hitting wall"*; tomb-raider slang `粽子` = mummified corpse/jiangshi, NOT *"rice dumpling"*!).
-  - Cosmic/Mythic `Branch B/C` Polysemy: separate entity/realm proper nouns (`the Abyss`, `the Void`, `the Anchor`) from ordinary literal terrain (`a deep abyss`, `an empty void`, `a ship's anchor`) via `W4_WATCHLIST`.
+  - Cosmic/Mythic `Branch B/C` Polysemy: separate entity/realm proper nouns (`the Abyss`, `the Void`, `the Anchor`) from ordinary literal terrain (`a deep abyss`, `an empty void`, `a ship's anchor`) via `Master usage_note`.
 - **`[DEFAULT]` Respect Taboo Naming & Folk Cadence:** Folk horror thrives on **reluctance to name evil directly** (*"the guest outside"*, *"those below"*, *"that thing"*), nursery-rhyme curses, and chillingly plain everyday narration. Do NOT dress folksy ghost stories in grandiloquent academic prose!
 
 ---

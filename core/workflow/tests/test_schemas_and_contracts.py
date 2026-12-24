@@ -20,6 +20,35 @@ from core.workflow.tests import validate_schemas as vs
 from tools import lint_harness
 
 
+class TestV2Projection(unittest.TestCase):
+    def test_arc_legacy_and_chapter_edition(self):
+        from core.workflow.helpers.terms import project, term_issues
+        row = dict(canonical_id="F", source="Flora", target="Rose", category="entity.character",
+                   decision_status="approved", scope="arc")
+        self.assertEqual(project([row],"s",[3]), [row])  # v1 had no mandatory range
+        self.assertTrue(list(term_issues(dict(terms=[row]), {"s"})))
+        row.update(scope="chapter", uses=[dict(edition_id="s", from_chapter=3, through_chapter=3, target="Rosa")])
+        self.assertEqual(list(term_issues(dict(terms=[row]), {"s","alt"})), [])
+        self.assertEqual(project([row],"s",[4]), [])
+        self.assertEqual(project([row],"alt",[3]), [])
+        self.assertEqual(project([row],"s",[3])[0]["target"], "Rosa")
+        self.assertEqual(project([row],"s",[3,4])[0]["decision_status"], "branch_c_watchlist")
+        self.assertEqual(row["target"], "Rose")
+
+    def test_relation_cutover_and_pin(self):
+        import tempfile, json
+        from pathlib import Path
+        from core.workflow.helpers.terms import relations_for
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            rel = dict(id="R", from_ch=198, through_ch=198, pin=True,
+                       **{"from":{"triggers":["Ann"]}, "to":{"triggers":["Joe"]}})
+            doc = dict(schema_version=1, novel_id=d.name, relations=[rel, dict(rel,id="S",from_ch=199,through_ch=None)])
+            (d/"CAST_RELATIONS.json").write_text(json.dumps(doc) + " "*4100,encoding="utf-8")
+            for chapter, key in ((198,"R"),(199,"S")):
+                self.assertEqual([x["id"] for x in relations_for(d,[],"main",[chapter])], [key])
+
+
 class TestSchemasAndContracts(unittest.TestCase):
     def test_workspace_and_templates_validate(self) -> None:
         ws = vs.strict_json_loads((REPO_ROOT / "core" / "WORKSPACE.json").read_text(encoding="utf-8"))

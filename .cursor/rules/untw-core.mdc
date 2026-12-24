@@ -7,6 +7,6 @@ Read `AGENTS.md` and `.agents/rules/untw-safety-invariants.md` before executing 
 
 - Single source of truth: `AGENTS.md`
 - Always-on safety gates: `.agents/rules/untw-safety-invariants.md`
-- Pipeline skills: `.agents/skills/untw-*/SKILL.md`
+- Follow the requested stage in `core/workflow/stages/`, including W1 for `/clean-source`. Delegate using `core/workflow/subagents/`. Load the two artwork skills only for still images. See `UPGRADE.md` before an update or v1 resumption.
 - Generated Cursor agents: `.cursor/agents/*.md`
 - Interrupted-dispatch rule: **RESUME FIRST — RE-DISPATCH LAST** (`runtime sessions -> read-only transcripts -> disk receipts`; never restart resumable sessions or assume peer QA covered an interrupted stream).
