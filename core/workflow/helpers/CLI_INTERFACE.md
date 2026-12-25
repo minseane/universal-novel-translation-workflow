@@ -4,8 +4,9 @@ batch probe-source --source FILE --novel ID --chapters 1,3 checks the profile be
 
 In PowerShell 5.1 prefer UTF-8 files and `--patch-file` where supported, or pipe a here-string to `python -X utf8 -B -`. Set `$OutputEncoding = [Text.UTF8Encoding]::new($false)` first in a non-UTF-8 child shell and check `$LASTEXITCODE` immediately after each native command.
 
-In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order.
+Use `read_parts` first. Consult `window.json` only for gaps or suspected drift. Open as many assigned `read_parts` together as the host can return intact. Read in order and resume at any cutoff.
 
+In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order.
 
 All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–3.15 stdlib only** (`0` third-party runtime dependencies). Internal workspace/novel/receipt paths enforce fail-closed containment (`check_input_path`), rejecting traversal (`..`), symlinks, UNC escapes, NTFS ADS, and cross-novel writes while allowing explicitly authorized user-external inputs (`allow_external=True` for external source files, custom templates, adoption scan folders, and W5 export targets).
 
@@ -98,6 +99,8 @@ Use `w5-export` with `--novel --out-dir` and a single `--batch`, cross-batch `--
 | `scan` | `--novel --batch --out [--draft]` | Dynamic Unicode `density_factor`, `>20x` runaway, `arinashi`, NFC punctuation/brackets/ellipsis/empty-parens/em-dash, `mid_sentence_prefix_regex`, count-aware CJK `亿/億` magnitude + `colloquial_shorthand=True` for prose CJK numerals (`三百五 -> 350`), `longest_match`, `mixed_script`, `reverse_glossary_leak`, `double_bracket`, `duplicate_paragraph >= 60`, optional zh OCR noise, policy-driven multilingual `explicit_profanity` advisory, `deprecated_targets[]` + `SOURCE_EXPLICIT_EXCEPTION`, `MANUAL_ALIGN_REQUIRED`. JSON Lines (.jsonl). |
 | `sweep-family` | `--novel <id> --batch <id> (--pattern TEXT or --pattern-file JSON) [--out NEW] [--direction <target or target_to_source_reverse>]` | Find related passages in the selected batch. Inspect each in context. Existing results are preserved. |
 
+Stdout uses text/parallel. JSONL carries matched_text and source_context or target_context by direction. Filter fields before printing. Start W4 with `radar scan --draft`.
+
 ## 6. `lint` (`tools/lint_harness.py`)
 
 | Invocation | Key Flags | Behavior |
@@ -152,8 +155,6 @@ Use the real expiry for the current operation. Each request needs run, novel, si
 | delete-book | Exact title, empty membership verified independently, optional reason. Never use for selected chapters. |
 
 Keep the run folder and private ledger together. A completed run returns its receipts without resubmitting. If the outcome is unknown, run the same command with `--reconcile` instead of `--apply`. It reads the server and closes the outstanding entry only on an exact match. If creation evidence is missing, keep it unresolved for manual review. Only if the owner confirms that nothing was submitted, use `--reconcile --confirm-unapplied SHA256` with the original packet digest. This checks that the whole plan and baseline are unchanged, closes the run locally and forbids replay. Never infer creation from a title.
-
-
 
 ## Finding the actual passages
 
@@ -219,6 +220,8 @@ Read assigned read_parts in sequence, otherwise use the pack. Always read the Di
 Run `upgrade --check-reminder --json` once at writable session start unless upgrading. `hydrate --json` verifies against a separate live manifest.
 
 ### Master v2 and directed address
+
+Relation --check-only returns preview rows by ID (null before for additions). Above 32 KiB of formatted UTF-8 JSON it omits the entire preview with preview_count. On `preview_omitted`, compare complete CAST and payload rows by ID. Match before_sha and after_sha across preview and write. The calls hold separate locks.
 
 `relation` · `python -B untw.py patch relation --novel ID --patch-file FILE --check-only`. For an authorized write repeat without `--check-only`. Supply a JSON object or array of complete records. Each unique `id` adds or replaces one directed record. Specify `from` and `to` with novel-local `ids` and/or `triggers`, inclusive `from_ch` and `through_ch` (null for ongoing). Optional `self`, `call`, `note`, `condition`, `pin` and `edition_id` carry supported details. A pin works only during the interval. Example
 

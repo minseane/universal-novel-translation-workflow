@@ -2103,7 +2103,8 @@ def cmd_intake_raw0(workspace,args):
         if "\ufffd" in decoded:
             raise UNTWError(c.EXIT_IO,"REPLACEMENT_CHAR_ERROR",str(args.raw0))
         parts=c.indexed_chapters(data,profile)
-        if list(parts)!=state["active_chapters"] or list(c.indexed_chapters(source,profile,"source"))!=list(parts):
+        spans = c.indexed_chapters(source,profile,"source")
+        if list(parts)!=state["active_chapters"] or list(spans)!=list(parts):
             raise UNTWError(EXIT_CONFLICT,"RAW0_RANGE_MISMATCH",str(list(parts)))
         evidence={}
         for num,part in parts.items():
@@ -2120,7 +2121,9 @@ def cmd_intake_raw0(workspace,args):
             meta = bd/"BATCH_STATE.json"
             c.commit_files(nd,bd/"history",operation="intake",batch_id=bd.name,
                 targets=[(raw,data),(meta,c.dump_json_bytes(state))],expected_before={raw:None,meta:state_sha})
-        return dict(**c.merged_hint(bd,digest),raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True,warnings=_quote_mix(decoded))
+        spacing = c.paragraph_spacing(profile, (
+            (num, spans[num].raw_bytes.decode(), part.raw_bytes.decode()) for num, part in parts.items()))
+        return dict(**spacing,**c.merged_hint(bd,digest),raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True,warnings=_quote_mix(decoded))
 
 
 def _proposal_notes(chunks, parts, master, edition):
@@ -2203,6 +2206,21 @@ def _target_bracket_alerts(src, right):
     return sorted(alerts)
 
 
+def _open_dialogue(marks):
+    if marks in ("“", "「", "『", "‘"):
+        return True
+    if not marks or marks[0] not in "“「『":
+        return False
+    closing = {"“": "”", "‘": "’", "「": "」", "『": "』"}
+    stack = []
+    for mark in marks[1:]:
+        if mark in closing:
+            stack.append(closing[mark])
+        elif not stack or stack.pop() != mark:
+            return False
+    return not stack
+
+
 def validate_chunk(workspace,args,*,record=False):
     from core.workflow.helpers import batch, _common as cm
     nd = get_novel_dir(workspace,args.novel)
@@ -2261,6 +2279,12 @@ def validate_chunk(workspace,args,*,record=False):
             if not chunk.get("lines"):
                 check_language(section.body_text, profile, nd)
         warnings = _quote_mix(text)
+        pairs = ([(chunk["chapters"][0], src, text)] if chunk.get("lines") else
+                 ((s.chapter_num, parts[s.chapter_num].raw_bytes.decode(), s.raw_bytes.decode())
+                  for s in sections))
+        spacing = cm.paragraph_spacing(profile, pairs)
+        if spacing:
+            warnings.append(dict(check="paragraph spacing", **spacing))
         from core.workflow.helpers.inline_notes import without_note_markup
         def quotes(line):
             import unicodedata as ud
@@ -2282,7 +2306,7 @@ def validate_chunk(workspace,args,*,record=False):
                 warnings.append(dict(check="quote order",paragraphs=wrong))
         for side,lines,other in (("source",left,right),("target",right,left)):
             uneven=[i for i,q in enumerate(lines,1) if len(q)%2 and
-                    (len(lines)!=len(other) or q!=other[i-1] or q not in ("“","「","『","‘"))]
+                    (len(lines)!=len(other) or q!=other[i-1] or not _open_dialogue(q))]
             if uneven:
                 warnings.append(dict(check="unbalanced quotes",side=side,paragraphs=uneven))
         right = [x for x in text.splitlines() if x.strip()]

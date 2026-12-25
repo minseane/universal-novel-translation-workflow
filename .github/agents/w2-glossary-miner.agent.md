@@ -2,22 +2,24 @@
 name: "w2-glossary-miner"
 description: "Extract consequential proper nouns, titles, nicknames, character genders, directed address forms, polysemous terms, and continuity milestones from assigned source windows without omitting chapter-title or scene-level nuance."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w2-glossary-miner.md sha256=b17c95abc9311b51f78df4c20aa1f21be5d8f370c55db480fbdebed2945ff2ad -->
+<!-- GENERATED FROM core/workflow/subagents/w2-glossary-miner.md sha256=2521408e6efea98dd3e6c02677d1485c80244425d06846a183c9e7ec574b3cb6 -->
 
 # Role Brief: `w2-glossary-miner` (`JOB2_TERMINOLOGY`)
 
 > Extract consequential proper nouns, titles, nicknames, character genders, directed address forms, polysemous terms, and continuity milestones from assigned source windows without omitting chapter-title or scene-level nuance.
 
 ## Allowed Reads & Writes
-- **Allowed Reads:** Working-system contracts (this Role Brief, Cold-Shelf `presets/RARE_CASE_INDEX.md` on demand), assigned `w2-source` window inside `staging/<window_id>/` (`window.json`, source slice, bounded Master slice, optional read-only provisional wave terms), read-only `batch glossary-query` and `batch pending-terms` output, applicable `CAST_RELATIONS.json` entries, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, and `NEGATIVE_KEEP.jsonl`. **NEVER raw-read a large `MASTER_GLOSSARY.json` directly.** In 2B only, use authorized public web sources with minimal query terms only. Never submit manuscript passages.
+Open as many assigned `read_parts` together as the host can return intact. Read in order and resume at any cutoff. Preserve full names, family names and nicknames by speaker. In 2B identify the edition and stop researching invented names once the scene is resolved. Have Main retain an agreed convention once in CANON_STYLE. Keep needs_research for unresolved places, history, allusions, borrowings and slang. Copies count as one source. Search snippets cannot establish provenance. Keep private text out of queries.
+
+- **Allowed Reads:** Working-system contracts (this Role Brief, Cold-Shelf `presets/RARE_CASE_INDEX.md` on demand), assigned `w2-source` window inside `staging/<window_id>/` (read_parts first, window.json only for gaps or drift, source slice, bounded Master slice, optional read-only provisional wave terms), read-only `batch glossary-query` and `batch pending-terms` output, applicable `CAST_RELATIONS.json` entries, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, and `NEGATIVE_KEEP.jsonl`. **NEVER raw-read a large `MASTER_GLOSSARY.json` directly.** In 2B only, use authorized public web sources with minimal query terms only. Never submit manuscript passages.
 - **Allowed Writes:** Assigned disjoint staging JSONL ONLY inside `staging/<window_id>/`.
 
 ## Standardized Staging JSONL Format (Direct Input to `batch reduce-staging --stage w2`)
 Emit compact 1-line JSON records using ONLY `"op": "new_term"` or `"op": "adjust_master"` with `"term_source"` (NEVER invent ad-hoc keys like `target_vi`, `target_en`, or `translation`; keep `variants` as `list[str]` and `needs_research` as boolean). Example pair: zh → vi.
 
 ```jsonl
-{"op":"new_term","term_source":"落星","proposed_target":"Lạc Tinh","branch":"B","chapters":[12,15],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Keep literal 'falling star' outside the character's name.","evidence":"..."}
-{"op":"adjust_master","canonical_id":"TERM_0042","term_source":"深渊","proposed_target":"Vực Thẳm","branch":"B","chapters":[14],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Use the literal sense for a physical chasm, not the faction.","evidence":"New faction sense alongside ordinary noun use."}
+{"op":"new_term","term_source":"落星","proposed_target":"<character name>","branch":"B","chapters":[12,15],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Keep literal 'falling star' outside the character's name.","evidence":"..."}
+{"op":"adjust_master","canonical_id":"TERM_0042","term_source":"深渊","proposed_target":"<faction name>","branch":"B","chapters":[14],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Use the literal sense for a physical chasm, not the faction.","evidence":"New faction sense alongside ordinary noun use."}
 ```
 
 ## Mining Contract

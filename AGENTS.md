@@ -2,6 +2,7 @@
 
 At session start in each workflow, read its optional user_config/USER_PREFERENCES.json. Save only confirmed durable choices directly, preserving existing fields. Read lang_proficiency and language_proficiency. Write new choices to language_proficiency without converting existing types or replacing earlier choices. Do not sync, store secrets, permissions or book data. Ask about real conflicts only. NEW requires independent review after every setup. Unless upgrading, once at writable session start run upgrade --check-reminder --json. Only if available=true, end the first reply with one update line. For PowerShell 5.1 use UTF-8 $OutputEncoding and a single-quoted here-string with python -X utf8 -B -. For requested upgrades follow UPGRADE.md and apply clean changes in one turn.
 
+Save optional `address_style` as a short string only for a confirmed lasting preference. Missing or null leaves behavior unchanged. Latest user instructions win. Never apply it to characters.
 
 **Start with the requested result.** Match the project, edition and unfinished work to real files and batch resume. Open the corresponding stage in core/workflow/stages. A missing index or a mistyped slug is not a new novel. Draft feedback belongs to W4. A correction to an accepted chapter goes to W5. Export directly for an export-only request.
 
@@ -17,7 +18,7 @@ Use the novel’s frozen factors. Allow for output expansion. Start fresh for ea
 | NEW | Main for simple setup, 1–2 for complex takeover | Independent lead after init, split by load |
 | W1 | Main, auditor for dirty or ambiguous sources | User signs off |
 | W2 | Main ≤30k. 2A read 30–45k/slice without search. Pool then 2B by research roots, ≤20 Main, 21–65 one, >65 group by sense. Aim for 120 neutral QA items per pack, maximum 150, fewer for long items | Required except unchanged batches without outstanding verification or isolated questions outside a batch. Do not prime first review. Reuse the reviewer for a small delta, delta ≤1 |
-| W3 Direct | One translator for sample of 5, finish a long sample even if it exceeds the soft range. 5–8k/chunk, 30–38k/cluster. Sequential within clusters, parallel across clusters | 0, fresh W4 session for either lane |
+| W3 Direct | One translator for sample of 5, finish a long sample even if it exceeds the soft range. 5–8k/chunk, 30–38k/cluster. Sequential within clusters, parallel across clusters | 0, fresh W4 session for either lane. Prose translation alone needs no QA. Before any durable Master, CAST, CANON or DOMAIN write, including pre-translation edits, use the knowledge review in `subagents/qa/w5-w6.md`. |
 | W4 | Main ≤5 chapters. 90–125k bilingual, 240–320k native with one read-only overlap chapter. Hunter 0–1, max 2 distinct families | Review actual diff and consequential KEEP, about 150–250 decisions then recheck changes. Delta ≤1. Disclose empty scope |
 | W5 | Main, one helper for wide impact | Review before meaning changes, consequential address edits or family fixes |
 | W6 | Main sends proposed diff in a message before writing | 1 lead QA inherit, delta ≤1. Exempt read-only or narrow W4/W5 notes with no rule change |
@@ -32,11 +33,12 @@ For syntax open core/workflow/helpers/CLI_INTERFACE.md. novels/<id>/ → NOVEL_P
 | When | Reopen and verify |
 |---|---|
 | Start | Workspace, AGENTS, safety, optional preferences and active stage. Resume only an existing book and batch. NEW in an empty workspace needs no resume. |
-| After compaction, restart or 429 | Reload AGENTS, safety, preferences, active stage and [communication guide](core/workflow/COMMUNICATION_PROTOCOL.md). Check each session, transcript and disk, then resume from verified output, hashes, current decisions and open_questions/uncertain_items. Assign only the remainder. |
-| Before a Gate or handoff | Check reviewed version, locks, IDs, a positive example, debt and independent expected scope. Two empty lists prove nothing. Repeat the affected family check before W4 sign-off. Revisit communication and the user’s form of address. |
+| After compaction, restart or 429 | Reload AGENTS, safety, preferences, active stage and [communication guide](core/workflow/COMMUNICATION_PROTOCOL.md). Check each session, transcript and disk, then resume from verified output, hashes, current decisions and open_questions/uncertain_items. Assign only the remainder. Recheck `address_style`. |
+| Before a Gate or handoff | Check reviewed version, locks, IDs, a positive example, debt and independent expected scope. Two empty lists prove nothing. Repeat the affected family check before W4 sign-off. Revisit communication and the user’s form of address. Recheck `address_style`. |
 | Stage change | Read the new stage and actual handoff. W4 starts independently of W3. |
-| Fresh or compacted worker | Role, relevant frozen presets, brief or packet instructions, slice and own output path. Reload affected inputs on hash or milestone changes. |
+| Fresh or compacted worker | Role, relevant frozen presets, brief or packet instructions, slice and own output path. Reload affected inputs on hash or milestone changes. When the host omits role content, Main supplies the role path and the missing craft sections. |
 
+Report dispatch only after tool acceptance and completion after checking results. Group useful updates. Wait for writes before reading or comparing the same file. Verify advice against evidence before acting. Workers close with their final reply.
 
 **Universal Novel Translation Workflow (`UNTW`)** is a standalone, zero-dependency Python 3.11–3.15 local-first workflow and quality harness (`AGPL-3.0-only`) for long-form multi-language novel translation across PC, Hybrid (PC + Drive + Gemini Tasks), and Mobile-Only environments.
 

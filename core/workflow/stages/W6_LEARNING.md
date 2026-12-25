@@ -2,13 +2,12 @@
 
 Independent QA · `core/workflow/subagents/independent-qa-reviewer.md` + `core/workflow/subagents/qa/w5-w6.md`. Before every batch close including preparation/draft, review actual decisions, recurrent defects and open work within the completed scope. If nothing new, say so briefly and close without new files or QA. Otherwise review before writing and defer closure until approved. Re-exporting a closed batch needs no new review.
 
-Keep narrative conventions and rhythm in canon. Domain holds recurring traps and lore by milestone with ID references. Merge duplication at any size. Review canon growth above 6 KiB UTF-8. Above 10 KiB hold additions for review and request an exception for unique knowledge. Never truncate or cap Domain. Send both old and new CAST rows with patch relation --check-only previews. Hashes alone are insufficient.
+Keep narrative conventions and rhythm in canon. Domain holds recurring traps and lore by milestone with ID references. Merge duplication at any size. Review canon growth above 6 KiB UTF-8. Above 10 KiB hold additions for review and request an exception for unique knowledge. Never truncate or cap Domain. Send both old and new CAST rows with patch relation --check-only previews. Hashes alone are insufficient. On `preview_omitted`, compare complete CAST and payload rows by ID. Match before_sha and after_sha across preview and write. The calls hold separate locks.
 
 Record lasting decisions where they are used. Edit CANON_STYLE.md directly for narrative style and examples or DOMAIN_ERRORS_AND_LORE.md for lore and pitfalls. Read the relevant one. Use patch term for names, voice and intervals. NEGATIVE_KEEP.jsonl is contextual advice. Update obsolete exceptions. For repeated errors distinguish wrong knowledge from missing delivery or misuse. Check a contrasting case. Report Core defects separately.
 Use patch relation by stable ID in CAST_RELATIONS.json for each attested direction or shared condition. Distinguish narrative reference from directed address. Preserve valid milestones and exceptions. Merge duplicates, retire superseded wording in the active brief and check both a return scene and a legitimate change of perspective.
 
 `python -B untw.py batch glossary-query --novel demo --chapters 1 --query 星川`
-
 
 **Guiding question:** *Next time, who will do what better because of this experience?*
 
@@ -25,6 +24,8 @@ Draw from what worked well, user feedback, false-positive/over-corrected edits, 
 | W6, continuity | Reconcile overlapping guidance in the file that supplies it. Preserve scope changes and counterexamples. | Reopen the next applicable scene and a contrasting one. |
 
 ## Teach Discrimination, Avoid Accumulating Reminders
+When drafting a diff, open the source and target lines. Distinguish direct evidence from summaries. Cross-check counterparts across Master, CAST, CANON and DOMAIN with a contrasting case. Avoid global bans based on different source phrases. Distinguish pronouns by context (zh→vi example: 她 versus 祂) and masking in Reader from export-only rules.
+
 1. **Trace to Actual Historical Inputs:** Put `SOURCE`, surrounding scene, `RAW0`, `Reader`, delta, user feedback, and whatever W2/W3 inputs exist beside what the AI **actually received at that time**. Do not require archiving packs or reconstructing evidence solely for W6. Today's `MASTER_GLOSSARY.json` cannot prove what yesterday's translator received; state missing evidence plainly.
    - Wrong decision -> repair at the decision source.
    - Right decision never reached the worker -> fix selection, aliases, truncation, or delivery within authority, or report a shared tool defect.

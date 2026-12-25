@@ -11,9 +11,9 @@ Master v2 owns current decisions. Use `approved` for A, `branch_b_watchlist` for
 ```
 Only v1 reads `w4_watchlist` from the batch. An explicit empty list differs from omission. Preserve historical snapshots and issued packets. In v2 ignore the old list and staging/w2_decisions.json. Before RAW0 recheck affected delivery inputs. A replacement `--style-file` must carry all applicable guidance.
 
+Use `read_parts` first. Consult `window.json` only for gaps or suspected drift. Open as many assigned `read_parts` together as the host can return intact. Read in order and resume at any cutoff. When the host omits role content, Main supplies the role path and the missing craft sections.
 
 In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order.
-
 
 Cover every chapter including headings. Miners settle clear cases and pool difficult questions by identity, sense and edition. Research each once. Main opens disputed scenes and cross-checks competing interpretations that change the result. Present all proposals clearly, one directly or many in a readable table. Wait for approval. A maps directly. B keeps the main rendering plus ordinary-use guidance. C stays conditional in the brief. Inspect the actual app files.
 
@@ -25,19 +25,20 @@ python -B untw.py patch term --novel demo --update --source 星川 --target "Cap
 
 Narrow with --through-chapter, --edition-id, --sense-id or --condition. “From now on” concerns future work. When a flat delivery crosses a boundary, preserve both readings in the brief and review in context.
 
-
 `W2` turns real source scenes into locked project knowledge and delivers the exact guidance each downstream translator or reviewer actually receives.
 
 ---
 
 ## 1. Research First, Normalize Second
 
+Keep 2A independent. Pool competing senses with anchors that distinguish them. Read large 2B and QA files through the last complete row in consecutive ranges. Consult CANON_STYLE for missing guidance. For disputed inherited usage compare equivalent scenes rather than voting by frequency.
+
 1. **Read the Entire Locked Range (Including Chapter Titles):**
    - Read 100% of the `W1`-locked chapters, including every chapter title, the matching preceding continuity tail (exact novel and edition; using real text at `posted_reader_relpath` when prior chapters live in `history/posted_readers`), relevant active decisions, and `W1` carry-over doubts.
    - NEVER raw-read a large `MASTER_GLOSSARY.json` or long history file into chat. Use:
-     - `python -B untw.py batch slice-window --novel <id> --batch <id> --mode w2-source --chapters <expr> --out-dir <dir>` (produces `window.json` + bounded source/glossary context);
+     - `python -B untw.py batch slice-window --novel <id> --batch <id> --mode w2-source --chapters <expr> --out-dir <dir>` (use read_parts first, manifest `window.json` + bounded source/glossary context);
      - `python -B untw.py batch glossary-query` (`--cursor`, `--expected-authority-sha`, full senses/guards/remarks, unspaced CJK/JA/Thai matching);
-     - `python -B untw.py batch pending-terms` (longest-match masks known Master entries).
+     - `python -B untw.py batch pending-terms` only for an actual lookup (longest-match masks known Master entries).
    - Workers MUST see actual sentences and speakers even on sentences with zero glossary hits. Titles, regex and reduced rows are leads only. State any unread range and resume there. Main need not reread fully reviewed windows.
 2. **Capture in Context & Group Research:**
    - For compounds or revisions, check window terms first. Query the base name or alias for that edition and chapter. Check the matching entry’s `remark`, `senses` and conditions against the scene and `CANON_STYLE.md`. A substring alone does not identify an entity.
@@ -60,6 +61,10 @@ Narrow with --through-chapter, --edition-id, --sense-id or --condition. “From 
    - Standardize worker records on `op: "new_term"` and `op: "adjust_master"` with `term_source` (`batch reduce-staging --novel demo --batch C1_5 --stage w2 --inputs ... --out ...` also reads known legacy spellings such as `master_adjustment`).
    - Use the reduced file directly as the proposal input instead of rebuilding lists by hand. Address missing details and conflicts in `resolve_first` before presenting. Include `canonical_id` for `adjust_master` and `ordinary_senses_note` for B/C. Transfer approved cues to `usage_note`. Use `reduce-staging --emit-2b-packs` with a staging output, up to 65 roots per research pack. Check references back to all scenes. Preserve status, sources and conditions. Keep only attested source forms in variants, without editorial advice. A homepage or an unopened redirect alone cannot verify a name. Check the specific entry or keep the question open.
    - Cross-check drop-prone items — **chapter-title names, aliases, recurring names, conflicting address forms, and protected exceptions** — against the reduced output. Do NOT create a mandatory rejection ledger for every skipped word, and do NOT treat every absent string as a defect.
+   Match **qa_id and verbatim source** against the same packet. Isolate mismatches and resolve identity in scene. For updates and merges inspect the destination Master record too. Compare both fields before combining usage notes. Keep complete conditions without log text or slicing by length. Test variant substitution in context.
+
+   Delta ≤ 1. Submit the actual converted rows about to be written from **all changed packets**, including secondary ones, plus removals and merges with factual grounds. Split by load within that round.
+
    - After approval, filter the reduced data to the decisions the user accepted. For `patch term --novel demo --patch-file <file.jsonl>`, map `new_term` to `add`, `adjust_master` to `update`, `term_source` to `source` and `proposed_target` to `target`. Example line `{"op":"update","source":"星川","target":"Captain Hoshikawa","from_chapter":101}`. If setting `source_variants`, include existing valid aliases. Observed chapters are evidence, never an inferred starting point. Keep open questions in the proposal.
 8. **Continuity Milestones for `W3`:**
    - For returning characters, even with no new terms, compare active CAST with a similar scene in the current Reader of the same edition when the seam is insufficient. Separate address in each direction from narrative reference. Keep chapter cues for role changes, reveals, public/private shifts and subplot boundaries as you read.

@@ -678,6 +678,10 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
     return {
         "status": "OK",
         "chapters_scanned": len(bstate["active_chapters"]),
+        **(c.paragraph_spacing(profile, (
+            (num, src_spans[num].raw_bytes.decode(), rdr_spans[num].raw_bytes.decode())
+            for num in bstate["active_chapters"] if num in src_spans and num in rdr_spans))
+           if getattr(args, "draft", False) else {}),
         "reader":str(reader),
         "total_findings": len(all_findings),
         "blocking_findings": blocking,

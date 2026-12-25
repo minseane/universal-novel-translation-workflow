@@ -2869,8 +2869,8 @@ def cmd_slice_window(workspace,args):
         out.mkdir(parents=True,exist_ok=False)
         data = cm.dump_json_bytes(pack)
         cm.atomic_write_bytes(out/"window.json",data,expected_before=None)
-        snapshot["read_parts"] = cm.read_parts(out, cm.scene_text(pack).encode())
-        return dict(out=str(out/"window.json"),chapters=order,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
+        parts = cm.read_parts(out, cm.scene_text(pack).encode())
+        return dict(read_parts=parts,out=str(out/"window.json"),chapters=order,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
     master = _authority(nd)
     terms = master["terms"]
     records = scoped_notes(cm.read_negative_keep(workspace,nd),state,wanted)
@@ -2933,8 +2933,8 @@ def cmd_slice_window(workspace,args):
     cm.atomic_write_bytes(out/"window.json",data,expected_before=None)
     if debt is not None:
         snapshot["legacy_verify_ids"] = sorted(debt)
-    snapshot["read_parts"] = cm.read_parts(out, cm.scene_text(pack,numbered=args.mode=="w4-semantic").encode())
-    return dict(out=str(out/"window.json"),chapters=wanted,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
+    parts = cm.read_parts(out, cm.scene_text(pack,numbered=args.mode=="w4-semantic").encode())
+    return dict(read_parts=parts,out=str(out/"window.json"),chapters=wanted,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
 
 
 

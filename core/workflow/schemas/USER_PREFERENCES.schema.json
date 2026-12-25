@@ -16,6 +16,7 @@
       "type": "object",
       "additionalProperties": { "enum": ["none", "basic", "strong"] }
     },
+    "address_style": { "type": ["string", "null"] },
     "session_habit": { "enum": ["recommended", "per_stage", "freeform"] },
     "host_environment": { "type": ["string", "null"] },
     "external_ai_assist": { "type": "boolean" },

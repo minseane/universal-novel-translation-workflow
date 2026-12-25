@@ -568,6 +568,123 @@ class ReaderFlow(unittest.TestCase):
         (folder/"extra.txt").write_bytes(b"other")
         self.cli("integrity verify-w2-delivery", "--out-dir", folder, error="WRONG_DELIVERY_MEMBERS")
 
+    def test_spacing_and_dialogue_through_draft(self):
+        from pathlib import Path
+        from core.workflow.helpers import _common as common
+        source = "第1章 A\n\n“甲说‘好’。\n\n乙。\n\n第2章 B\n\n“丙。”\n\n“丁‘好’。”\n"
+        self.start("ja","en",source)
+        profile = self.nd/"NOVEL_PROFILE.json"
+        profile.write_bytes(json.dumps(dict(json.loads(profile.read_bytes()),blank_line_policy="single_blank_between_paragraphs")).encode())
+        stage = self.bd/"staging"
+        def run(group, action, *args):
+            return self.cli(group+" "+action,*args)
+        target = 'Chapter 1: A\n\n“He said ‘yes’.\nWe went home.\n\nChapter 2: B\n\n“She came home.\n\n“He said ’yes‘.”\n'
+        key = ("--chunk-id", "scene")
+        part = run("batch","w3-next",*key,"--chapters","1-2")
+        dest = Path(part["output"])
+        dest.write_bytes(target.encode())
+        record = run("batch","w3-record",*key,"--output",dest)
+        odd = [x for x in record["warnings"] if x["check"]=="unbalanced quotes"]
+        self.assertEqual([(r["side"], r["paragraphs"]) for r in odd], [("target",[5])])
+        self.assertIn("quote order",str(record["warnings"]))
+        self.assertIn("spacing_review",str(record))
+        merged = run("integrity","merge-w3-direct")
+        self.assertIn("check",json.loads((stage/"w3_newterms_merged.json").read_bytes()))
+        intake = run("integrity","intake-raw0","--raw0",next(stage.glob("merged*.txt")))
+        run("batch","begin-w4")
+        scan = run("radar","scan","--draft","--out",stage/"spots.jsonl")
+        window = run("batch","slice-window","--mode","w4-semantic","--chapters","1-2","--out-dir",stage/"slice")
+        self.assertEqual(next(iter(window)), "read_parts")
+        self.assertIn("out",window)
+        pkg = run("batch","build-review-pkg","--out-dir",stage/"review")
+        self.assertEqual(pkg["changes"],0)
+        for result in [intake,scan,pkg]:
+            self.assertEqual(result["spacing_review"]["missing"],1)
+        pairs = [(1,"A\nB","X\nY")]
+        policy = dict(blank_line_policy="single_blank_between_paragraphs")
+        self.assertFalse(common.paragraph_spacing(policy,pairs))
+        self.assertEqual(common.paragraph_spacing(policy,[(1,"A\nB","X")])["spacing_review"]["unaligned"],1)
+        for mode in ("compact","preserve","zero_blank_lines"):
+            self.assertFalse(common.paragraph_spacing(dict(blank_line_policy=mode),[(1,"A\n\nB","X\nY")]))
+
+    def test_relation_preview_and_literal_late_edit(self):
+        from pathlib import Path
+        import hashlib
+        self.start("ja","en","第1章 Book\n雪。\n昔。\n第2章 End\n雪。\n")
+        reader, stage = self.bd/"Reader_CURRENT.txt", self.stage
+        def batch(action, *args):
+            return self.cli("batch "+action, *args)
+        text = "Chapter 1: Book\nSnow.\nEarlier.\nChapter 2: End\nSnow.\n"
+        reader.write_bytes(text.encode())
+        (self.bd/"RAW0.txt").write_bytes(text.replace("Earlier","RAW_DIFFERENT").encode())
+        master = dict(schema_version=2, updated_at="2026-01-01T00:00:00Z", novel_id=self.nd.name, terms=[
+            dict(canonical_id="A", source="雪", target="Snow", category="entity.character",
+                 decision_status="branch_b_watchlist", voice="formal speech", usage_note="Name only", locked=True),
+            dict(canonical_id="B", source="師", target="Teacher", category="entity.character",
+                 decision_status="approved", voice="terse reply")])
+        (self.nd/"MASTER_GLOSSARY.json").write_bytes(json.dumps(master).encode())
+        edge = {"from":{"ids":["A"]},"to":{"ids":["B"]},"id":"e1","from_ch":1,"through_ch":1,"call":"Sir"}
+        cast = self.nd/"CAST_RELATIONS.json"
+        cast.write_bytes(json.dumps(dict(schema_version=1,novel_id=self.nd.name,relations=[edge])).encode())
+        old = cast.read_bytes()
+        change = dict(edge,call="Teacher")
+        new = dict(edge,id="e2",from_ch=2,through_ch=2)
+        def relation(rows, bad=False, commit=False, raw=False):
+            args = [sys.executable,"-B","untw.py","patch","relation","--novel",self.nd.name,"--stdin","--json"]
+            if not commit:
+                args.append("--check-only")
+            proc = subprocess.run(args,cwd=self.ws,input=json.dumps(rows).encode(),capture_output=True)
+            self.assertEqual(proc.returncode!=0,bad,proc.stderr+proc.stdout[:400])
+            if not bad:
+                return proc.stdout if raw else json.loads(proc.stdout)
+        result = relation([change,new])
+        self.assertEqual(result["preview"],[dict(id="e1",before=edge,after=change),dict(id="e2",before=None,after=new)])
+        sample = relation([dict(new,note="界")],raw=True)
+        at_limit = "界" + "x" * (32768 - len(sample))
+        exact = relation([dict(new,note=at_limit)],raw=True)
+        self.assertEqual(len(exact),32768)
+        self.assertIn("preview",json.loads(exact))
+        long = relation([dict(new,note=at_limit+"x")])
+        self.assertTrue(long["preview_omitted"])
+        self.assertNotIn("preview",long)
+        self.assertEqual(long["preview_count"],1)
+        relation([new,new],bad=True)
+        self.assertEqual(cast.read_bytes(),old)
+        self.assertEqual(relation([change,new],commit=True)["after_sha"],result["after_sha"])
+        batch("begin-w4")
+        previous = (stage/"W4.txt").read_bytes()
+        approved = hashlib.sha256(previous).hexdigest()
+        expected = previous.replace(b"Snow.",b"Snow!",1)
+        payload = dict(expected_before_sha=approved,edits=[dict(chapter_id=1,line=2,before="Snow.",after="Snow!")])
+        path = stage/"late.json"
+        path.write_bytes(json.dumps(payload).encode())
+        def apply(*flags):
+            return self.cli("patch apply-reader","--draft","--patch-file",path,*flags)
+        preview = apply("--check-only")
+        self.assertEqual(preview["after_sha"],hashlib.sha256(expected).hexdigest())
+        apply()
+        batch("accept-w4","--accept",preview["after_sha"])
+        actual = reader.read_bytes()
+        self.assertEqual(actual,expected)
+        self.assertNotEqual(actual.replace(b"Earlier.",b"Earlier!",1),expected)
+
+    def test_address_preference_roundtrip(self):
+        from unittest.mock import patch
+        from core.workflow.helpers import integrity
+        from core.workflow.tests.validate_schemas import validate_against_schema
+        schema = json.loads((self.ws/"core/workflow/schemas/USER_PREFERENCES.schema.json").read_bytes())
+        path = self.ws/"user_config/USER_PREFERENCES.json"
+        path.parent.mkdir(exist_ok=True)
+        base = dict(schema_version=1, language="en", language_proficiency={"ja":"basic"},session_habit="recommended")
+        for prefs in (base,dict(base,address_style=None),dict(base,address_style="formal")):
+            self.assertFalse(validate_against_schema(prefs,schema))
+            path.write_bytes(json.dumps(prefs).encode())
+            with patch.object(integrity,"_latest_release",return_value=({"tag_name":"test"},False)):
+                self.assertTrue(integrity._check_reminder(self.ws)["due"])
+            saved = json.loads(path.read_bytes())
+            self.assertTrue(saved.pop("last_update_reminder_at"))
+            self.assertEqual(saved,prefs)
+
     def test_v2_reader_basis_keep_cast_and_real_reading(self):
         self.start("ja","en","第1章 Book\n雪。\n昔。\n第2章 End\n雪。\n")
         reader, stage = self.bd/"Reader_CURRENT.txt", self.stage
@@ -718,6 +835,7 @@ class ReaderFlow(unittest.TestCase):
         pkg = self.cli("batch build-review-pkg","--out-dir",self.stage/"read")
         self.check_sizes(pkg,self.stage/"read/independent.json")
         native = self.cli("batch slice-window","--mode","w4-native","--chapters","1-2","--out-dir",self.stage/"native")
+        self.assertEqual(next(iter(native)), "read_parts")
         self.assertEqual(native["draft_sha256"], c.sha256_file(draft))
         self.check_sizes(native,self.stage/"native/window.json")
         self.assertEqual(pkg["changes"],1)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.3 (2026-12-26)
+
+Flags missing paragraph breaks, reduces false alarms for nested dialogue and previews relationship edits before writing. Reviewers check term identity across changed packets and distinguish exact reader-requested formatting edits from changes in meaning. The optional address_style preference applies to user communication. No project migration is required.
+
 ## 2.0.2 (2026-12-25)
 
 Scoped independent review, W6 review before closure, fewer false bracket alerts and improvements to TXT, Hako reading and session recovery. Refresh your UNTW Saved Skill.

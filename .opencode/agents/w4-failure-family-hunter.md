@@ -2,7 +2,7 @@
 name: "w4-failure-family-hunter"
 description: "Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=204f4ef6b83820bf01313d836b4c018632e354467a4e25740141fa637eeda2be -->
+<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=3fcfb2648586c3844dde0a43ae0ff49652f4f416666e12215c582d2ce50748e8 -->
 
 # Role Brief: `w4-failure-family-hunter` (`JOB3_REVIEW_ONLY`)
 
@@ -11,7 +11,9 @@ Before proposing a bulk name or nickname change, check `glossary-query` for scen
 > Sweep recurring error families dispatched on demand by Main across source and target phrasings using full scene context (zero blind Replace All).
 
 - **Allowed reads.** Use the supplied passages, real source and target scenes, glossary, project guidance and exceptions. Search aliases and both directions of a relationship.
-- **Output.** Return scope examined, evidence, unresolved issues and affected passages. Write only to the assigned staging file if requested. Keep canonical project files unchanged.
+- **Output.** For a long report with write access, use only the unique staging Markdown path Main assigns. Include coordinates, evidence, KEEP and gaps. Return the path and a short summary. In read-only mode return findings directly. Leave draft, project data and QA inputs untouched.
+
+Trace the mechanism from the batch start even under different wording. Test a contrasting case before recommending edits.
 - **Contract:**
   1. Dispatched on demand by Main per meaningful error family (there are no four mandatory passes). Trace each family across **both** source and target languages, alternate phrasings, aliases and shortened forms, continuation/follow-up lines, relationship inflection points, and nearby chapters — never miss hits by filtering only on same-line character names or dropping multi-clause variants when clustering.
   2. Open every candidate scene (at least 2–3 sentences or the full exchange) before adjudicating `PATCH` vs. `KEEP`. Check speaker, represented group, listener inclusion, edition, occurrence-scoped `NEGATIVE_KEEP.jsonl`, and `Protected Choices`. Never auto-merge clusters by label similarity; preserve direction (`A->B` vs. `B->A`), scene/arc scope, and legitimate exceptions.

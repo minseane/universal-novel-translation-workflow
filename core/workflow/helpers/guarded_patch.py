@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import copy
 import difflib
+import json
 from bisect import bisect_right
 import unicodedata
 import re
@@ -335,6 +336,7 @@ def cmd_relation(workspace, args):
         errors = validate_master(workspace,nd,master,cast=doc)
         check(not errors,"INVALID_RELATION",str(errors[:3]))
         by_id = {r["id"]:r for r in doc["relations"]}
+        old = [by_id.get(row["id"]) for row in rows] if args.check_only else None
         by_id.update((r["id"],r) for r in rows)
         doc["relations"] = list(by_id.values())
         errors = validate_master(workspace,nd,master,cast=doc)
@@ -343,7 +345,16 @@ def cmd_relation(workspace, args):
         if not args.check_only:
             cm.commit_files(nd,nd/"history",operation="relation",targets=[(path,data)],expected_before={path:sha})
             check(cm.read_bytes_strict(path)==data,"READBACK_FAILED",str(path))
-        return dict(written=not args.check_only,ids=[r["id"] for r in rows],before_sha=sha,after_sha=cm.sha256_bytes(data))
+        result = dict(written=not args.check_only, ids=[r["id"] for r in rows],
+                      before_sha=sha, after_sha=cm.sha256_bytes(data))
+        if args.check_only:
+            result["preview"] = [dict(id=row["id"], before=before, after=row)
+                                 for before, row in zip(old, rows)]
+            rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+            if len(rendered.replace("\n", os.linesep).encode("utf-8")) > 32 * 1024:
+                del result["preview"]
+                result.update(preview_omitted=True, preview_count=len(rows))
+        return result
 
 
 def cmd_term(workspace, args):

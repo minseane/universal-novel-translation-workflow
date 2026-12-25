@@ -1,12 +1,12 @@
 # Stage `W1` — Source Integrity, Hygiene, Chapter Map & Batch Lock (`JOB1_SOURCE`)
 
-Check exact IDs even for disjoint selections, body, order and both sides of boundaries. check-source previews only. Use --build-map to write the actual batch. Present W1 for approval even when clean. Preserve the source bound to RAW0. Before sign-off Main checks known source defects in DOMAIN_ERRORS_AND_LORE.md against the scene and exceptions, even without an auditor, so real numbers survive cleanup.
+For example, for chapters 110–263 of a complete volume, isolate that range with `split-source`, preview with `check-source`, then use `--build-map` on that selection.
 
+Check exact IDs even for disjoint selections, body, order and both sides of boundaries. check-source previews only. Use --build-map to write the actual batch. Present W1 for approval even when clean. Preserve the source bound to RAW0. Before sign-off Main checks known source defects in DOMAIN_ERRORS_AND_LORE.md against the scene and exceptions, even without an auditor, so real numbers survive cleanup.
 
 Compare both sides of suspect headings, VIP stubs, ruby, breaks and author notes. Use --title-only only for verified heading-only chapters. --build-map writes the map with the checked source. Confirm the actual selection on disk. Report and wait for W1 approval even for clean input, then continue into W2.
 
 `python -B untw.py batch check-source --novel demo --batch C1_2 --source novels/demo/SOURCE/ORIGINAL/book.txt --build-map`
-
 
 `W1` locks an uncorrupted, accurately mapped source slice for the active batch. Configured novels enter `W1` directly without repeating `NEW`; if `novels/<id>/NOVEL_PROFILE.json` is missing, route to `NEW`.
 

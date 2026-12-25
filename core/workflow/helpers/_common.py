@@ -2497,6 +2497,31 @@ def read_parts(folder, data, *, direct=False, verify=False):
     return files
 
 
+def paragraph_spacing(profile, pairs):
+    """Compare only aligned, nonempty lines inside each chapter. Never edit text."""
+    if profile.get("blank_line_policy") != "single_blank_between_paragraphs":
+        return {}
+    missing = uncertain = 0
+    examples, review = [], []
+    for chapter, source, target in pairs:
+        left, right = ([i for i, line in enumerate(text.splitlines(), 1) if line.strip()]
+                       for text in (source, target))
+        if len(left) != len(right):
+            uncertain += 1
+            if len(review) < 5:
+                review.append(chapter)
+            continue
+        for i in range(1, len(right)):
+            if left[i] > left[i-1] + 1 and right[i] == right[i-1] + 1:
+                missing += 1
+                if len(examples) < 5:
+                    examples.append({"chapter": chapter, "before_line_in_slice": right[i]})
+    if not (missing or uncertain):
+        return {}
+    return {"spacing_review": {"missing": missing, "examples": examples,
+                               "unaligned": uncertain, "review_chapters": review}}
+
+
 def scene_text(pack, *, numbered=False):
     """Resolve shared indices before presentation. Native scenes only carry target text."""
     def render(value):

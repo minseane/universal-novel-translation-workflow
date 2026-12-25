@@ -392,7 +392,9 @@ def process(workspace, args, nd, bd):
                 a,b = item["before"],item["after"]
                 i = next((k for k,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
                 print(f'C{item["chapter_id"]} L{item["after_line"]}', a[max(i-20,0):i+50].strip(), "→", b[max(i-20,0):i+50].strip())
-        return {"output":str(out), "size_bytes":len(data), "text_chars":len(text), "changes":sum("after" in x for x in items),
+        spacing = cm.paragraph_spacing(profile, (
+            (num, source[num].raw_bytes.decode(), after[num].raw_bytes.decode()) for num in scope))
+        return {**spacing, "output":str(out), "size_bytes":len(data), "text_chars":len(text), "changes":sum("after" in x for x in items),
                 "keep":sum("keep" in x for x in items), "required_chapters":required,
                 "sliced_chapters":_sliced_chapters(scenes),
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),

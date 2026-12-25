@@ -1,13 +1,13 @@
 # Stage `W3` — Translation Execution (`Lane A` External App & `Lane B` Direct)
 
+Prose translation alone needs no QA. Before any durable Master, CAST, CANON or DOMAIN write, including pre-translation edits, use the knowledge review in `subagents/qa/w5-w6.md`. When the host omits role content, Main supplies the role path and the missing craft sections. Inspect spacing_review at w3-record and intake-raw0 against actual paragraph boundaries.
+
 Open actual packets after sample changes. Read relevant lore in context. Compare suggested terms with the source scene and active intervals. Pass unresolved alternatives to W4.
 Before dispatch compare active CAST with the issued input, including characters absent from the sample. A new line does not displace stale wording. Refresh the affected delivery through the usual path and reopen the actual input. Separate speech, thought and narration at re-entry.
-
 
 Check scope and files returned by an external app. For Direct one translator finishes the first five chapters or the full shorter range unless the user waived sampling. Carry the approved passage and feedback forward. Dispatch consecutive chunks together, use the actual target tail as context and write only new text. A fresh worker needs scene context and provisional terms. w3-record validates the chunk. Preserve good work and inspect suspect joins. Before explaining a warning, Main compares the flagged source and translation. If only counts are available, locate the differences or report what remains unchecked. Bind RAW0 once.
 
 `python -B untw.py batch w3-next --novel demo --batch C1_2 --chunk-id a --chapters 1`
-
 
 `W3` translates the locked source slice while preserving voice, meaning, relationships, and scene continuity, then delivers an immutable `RAW0` to independent `W4` review. Users may switch between Lane A (`external_adapter`) and Lane B (`agent_direct`) before `RAW0` intake via `batch switch-w3-lane` (preserving completed good chapters and scoping only the remainder).
 
@@ -89,6 +89,8 @@ Parallelize independent clusters. Translate sequentially inside each. Keep conse
 Apply the reader’s preferred grouping of speech and gestures from the first sample. Separate speakers, preserve shared title stems, image anchors and dialogue about breaks. Follow the approved scope for author notices. Avoid formatting marks in plain text.
 Pre-issued inputs cannot pick up new term decisions. Split at real dependencies and pass the updated choice and seam before continuing. Main groups updates and reopens only what needs checking.
 At draft handoff, say what was checked and suggest a fresh W4 session for bilingual review and editing.
+
+Open as many assigned `read_parts` together as the host can return intact. Read in order and resume at any cutoff.
 
 Assign the brief and ordered read_parts when available, otherwise the pack. Review temp_merged_files after intake. Cleanup requires permission.
 
