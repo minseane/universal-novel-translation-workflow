@@ -781,8 +781,29 @@ def _heading(ch, heading):
     return re.sub(rf"\s*<!-- §{ch} -->\s*$","",heading)
 
 
+_TXT_INLINE = re.compile(
+    r"(?<![\w*_`\\])(?P<mark>\*\*|__|`)(?P<body>[^\W\d_]+(?:[ \t]+[^\W\d_]+)*)"
+    r"(?P=mark)(?![\w*_`])"
+)
+
+
+def _plain_txt_chapter(text: str) -> str:
+    """Unwrap plain prose only, preserving heading, code, escapes and note bytes."""
+    head, sep, body = text.partition("\n")
+    if not sep or "```" in body or "~~~" in body:
+        return text
+    pieces = [head, sep]
+    start = 0
+    for note in inline_notes.parse_inline_notes(body):
+        pieces.extend((_TXT_INLINE.sub(r"\g<body>", body[start:note.start]), note.raw_marker))
+        start = note.end
+    pieces.append(_TXT_INLINE.sub(r"\g<body>", body[start:]))
+    return "".join(pieces)
+
+
 def _stitch_reader_bytes(spans: list[c.ChapterSpan], policy="preserve") -> bytes:
-    chunks = [s.raw_bytes.removeprefix(b"\xef\xbb\xbf") if i else s.raw_bytes for i,s in enumerate(spans)]
+    chunks = [_plain_txt_chapter(s.raw_bytes.decode("utf-8")).encode("utf-8") for s in spans]
+    chunks[1:] = [chunk.removeprefix(b"\xef\xbb\xbf") for chunk in chunks[1:]]
     for i in range(len(chunks)-1):
         raw = chunks[i]
         tail = raw[len(raw.rstrip(b"\r\n")):]
@@ -1279,6 +1300,8 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     )
                     raw_note_chapters.append(ch_note_info)
                     pub_note_counts[sp.chapter_num] = ch_note_info["note_count"]
+                    if pub_fmt == "plain_txt":
+                        cleaned = _plain_txt_chapter(cleaned)
                     rendered_cleaned, _ = inline_notes.render_notes_for_text(
                         cleaned,
                         mode=("keep" if pub_fmt == "epub" else note_mode),

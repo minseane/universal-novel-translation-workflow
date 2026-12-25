@@ -286,7 +286,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.0.1")
+        self.assertEqual(pyp["project"]["version"], "2.0.2")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
@@ -358,3 +358,15 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
             self.assertEqual(ctx_ex.exception.code, "CLI_USAGE_ERROR")
             self.assertEqual(ex_out.read_text(encoding="utf-8"), "KEEP\n")
 
+class TestReviewRoutes(unittest.TestCase):
+    def test_each_stage_has_real_module(self):
+        workflow = Path(__file__).resolve().parents[1]
+        root = workflow.parents[1]
+        role = (workflow / "subagents/independent-qa-reviewer.md").read_text(encoding="utf-8")
+        self.assertNotIn("independent.json", role)
+        for stage, part in (("NEW","new"), ("W2","w1-w2"), ("W4","w4"),
+                            ("W5","w5-w6"), ("W6","w5-w6"), ("upgrade","upgrade")):
+            caller = root / "UPGRADE.md" if stage == "upgrade" else next((workflow/"stages").glob(stage+"*.md"))
+            module = workflow / "subagents/qa" / (part+".md")
+            self.assertTrue(module.is_file())
+            self.assertIn(module.relative_to(root).as_posix(), caller.read_text(encoding="utf-8"))

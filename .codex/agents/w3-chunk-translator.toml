@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=95cf4d3ab1d282cf0f149137c6aac5c91760d891d14758ce3682a7a368f4718a
+# GENERATED FROM core/workflow/subagents/w3-chunk-translator.md sha256=8a4042361968006b7670b236b7820b2a943a1d0aaf649caed515a26f527292d6
 name = "w3-chunk-translator"
 description = "You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting."
 source = "core/workflow/subagents/w3-chunk-translator.md"
@@ -52,4 +52,6 @@ Use each term together with its active sense and scene condition. Older spelling
 Keep TSV in staging. Main validates and records once via `w3-record`.
 
 Check meaning yourself. Leave mechanical checks to w3-record instead of running shell counters.
+
+Match address to speaker and register, avoid redundant labels on borrowed titles, and preserve the force of in-world exclamations. Compare opening and closing marks with source and project conventions. Flag uncertain locations and sample deltas only.
 '''

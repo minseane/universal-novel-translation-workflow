@@ -47,3 +47,5 @@ Use each term together with its active sense and scene condition. Older spelling
 Keep TSV in staging. Main validates and records once via `w3-record`.
 
 Check meaning yourself. Leave mechanical checks to w3-record instead of running shell counters.
+
+Match address to speaker and register, avoid redundant labels on borrowed titles, and preserve the force of in-world exclamations. Compare opening and closing marks with source and project conventions. Flag uncertain locations and sample deltas only.

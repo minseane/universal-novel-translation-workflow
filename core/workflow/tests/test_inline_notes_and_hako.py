@@ -589,8 +589,10 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_dir = Path(td).resolve() / "crawl"
 
+            calls = []
             def fake_fetch(url: str, timeout: float) -> tuple[int, str]:
-                if "ln.hako.vn" in url:
+                calls.append(url)
+                if "docln.sbs" in url:
                     return 503, "busy"
                 if url.endswith("/truyen/888-untw-demo"):
                     return 200, SAMPLE_TOC_HTML
@@ -604,6 +606,7 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
                 for_adoption=True,
                 fetcher=fake_fetch,
             )
+            self.assertEqual([url.split("/")[2] for url in calls[:2]], ["docln.sbs","docln.net"])
             self.assertEqual(res["fetched_count"], 1)
             self.assertTrue((out_dir / "pulled_novel.epub").is_file())
             self.assertTrue((out_dir / "hako_ledger_seed.json").is_file())
@@ -759,6 +762,18 @@ class TestInlineNotesAndHakoUNTW(unittest.TestCase):
                     chapters=[{"chapter_num": 1, "title": "Chapter 1", "text": "Chapter 1\n\nBody\n"}],
                 )
             self.assertEqual(uctx.exception.code, "HAKO_UNKNOWN_SUBMIT_RECONCILE_REQUIRED")
+
+
+class TestMirrorStop(unittest.TestCase):
+    def test_stop_without_retry(self):
+        for status,body in [(200,"<title>Just a moment...</title> /cdn-cgi/challenge-platform/"),
+                            (503,"<title>Just a moment...</title> /cdn-cgi/challenge-platform/"),
+                            (200,'<form action="/login">'),(403,""),(429,"")]:
+            calls = []
+            with self.assertRaises(hako_crawl.HakoCrawlError):
+                hako_crawl.fetch_html_with_mirror_failover("https://docln.sbs/truyen/9-test",
+                    fetcher=lambda url,t: calls.append(url) or (status,body))
+            self.assertEqual(len(calls),1)
 
 
 if __name__ == "__main__":

@@ -858,5 +858,16 @@ class TestRevision13(unittest.TestCase):
         self.assertIn("Beta",text)
 
 
+class TestPlainText(unittest.TestCase):
+    def test_safe_inline_formatting(self):
+        clean = export._plain_txt_chapter
+        title = "*** **Chapter**\r\n"
+        note = "[[note: **keep this**]]"
+        raw = title + "**strong words** and `some words` " + note + "\r\n"
+        self.assertEqual(clean(raw), title + "strong words and some words " + note + "\r\n")
+        for s in ["(*/ω＼*) c*t c*t *boong*", "> line", "***", "2 ** 3", r"\**keep**", "`a+b`", "**unclosed", "***bold***", "```\n**unchanged**\n```"]:
+            self.assertEqual(clean(title+s),title+s)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,7 @@
 # Stage `W5` — Multi-Turn Corrections, Scoped Export & Publishing
 
+Independent QA · `core/workflow/subagents/independent-qa-reviewer.md` + `core/workflow/subagents/qa/w5-w6.md`. Send durable knowledge diffs for W6 review before writing. After W4 sign-off deliver the requested Reader and exports. Delivery alone does not close a batch. Skip W5 if no further edits or exports are needed. Always review W6 before closing.
+
 After Reader edits, regenerate affected exports from the current text and verify coverage and contents before delivery or posting. Do not move or delete previous exports or sync Hako automatically.
 
 Search the working Reader range. Expand discovery only with evidence, edit only as authorized and reopen the latest bytes. Use w5-export --use-publish-index only for confirmed one-to-one display labels in this edition, never to merge or split. Internal IDs stay canonical.
@@ -48,7 +50,7 @@ python -B untw.py export w5-export --novel Demo --batch C1_3 --chapters 1,3 --pu
 ## Finish, Resume & Optional Publishing
 
 Explain up front which copies will change, why they may differ and why the site may require a wait. Work serially by volume. Review the prose before submission, then compare the remote readback with the approved text, including titles, images and notes. Report delivery, semantic coverage, local differences and unresolved items separately.
-Link only checked reading copies. State chapter range, navigation quality, exceptions and remaining work in plain words. Internally: Use `batch close` after completing an open batch or `--completed draft` if that was the agreed goal. Leave unfinished work available for resume.
+Link only checked reading copies. State chapter range, navigation quality, exceptions and remaining work in plain words. Internally: Review W6 before `batch close` after completing an open batch or `--completed draft` if that was the agreed goal. Leave unfinished work available for resume.
 
 For explicit Hako requests, give equal top priority to chapter deletion, single/batch posting, and error-fixing edits, followed by chapter moves and properly anchored notes (keeping existing useful admin commands without adding bloat for rare edge flows). Check the exact site, story, volume, chapter IDs, order, notes, and live remote state; inspect duplicates; show the preview; obtain explicit authorization for the exact changes; keep browser auth local; verify via server readback; and stop on drift or uncertain responses. A local receipt, prior posting record, or Drive save never proves current publication.
 
@@ -68,6 +70,8 @@ Use verified export paths directly. Check links and ZIP contents. Local export g
 
 Match the chapter scope and accepted Reader to the relevant export or publishing section of CLI_INTERFACE.md.
 
-Export and narrow fixes need no QA. Use one QA for broad semantic changes. Verify actual coverage with examples to change and to preserve.
+Only export and narrow literal mechanical fixes skip prose review. Meaning changes, consequential address edits and family fixes need independent preview review before applying, including valid retentions. Verify the resulting diff.
 
 Small edits and TXT, Hako or EPUB re-exports on v1 use the approved snapshot directly. Do not prompt for migration or create CAST. For a correction involving two meanings, consult W2 on that distinction and return to the requested sentence. Assign independent review for broad meaning changes.
+
+For paste-ready TXT check ambiguous stars, quotations and code against Reader. Preserve meaningful symbols. For exact characters supply the verified original reading copy in scope.

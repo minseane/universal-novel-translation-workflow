@@ -2,7 +2,7 @@
 name: "w4-chunk-semantic-reviewer"
 description: "In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=32e72a1cc375cb9f4b6d9aa570b425e45d50737d9d0cae10d9673689f0d9b4f1 -->
+<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=58bcbf4057e57f1a45b21311ee1e5c1937dd3d65c314747ad66d5a1ff971c9b0 -->
 
 # Role Brief: `w4-chunk-semantic-reviewer` (`JOB3_REVIEW_ONLY`)
 
@@ -35,3 +35,5 @@ Read bilingual read_parts in order. On continuation reload only changed static g
 Use [L<n>] within its own file. Send doubts to Main for pooled research. Check recurrent families and serious reversals from the batch start, including earlier slices and exceptions.
 
 Use the novel’s frozen source, target and genre choices. Open the corresponding sections of `presets/source_languages/<code>/qa_guide.md`, `presets/target_languages/<code>/style_guide.md` and `presets/genres/` as needed. Preserve project overrides. For bilingual work compare the directed CAST entry at the actual chapter with the scene and speaker. Check even lines without names. A deputy may report another speaker’s words. Ask Main if who is being addressed remains uncertain. A native reading is a separate target-only assignment.
+
+Start with scoped guidance, relations, exceptions and sample deltas. On Tasks return suspect locations for pooled lookup by Main. Exempt only the entire effective rendering at the correct boundary, sense, time and position, never capitalization alone.

@@ -55,7 +55,7 @@ All helpers live under `core/workflow/helpers/` and execute via **Python 3.11–
 | `begin-w4` | `[--chapters] [--reopen]` | Work on staging/W4.txt from CURRENT or the first RAW0. Compare any intervening edits before reopening. The earlier draft is retained separately. |
 | `build-review-pkg` | `[--full-scenes] [--keep JSON] [--chapters EXPR] --out-dir` | Supply consequential KEEP items with chapter_id and line (include exact text on reuse). Give QA read_parts and both texts. Open independent.json for gaps or discrepancies. Recheck affected scenes after feedback. |
 | `accept-w4` | `--accept SHA256` | Only after the reader accepts the full reviewed result. Use the digest of that exact draft. A changed draft or base requires another look. |
-| `close` | `[--completed preparation/draft/reader]` | Close the completed scope. Export or publication is a separate request. |
+| `close` | `[--completed preparation/draft/reader]` | Main reviews W6 before closing the completed scope. Export or publication is a separate request. |
 
 ## 2. `integrity`
 

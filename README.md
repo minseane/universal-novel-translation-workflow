@@ -150,7 +150,7 @@ Enable **Remote Control** in Antigravity **Settings** on the computer. On your p
 
 > **One-Time Book Setup (`NEW`):** Start a new book — or adopt an in-progress translation — from `.txt`, `.md`, `.epub`, or `.docx`. Pick your languages, genre, and translation method once. You can also ask the AI to clean ads, watermarks, and web clutter from an entire raw file on its own (saving a clean copy while keeping the original intact) without starting W1 or translating.
 
-After setup, every batch of chapters flows cleanly through **6 focused stages** — or take your reading copy right after W4 and use W5/W6 only when needed:
+You can take the reading copy right after W4. Use W5 for feedback or additional exports. The agent always reviews W6 before closing the batch.
 
 > **Run only one batch at a time for each book.** Finish chapters 101–200 before starting 201–300. Different books can run in parallel.
 
@@ -161,13 +161,13 @@ After setup, every batch of chapters flows cleanly through **6 focused stages** 
 | **3. Translate Your Way** | `W3` | Start a new chat to translate directly inside your editor (reviewing a 5-chapter sample first, or ask to go straight through), **or** use your external app and return the draft for checking. |
 | **4. Source Review & Independent QA** | `W4` | Start a new chat to review. The assistant checks the entire batch against the original, fixes related errors, and runs a genuine independent review on all edits and important passages that should stay unchanged before you confirm the reading copy. |
 | **5. Revise, Export & Publish** | `W5` | Start a new chat to give feedback. Export to **EPUB 3**, **Markdown**, **TXT** or custom splits. Author notes stay unless you ask to hide them. Hako publishing is available on request. |
-| **6. Learn & Improve for Future Batches** | `W6` | Capture recurring edits and style preferences for this book only so later chapters come out smoother. If there are lessons to save, run W6 in the W5 chat. |
+| **6. Learn & Improve for Future Batches** | `W6` | Capture recurring edits and style preferences for this book only so later chapters come out smoother. Review W6 in the W5 chat or the current chat if you skip W5. |
 
-> **Get the reading copy and close the batch after W4.**
-> “Approve W4. Skip W5–W6. Send the reading copy for chapters 11–50 plus TXT for Hako / EPUB. Verify the files and close the batch.”
+> **Get the reading copy after W4 and run W6 before closing**
+> “Approve W4. Send the reading copy for chapters 11–50 plus TXT for Hako / EPUB. Check the files. Skip W5 if no further edits or exports are needed. Run W6 and close the batch.”
 >
-> If you don’t need files, say “Approve W4 and close the batch. Skip W5–W6 and don’t export any files.”
-> The agent can save a clear, small lesson in place. Closing the batch does not start W6.
+> If you don’t need files, say “Approve W4. No files needed. Skip W5, run W6 and close the batch.”
+> If there is nothing new to learn, the agent confirms briefly and closes the batch.
 
 <p align="center">
   <img alt="Universal Novel Translation Workflow Pipeline: Source Cleanup, Terms and Character Voice, Flexible Translation, Source and Independent Review, Revision and Publishing, and Learning" src="assets/untw-workflow-hero.svg" width="100%" />
@@ -244,7 +244,7 @@ Talk naturally in your own language — or type any of these shortcuts:
 | `W4` | Open a fresh chat to review against the original, run independent QA, and approve the reading copy. |
 | `W5` | Apply reader feedback, export clean **EPUB 3**, **Markdown**, **TXT**, or custom splits, or publish to Hako. |
 | `W6` | Turn recurring fixes into scoped style & glossary lessons for this book when useful. |
-| `upgrade` | “Upgrade UNTW to 2.0.1, back up and remove only the superseded workflow files I haven’t edited.” [UPGRADE.md](UPGRADE.md) |
+| `upgrade` | “Upgrade UNTW to 2.0.2, back up and remove only the superseded workflow files I haven’t edited.” [UPGRADE.md](UPGRADE.md) |
 
 ---
 

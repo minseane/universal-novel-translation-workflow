@@ -418,7 +418,12 @@ def cmd_term(workspace, args):
                             gender="unknown",decision_status="approved",scope="global",category="term.general")
                 terms.append(term)
             else:
-                check(op=="update" and len(matches)==1,"SELECT_ONE_TERM",str([(t["canonical_id"],t["source"],t["target"]) for t in matches]))
+                if op != "update" or len(matches) != 1:
+                    reason = ("Choose --add or --update, or specify op in --patch-file" if op != "update"
+                              else "No match. Verify canonical_id or use --add for a new term" if not matches
+                              else "Multiple matches. Use --update with one canonical_id")
+                    candidates = [(t["canonical_id"], t["source"], t["target"]) for t in matches]
+                    check(False, "SELECT_ONE_TERM", f"Row {number}: {reason}. Candidates: {candidates}")
                 term=matches[0]
                 check(not (term.get("locked") or term.get("authority_tier")=="ceo_locked"
                            or term.get("target_lock")=="ceo_lock"),"LOCKED_TERM",term["canonical_id"])

@@ -982,3 +982,56 @@ class TestRevision13(unittest.TestCase):
         self.assertFalse(context("A"))
         self.assertTrue(context("X"))
 
+
+class TestIndependentInputs(unittest.TestCase):
+
+    def test_large_cast_narration_and_group_triggers(self):
+        from core.workflow.helpers.terms import relations_for
+
+        def edge(key, speaker):
+            return {"id": key, "from": speaker, "to": {"ids": ["T"]},
+                    "from_ch": 2, "through_ch": 4}
+
+        label = {"triggers": ["Narrator"]}
+        rows = [edge("Narrator_to_T", label), edge("narration_to_T", label),
+                edge("viewpoint", {}), edge("players_to_T", {"triggers": ["Players"]}),
+                edge("narrator_with_id", {"ids": ["S"]})]
+        terms = [dict(canonical_id="T", source="Robin", target="Robin"),
+                 dict(canonical_id="S", source="Alex", target="Alex")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = dict(schema_version=1, novel_id=root.name, relations=rows)
+            (root / "CAST_RELATIONS.json").write_bytes(json.dumps(doc).encode().ljust(4097))
+
+            def selected(text, tail="", chapter=2):
+                return [r["id"] for r in relations_for(root, terms, "main", [chapter], text, tail)]
+
+            voices = [r["id"] for r in rows[:3]]
+            self.assertEqual(selected("Robin"), voices)
+            self.assertEqual(selected("Robin", "Players"), voices + ["players_to_T"])
+            self.assertEqual(selected("Alex and Robin"), voices + ["narrator_with_id"])
+            self.assertEqual(selected("Players and Alex"), [])
+            self.assertEqual(selected("Robin", chapter=5), [])
+
+    def test_neutral_projection_keeps_evidence(self):
+        row = dict(canonical_id="A", target="A", locked=True, usage_note="winter only",
+                   remark="C12 | [Deep QA] This must be correct. | C15 only")
+        clean = review.qa_term(row)
+        self.assertEqual(clean["usage_note"], "winter only")
+        self.assertTrue(clean["locked"])
+        self.assertIn("C12",clean["remark"])
+        self.assertIn("C15 only",clean["remark"])
+        self.assertNotIn("correct",clean["remark"])
+        self.assertIn("correct",row["remark"])
+        self.assertEqual(review.qa_term({"remark":"field note"})["remark"],"field note")
+
+    def test_paired_marks_by_paragraph(self):
+        from core.workflow.helpers.integrity import _target_bracket_alerts
+        self.assertEqual(_target_bracket_alerts("【A】\nB", ["【X】","Y"]), [])
+        self.assertEqual(_target_bracket_alerts("【A】", ["【X】","Y"]), [1])
+        self.assertEqual(_target_bracket_alerts("【A】\nB\nC", ["【X","Y】","《Z》"]), [1,2,3])
+        self.assertEqual(_target_bracket_alerts("A\n"*37, ["【X】"]*37), list(range(1,38)))
+
+        self.assertEqual(_target_bracket_alerts("【A\nB】", ["【X","Y】"]), [])
+        self.assertEqual(_target_bracket_alerts("【A\nB", ["【X","Y"]), [1])
+        self.assertEqual(_target_bracket_alerts("【A\nB】\nC", ["【X","Y","Z】"]), [1,3])

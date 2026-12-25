@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.2 (2026-12-25)
+
+Scoped independent review, W6 review before closure, fewer false bracket alerts and improvements to TXT, Hako reading and session recovery. Refresh your UNTW Saved Skill.
+
 ## 2.0.1 (2026-12-25)
 
 Clarified translation guidance for numbers, names, repetition and incomplete sources. Gemini Tasks now distinguishes project Skills and tracks each Drive replacement. Refresh your UNTW Saved Skill.
@@ -17,7 +21,11 @@ From 1.5.13, the assistant follows [the transition procedure](UPGRADE.md) from t
 Source-linked QA, pooled terminology research, dialogue checks, W6 review, verified one-step upgrade and weekly reminders.
 
 
-UNTW follows **Epoch-Locked Pragmatic SemVer** and a **3-Tier Release Cadence**:
+## Project versioning
+
+Each compatible release increments Z in X.Y.Z through 10. The sequence is 2.0.9, 2.0.10, then 2.1.0. A backward-compatible architectural generation may advance Y earlier. Reset Z to zero whenever Y advances. Increase X only for a breaking redesign or a required data migration, resetting Y and Z to zero.
+
+UNTW retains its **3-Tier Release Cadence**.
 1. **Tier 1 (Same-Day Hotfix):** Data loss, `POSTED` protection, crash recovery, or security fixes.
 2. **Tier 2 (Short-Batch Feature Release):** Major workflow capabilities, new adapters, or language engines after full QA.
 3. **Tier 3 (Scheduled Maintenance):** Minor polish, documentation sync, and community presets.

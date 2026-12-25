@@ -1,5 +1,7 @@
 # Stage `W4` — Bilingual Editing & Accurate Independent QA (`JOB3_REVIEW_ONLY`)
 
+Independent QA · `core/workflow/subagents/independent-qa-reviewer.md` + `core/workflow/subagents/qa/w4.md`. After semantic and native passes, before sign-off. Reconcile withheld remarks with source, supplying neutral evidence separately for mixed conditions and opinions. Assign one owner per family across packs including unchanged chapters. Send durable knowledge diffs for W6 review before writing. After W4 sign-off deliver the requested Reader and exports. Delivery alone does not close a batch. Skip W5 if no further edits or exports are needed. Always review W6 before closing.
+
 Start fresh for both app and Direct. Review all source and target chapters. For reused KEEP after edits, locate the original intention in the integrated scene and supply the verified full line as text. Do not copy whatever now occupies an old line. Have independent review revisit consequential late changes and related scenes before sign-off.
 
 
@@ -79,3 +81,5 @@ Read read_parts. Reuse a reviewer across 2–3 related windows only while contex
 Use [L<n>] within its own file. Send doubts to Main for pooled research. Check recurrent families and serious reversals from the batch start, including earlier slices and exceptions. Deduplicate by version, position, meaning and fix. Send revised text to Native without coaching. Show word and punctuation diffs with spaces outside emphasis. QA reads all CHANGE/KEEP and sources. Expand uncertain, speaker, negation and cross-chapter context. Batch related checks. For 1–3 local lines after a long pause in a heavy session replace the cold reviewer with a fresh one given source, before/after, KEEP, previous coverage and new SHA.
 
 Main assigns each `review_groups` entry by `chapters` and `read_parts` on the same `candidate_sha`. Check `items` and `reading_bytes` including KEEP. A new group starts before adding a chapter would exceed 250 items or 320,000 UTF-8 bytes. Give an `oversized_chapter` its own reader and keep the chapter intact across all parts. Reconcile every group against required coverage.
+
+For both lanes check opening and closing marks per chapter against actual conventions before delivery. Use radar sweep-family case-insensitively for fillers, case-sensitively for meaningful names or codes. Group by chapter, form and sense with every anchor. Never exempt partial names. QA may consult neutral evidence independently.

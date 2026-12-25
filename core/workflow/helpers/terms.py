@@ -380,10 +380,18 @@ def relations_for(novel_dir, terms, edition, chapters, text="", prev_tail=""):
                 for active in project([t], edition, chapters):
                     words.extend(rule["target"] for rule in active["uses"])
         return any(term_matches_in_text(word,scene) for word in words if word)
+    def matches_scene(edge):
+        speaker = edge["from"]
+        narrator = not speaker.get("ids") and (
+            edge["id"].casefold().startswith(("narrator_", "narration_"))
+            or not speaker.get("triggers")
+        )
+        return (narrator or present(speaker)) and present(edge["to"])
+
     return [edge for edge in doc["relations"] if
             edge.get("edition_id",edition) == edition and
             any(edge["from_ch"] <= n and (edge["through_ch"] is None or n <= edge["through_ch"]) for n in chapters)
-            and (len(data)<=4096 or edge.get("pin") or present(edge["from"]) and present(edge["to"]))]
+            and (len(data)<=4096 or edge.get("pin") or matches_scene(edge))]
 
 def watch_rows(projected):
     """Legacy reader shape, computed only from active Master decisions."""

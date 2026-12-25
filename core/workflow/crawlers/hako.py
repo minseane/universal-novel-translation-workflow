@@ -42,7 +42,7 @@ from core.workflow.helpers import export as exp_mod
 from core.workflow.helpers import inline_notes
 
 ALLOWED_HAKO_HOSTS: frozenset[str] = frozenset({"ln.hako.vn", "docln.net", "docln.sbs"})
-DEFAULT_HAKO_MIRRORS: tuple[str, ...] = ("https://ln.hako.vn", "https://docln.net", "https://docln.sbs")
+DEFAULT_HAKO_MIRRORS: tuple[str, ...] = ("https://docln.sbs", "https://docln.net", "https://ln.hako.vn")
 ALLOWED_HAKO_SECTIONS: frozenset[str] = frozenset({"truyen", "ai-dich", "sang-tac"})
 
 _SERIES_PATH_RE = re.compile(r"^/(truyen|ai-dich|sang-tac)/(\d+)(?:-[^/?#]+)?/?$")
@@ -505,7 +505,7 @@ def fetch_html_with_mirror_failover(
             if he.code == 429:
                 retry = he.headers.get("Retry-After") if he.headers else None
                 raise HakoCrawlError(c.EXIT_IO, "HAKO_RATE_LIMIT", f"HTTP 429, stop. Retry-After: {retry}")
-            return int(he.code), ""
+            return int(he.code), he.read(65536).decode("utf-8", errors="replace") if he.fp else ""
 
     fn = fetcher or _default_fetch
     last_err = ""
@@ -513,10 +513,12 @@ def fetch_html_with_mirror_failover(
         cand = f"{base.rstrip('/')}{parsed.path}"
         if parsed.query:
             cand += f"?{parsed.query}"
+        if urllib.parse.urlsplit(base).netloc not in ALLOWED_HAKO_HOSTS or not base.startswith("https://"):
+            raise HakoCrawlError(c.EXIT_CONFLICT, "HAKO_HOST_NOT_ALLOWED", "Invalid Hako mirror.")
         try:
             status, body = fn(cand, timeout)
         except urllib.error.HTTPError as exc:
-            status, body = exc.code, ""
+            status, body = exc.code, exc.read(65536).decode("utf-8", errors="replace") if exc.fp else ""
         except (TimeoutError, ConnectionError, urllib.error.URLError) as exc:
             last_err = type(exc).__name__
             continue
@@ -524,7 +526,11 @@ def fetch_html_with_mirror_failover(
             raise
         except Exception as exc:
             raise HakoCrawlError(c.EXIT_IO, "HAKO_FETCH_STOP", type(exc).__name__) from exc
-        if status == 200 and body.strip() and not re.search(r"""<form\b[^>]*action=["'][^"']*/login["']""", body, re.I):
+        if (re.search(r"<title[^>]*>\s*Just a moment\b", body, re.I)
+                and "/cdn-cgi/challenge-platform/" in body) or re.search(
+                    r"""<form\b[^>]*action\s*=\s*["'][^"']*/login(?:[/?#][^"']*)?["']""", body, re.I):
+            raise HakoCrawlError(c.EXIT_IO, "HAKO_HTTP_STOP", "Verification required. Stop without mirror retry.")
+        if status == 200 and body.strip():
             return cand, body
         if status not in (500, 502, 503, 504):
             raise HakoCrawlError(c.EXIT_IO, "HAKO_HTTP_STOP", f"HTTP {status}: stop without mirror retry.")
@@ -731,7 +737,7 @@ def run_hako_crawl(
     if not url:
         raise HakoCrawlError(c.EXIT_USAGE, "HAKO_URL_REQUIRED", "Provide --url <series_url>.")
 
-    _base, _sec, _sid, canon_url = adapter.normalize_series_url(url)
+    _base, _sec, _sid, canon_url = adapter.normalize_series_url(url, base_url=DEFAULT_HAKO_MIRRORS[0])
     used_url, toc_html = fetch_html_with_mirror_failover(canon_url, fetcher=fetcher)
     plan = adapter.parse_toc_html(toc_html, series_url=used_url)
 

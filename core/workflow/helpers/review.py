@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from core.workflow.helpers.terms import compact_term, review_terms, old_names, target_context
 from core.workflow.adapters._base import term_matches_in_text
+import re
 import difflib
 import json
 from uuid import uuid4
@@ -148,6 +149,10 @@ def qa_term(term):
             "senses","remark","negative_guards","pronouns","address_notes","exceptions","ordinary_senses_note",
             "condition","context_condition","source_context_short","nicknames","voice","usage_note","locked")
     result = {k:term[k] for k in keys if term.get(k)}
+    # Keep unrelated clauses and flag mixed evidence for a clean source check.
+    remark = result.get("remark")
+    if isinstance(remark, str) and "[deep qa]" in remark.casefold():
+        result["remark"] = re.sub(r"\[Deep QA\][^|\r\n]*", "[check neutral source] ", remark, flags=re.I).rstrip()
     if result.get("gender") in ("unknown","not_applicable"):
         result.pop("gender")
     if result.get("decision_status")=="approved":

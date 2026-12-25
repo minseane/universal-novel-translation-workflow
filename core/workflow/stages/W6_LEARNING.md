@@ -1,5 +1,9 @@
 # Stage `W6` — Learn Enough for the Novel, Fix the Real Cause
 
+Independent QA · `core/workflow/subagents/independent-qa-reviewer.md` + `core/workflow/subagents/qa/w5-w6.md`. Before every batch close including preparation/draft, review actual decisions, recurrent defects and open work within the completed scope. If nothing new, say so briefly and close without new files or QA. Otherwise review before writing and defer closure until approved. Re-exporting a closed batch needs no new review.
+
+Keep narrative conventions and rhythm in canon. Domain holds recurring traps and lore by milestone with ID references. Merge duplication at any size. Review canon growth above 6 KiB UTF-8. Above 10 KiB hold additions for review and request an exception for unique knowledge. Never truncate or cap Domain. Send both old and new CAST rows with patch relation --check-only previews. Hashes alone are insufficient.
+
 Record lasting decisions where they are used. Edit CANON_STYLE.md directly for narrative style and examples or DOMAIN_ERRORS_AND_LORE.md for lore and pitfalls. Read the relevant one. Use patch term for names, voice and intervals. NEGATIVE_KEEP.jsonl is contextual advice. Update obsolete exceptions. For repeated errors distinguish wrong knowledge from missing delivery or misuse. Check a contrasting case. Report Core defects separately.
 Use patch relation by stable ID in CAST_RELATIONS.json for each attested direction or shared condition. Distinguish narrative reference from directed address. Preserve valid milestones and exceptions. Merge duplicates, retire superseded wording in the active brief and check both a return scene and a legitimate change of perspective.
 

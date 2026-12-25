@@ -93,3 +93,5 @@ At draft handoff, say what was checked and suggest a fresh W4 session for biling
 Assign the brief and ordered read_parts when available, otherwise the pack. Review temp_merged_files after intake. Cleanup requires permission.
 
 On resume, reconcile the selected lane, agreed sample and unrecorded_on_disk before assigning missing work.
+
+Pass scoped guidance, relations, exceptions and sample deltas. At merge check both opening and closing marks by chapter against project conventions even for source-matched pairs. Carry all suspect anchors into W4 without count-based replacements.

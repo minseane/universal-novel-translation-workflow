@@ -29,3 +29,5 @@ Read bilingual read_parts in order. On continuation reload only changed static g
 Use [L<n>] within its own file. Send doubts to Main for pooled research. Check recurrent families and serious reversals from the batch start, including earlier slices and exceptions.
 
 Use the novel’s frozen source, target and genre choices. Open the corresponding sections of `presets/source_languages/<code>/qa_guide.md`, `presets/target_languages/<code>/style_guide.md` and `presets/genres/` as needed. Preserve project overrides. For bilingual work compare the directed CAST entry at the actual chapter with the scene and speaker. Check even lines without names. A deputy may report another speaker’s words. Ask Main if who is being addressed remains uncertain. A native reading is a separate target-only assignment.
+
+Start with scoped guidance, relations, exceptions and sample deltas. On Tasks return suspect locations for pooled lookup by Main. Exempt only the entire effective rendering at the correct boundary, sense, time and position, never capitalization alone.

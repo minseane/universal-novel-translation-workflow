@@ -3,7 +3,7 @@
   "workspace_id": "untw-universal-workspace",
   "name": "Universal Novel Translation Workflow",
   "workspace_type": "standalone_universal_novel_workflow",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "license": "AGPL-3.0-only",
   "w3_lanes": {
     "external_adapter": [

@@ -2177,6 +2177,32 @@ def _validate_newterms_tsv_bytes(data,master):
     return rows,errors
 
 
+def _target_bracket_alerts(src, right):
+    left = [s for s in src.splitlines() if s.strip()]
+    alerts, pending = set(), []
+    for i, line in enumerate(right, 1):
+        if "《" in line or "》" in line:
+            alerts.add(i)
+        marks = re.findall("[【】]", line)
+        if not marks:
+            continue
+        aligned = len(left) == len(right) and marks == re.findall("[【】]", left[i-1])
+        if not aligned or "【】" in line:
+            alerts.add(i)
+        # A quoted stanza may span paragraphs. Require both endpoints in place.
+        for mark in marks:
+            if mark == "【":
+                pending.append((i, aligned))
+            elif pending:
+                start, matched = pending.pop()
+                if not (aligned and matched):
+                    alerts.update((start, i))
+            else:
+                alerts.add(i)
+    alerts.update(start for start, _ in pending)
+    return sorted(alerts)
+
+
 def validate_chunk(workspace,args,*,record=False):
     from core.workflow.helpers import batch, _common as cm
     nd = get_novel_dir(workspace,args.novel)
@@ -2264,7 +2290,7 @@ def validate_chunk(workspace,args,*,record=False):
         if dots:
             warnings.append(dict(check="repeated dots",paragraphs=dots))
         if str(profile.get("target_language","")).lower().startswith(("vi","en")):
-            marks = [i for i,line in enumerate(right,1) if re.search(r"【[^】]+】|《[^》]+》",without_note_markup(line,body=True))]
+            marks = _target_bracket_alerts(src, [without_note_markup(line, body=True) for line in right])
             if marks:
                 warnings.append(dict(check="check target bracket convention",paragraphs=marks))
         if re.search(r"(?:\r?\n){3}",text):
