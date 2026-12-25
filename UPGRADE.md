@@ -52,7 +52,7 @@ The ZIP updater manages the static distribution files below. It merges only the 
 - `.gitignore`, `.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `untw.py`, `harness_surfaces.json`, `pyproject.toml`, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.json`, `THIRD_PARTY_LICENSES.md`, `README.md`, `START_HERE.md`, `UPGRADE.md`, `CONTRIBUTING.md`, `CHANGELOG.md`
 - `.agents/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.github/`, `assets/`, `core/`, `docs/`, `presets/`, `tools/`, `novels/_template/`
 
-`user_config/.gitkeep` is a Git placeholder only. The updater and hydration cache exclude all of `user_config/`.
+`user_config/.gitkeep` and `_drive_superseded/previews/.gitkeep` are Git placeholders only. The updater and hydration cache exclude all of `user_config/` and `_drive_superseded/`.
 
 Managed distribution files—including user guides such as `START_HERE.md`, `UPGRADE.md`, and `docs/GEMINI_TASK_USER_SKILL.md`—are compared against the release manifest (`SYSTEM_VERSIONS.json` / `RELEASE_MANIFEST.json`) so local customizations are detected and preserved instead of silently overwritten.
 

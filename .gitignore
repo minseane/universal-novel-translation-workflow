@@ -27,7 +27,10 @@ dist/
 *.lock
 .tmp.driveupload/
 .tmp.drivedownload/
-_drive_superseded/
+_drive_superseded/*
+!_drive_superseded/previews/
+_drive_superseded/previews/*
+!_drive_superseded/previews/.gitkeep
 _gemini_tasks/
 .DS_Store
 Thumbs.db
