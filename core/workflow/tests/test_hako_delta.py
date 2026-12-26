@@ -145,6 +145,8 @@ class _FakeHakoServer:
         self.reverse_batch_order = False
         self.post_login_response: str | None = None
         self.on_post_hook = None
+        self.stale_toc_reads = 0
+        self.toc_stale_only_ids: set[str] | None = None
 
     def flush_delayed(self) -> list[str]:
         created = [self.seed_chapter(bid, title, content, complete=complete)
@@ -212,11 +214,15 @@ class _FakeHakoServer:
         return "\n".join(parts)
 
     def _render_toc(self) -> str:
+        only = None
+        if self.stale_toc_reads > 0:
+            self.stale_toc_reads -= 1
+            only = self.toc_stale_only_ids
         parts = [f'<html><body><span class="series-name"><a href="/{self.section}/{self.series_id}-{SERIES_SLUG}">Demo</a></span>']
         for bid in self.book_order:
             items = "".join(
                 f'<li class="chapter-name"><a href="{self._chapter_href(cid)}">{html.escape(self.chapters[cid]["title"])}</a></li>'
-                for cid in self.chapter_order.get(bid, [])
+                for cid in self.chapter_order.get(bid, []) if (only is None or cid in only)
             )
             parts.append(f'<section class="volume-list"><span class="sect-title">{html.escape(self.books[bid])}</span>'
                          f'<a href="/{self.section}/{self.series_id}-{SERIES_SLUG}/t{bid}-vol"></a>'
@@ -1967,6 +1973,175 @@ class TestImgbbHelpers(_HakoDeltaTestBase):
                 with self.assertRaises(hako_pub.HakoPublishError):
                     hako_pub.upload_imgbb(*bad_args)
             m_open.assert_not_called()
+
+
+class TestFastHakoBatchEditAndTocLag(_HakoDeltaTestBase):
+    def test_edit_replace_all_and_protected_html_safety(self) -> None:
+        srv = _FakeHakoServer()
+        body = "".join(f"<p>Đoạn {i}: Rồng Vàng Năm Móng xuất hiện.</p>" for i in range(11)) + '<p><img src="https://i.ibb.co/x/a.png"></p>'
+        cid = srv.seed_chapter("101", "Chương 156: Test", body)
+        self.write_ledger({"156": {"chapter_id": cid, "book_id": "101", "sync_status": "mapped"}})
+
+        res, _ = self.run_cmd(
+            ["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--id", cid,
+             "--before", "Rồng Vàng Năm Móng", "--after", "Ngũ Trảo Kim Long", "--replace-all", "--apply"],
+            srv,
+        )
+        self.assertEqual((res["state"], res["replacements"], len(srv.calls), srv.post_count), ("submitted", 11, 2, 1))
+        self.assertEqual(srv.chapters[cid]["content"].count("Ngũ Trảo Kim Long"), 11)
+        self.assertNotIn("Rồng Vàng Năm Móng", srv.chapters[cid]["content"])
+        self.assertIn('<img src="https://i.ibb.co/x/a.png">', srv.chapters[cid]["content"])
+
+        res2, _ = self.run_cmd(
+            ["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--id", cid,
+             "--before", "Long", "--after", "Long Đế", "--replace-all", "--apply"],
+            srv,
+        )
+        self.assertEqual((res2["replacements"], srv.chapters[cid]["content"].count("Long Đế")), (11, 11))
+
+        with self.assertRaises(hako_pub.HakoPublishError) as ctx_ctx:
+            self.run_cmd(
+                ["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--id", cid,
+                 "--before", "Long Đế", "--after", "Long", "--left", "Kim ", "--replace-all", "--apply"],
+                srv,
+            )
+        self.assertEqual(ctx_ctx.exception.code, "HAKO_EDIT_TEXT")
+
+        cid_html = srv.seed_chapter("101", "Chương 157: HTML", '<p>note1 ok và [note1] bị khóa.</p>')
+        self.write_ledger({"157": {"chapter_id": cid_html, "book_id": "101", "sync_status": "mapped"}})
+        posts_before = srv.post_count
+        with self.assertRaises(hako_pub.HakoPublishError) as ctx_prot:
+            self.run_cmd(
+                ["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--id", cid_html,
+                 "--before", "note1", "--after", "ghi chú", "--replace-all", "--apply"],
+                srv,
+            )
+        self.assertEqual((ctx_prot.exception.code, srv.post_count), ("HAKO_PROTECTED_HTML", posts_before))
+
+    def test_edit_batch_file_single_session_chapter_resolution_noop_and_partial_failure(self) -> None:
+        srv = _FakeHakoServer()
+        c1 = srv.seed_chapter("101", "Chương 156: Một", "<p>Rồng Vàng Năm Móng và Rồng Vàng Năm Móng. Dê Xốm.</p>")
+        c2 = srv.seed_chapter("101", "Chương 157: Hai", "<p>Lam Tinh đã sửa sẵn.</p>")
+        c3 = srv.seed_chapter("101", "Chương 158: Ba", "<p>Thiên Mệnh Chi Thuật, Khí Vận Chi Chủ.</p>")
+        self.write_ledger({
+            "156": {"chapter_id": c1, "book_id": "101", "sync_status": "mapped"},
+            "157": {"chapter_id": c2, "book_id": "101", "sync_status": "mapped"},
+            "158": {"chapter_id": c3, "book_id": "101", "sync_status": "mapped"},
+        })
+        batch_json = self.write_json(self.nd / "publish" / "edits_batch.json", [
+            {
+                "chapter": 156,
+                "edits": [
+                    {"before": "Rồng Vàng Năm Móng", "after": "Ngũ Trảo Kim Long", "replace_all": True},
+                    {"before": "Dê Xốm", "after": "Hám Gái"},
+                ],
+            },
+            {
+                "chapter": 157,
+                "edits": [{"before": "Lam Thủy Tinh", "after": "Lam Tinh", "if_present": True}],
+            },
+            {
+                "id": c3,
+                "title": "Chương 158: Ba (Đã chuẩn)",
+                "edits": [{"before": "Thiên Mệnh Chi Thuật, Khí Vận Chi Chủ", "after": "Thiên Mệnh Chi Thuật: Khí Vận Chi Chủ"}],
+            },
+        ])
+
+        prev, _ = self.run_cmd(
+            ["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--edits-file", str(batch_json)],
+            srv,
+        )
+        self.assertEqual((prev["op"], prev["edited"], prev["noop"], prev["total_replacements"], srv.post_count, len(srv.calls)),
+                         ("edit-batch", 2, 1, 4, 0, 3))
+
+        srv.calls.clear()
+        applied, _ = self.run_cmd(
+            ["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--edits-file", str(batch_json), "--apply"],
+            srv,
+        )
+        self.assertEqual((applied["edited"], applied["noop"], applied["total_replacements"], len(srv.calls), srv.post_count),
+                         (2, 1, 4, 5, 2))
+        self.assertEqual(srv.chapters[c1]["content"], "<p>Ngũ Trảo Kim Long và Ngũ Trảo Kim Long. Hám Gái.</p>")
+        self.assertEqual(srv.chapters[c3]["title"], "Chương 158: Ba (Đã chuẩn)")
+        self.assertEqual(self.read_ledger()["chapters"]["158"]["title"], "Chương 158: Ba (Đã chuẩn)")
+        self.assertNotIn("pending_admin", self.read_ledger())
+
+        dup_json = self.write_json(self.nd / "publish" / "dup.json", [
+            {"chapter": 156, "edits": [{"before": "a", "after": "b"}]},
+            {"id": c1, "edits": [{"before": "c", "after": "d"}]},
+        ])
+        with self.assertRaises(hako_pub.HakoPublishError) as ctx_dup:
+            self.run_cmd(["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--edits-file", str(dup_json)], srv)
+        self.assertEqual(ctx_dup.exception.code, "HAKO_SCOPE")
+
+        with self.assertRaises(hako_pub.HakoPublishError) as ctx_mix:
+            self.run_cmd(["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--id", c1, "--edits-file", str(batch_json)], srv)
+        self.assertEqual(ctx_mix.exception.code, "HAKO_EDIT_TEXT")
+
+        img_json = self.write_json(self.nd / "publish" / "bad_img.json", [
+            {"id": c1, "image": "assets/x.png", "edits": [{"before": "a", "after": "b"}]},
+        ])
+        with self.assertRaises(hako_pub.HakoPublishError) as ctx_img:
+            self.run_cmd(["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--edits-file", str(img_json)], srv)
+        self.assertEqual(ctx_img.exception.code, "HAKO_EDIT_TEXT")
+
+        outside = self.ws / "outside_edits.json"
+        outside.write_text(json.dumps([{"id": c1, "edits": [{"before": "a", "after": "b"}]}]), encoding="utf-8")
+        with self.assertRaises(Exception):
+            self.run_cmd(["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--edits-file", str(outside)], srv)
+
+        fail_json = self.write_json(self.nd / "publish" / "partial_fail.json", [
+            {"chapter": 156, "edits": [{"before": "Hám Gái", "after": "Hám Gái Đỉnh"}]},
+            {"chapter": 157, "edits": [{"before": "KHÔNG TỒN TẠI", "after": "X"}]},
+            {"chapter": 158, "edits": [{"before": "Khí Vận Chi Chủ", "after": "Khí Vận"}]},
+        ])
+        with self.assertRaises(hako_pub.HakoPublishError) as ctx_part:
+            self.run_cmd(["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--edits-file", str(fail_json), "--apply"], srv)
+        self.assertEqual(ctx_part.exception.code, "HAKO_AMBIGUOUS_EDIT")
+        self.assertEqual(len(ctx_part.exception.details["completed"]), 1)
+        self.assertEqual(ctx_part.exception.details["failed_id"], c2)
+        self.assertEqual(ctx_part.exception.details["remaining_ids"], [c3])
+        self.assertIn("Hám Gái Đỉnh", srv.chapters[c1]["content"])
+        self.assertNotIn("pending_admin", self.read_ledger())
+
+    def test_push_post_settle_retries_stale_public_toc_cache(self) -> None:
+        srv = _FakeHakoServer(section="ai-dich")
+        srv.eye_icon_only = True
+        srv.seed_chapter("101", "Chương 1: Cũ")
+        txt = self.write_hako_txt([("Chương 2: Mới Một", "Nội dung hai."), ("Chương 3: Mới Hai", "Nội dung ba.")], "toc_lag.txt")
+
+        def hide_new_on_post(_n, _p):
+            srv.toc_stale_only_ids = {"1001"}
+            srv.stale_toc_reads = 2
+        srv.on_post_hook = hide_new_on_post
+
+        res, _ = self.run_cmd(
+            ["push", "--novel", self.novel_id, "--series", f"{SITE}/ai-dich/{SERIES_ID}-{SERIES_SLUG}",
+             "--book", "101", "--chapters", "2-3", "--file", str(txt), "--apply"],
+            srv,
+        )
+        toc_gets = [c for c in srv.calls if c["method"] == "GET" and c["path"].startswith(f"/ai-dich/{SERIES_ID}")]
+        self.assertEqual((set(res["mapped"]), srv.post_count, len(toc_gets), srv.stale_toc_reads), ({"2", "3"}, 1, 4, 0))
+        self.assertNotIn("pending_push", self.read_ledger())
+
+        nd2 = self.make_novel("toc_fail_novel")
+        txt2 = self.write_hako_txt([("Chương 2: Vẫn kẹt", "Nội dung.")], "toc_fail.txt", novel_dir=nd2)
+        srv2 = _FakeHakoServer(section="ai-dich")
+        srv2.eye_icon_only = True
+        srv2.seed_chapter("101", "Chương 1: Cũ")
+        def hide_forever(_n, _p):
+            srv2.toc_stale_only_ids = {"1001"}
+            srv2.stale_toc_reads = 10
+        srv2.on_post_hook = hide_forever
+        with self.assertRaises(hako_pub.HakoPublishError) as ctx_toc:
+            self.run_cmd(
+                ["push", "--novel", "toc_fail_novel", "--series", f"{SITE}/ai-dich/{SERIES_ID}-{SERIES_SLUG}",
+                 "--book", "101", "--chapters", "2", "--file", str(txt2), "--apply"],
+                srv2,
+            )
+        toc_gets2 = [c for c in srv2.calls if c["method"] == "GET" and c["path"].startswith(f"/ai-dich/{SERIES_ID}")]
+        self.assertEqual((ctx_toc.exception.code, srv2.post_count, len(toc_gets2)), ("HAKO_INCOMPLETE_TITLES", 1, 5))
+        self.assertTrue(self.read_ledger("toc_fail_novel").get("pending_push"))
 
 
 if __name__ == "__main__":
