@@ -2428,18 +2428,6 @@ def unique_link(path):
     return False
 
 
-def lane_defaults(workspace, novel, lane, adapter, profile, fallback):
-    file = assert_no_junction_escape(workspace/"user_config"/"USER_PREFERENCES.json",workspace)
-    prefs = read_json_file(file) if file.is_file() else {}
-    specific = (prefs.get("novel_prefs") or {}).get(novel,{})
-    for choice in (profile,specific,prefs):
-        if lane or adapter:
-            break
-        lane = choice.get("default_w3_lane") or choice.get("w3_lane")
-        adapter = choice.get("default_w3_adapter") or choice.get("w3_adapter")
-    if not lane:
-        lane = ("agent_direct" if adapter=="agent_direct" else "external_adapter" if adapter else fallback)
-    return lane, adapter or ("agent_direct" if lane=="agent_direct" else "tbl")
 
 def read_parts(folder, data, *, direct=False, verify=False):
     """Small Direct packs already are the reading copy. Bind every other part to its assignment."""
@@ -2499,11 +2487,29 @@ def read_parts(folder, data, *, direct=False, verify=False):
 
 def paragraph_spacing(profile, pairs):
     """Compare only aligned, nonempty lines inside each chapter. Never edit text."""
-    if profile.get("blank_line_policy") != "single_blank_between_paragraphs":
-        return {}
+    from core.workflow.helpers.inline_notes import without_note_markup
+    findings = []
     missing = uncertain = 0
     examples, review = [], []
     for chapter, source, target in pairs:
+        forms = {}
+        original = [x for x in source.splitlines() if x.strip()]
+        body = [x for x in without_note_markup(target,body=True).splitlines() if x.strip()]
+        for j, text in enumerate(body):
+            paired = original[j] if len(original)==len(body) else ""
+            for label, pattern in (
+                ("repeated dots",r"\.{4,}|…{3,}"),
+                ("dangling punctuation",r"^\s*[,，;；:：。.!?]\s*$"),
+                ("embedded marker",r"(?<=\w)[@#©¤§�](?=\w)"),
+                ("joined dialogue",r'[”」』][“「『]'),
+                ("reversed brackets",r'^\s*[)\]】]'),
+            ):
+                if re.search(pattern,text) and not re.search(pattern,paired):
+                    forms.setdefault(label,[]).append(j+1)
+        if forms:
+            findings.append(dict(chapter=chapter,paragraphs=forms))
+        if profile.get("blank_line_policy") != "single_blank_between_paragraphs":
+            continue
         left, right = ([i for i, line in enumerate(text.splitlines(), 1) if line.strip()]
                        for text in (source, target))
         if len(left) != len(right):
@@ -2516,9 +2522,10 @@ def paragraph_spacing(profile, pairs):
                 missing += 1
                 if len(examples) < 5:
                     examples.append({"chapter": chapter, "before_line_in_slice": right[i]})
+    alerts = {"form_review":findings} if findings else {}
     if not (missing or uncertain):
-        return {}
-    return {"spacing_review": {"missing": missing, "examples": examples,
+        return alerts
+    return {**alerts, "spacing_review": {"missing": missing, "examples": examples,
                                "unaligned": uncertain, "review_chapters": review}}
 
 
@@ -2606,3 +2613,7 @@ def _link_detail(path, started):
     except OSError:
         attrs = "unavailable"
     return f"{path.name} ({attrs}, elapsed={time.monotonic()-started:.3f}s)"
+
+def pinned_delivery(state):
+    """Earlier Direct builds could assign a label without issuing any files."""
+    return bool(state.get("delivery_files") or (state.get("delivery_id") and not state.get("w2_verified")))

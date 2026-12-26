@@ -22,12 +22,27 @@
     "updated_date"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "workspace_id": { "type": "string", "minLength": 1 },
-    "name": { "type": "string", "minLength": 1 },
-    "workspace_type": { "const": "standalone_universal_novel_workflow" },
-    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
-    "license": { "const": "AGPL-3.0-only" },
+    "schema_version": {
+      "const": 1
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workspace_type": {
+      "const": "standalone_universal_novel_workflow"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "license": {
+      "const": "AGPL-3.0-only"
+    },
     "architecture": {
       "type": "object",
       "additionalProperties": false,
@@ -41,13 +56,27 @@
         "python_version_support"
       ],
       "properties": {
-        "standalone_runtime": { "type": "boolean" },
-        "language_neutral_core": { "type": "boolean" },
-        "external_cli_runtime_dependency": { "const": false },
-        "zero_symlink": { "const": true },
-        "host_portable": { "type": "boolean" },
-        "host_runtime_verified": { "type": "boolean" },
-        "python_version_support": { "const": "3.11-3.15" }
+        "standalone_runtime": {
+          "type": "boolean"
+        },
+        "language_neutral_core": {
+          "type": "boolean"
+        },
+        "external_cli_runtime_dependency": {
+          "const": false
+        },
+        "zero_symlink": {
+          "const": true
+        },
+        "host_portable": {
+          "type": "boolean"
+        },
+        "host_runtime_verified": {
+          "type": "boolean"
+        },
+        "python_version_support": {
+          "const": "3.11-3.15"
+        }
       }
     },
     "orchestration": {
@@ -61,65 +90,139 @@
         "work_order_template"
       ],
       "properties": {
-        "canonical_writer_model": { "const": "single_main_orchestrator" },
-        "max_delegation_depth": { "const": 1 },
-        "subagent_model_policy": { "const": "two_mode_model_neutral" },
-        "role_briefs_dir": { "type": "string" },
-        "work_order_template": { "type": "string" }
+        "canonical_writer_model": {
+          "const": "single_main_orchestrator"
+        },
+        "max_delegation_depth": {
+          "const": 1
+        },
+        "subagent_model_policy": {
+          "const": "two_mode_model_neutral"
+        },
+        "role_briefs_dir": {
+          "type": "string"
+        },
+        "work_order_template": {
+          "type": "string"
+        }
       }
     },
     "stages": {
       "type": "array",
-      "items": { "type": "string" },
+      "items": {
+        "type": "string"
+      },
       "minItems": 6
     },
     "jobs": {
       "type": "array",
-      "items": { "enum": ["JOB1_SOURCE", "JOB2_TERMINOLOGY", "JOB3_REVIEW_ONLY", "JOB4_FILE_OPS"] },
+      "items": {
+        "enum": [
+          "JOB1_SOURCE",
+          "JOB2_TERMINOLOGY",
+          "JOB3_REVIEW_ONLY",
+          "JOB4_FILE_OPS"
+        ]
+      },
       "minItems": 4
     },
     "w3_lanes": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["external_adapter", "agent_direct"],
+      "required": [
+        "agent_direct"
+      ],
       "properties": {
         "external_adapter": {
           "type": "array",
-          "items": { "enum": ["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom"] }
+          "items": {
+            "enum": [
+              "tbl",
+              "ainiee",
+              "linguagacha",
+              "galtransl",
+              "generic_csv_md",
+              "custom"
+            ]
+          }
         },
         "agent_direct": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["worker_role", "single_integrator"],
+          "required": [
+            "worker_role",
+            "single_integrator"
+          ],
           "properties": {
-            "worker_role": { "const": "w3-chunk-translator" },
-            "single_integrator": { "const": true }
+            "worker_role": {
+              "const": "w3-chunk-translator"
+            },
+            "single_integrator": {
+              "const": true
+            }
           }
         }
       }
     },
-    "core_skills": { "type": "array", "items": { "type": "string" }, "minItems": 6, "maxItems": 6 },
-    "core_helpers": { "type": "array", "items": { "type": "string" }, "minItems": 5 },
+    "core_skills": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 6,
+      "maxItems": 6
+    },
+    "core_helpers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 5
+    },
     "concurrency_model": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["tier_1", "tier_2", "tier_3"],
+      "required": [
+        "tier_1",
+        "tier_2",
+        "tier_3"
+      ],
       "properties": {
-        "tier_1": { "type": "string" },
-        "tier_2": { "type": "string" },
-        "tier_3": { "type": "string" }
+        "tier_1": {
+          "type": "string"
+        },
+        "tier_2": {
+          "type": "string"
+        },
+        "tier_3": {
+          "type": "string"
+        }
       }
     },
     "novel_isolation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["novels_root", "template_path", "registered_novels"],
+      "required": [
+        "novels_root",
+        "template_path",
+        "registered_novels"
+      ],
       "properties": {
-        "novels_root": { "const": "novels" },
-        "template_path": { "const": "novels/_template" },
-        "registered_novels": { "type": "array", "maxItems": 0 }
+        "novels_root": {
+          "const": "novels"
+        },
+        "template_path": {
+          "const": "novels/_template"
+        },
+        "registered_novels": {
+          "type": "array",
+          "maxItems": 0
+        }
       }
     },
-    "updated_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+    "updated_date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    }
   }
 }

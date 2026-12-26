@@ -16,7 +16,7 @@
 ![OS: Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square)
 ![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square)
 
-[Why Translators Use UNTW](#-why-translators-use-untw) · [Quick Start](#-quick-start) · [What Makes UNTW Different](#-what-makes-untw-different) · [Two Ways to Translate](#-two-ways-to-translate) · [Model settings](#choosing-a-model-and-managing-long-chats) · [Chat Commands](#-everyday-chat-commands) · [Genres and languages](#-language-and-genre-presets) · [FAQ](#-faq) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Quick Start PDF (EN)](docs/QUICK_START_EN.pdf) · [PDF (VI)](docs/QUICK_START_VI.pdf) · [Operator Guide](START_HERE.md)
+[Why Translators Use UNTW](#-why-translators-use-untw) · [Quick Start](#-quick-start) · [What Makes UNTW Different](#-what-makes-untw-different) · [Model settings](#choosing-a-model-and-managing-long-chats) · [Chat Commands](#-everyday-chat-commands) · [Genres and languages](#-language-and-genre-presets) · [FAQ](#-faq) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Quick Start PDF (EN)](docs/QUICK_START_EN.pdf) · [PDF (VI)](docs/QUICK_START_VI.pdf) · [Operator Guide](START_HERE.md)
 
 > 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly on GitHub or download and drop into your AI editor chat.
 
@@ -68,7 +68,7 @@ python -B untw.py --help
 **Use `NEW` the first time you bring a book into UNTW.** The assistant sets up the project folder, source, languages, style and translation method. For a book in progress, attach any existing draft, glossary, rules or Skill and identify the last chapter you published.
 
 - **Provide the essentials.** Give the book title, genre, source language, target language and original file.
-- **Share preferences if you have them.** Name your AI agent and any external translation app. Say how well you read the original and what voice you want in the translation.
+- **Share preferences if you have them.** Name your AI agent, how well you read the original, and what voice you want in the translation.
 
 **Quick start**
 
@@ -78,7 +78,7 @@ python -B untw.py --help
 
 > NEW The Last Archmage, fantasy, Japanese to English. I use Antigravity. I can’t read the source language. Keep the translation accurate and natural.
 
-Review and confirm the settings the assistant proposes before creating the project. If you plan to use an external app for a new book, name it during `NEW` so the workflow prepares the right files and guides you when it’s time to use it. For an existing project, resume with a stage, book title and chapter range.
+Review and confirm the settings the assistant proposes before creating the project. For an existing project, resume with a stage, book title and chapter range.
 
 ### Gemini Tasks and Google Drive
 
@@ -139,8 +139,10 @@ Enable **Remote Control** in Antigravity **Settings** on the computer. On your p
 - **Keep a character consistent.** “Use image 1 for the mail carrier’s face, hair and clothes. Match image 2’s ink and watercolor. Draw her in profile reading a letter on the dragon’s back.” For more scenes, request a character sheet.
 - **If the chat has no image tool.** Name the tool you plan to use, such as Google Flow, Nano Banana Web or Midjourney. “Write a Google Flow prompt for the mail carrier and the dragon. Include the aspect ratio, which images to upload in what order, what each image is for and which details to keep.” [See examples on page 6](docs/QUICK_START_EN.pdf#page=6).
 - **Download chapters from a Hako link.** Send the link, preview the contents and choose the full series, a volume or selected chapters in TXT, Markdown or EPUB. “Download chapters 10–25 as an EPUB and keep the notes.”
-- **Publish to Hako from your computer:** Back up a book you manage. Preview one chapter or post 1–20 new plain-text chapters at a time, up to 5 MB. Compare the draft with the live post and update only the passages you select; you can also ask to undo the assistant’s last text edit on a chapter if still identifiable (deleted chapters cannot be restored).
-- Upload images to [ImgBB](https://imgbb.com) or another direct image host. Send the AI one file with the HTML or direct image links and the matching passages. “Insert the images at those passages, post to Hako, and verify placement.”
+- **Optional Fast Hako publishing (Vietnamese-target books):** Just **send the Hako story page link** (accepts both story pages `/truyen/...`, `/ai-dich/...`, `/sang-tac/...` and management links `/action/series/{id}/manage`, inferring the public section from same-ID chapter links on the same page with no extra GET) plus your chapter range. Four commands (`publish map`, `publish push`, `publish edit`, `publish admin`) and one ledger (`publish/hako_ledger.json`) post 1–20 plain-text chapters (up to 5 MB), create HTML/image/note/`***` chapters singly, and patch exact slices on the live post without overwriting untouched prose.
+- **Illustrations & ImgBB:** When an explicit publish request includes images, the assistant reuses direct HTTPS links you paste (including `LINK_ANH_IMGBB*.txt` files) or URLs stored in the Hako ledger first. It asks for an ImgBB key (`IMGBB_API_KEY` or `user_config/hako_config.json["imgbb_api_key"]`) only when uploading local uncached images — never for text-only books, direct links, previews, or text-only edits. If missing, it shows:
+  > “1. Sign in to [ImgBB](https://imgbb.com). 2. Open the [API page](https://api.imgbb.com) and click **Get API key**. You can paste the key in this private chat so I can save it and continue posting, or upload the images yourself and send the direct links.”
+  On success it replies only “ImgBB key saved” without echoing the key. Text edits lock existing images; explicit image changes use `--allow-image-change`. Manual ImgBB upload and web editing remain available as fallbacks.
 - **Manage chapters:** Edit the title, text or completion status, move chapters between volumes, reorder or delete them. Select several chapters within one volume for deletion. Hako handles each separately and may refer older ones to a moderator.
 - **Manage volumes and notes:** Create, rename or reorder volumes, or delete an empty volume. Add, edit, move or remove notes. Prepare publication files in Gemini Tasks and upload them to your reading platform yourself, or switch to a computer and ask your AI agent to post to Hako.
 
@@ -156,9 +158,9 @@ You can take the reading copy right after W4. Use W5 for feedback or additional 
 
 | Stage | Command | What It Does For Your Book |
 | :--- | :--- | :--- |
-| **1. Prepare Your Batch** | `W1` | Start a new chat. Clean and split the chapter range, verify every chapter and line is intact, and confirm the source report before moving on (even when clean). |
+| **1. Prepare Your Batch** | `W1` | Start a new chat. Clean and split the chapter range and verify every chapter and line is intact. Clean source, matched range, no deletions, and W1+W2 requested together continues straight to W2; W1-only or dirty/ambiguous items wait for sign-off. |
 | **2. Lock Names & Voice** | `W2` | Continue in the W1 chat to scan upcoming chapters for new characters, terms, genders, and dialogue pairs. Approve only what is new or ambiguous before translation starts. |
-| **3. Translate Your Way** | `W3` | Start a new chat to translate directly inside your editor (reviewing a 5-chapter sample first, or ask to go straight through), **or** use your external app and return the draft for checking. |
+| **3. Translate Your Way** | `W3` | Start a new chat to translate directly inside your editor (reviewing a 5-chapter sample first, or ask to go straight through), **or** hand over a pre-translated file for intake and W4 review. |
 | **4. Source Review & Independent QA** | `W4` | Start a new chat to review. The assistant checks the entire batch against the original, fixes related errors, and runs a genuine independent review on all edits and important passages that should stay unchanged before you confirm the reading copy. |
 | **5. Revise, Export & Publish** | `W5` | Start a new chat to give feedback. Export to **EPUB 3**, **Markdown**, **TXT** or custom splits. Author notes stay unless you ask to hide them. Hako publishing is available on request. |
 | **6. Learn & Improve for Future Batches** | `W6` | Capture recurring edits and style preferences for this book only so later chapters come out smoother. Review W6 in the W5 chat or the current chat if you skip W5. |
@@ -175,32 +177,21 @@ You can take the reading copy right after W4. Use W5 for feedback or additional 
 
 ---
 
-## 🔀 Two Ways to Translate
-
-Switch freely between bulk apps and direct AI translation on any batch — no re-setup required:
-
-- **Option A — Use Your Favorite External Translation App** *(best for large arcs with API keys)*:
-  Name your app during `NEW` (**TranslateBooksWithLLMs**, **AiNiee**, **LinguaGacha**, **GalTransl**, **CSV/Markdown**, or a custom JSON format). UNTW prepares the right clean chapters, glossary, and translation guidance and walks you through using them when you run the batch.
-- **Option B — Translate Directly Inside Your AI Assistant** *(best for pilots, tricky arcs, or using your editor subscription)*:
-  Translates chapter by chapter while keeping previous-scene context alive. Review the first 5 chapters so the assistant applies your feedback to the rest (or ask to translate straight through), then open a fresh chat for W4 review.
-
----
-
 ## Choosing a model and managing long chats
 
 Choose the model and Effort (reasoning level) for the Main Agent. Where supported, it assigns work to Subagents and selects their settings.
 
-- **Mid-tier · Balanced** · Helium, Sonnet. Use High for everyday work.
-- **High-tier · Premium** · Neon, Opus. Default to Medium. Use High for NEW and in-depth W6 reviews.
+- **Mid-tier · Balanced** · Helium, Sonnet. Use High for everyday work and **by default for Independent QA (1–3 equal peers)**.
+- **High-tier · Premium** · Neon, Opus. Reserve for exceptionally hard scenes or explicit user requests.
 
 | Stage | Model | Effort and task |
 |---|---|---|
-| NEW | High-tier | High. Prioritize names, relationships and narrative voice. |
+| NEW | Mid-tier | High. Prioritize names, relationships and narrative voice (reserve High-tier for exceptionally complex takeovers or explicit requests). |
 | W1–W2 · Source and terms | Mid-tier | High. Clean the source and agree on names and terms. |
 | W3 · Translate | Mid-tier | High. Follow the approved terms and narrative voice. |
-| W4 · Review | High-tier | Medium. Check the translation against the source and fix errors. |
-| W5 · Revise and export | Mid-tier | High. Apply feedback and export in your chosen format. |
-| W6 · Lessons learned | High-tier | Medium. Use High for errors recurring across batches. |
+| W4 · Review | Mid-tier | High. Check against source and fix errors; Independent QA defaults to 1–3 equal mid-tier High peers. |
+| W5 · Revise and export | Mid-tier | High. Apply feedback, export in your chosen format, or run optional Fast Hako. |
+| W6 · Lessons learned | Mid-tier | High. Reserve High-tier for complex cross-batch root-cause analysis when needed. |
 
 **XHigh can use more time and quota without improving the translation.**
 
@@ -240,11 +231,11 @@ Talk naturally in your own language — or type any of these shortcuts:
 | `NEW` | Start a new novel (or adopt an existing translation) and pick language, genre, and translation method. |
 | `W1` | Clean and split your next chapter range and confirm the source report. |
 | `W2` | Discover new characters, terms, and pronoun pairs and lock them before translating. |
-| `W3` | Translate directly inside your AI assistant (5-chapter sample first) or return a draft from an external app. |
+| `W3` | Translate directly inside your AI assistant (5-chapter sample first unless you ask to go straight through) or intake a pre-translated copy. |
 | `W4` | Open a fresh chat to review against the original, run independent QA, and approve the reading copy. |
 | `W5` | Apply reader feedback, export clean **EPUB 3**, **Markdown**, **TXT**, or custom splits, or publish to Hako. |
 | `W6` | Turn recurring fixes into scoped style & glossary lessons for this book when useful. |
-| `upgrade` | “Upgrade UNTW to 2.0.3, back up and remove only the superseded workflow files I haven’t edited.” [UPGRADE.md](UPGRADE.md) |
+| `upgrade` | “Upgrade UNTW to the latest release, back up and remove only the superseded workflow files I haven’t edited.” [UPGRADE.md](UPGRADE.md) |
 
 ---
 
@@ -280,7 +271,7 @@ See [presets/README.md](presets/README.md) for the full preset library. Presets 
 ## ❓ FAQ
 
 - **Do I have to repost a whole volume to fix one chapter on Hako?**  
-  Name the chapter and the change. For example, *“In chapter 23, change Ann to Anne. Keep images and notes and show me a preview.”* The assistant updates only the approved passages on the live post and can undo its last text edit if still identifiable (deleted chapters cannot be restored).
+  Send the Hako story page link (or management link) and name the chapter and change. For example, *“In chapter 23, change Ann to Anne. Keep images and notes.”* The assistant patches only the approved slice on the live post.
 - **Which AI model or editor do I need?**  
   Any model and any AI editor you already use. UNTW is 100% model-neutral and ships ready-to-use editor files for **Antigravity, Claude Code, Codex CLI, Cursor, OpenCode, and GitHub Copilot**.
 - **Will my private manuscripts or drafts ever be uploaded or pushed to GitHub?**  
@@ -319,5 +310,4 @@ python -B -W error::DeprecationWarning -m unittest discover -s core/workflow/tes
 - **Software License:** GNU Affero General Public License v3.0 only (**`AGPL-3.0-only`**) — see [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - **Output Ownership:** UNTW claims no copyright or copyleft over user source texts, glossaries, style guides, or translated outputs solely because they were generated or processed with UNTW. All rights and obligations in the underlying source works, third-party materials, and any output containing substantial portions of UNTW program code remain governed by their respective terms.
 
-W5 · In Gemini Tasks, ask “Export chapters 101–200 as Hako-ready TXT files. Save the whole package to Drive and send me the folder link.” Use `publish export-bundle` to include the chapter files and verification data.
-On your computer, ask the AI to open the synced folder, verify the full package and post the chapters to Hako after you approve the preview.
+W5 · For manual web posting or mobile-only work, ask “Export chapters 150–169 as Hako-ready TXT (split 20 chapters per file).” On a computer, send the Hako story page link (or management link) and chapter range to use optional Fast Hako (`publish map`, `publish push`, `publish edit`, `publish admin`).

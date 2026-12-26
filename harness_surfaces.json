@@ -31,6 +31,7 @@
       ".agents/skills/untw-*/SKILL.md",
       "presets/**",
       "novels/_template/**",
+      "docs/**",
       "README.md",
       "START_HERE.md",
       "UPGRADE.md",

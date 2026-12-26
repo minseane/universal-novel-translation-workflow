@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from core.workflow.adapters.agent_direct import AgentDirectAdapter
 from core.workflow.helpers import _common as c
 from core.workflow.helpers import batch
 
@@ -85,7 +84,6 @@ def _seed_batch(
     batch._dispatch([
         "--workspace", str(ws), "init-novel", "--novel", novel_id,
         "--source-lang", source_lang, "--target-lang", target_lang,
-        "--w3-lane", "agent_direct", "--w3-adapter", "agent_direct",
     ])
     nd = ws / "novels" / novel_id
     prof = json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
@@ -112,7 +110,6 @@ def _seed_batch(
         "--workspace", str(ws), "start", "--novel", novel_id,
         "--range", f"{chapters_text[0][0]}-{chapters_text[-1][0]}",
         "--edition", "ed1",
-        "--w3-lane", "agent_direct", "--w3-adapter", "agent_direct",
     ])
     bid = res_st["batch_id"]
     bd = nd / "batches" / bid
@@ -217,21 +214,6 @@ class TestE05EvolutionUNTW(unittest.TestCase):
                 "--source-clean", str(bd / "SOURCE_CLEAN.txt"), "--out", str(pt_out),
             ])
             self.assertIn("甲乙丙丁", {item["term"] for item in pt_res["candidates"]})
-
-            # 2. 4-space indented code line '# CAST - CHARACTER GENDERS' MUST NOT suppress Cast injection
-            indented_style = "Rule:\n    # CAST - CHARACTER GENDERS\n    - fake\n"
-            ddir = bd / "deliveries" / "DEL_INDENT"
-            AgentDirectAdapter().serialize_delivery(
-                out_dir=ddir,
-                source_clean_path=bd / "SOURCE_CLEAN.txt",
-                master_glossary=json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8")),
-                novel_profile=json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8")),
-                style_text=indented_style,
-                batch_id=bid,
-            )
-            brief_txt = (ddir / "W3_DIRECT_BRIEF.md").read_text(encoding="utf-8")
-            self.assertIn("\n# CAST - CHARACTER GENDERS\n", brief_txt)
-            self.assertIn("Alpha Beta", brief_txt)
 
     def test_adoption_json_xml_diagnose_and_recurring_newterms(self) -> None:
         import untw as untw_cli
@@ -346,15 +328,14 @@ import unittest
 
 class TestRevision13(unittest.TestCase):
     def test_related_and_watch_coverage(self):
-        from core.workflow.helpers import guarded_patch as g, integrity as i
+        from core.workflow.helpers import guarded_patch as g, terms as th
         root = dict(source="Ax",target="New",canonical_id="R")
         rows = [dict(source=f"Ax{k}",target="Old",canonical_id=str(k)) for k in range(51)]
         terms = [root,*rows,rows[-1],dict(rows[0],canonical_id="other",decision_status="deprecated")]
         self.assertEqual(len(g._find_related_compound_review_candidates(terms, {"Ax"})),51)
-        item = dict(root,decision_status="branch_b_watchlist",source_variants=["Alias"])
+        item = dict(root,decision_status="branch_b_watchlist",source_variants=["Alias"],usage_note="check scene")
         w = dict(term_source="Alias",branch="B",expected_target="New")
-        self.assertEqual(i._watch_issues([item],[w],"Alias"),([],[]))
-        self.assertEqual(i._watch_issues([item],[dict(w,branch="C")],"Ax"),(["R"],[]))
-        self.assertEqual(i._watch_issues([item],[],"none"),([],[]))
-        self.assertEqual(i._watch_issues([dict(item,uses=[{}])],[],"Ax"),([],["R"]))
+        self.assertTrue(th.watch_matches_term(w, item))
+        self.assertFalse(th.watch_matches_term(dict(term_source="Other",branch="B",expected_target="New"), item))
+        self.assertEqual([r["canonical_id"] for r in th.watch_rows([item])], ["R"])
 

@@ -52,7 +52,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
             # 1. init-novel with --pin-primary-source
             rc, init_r, _ = batch._dispatch([
                 "--workspace", str(ws), "init-novel", "--novel", "b2_demo",
-                "--source-lang", "en", "--target-lang", "en", "--w3-lane", "agent_direct",
+                "--source-lang", "en", "--target-lang", "en",
                 "--pin-primary-source", "--primary-source-file", str(raw_src),
             ])
             self.assertEqual(rc, 0)
@@ -235,7 +235,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
     def test_r10_code_fixes_c04_c05_and_u04_refine_resume(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = _copy_ws(Path(tmp).resolve())
-            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "r10_u", "--source-lang", "en", "--target-lang", "en", "--w3-lane", "agent_direct"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "r10_u", "--source-lang", "en", "--target-lang", "en"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "r10_u", "--range", "1-2"]), 0)
             nd = ws / "novels" / "r10_u"
             bd = nd / "batches" / "C1_2"
@@ -246,7 +246,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
             sc_path = bd / "SOURCE_CLEAN.txt"
             sc_path.write_text(
                 "Chapter 1: One\nLine one.\n\nChapter 2: Two\nLine two.\n\nChapter 3: Extra\nLine three.\n",
-                encoding="utf-8",
+                encoding="utf-8", newline="\n",
             )
             with self.assertRaises(c.UNTWError) as e_cs:
                 batch._dispatch(["--workspace", str(ws), "check-source", "--novel", "r10_u", "--batch", "C1_2", "--source", str(sc_path)])
@@ -255,7 +255,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
             # Clean 2-chapter source passes check-source
             sc_path.write_text(
                 "Chapter 1: One\nLine one.\n\nChapter 2: Two\nLine two.\n",
-                encoding="utf-8",
+                encoding="utf-8", newline="\n",
             )
             rc_cs2, _, _ = batch._dispatch(["--workspace", str(ws), "check-source", "--build-map", "--novel", "r10_u", "--batch", "C1_2", "--source", str(sc_path)])
             self.assertEqual(rc_cs2, 0)
@@ -263,7 +263,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
     def test_r10_split_source_wp_d(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = _copy_ws(Path(tmp).resolve())
-            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "split_u", "--source-lang", "zh", "--target-lang", "en", "--w3-lane", "agent_direct"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "split_u", "--source-lang", "zh", "--target-lang", "en"]), 0)
             nd = ws / "novels" / "split_u"
             corr_dir = nd / "SOURCE" / "CORRECTED"
             corr_dir.mkdir(parents=True, exist_ok=True)
@@ -487,7 +487,7 @@ class TestAdaptiveHarnessBlock2UNTW(unittest.TestCase):
     def test_r10_s1_hardening_and_contracts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = _copy_ws(Path(tmp).resolve())
-            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "r10s1_u", "--source-lang", "en", "--target-lang", "en", "--w3-lane", "agent_direct"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "r10s1_u", "--source-lang", "en", "--target-lang", "en"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "r10s1_u", "--range", "1-2"]), 0)
             nd = ws / "novels" / "r10s1_u"
             bd = nd / "batches" / "C1_2"

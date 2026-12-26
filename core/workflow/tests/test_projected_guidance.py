@@ -1,10 +1,9 @@
-"""Tests for UNTW 7-adapter W2 projection, multilingual guidance, Branch C, Cast, and real delivery verification."""
+"""Tests for UNTW v2.1 Direct projection, multilingual guidance, Branch C, Cast, Ruby & CAST_RELATIONS."""
 
 from __future__ import annotations
 
-import csv
-import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -15,23 +14,30 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.workflow.adapters._base import (
+from core.workflow.helpers import batch, integrity
+from core.workflow.helpers.terms import (
     active_projected_terms,
     always_inject_cast_gender_block,
     build_cast_block,
     build_target_language_guidance,
+    compact_term,
     contextual_notes,
+    reading_note,
+    relations_for,
     scene_readable_terms,
     term_matches_in_text,
 )
-from core.workflow.adapters.agent_direct import AgentDirectAdapter
-from core.workflow.adapters.ainiee import AiNieeAdapter
-from core.workflow.adapters.custom import CustomDeclarativeAdapter
-from core.workflow.adapters.galtransl import GalTranslAdapter
-from core.workflow.adapters.generic_csv_md import GenericCsvMdAdapter
-from core.workflow.adapters.linguagacha import LinguaGachaAdapter
-from core.workflow.adapters.tbl import TBLAdapter
 from core.workflow.tests import validate_schemas as vs
+
+
+def _ws(tmp_root: Path) -> Path:
+    ws = tmp_root / "ws"
+    ws.mkdir()
+    shutil.copytree(REPO_ROOT / "core", ws / "core", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(REPO_ROOT / "presets", ws / "presets")
+    shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
+    (ws / "user_config").mkdir()
+    return ws
 
 
 def _load_target_preset(lang_base: str) -> dict[str, Any]:
@@ -285,118 +291,95 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         self.assertNotIn("Capitalization policy:", g_ar)
         self.assertNotIn("sino_vietnamese", g_ar)
 
-    def test_agent_direct_emits_only_brief_and_verifies_real_content(self) -> None:
-        profile = _make_profile("zh", "vi")
-        t_lead = _make_term(
-            "T1",
-            "林风",
-            "Lâm Phong",
-            variants=["风少"],
-            gender="male",
-            lock="ceo_lock",
-            scene="giữ xưng hô công khai trước khi khách rời đi",
-            extra={"nicknames": ["Phong Thiếu"], "pronouns": "với khách: tại hạ / các hạ", "exceptions": ["không dùng trong câu tục ngữ"]},
-        )
-        t_bc = _make_term(
-            "T2",
-            "肖",
-            "Tiêu",
-            variants=None,
-            category="character.side",
-            gender="unknown",
-            status="branch_c_watchlist",
-            senses=[
-                {"sense_id": "s1", "meaning": "họ Tiêu (nhân vật)", "usage_type": "proper_noun"},
-                {"sense_id": "s2", "meaning": "giống (nghĩa thường)", "usage_type": "ordinary_word"},
-            ],
-            guards=["không thay khi mang nghĩa giống/hệt"],
-            scene="chỉ dịch họ Tiêu khi gọi tên ở tửu quán",
-        )
-        t_art = _make_term("T3", "Art", "Art", variants=None, gender="male")
-        mg = {"schema_version": 1, "novel_id": profile["novel_id"], "updated_at": "2026-12-16T00:00:00Z", "terms": [t_lead, t_bc, t_art]}
-        w2_dec_legacy = {"w4_watchlist": [{"term_cn": "肖", "branch": "C"}]}
-
+    def test_direct_pack_projects_guidance_branch_c_and_cast_without_brief_file(self) -> None:
+        """Direct v2.1 pack projects CANON + language guidance in brief_<sha>.md and Branch C/senses in input.md."""
         with tempfile.TemporaryDirectory() as tmp:
-            bd = Path(tmp).resolve() / "batches" / "C1_1"
-            ddir = bd / "deliveries" / "d_direct"
-            bd.mkdir(parents=True, exist_ok=True)
-            src_path = bd / "SOURCE_CLEAN.txt"
+            ws = _ws(Path(tmp).resolve())
+            prefix = ["--workspace", str(ws)]
+            flags = ["--novel", "zh_vi_direct", "--batch", "C1_1"]
+            self.assertEqual(batch.main([*prefix, "init-novel", "--novel", "zh_vi_direct", "--source-lang", "zh", "--target-lang", "vi"]), 0)
+            self.assertEqual(batch.main([*prefix, "start", "--novel", "zh_vi_direct", "--range", "1-1"]), 0)
+            nd = ws / "novels" / "zh_vi_direct"
+            bd = nd / "batches" / "C1_1"
+            (nd / "CANON_STYLE.md").write_text("# Canon Style\n- Giữ nhịp đối thoại gọn, tự nhiên.\n", encoding="utf-8")
+            src = nd / "SOURCE" / "ORIGINAL" / "ch1.txt"
             src_text = "第1章 酒馆\n风少与肖在窗边低语，画廊里的Artist抬头看了一眼。\n"
-            src_path.write_text(src_text, encoding="utf-8", newline="\n")
+            src.write_text(src_text, encoding="utf-8", newline="\n")
+            self.assertEqual(batch.main([*prefix, "check-source", *flags, "--source", str(src), "--build-map"]), 0)
 
-            ad = AgentDirectAdapter()
-            written = ad.serialize_delivery(
-                out_dir=ddir,
-                source_clean_path=src_path,
-                master_glossary=mg,
-                novel_profile=profile,
-                style_text="Giữ nhịp đối thoại gọn, tự nhiên.",
-                batch_id="C1_1",
-            )
-            # Strictly ONLY W3_DIRECT_BRIEF.md is written
-            self.assertEqual(set(written.keys()), {"brief"})
-            self.assertEqual(sorted(p.name for p in ddir.iterdir()), ["W3_DIRECT_BRIEF.md"])
-            self.assertEqual(ad.expected_delivery_files(ddir), ["W3_DIRECT_BRIEF.md"])
-            self.assertFalse((ddir / "lane_b_contract.json").exists())
-            self.assertFalse((ddir / "SOURCE_CLEAN.txt").exists())
+            master_path = nd / "MASTER_GLOSSARY.json"
+            mg = json.loads(master_path.read_text(encoding="utf-8"))
+            mg["terms"] = [
+                {
+                    "canonical_id": "T1",
+                    "source": "林风",
+                    "source_variants": ["风少"],
+                    "target": "Lâm Phong",
+                    "category": "character.lead",
+                    "gender": "male",
+                    "decision_status": "approved",
+                    "locked": True,
+                    "voice": "với khách: tại hạ / các hạ",
+                    "usage_note": "giữ xưng hô công khai trước khi khách rời đi",
+                    "remark": "Phong Thiếu · không dùng trong câu tục ngữ",
+                },
+                {
+                    "canonical_id": "T2",
+                    "source": "肖",
+                    "target": "Tiêu",
+                    "category": "character.side",
+                    "decision_status": "branch_c_watchlist",
+                    "usage_note": "chỉ dịch họ Tiêu khi gọi tên ở tửu quán",
+                    "senses": [
+                        {"sense_id": "s1", "meaning": "họ Tiêu (nhân vật)", "usage_type": "proper_noun"},
+                        {"sense_id": "s2", "meaning": "giống (nghĩa thường)", "usage_type": "ordinary_word"},
+                    ],
+                    "negative_guards": ["không thay khi mang nghĩa giống/hệt"],
+                },
+                {
+                    "canonical_id": "T3",
+                    "source": "Art",
+                    "target": "Art",
+                    "category": "character.side",
+                    "gender": "male",
+                    "decision_status": "approved",
+                },
+            ]
+            master_path.write_text(json.dumps(mg, ensure_ascii=False, indent=2), encoding="utf-8")
 
-            brief_txt = (ddir / "W3_DIRECT_BRIEF.md").read_text(encoding="utf-8")
-            from core.workflow.helpers.batch import _window_glossary
-            scene = str(_window_glossary(mg["terms"],[],src_text)[0])
-            self.assertNotIn("SCENE GLOSSARY",brief_txt)
-            self.assertIn("branch_c_watchlist",scene)
-            self.assertIn("Tiêu",scene)
-            self.assertIn("Tiêu (肖): unknown", brief_txt)
-            self.assertIn("Phong Thiếu", brief_txt)
-            self.assertIn("tại hạ / các hạ", brief_txt)
-            self.assertIn("không dùng trong câu tục ngữ",scene)
-            self.assertIn("giữ xưng hô công khai trước khi khách rời đi",scene)
+            self.assertEqual(integrity.main([*prefix, "verify-w2-delivery", *flags]), 0)
+            self.assertFalse(list((bd / "deliveries").glob("**/W3_DIRECT_BRIEF.md")))
+
+            rc, pack, _ = batch._dispatch([*prefix, "w3-next", *flags, "--chapters", "1", "--chunk-id", "c1"])
+            self.assertEqual(rc, 0, pack)
+            brief_txt = Path(pack["prefix"]).read_text(encoding="utf-8")
+            input_txt = Path(pack["pack"]).read_text(encoding="utf-8")
+
+            # Shared brief carries CANON + authentic zh->vi guidance
+            self.assertIn("Giữ nhịp đối thoại gọn, tự nhiên.", brief_txt)
+            self.assertIn("Language pair: zh -> vi.", brief_txt)
             self.assertIn("sino_vietnamese", brief_txt)
-            # Substring ghost Art inside Artist must NOT appear
-            self.assertNotIn("Art (Art)", brief_txt)
+            self.assertNotIn("Ruby/furigana policy", brief_txt)
 
-            # Real verification passes (including legacy term_cn in w2_decisions)
-            self.assertEqual(
-                ad.verify_delivery(
-                    delivery_dir=ddir,
-                    master_glossary=mg,
-                    novel_profile=profile,
-                    w2_decisions=w2_dec_legacy,
-                ),
-                [],
-            )
+            # Scene glossary carries Branch C, senses, guards, voice, usage_note, and omits substring ghost Art
+            self.assertIn("branch_c_watchlist", input_txt)
+            self.assertIn("Tiêu", input_txt)
+            self.assertIn("giống (nghĩa thường)", input_txt)
+            self.assertIn("không thay khi mang nghĩa giống/hệt", input_txt)
+            self.assertIn("chỉ dịch họ Tiêu khi gọi tên ở tửu quán", input_txt)
+            self.assertIn("Phong Thiếu", input_txt)
+            self.assertIn("tại hạ / các hạ", input_txt)
+            self.assertIn("giữ xưng hô công khai trước khi khách rời đi", input_txt)
+            self.assertIn("CEO_LOCK", input_txt)
+            self.assertNotIn("Art → Art", input_txt)
 
-            self.assertIn("giống (nghĩa thường)",scene)
-            self.assertIn("không thay khi mang nghĩa giống/hệt",scene)
+            # Cast block carries unknown-gender Branch C Tiêu and excludes Art
+            cast_md = build_cast_block(mg["terms"], source_text=src_text)
+            self.assertIn("Tiêu (肖): unknown", cast_md)
+            self.assertNotIn("Art (Art)", cast_md)
 
-            # Tamper 2: drop target guidance -> caught!
-            (ddir / "W3_DIRECT_BRIEF.md").write_text(
-                "\n".join(ln for ln in brief_txt.splitlines() if "Proper noun strategy" not in ln) + "\n",
-                encoding="utf-8",
-            )
-            errs_g = ad.verify_delivery(delivery_dir=ddir, master_glossary=mg, novel_profile=profile, w2_decisions=w2_dec_legacy)
-            self.assertTrue(any("W2_GUIDANCE_MISSING" in e for e in errs_g), errs_g)
-
-            # Tamper 3: drop cast speaker -> caught!
-            (ddir / "W3_DIRECT_BRIEF.md").write_text(
-                "\n".join(ln for ln in brief_txt.splitlines() if "Tiêu (肖): unknown" not in ln) + "\n",
-                encoding="utf-8",
-            )
-            errs_cast = ad.verify_delivery(delivery_dir=ddir, master_glossary=mg, novel_profile=profile, w2_decisions=w2_dec_legacy)
-            self.assertTrue(any("W2_CAST_MISSING" in e and "Tiêu" in e for e in errs_cast), errs_cast)
-
-            # Tamper 4: wrong expected_source_sha -> caught!
-            (ddir / "W3_DIRECT_BRIEF.md").write_text(brief_txt, encoding="utf-8")
-            errs_sha = ad.verify_delivery(
-                delivery_dir=ddir,
-                master_glossary=mg,
-                novel_profile=profile,
-                w2_decisions=w2_dec_legacy,
-                expected_source_sha="0" * 64,
-            )
-            self.assertTrue(any("SOURCE_CLEAN.txt SHA" in e for e in errs_sha), errs_sha)
-
-    def test_all_six_external_adapters_project_branch_c_to_brief_never_flat_table(self) -> None:
+    def test_ja_en_ruby_branch_c_projection_and_direct_pack(self) -> None:
+        """Direct projection preserves JA ruby lookup, Branch C contextual notes, cast gender, and ja->en guidance."""
         profile = _make_profile("ja", "en", ruby_policy="keep_paren")
         t_a = _make_term(
             "T_A",
@@ -408,6 +391,7 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
             scene="public address uses Kurosaki-san",
             extra={"nicknames": ["Kuro"], "pronouns": "I/you informal with allies"},
         )
+        t_ruby = _make_term("T_R", "怪物", "Monster", variants=None, category="term.general", gender="not_applicable")
         t_c = _make_term(
             "T_C",
             "影",
@@ -424,102 +408,43 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
             scene="codename only during guild meeting",
         )
         t_art = _make_term("T_ART", "Art", "Art", variants=None, gender="male")
-        mg = {"schema_version": 1, "novel_id": profile["novel_id"], "updated_at": "2026-12-16T00:00:00Z", "terms": [t_a, t_c, t_art]}
-        w2_dec = {"w4_watchlist": [{"term_source": "影", "branch": "C"}]}
+        src_text = "第1話 闇\nクロは｜怪物《ともだち》と影を見つめ、Artistの絵を手に取った。\n"
+        all_terms = [t_a, t_ruby, t_c, t_art]
 
-        custom_cfg = {
-            "schema_version": 1,
-            "adapter_name": "proj_tsv",
-            "format": "tsv",
-            "filename": "terms.tsv",
-            "include_header": True,
-            "columns": [
-                {"header": "SRC", "field": "source"},
-                {"header": "DST", "field": "target"},
-                {"header": "VAR", "field": "variants"},
-            ],
-            "include_style_md": True,
-            "include_cast_gender_md": True,
-        }
+        # Flat active projection excludes Branch C and substring ghost Art, matches alias クロ and ruby base 怪物
+        flat = active_projected_terms(all_terms, source_text=src_text)
+        self.assertEqual({t["canonical_id"] for t in flat}, {"T_A", "T_R"})
 
-        adapters: list[tuple[Any, dict[str, Any] | None, str, str, str]] = [
-            (TBLAdapter(), None, "BATCH_GLOSSARY.json", "STYLE.yaml", "STYLE.yaml"),
-            (AiNieeAdapter(), None, "prompt_dictionary.json", "TRANSLATOR_BRIEF.md", "TRANSLATOR_BRIEF.md"),
-            (LinguaGachaAdapter(), None, "glossary.json", "TRANSLATOR_BRIEF.md", "TRANSLATOR_BRIEF.md"),
-            (GalTranslAdapter(), None, "GPT字典.txt", "TRANSLATOR_BRIEF.md", "TRANSLATOR_BRIEF.md"),
-            (GenericCsvMdAdapter(), None, "glossary.csv", "style_brief.md", "cast_gender.md"),
-            (CustomDeclarativeAdapter(), custom_cfg, "terms.tsv", "style_brief.md", "cast_gender.md"),
-        ]
+        # Scene readable + contextual_notes keep Branch C, nicknames, pronouns, guards, scene cues
+        readable = scene_readable_terms(all_terms, source_text=src_text)
+        self.assertEqual({t["canonical_id"] for t in readable}, {"T_A", "T_R", "T_C"})
+        notes_text = "\n".join(contextual_notes(readable))
+        self.assertIn("影 → Shadow", notes_text)
+        self.assertIn("Branch C (context-only, do not force-replace", notes_text)
+        self.assertIn("Kuro", notes_text)
+        self.assertIn("I/you informal with allies", notes_text)
+        self.assertIn("ordinary shadow cast on the floor", notes_text)
+        self.assertNotIn("Art → Art", notes_text)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp).resolve()
-            src_path = tdir / "src_ja.txt"
-            src_path.write_text(
-                "第1話 闇\nクロは｜怪物《ともだち》と影を見つめ、Artistの絵を手に取った。\n",
-                encoding="utf-8",
-                newline="\n",
-            )
-            for adapter, cfg, flat_file, brief_file, cast_file in adapters:
-                od = tdir / f"out_{adapter.adapter_id}"
-                adapter.serialize_delivery(
-                    out_dir=od,
-                    source_clean_path=src_path,
-                    master_glossary=mg,
-                    novel_profile=profile,
-                    style_text="Keep dialogue crisp.",
-                    batch_id="C1_1",
-                    adapter_config=cfg,
-                )
-                self.assertEqual(
-                    adapter.verify_delivery(
-                        delivery_dir=od,
-                        master_glossary=mg,
-                        novel_profile=profile,
-                        w2_decisions=w2_dec,
-                    ),
-                    [],
-                    f"{adapter.adapter_id} failed clean verification",
-                )
+        # Guidance carries ja->en ruby policy without VI leakage
+        guidance = build_target_language_guidance(profile)
+        self.assertIn("hepburn_romanization", guidance)
+        self.assertIn("Ruby/furigana policy (keep_paren):", guidance)
+        self.assertNotIn("sino_vietnamese", guidance)
 
-                # Branch C MUST NOT appear in flat replacement table
-                flat_text = (od / flat_file).read_text(encoding="utf-8")
-                self.assertNotIn("影", flat_text, f"{adapter.adapter_id} leaked Branch C into {flat_file}")
-                self.assertIn("黒崎", flat_text)
-                self.assertIn("クロ", flat_text)
-                self.assertNotIn("Art", flat_text, f"{adapter.adapter_id} falsely matched Art in Artist")
+        # Cast block carries Kurosaki and unknown-gender Branch C Shadow, without Art
+        cast_text = build_cast_block(all_terms, source_text=src_text)
+        self.assertIn("Kurosaki (黒崎): male", cast_text)
+        self.assertIn("Shadow (影): unknown", cast_text)
+        self.assertNotIn("Art (Art)", cast_text)
 
-                # Branch C, nicknames, pronouns, guards, scene cues, ruby & ja->en guidance MUST arrive in brief/STYLE
-                brief_text = (od / brief_file).read_text(encoding="utf-8")
-                self.assertIn("影 → Shadow", brief_text, f"{adapter.adapter_id} omitted Branch C from {brief_file}")
-                self.assertIn("Branch C (context-only, do not force-replace", brief_text)
-                self.assertIn("Kuro", brief_text)
-                self.assertIn("I/you informal with allies", brief_text)
-                self.assertIn("ordinary shadow cast on the floor", brief_text)
-                self.assertIn("hepburn_romanization", brief_text)
-                self.assertIn("Ruby/furigana policy (keep_paren):", brief_text)
-                self.assertNotIn("sino_vietnamese", brief_text)
-
-                # Cast file carries both Kurosaki and unknown-gender Branch C character Shadow, without Art
-                cast_text = (od / cast_file).read_text(encoding="utf-8")
-                self.assertIn("Kurosaki (黒崎): male", cast_text)
-                self.assertIn("Shadow (影): unknown", cast_text)
-                self.assertNotIn("Art (Art)", cast_text)
-
-                # Real verification rejects tampered brief missing Branch C guidance
-                orig_brief = (od / brief_file).read_bytes()
-                (od / brief_file).write_text(
-                    "\n".join(ln for ln in brief_text.splitlines() if "影 → Shadow" not in ln) + "\n",
-                    encoding="utf-8",
-                    newline="\n",
-                )
-                tamper_errs = adapter.verify_delivery(
-                    delivery_dir=od,
-                    master_glossary=mg,
-                    novel_profile=profile,
-                    w2_decisions=w2_dec,
-                )
-                self.assertTrue(any("W2_CONTEXT_MISSING" in e for e in tamper_errs), (adapter.adapter_id, tamper_errs))
-                (od / brief_file).write_bytes(orig_brief)
+        # Scene window rows preserve Branch C and ruby match without false substring Art
+        rows, hits, _ = batch._window_glossary(all_terms, [{"term_source": "影", "branch": "C"}], src_text)
+        self.assertEqual(hits, 3)
+        joined = "\n".join(rows)
+        self.assertIn("Monster", joined)
+        self.assertIn("only in the intended sense → Shadow", joined)
+        self.assertNotIn("Art → Art", joined)
 
     def test_scene_readable_terms_separates_reading_from_flat_projection(self) -> None:
         terms = [
@@ -535,120 +460,174 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         notes = list(contextual_notes(readable))
         self.assertTrue(any("검 → 劍" in n and "Branch C" in n for n in notes), notes)
 
-    def test_generic_csv_and_tbl_preserve_bcp47_and_null_variants(self) -> None:
+    def test_direct_preserves_bcp47_and_null_variants(self) -> None:
+        """Direct projection and guidance preserve BCP-47 subtags (ko -> zh-Hant) and handle null source_variants."""
         profile = _make_profile("ko", "zh-Hant")
         terms = [_make_term("T1", "화산파", "華山派", variants=None, category="organization.sect", gender="not_applicable")]
-        mg = {"schema_version": 1, "novel_id": profile["novel_id"], "updated_at": "2026-12-16T00:00:00Z", "terms": terms}
+        src_text = "1화: 시작\n김독자는 검을 고쳐 쥐고 안개가 자욱한 화산파로 천천히 향했다.\n"
+        guidance = build_target_language_guidance(profile)
+        self.assertIn("Language pair: ko -> zh-Hant.", guidance)
+        self.assertIn("Traditional Chinese", guidance)
+        rows, hits, _ = batch._window_glossary(terms, [], src_text)
+        self.assertEqual(hits, 1)
+        self.assertIn("화산파 → 華山派", rows[0])
+
         with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp).resolve()
-            src = tdir / "ko.txt"
-            src.write_text("1화 시작\n화산파로 향했다.\n", encoding="utf-8", newline="\n")
+            ws = _ws(Path(tmp).resolve())
+            prefix = ["--workspace", str(ws)]
+            flags = ["--novel", "ko_zht", "--batch", "C1_1"]
+            self.assertEqual(batch.main([*prefix, "init-novel", "--novel", "ko_zht", "--source-lang", "ko", "--target-lang", "zh-Hant"]), 0)
+            self.assertEqual(batch.main([*prefix, "start", "--novel", "ko_zht", "--range", "1-1"]), 0)
+            nd = ws / "novels" / "ko_zht"
+            src = nd / "SOURCE" / "ORIGINAL" / "ch1.txt"
+            src.write_text(src_text, encoding="utf-8", newline="\n")
+            self.assertEqual(batch.main([*prefix, "check-source", *flags, "--source", str(src), "--build-map"]), 0)
+            self.assertEqual(integrity.main([*prefix, "verify-w2-delivery", *flags]), 0)
+            rc, pack, _ = batch._dispatch([*prefix, "w3-next", *flags, "--chapters", "1", "--chunk-id", "c1"])
+            self.assertEqual(rc, 0, pack)
+            brief_txt = Path(pack["prefix"]).read_text(encoding="utf-8")
+            self.assertIn("Language pair: ko -> zh-Hant.", brief_txt)
+            self.assertIn("Traditional Chinese", brief_txt)
 
-            tbl_dir = tdir / "tbl_zht"
-            TBLAdapter().serialize_delivery(
-                out_dir=tbl_dir,
-                source_clean_path=src,
-                master_glossary=mg,
-                novel_profile=profile,
-                style_text="保持繁體武俠語氣。",
-                batch_id="C1_1",
-            )
-            bg = json.loads((tbl_dir / "BATCH_GLOSSARY.json").read_text(encoding="utf-8"))
-            self.assertEqual(bg["source_lang"], "ko")
-            self.assertEqual(bg["target_lang"], "zh-Hant")
-            self.assertEqual(TBLAdapter().verify_delivery(delivery_dir=tbl_dir, master_glossary=mg, novel_profile=profile), [])
-
-            csv_dir = tdir / "csv_zht"
-            GenericCsvMdAdapter().serialize_delivery(
-                out_dir=csv_dir,
-                source_clean_path=src,
-                master_glossary=mg,
-                novel_profile=profile,
-                style_text="保持繁體武俠語氣。",
-                batch_id="C1_1",
-            )
-            rows = list(csv.reader(io.StringIO((csv_dir / "glossary.csv").read_text(encoding="utf-8"))))
-            self.assertEqual(rows[1], ["화산파", "華山派", "organization.sect", "not_applicable", ""])
-            self.assertEqual(GenericCsvMdAdapter().verify_delivery(delivery_dir=csv_dir, master_glossary=mg, novel_profile=profile), [])
-
-
-    def test_v2_app_columns_relations_and_context_are_the_delivery(self):
-        profile = _make_profile("zh", "en")
-        row = dict(category="title.rank", decision_status="approved")
-        master = dict(schema_version=2, novel_id=profile["novel_id"], terms=[
-            dict(row, canonical_id="T1", source="星守", source_variants=["星卫"], target="Warden",
-                 gender="female", voice="Measured and dry", locked=True,
-                 remark="Confirmed in C1 (w2_windows/C1_2/read_part_03.md)."),
-            dict(row, canonical_id="T2", source="雪", target="Snow", decision_status="branch_b_watchlist",
-                 usage_note="Only for the courier", gender="neutral"),
-            dict(row, canonical_id="T3", source="林", target="Lin", decision_status="branch_c_watchlist",
-                 usage_note="Family name only"),
-            dict(row, canonical_id="T4", source="月", target="Moon", scope="chapter",
-                 uses=[dict(from_chapter=2, through_chapter=2, target="Moon")], remark="C2–2 → Moon"),
-            dict(row, canonical_id="T5", source="风", target="Wind", usage_note="A safehouse"),
-            dict(row, canonical_id="T6", source="风", target="Feng", usage_note="A surname")],
-            relations=[{"id": "R1", "from": {"ids": ["T1"]}, "to": {"ids": ["T2"]},
-                        "from_ch": 2, "through_ch": None, "self": "I", "call": "Captain"}])
-        config = dict(format="csv", filename="mapped.csv", columns=[
-            dict(header=h, field=h) for h in ("source", "target", "info", "variants")])
-        channels = [
-            (TBLAdapter(), None, "BATCH_GLOSSARY.json", "STYLE.yaml", "STYLE.yaml"),
-            (AiNieeAdapter(), None, "prompt_dictionary.json", "TRANSLATOR_BRIEF.md", "TRANSLATOR_BRIEF.md"),
-            (LinguaGachaAdapter(), None, "glossary.json", "TRANSLATOR_BRIEF.md", "TRANSLATOR_BRIEF.md"),
-            (GalTranslAdapter(), None, "GPT字典.txt", "TRANSLATOR_BRIEF.md", "TRANSLATOR_BRIEF.md"),
-            (GenericCsvMdAdapter(), None, "glossary.csv", "style_brief.md", "cast_gender.md"),
-            (CustomDeclarativeAdapter(), config, "mapped.csv", "style_brief.md", "cast_gender.md"),
-            (CustomDeclarativeAdapter(), dict(config, include_style_md=False),
-             "mapped.csv", "cast_gender.md", "cast_gender.md"),
-            (CustomDeclarativeAdapter(), dict(config, include_cast_gender_md=False),
-             "mapped.csv", "style_brief.md", "style_brief.md"),
-        ]
+    def test_v2_direct_pack_relations_uses_and_audit_stripping(self) -> None:
+        """Direct v2.1 pack projects chapter-scoped uses, CAST_RELATIONS (size-independent), Branch B/C, and strips pure audit stamps."""
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            src = root / "source.txt"
-            src.write_bytes("第1章 雪\n星卫望向林中。\n第2章 月\n风。\n".encode())
-            for i, (adapter, cfg, table_file, brief_file, cast_file) in enumerate(channels):
-                with self.subTest(adapter=adapter.adapter_id, index=i):
-                    folder = root / str(i)
-                    args = dict(master_glossary=master, novel_profile=profile)
-                    adapter.serialize_delivery(out_dir=folder, source_clean_path=src, style_text="Never omit dialogue.",
-                                               batch_id="C1_2", adapter_config=cfg, **args)
-                    def verify():
-                        return adapter.verify_delivery(delivery_dir=folder, **args)
-                    self.assertEqual(verify(), [])
-                    self.assertEqual((folder/"SOURCE_CLEAN.txt").read_bytes(), src.read_bytes())
-                    flat = (folder/table_file).read_text(encoding="utf8")
-                    self.assertIn("female", flat)
-                    self.assertIn("星卫", flat)
-                    for word in ("雪", "林", "月", "风"):
-                        self.assertNotIn(word, flat)
-                    brief = (folder/brief_file).read_text(encoding="utf8")
-                    cast = (folder/cast_file).read_text(encoding="utf8")
-                    if table_file == "BATCH_GLOSSARY.json":
-                        self.assertEqual(brief.splitlines()[0], "translation: |-")
-                        self.assertTrue(all(line.startswith("  ") or not line for line in brief.splitlines()[1:]))
-                        self.assertEqual(json.loads(flat)["terms"], [
-                            dict(category="title", source="星守|星卫", target="Warden", gender="female")])
-                    for clue in ("Only for the courier", "Family name only", "C2–2", "A surname",
-                                 "A safehouse", "Locked", "Never omit dialogue."):
-                        self.assertIn(clue, brief)
-                    for clue in ("# CAST & RELATIONS", "C2–∞", "Warden → Snow", "Captain", "Measured and dry", "neutral"):
-                        self.assertIn(clue, cast)
-                    self.assertNotIn("female", cast)
-                    self.assertIn("Confirmed in C1 (C1–2).", brief)
-                    self.assertNotIn("w2_windows/", brief)
-                    if cfg and i > 5:
-                        self.assertEqual({p.name for p in folder.iterdir()},
-                                         {"SOURCE_CLEAN.txt", "mapped.csv", brief_file, "custom_adapter_manifest.json"})
-                    for name, token, error in ((brief_file, "Only for the courier", "W2_CONTEXT_MISSING"),
-                                                (cast_file, "Captain", "W2_CAST_MISSING"),
-                                                (cast_file, "Measured and dry", "W2_CAST_MISSING"),
-                                                (table_file, "female", "W2_CAST_MISSING")):
-                        p = folder / name
-                        original = p.read_bytes()
-                        p.write_bytes(original.replace(token.encode(), b"male"))
-                        self.assertTrue(any(error in item for item in verify()), token)
-                        p.write_bytes(original)
+            ws = _ws(Path(temp).resolve())
+            prefix = ["--workspace", str(ws)]
+            flags = ["--novel", "v2_direct", "--batch", "C1_2"]
+            self.assertEqual(batch.main([*prefix, "init-novel", "--novel", "v2_direct", "--source-lang", "zh", "--target-lang", "en"]), 0)
+            self.assertEqual(batch.main([*prefix, "start", "--novel", "v2_direct", "--range", "1-2"]), 0)
+            nd = ws / "novels" / "v2_direct"
+            (nd / "CANON_STYLE.md").write_text("# Canon\n- Never omit dialogue.\n", encoding="utf-8")
+            src = nd / "SOURCE" / "ORIGINAL" / "book.txt"
+            src.write_bytes("第1章 雪\n星卫望向林中。\n第2章 月\n星卫对雪说话，风起。\n".encode())
+            self.assertEqual(batch.main([*prefix, "check-source", *flags, "--source", str(src), "--build-map"]), 0)
+
+            row = dict(category="title.rank", decision_status="approved")
+            master = dict(
+                schema_version=2,
+                novel_id="v2_direct",
+                updated_at="2026-12-26T00:00:00Z",
+                terms=[
+                    dict(
+                        row,
+                        canonical_id="T1",
+                        source="星守",
+                        source_variants=["星卫"],
+                        target="Warden",
+                        gender="female",
+                        voice="Measured and dry",
+                        locked=True,
+                        remark="Keep rank formal | QA PASS W2 C1-2 2026-12-20",
+                    ),
+                    dict(
+                        row,
+                        canonical_id="T2",
+                        source="雪",
+                        target="Snow",
+                        decision_status="branch_b_watchlist",
+                        usage_note="Only for the courier",
+                        gender="neutral",
+                    ),
+                    dict(
+                        row,
+                        canonical_id="T3",
+                        source="林",
+                        target="Lin",
+                        decision_status="branch_c_watchlist",
+                        usage_note="Family name only",
+                    ),
+                    dict(
+                        row,
+                        canonical_id="T4",
+                        source="月",
+                        target="Moon",
+                        scope="chapter",
+                        uses=[dict(from_chapter=2, through_chapter=2, target="Moon")],
+                        remark="C2–2 → Moon",
+                    ),
+                    dict(row, canonical_id="T5", source="风", target="Wind", usage_note="A safehouse"),
+                    dict(row, canonical_id="T6", source="风", target="Feng", usage_note="A surname"),
+                ],
+            )
+            cast_doc = {
+                "schema_version": 1,
+                "novel_id": "v2_direct",
+                "relations": [
+                    {
+                        "id": "R1",
+                        "from": {"ids": ["T1"]},
+                        "to": {"ids": ["T2"]},
+                        "from_ch": 2,
+                        "through_ch": None,
+                        "self": "I",
+                        "call": "Captain",
+                    },
+                    {
+                        "id": "R_OFF",
+                        "from": {"triggers": ["AbsentSpeaker"]},
+                        "to": {"triggers": ["AbsentListener"]},
+                        "from_ch": 1,
+                        "through_ch": None,
+                        "self": "I",
+                        "call": "Stranger",
+                    },
+                ],
+            }
+            (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(master, ensure_ascii=False, indent=2), encoding="utf-8")
+            (nd / "CAST_RELATIONS.json").write_text(json.dumps(cast_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            self.assertEqual(integrity.main([*prefix, "verify-w2-delivery", *flags]), 0)
+
+            # Chapter 1 pack: T1, T2, T3 present; T4 (ch2-only) and R1 (from_ch=2) absent; pure audit stamp stripped while condition kept
+            rc1, p1, _ = batch._dispatch([*prefix, "w3-next", *flags, "--chapters", "1", "--chunk-id", "c1"])
+            self.assertEqual(rc1, 0, p1)
+            txt1 = Path(p1["pack"]).read_text(encoding="utf-8")
+            brief1 = Path(p1["prefix"]).read_text(encoding="utf-8")
+            self.assertIn("Never omit dialogue.", brief1)
+            for clue in ("Warden", "Measured and dry", "CEO_LOCK", "Keep rank formal", "Only for the courier", "Family name only"):
+                self.assertIn(clue, txt1)
+            self.assertNotIn("QA PASS W2", txt1)
+            self.assertNotIn("C2–2", txt1)
+            self.assertNotIn('"id":"R1"', txt1)
+            self.assertNotIn('"id":"R_OFF"', txt1)
+
+            # Chapter 2 pack: T4, T5/T6 disambiguation, and R1 relation present
+            rc2, p2, _ = batch._dispatch([*prefix, "w3-next", *flags, "--chapters", "2", "--chunk-id", "c2"])
+            self.assertEqual(rc2, 0, p2)
+            txt2 = Path(p2["pack"]).read_text(encoding="utf-8")
+            for clue in ("Moon", "A safehouse", "A surname", '"id":"R1"', "Captain"):
+                self.assertIn(clue, txt2)
+            self.assertNotIn('"id":"R_OFF"', txt2)
+
+            # Audit-stamp stripping preserves mixed craft rules while dropping standalone audit fragments
+            self.assertEqual(reading_note("Keep rank formal | QA PASS W2 C1-2 2026-12-20"), "Keep rank formal")
+            self.assertEqual(reading_note("Prior: Migrated from historical milestones: C1_100"), "")
+            self.assertIn("CEO_LOCK", compact_term(master["terms"][0])["remark"])
+
+            # CAST relations selection is identical on both sides of the old 4096 B JSON threshold (§3.5 / A2)
+            small_rels = relations_for(nd, master["terms"], "main", [2], "星卫对雪说话", cast=cast_doc)
+            padded_cast = dict(
+                cast_doc,
+                relations=[
+                    *cast_doc["relations"],
+                    *[
+                        {
+                            "id": f"R_PAD_{i}",
+                            "from": {"triggers": [f"UnusedA_{i}"]},
+                            "to": {"triggers": [f"UnusedB_{i}"]},
+                            "from_ch": 1,
+                            "through_ch": None,
+                            "note": "x" * 120,
+                        }
+                        for i in range(30)
+                    ],
+                ],
+            )
+            self.assertGreater(len(json.dumps(padded_cast)), 4096)
+            large_rels = relations_for(nd, master["terms"], "main", [2], "星卫对雪说话", cast=padded_cast)
+            self.assertEqual([r["id"] for r in small_rels], ["R1"])
+            self.assertEqual([r["id"] for r in large_rels], ["R1"])
 
 
 if __name__ == "__main__":

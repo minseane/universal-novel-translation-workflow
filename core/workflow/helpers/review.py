@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from core.workflow.helpers.terms import compact_term, review_terms, old_names, target_context
-from core.workflow.adapters._base import term_matches_in_text
+from core.workflow.helpers.terms import term_matches_in_text
 import re
 import difflib
 import json
 from uuid import uuid4
+from core.workflow.helpers.terms import load_cast
 from core.workflow.helpers import _common as cm
 
 
@@ -85,7 +86,7 @@ def compact_scene(scene, changes):
 
 
 
-def _reading_sources(items, scenes, before, evidence=None):
+def _reading_sources(items, scenes, before, evidence=None, *, verify=False):
     """Anchor to the unsliced chapter. Never infer a precise translation after a split."""
     import bisect
     shifted = {x["chapter_id"] for x in items if "before" in x and
@@ -107,12 +108,16 @@ def _reading_sources(items, scenes, before, evidence=None):
                  and (("keep" in item) or (item["before_line"]-before[n].start_line==k
                  and len(item["before"].splitlines())==width and item["before"].strip())))
         if exact and max(len(value),len(src[k])) <= 12*max(1,min(len(value),len(src[k]))):
+            if verify:
+                excerpt = context_lines(src, [(k,width)], scene["source_line"], 2)
+                out.append("Source " + " ".join(f"[L{i}] {v}" for i,v in excerpt))
+                continue
             if evidence is not None:
-                evidence.setdefault(n, []).extend(src[k:k+width])
+                evidence.setdefault(n, []).extend(v for _, v in context_lines(src, [(k, width)], scene["source_line"], 2))
             out.append("Source [L%d]: "%(scene["source_line"]+k)+"\n".join(src[k:k+width]))
         else:
             rank = int(bisect.bisect_left(b,k)*len(a)/max(1,len(b)))
-            near = a[max(0,rank-2):rank+width+2]
+            near = a[max(0,rank-5):rank+width+5]
             if evidence is not None:
                 evidence.setdefault(n, []).extend(src[j] for j in near)
             out.append("[ESTIMATED SOURCE] "+" ".join(f"[L{scene['source_line']+j}] {src[j]}" for j in near))
@@ -121,26 +126,62 @@ def _reading_sources(items, scenes, before, evidence=None):
 
 def review_text(packet, sources=None):
     """Keep the ordered material, including repeated anchors and real blank lines."""
-    rows = []
-    for item in packet["items"]:
+    from collections import Counter
+    mech_counts = Counter((item["before"], item["after"]) for item in packet["items"]
+                          if "keep" not in item and "before" in item and "after" in item)
+    mech_grouped = {k: [] for k, cnt in mech_counts.items() if cnt >= 5}
+    rows, rendered_keeps = [], []
+    for idx, item in enumerate(packet["items"]):
         n = item["chapter_id"]
+        anchor = None if sources is None else sources[idx]
         if "keep" in item:
             text = item["keep"]
             require("line" in item and isinstance(text,str) and text != "", "Missing KEEP anchor or text")
-            rows.append(f"[KEEP C{n} L{item['line']}]\n"+(text if text.strip() else "[EMPTY LINE]"+text))
+            row = f"[KEEP C{n} L{item['line']}]\n"+(text if text.strip() else "[EMPTY LINE]"+text)
+            rendered_keeps.append(row)
+            rows.append(row + ("\n" + anchor if anchor is not None else ""))
         else:
             require(all(k in item for k in ("before","after","before_line","after_line")), "Incomplete review item")
-            rows.append(f"[CHANGE C{n} L{item['before_line']} -> L{item['after_line']}]\n"
-                        + "Before: " + (item["before"] or "[INSERTION]") + "\nAfter: " + (item["after"] or "[DELETED]"))
+            key = (item["before"], item["after"])
+            if key in mech_grouped:
+                mech_grouped[key].append((f"C{n} L{item['before_line']} -> L{item['after_line']}", anchor))
+            else:
+                row = (f"[CHANGE C{n} L{item['before_line']} -> L{item['after_line']}]\n"
+                       + "Before: " + (item["before"] or "[INSERTION]") + "\nAfter: " + (item["after"] or "[DELETED]"))
+                rows.append(row + ("\n" + anchor if anchor is not None else ""))
+    for (before_txt, after_txt), entries in mech_grouped.items():
+        if not entries:
+            continue
+        coords = ", ".join(c for c, _ in entries)
+        block = (f"[CHANGE x{len(entries)} · {coords}]\n"
+                 + "Before: " + (before_txt or "[INSERTION]") + "\nAfter: " + (after_txt or "[DELETED]"))
+        if sources is not None:
+            block += "\n" + "\n".join(f"{c}: {a}" for c, a in entries if a is not None)
+        rows.append(block)
     # Compare the actual ordered rendering, including duplicate physical anchors.
     expected = [f"[KEEP C{x['chapter_id']} L{x['line']}]\n"
                 + ("" if x["keep"].strip() else "[EMPTY LINE]") + x["keep"]
                 for x in packet["items"] if "keep" in x]
-    require([row for row in rows if row.startswith("[KEEP ")] == expected, "Incomplete KEEP review")
+    require(rendered_keeps == expected, "Incomplete KEEP review")
     if sources is not None:
-        rows = [row+"\n"+anchor for row,anchor in zip(rows,sources,strict=True)]
         packet = dict(packet,chapters={n:{k:v for k,v in scene.items() if k not in ("source","target")}
                                       for n,scene in packet["chapters"].items()})
+    # The chapter set here is the actual independent group. Render shared edges once.
+    links = {}
+    for n, scene in packet["chapters"].items():
+        for edge in scene.get("relations",[]):
+            key = json.dumps(edge, ensure_ascii=False, separators=(",",":"), sort_keys=True)
+            links.setdefault(key, []).append(str(n))
+    rows.extend("C"+",".join(ns)+" · "+edge for edge,ns in links.items())
+    packet = dict(packet, chapters={n:{k:v for k,v in scene.items() if k!="relations"} for n,scene in packet["chapters"].items()})
+    # Keep full coordinates in independent.json. Show one family per line.
+    if packet.get("remaining_in_batch"):
+        rows.append("remaining_in_batch:")
+        for hit in packet.pop("remaining_in_batch"):
+            lines = hit["lines"]
+            if len(lines)>25:
+                hit = dict(before=hit["before"],after=hit["after"],total_hits=len(lines),sample_lines=lines[:10])
+            rows.append(json.dumps(hit,ensure_ascii=False,separators=(",",":")))
     return "\n".join(rows)+"\n"+cm.scene_text(packet)
 
 
@@ -164,7 +205,7 @@ def qa_term(term):
     return result
 
 
-def _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source=None):
+def _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source=None, cast=None):
     """Select against the delivered scene and real evidence, never the formatted anchor labels."""
     from collections import defaultdict
     rows = defaultdict(list)
@@ -178,15 +219,21 @@ def _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, ev
         changes = rows[num]
         # Match CAST on the complete chapter. Compact only the material delivered to QA.
         full_source, full_target = scene["source"], scene["target"]
+        selected = full_target
         if evidence is not None:
+            starts = [(x.get("after_line",x.get("line"))-scene["target_line"],
+                       len(x.get("after",x.get("keep","")).splitlines())) for x in changes]
+            context = context_lines(full_target.splitlines(), starts, scene["target_line"], 2)
+            scene["target_context"] = [f"[L{i}] {text}" for i,text in context]
+            selected = "\n".join(text for _,text in context)
             compact_scene(scene, changes)
-        src = "\n".join([scene["source"], *(evidence or {}).get(num, [])])
-        dst = "\n".join([scene["target"], *(x[k] for x in changes for k in ("before","after","keep") if k in x)])
+        src = full_source if evidence is None else "\n".join(evidence.get(num, []))
+        dst = "\n".join([selected, *(x[k] for x in changes for k in ("before","after","keep") if k in x)])
         linked = set()
         if master.get("schema_version") == 2:
             previous = (source or {}).get(num-1)
             tail = previous.raw_bytes.decode()[-1600:] if previous else ""
-            relations = relations_for(nd, terms, edition, [num], full_source+"\n"+full_target+"\n"+dst, tail)
+            relations = relations_for(nd, terms, edition, [num], full_source+"\n"+full_target+"\n"+dst, tail, cast=cast)
             if relations:
                 scene["relations"] = relations
                 linked = {cid for edge in relations for side in ("from","to") for cid in edge[side].get("ids",[])}
@@ -254,7 +301,7 @@ def _write_review(out, packet, sources):
     return files, summary
 
 
-def independent_items(before, after, source, scope, keep):
+def independent_items(before, after, source, scope, keep, *, delta=False):
     require(list(before) == list(after), "Reader chapter order or coverage changed")
     require(all(n in before and n in source for n in scope), "Missing Reader/source chapter")
     items, scenes = [], {}
@@ -265,6 +312,7 @@ def independent_items(before, after, source, scope, keep):
             continue
         require(not old.body_text.strip() or new.body_text.strip(), f"Missing body C{n}")
         items.extend(changes(old, new))
+    resolved = set()
     for row in keep:
         require(isinstance(row,dict) and type(row.get("chapter_id")) is int and type(row.get("line")) is int, "KEEP needs chapter_id and physical line")
         n = row["chapter_id"]
@@ -279,7 +327,9 @@ def independent_items(before, after, source, scope, keep):
         require(0 <= idx < len(lines) and lines[idx].rstrip("\r\n") == row.get("text", lines[idx].rstrip("\r\n")),
                 f"Reopen KEEP at C{n} L{row['line']}")
         # Only coordinates and original material cross the review boundary.
-        items.append(dict(chapter_id=n, line=sl.start_line+idx, keep=lines[idx]))
+        if not delta or (n, idx) not in resolved:
+            resolved.add((n, idx))
+            items.append(dict(chapter_id=n, line=sl.start_line+idx, keep=lines[idx]))
     for item in items:
         n = item["chapter_id"]
         if n not in scenes:
@@ -289,6 +339,234 @@ def independent_items(before, after, source, scope, keep):
 
 
 
+
+
+NEGATION = r'\b(?:not|never|no|không|chưa|chẳng|đừng|jamais|nicht|nunca)\b|[不没未无]'
+
+def _handoff(bd, state):
+    from collections import Counter
+    stage = cm.assert_no_junction_escape(bd/"staging", bd)
+    docs, open_rows = [], []
+    manual = state.get("raw0_origin") == "manual"
+    for root in (bd, stage):
+        if not root.is_dir():
+            continue
+        for path in sorted(root.iterdir()):
+            if "handoff" not in path.name.casefold() and path.name != "W1_NOTES.md":
+                continue
+            if manual and "w3" in path.name.casefold():
+                continue
+            if not cm.assert_no_junction_escape(path, bd).is_file():
+                continue
+            docs.append(str(path))
+            if path.suffix.lower() in {".txt",".md"}:
+                for number, row in enumerate(cm.read_bytes_strict(path).decode("utf-8-sig", "replace").splitlines(),1):
+                    if re.search(r"^\s*[-*]\s*\[ \]|\b(?:open question|unresolved|pending|chưa chốt|còn mở)\b",row,re.I):
+                        open_rows.append(dict(file=path.name,line=number,text=row.strip()[:240]))
+    kinds = Counter()
+    merged = stage/"w3_newterms_merged.json"
+    if not manual and state.get("w3_merged_sha") and cm.assert_no_junction_escape(merged,bd).is_file():
+        docs.append(str(merged))
+        data = cm.read_json_file(merged)
+        if isinstance(data,dict):
+            for t in data.get("terms",[]) or []:
+                kind = t.get("category") or t.get("type") or t.get("kind") if isinstance(t,dict) else None
+                kinds[str(kind or "other")] += 1
+            for issue in data.get("check",[]) or []:
+                if isinstance(issue,dict):
+                    for x in issue.get("signals",[]) or []:
+                        if isinstance(x,dict):
+                            kinds["check/"+str(x.get("check","other"))] += 1
+    return dict(handoff_files=docs, w3_newterms_summary=dict(kinds), open_questions=open_rows)
+
+
+def _reconstruct(original, info, sha, profile):
+    """Replay physical-line edits backwards, including exact CRLF and empty lines."""
+    mark = info.get("review_mark") or {}
+    require(mark.get("sha")==sha and isinstance(mark.get("hunks"),list),
+            "Missing or changed review checkpoint. Rebuild the full review.")
+    data = original.splitlines(True)
+    for item in reversed(mark["hunks"]):
+        start = item["before_line"]-1
+        end = start+len(item["before"].encode().splitlines(True))
+        require(0 <= start <= len(data) and end <= len(data) and b"".join(data[start:end])==item["before"].encode(),
+                "Invalid checkpoint hunk")
+        data[start:end] = item["after"].encode().splitlines(True)
+    restored = b"".join(data)
+    require(cm.sha256_bytes(restored)==sha, "Checkpoint mismatch. Rebuild the full review.")
+    return cm.indexed_chapters(restored,profile)
+
+
+def context_lines(lines, starts, origin, pad):
+    """Merge overlapping context while retaining physical line coordinates."""
+    import bisect
+    real = [i for i,t in enumerate(lines) if t.strip()]
+    wanted = set()
+    for pos,width in starts:
+        left = bisect.bisect_left(real,pos)
+        right = bisect.bisect_left(real,pos+width)
+        wanted.update(real[max(0,left-pad):right+pad])
+    return [(origin+i,lines[i]) for i in sorted(wanted)]
+
+
+def verify_slice(src,target,num,lines):
+    s,t = src[num],target[num]
+    text = t.raw_bytes.decode().splitlines()
+    require(lines and all(t.start_line<=line<t.start_line+len(text) for line in lines), "Line outside requested chapter")
+    scene = dict(source=s.raw_bytes.decode(),source_line=s.start_line,target=t.raw_bytes.decode(),target_line=t.start_line)
+    anchors = [dict(chapter_id=num,line=line,keep=text[line-t.start_line]) for line in lines]
+    excerpts = _reading_sources(anchors,{num:scene},target,verify=True)
+    pad = 5 if any(x.startswith("[ESTIMATED") for x in excerpts) else 2
+    rows = context_lines(text,[(x-t.start_line,1) for x in lines],t.start_line,pad)
+    return dict(chapters={num:dict(source_evidence=excerpts,
+                                 target_context=[f"[L{i}] {t}" for i,t in rows])})
+
+
+def patch_signals(items, after):
+    """Observe the combined edit once. All matches need a reader's judgement."""
+    from collections import Counter, defaultdict
+    pairs, signals = defaultdict(set), []
+    for row in items:
+        if "before" not in row:
+            continue
+        n,line = row["chapter_id"], row["after_line"]
+        old,new = row["before"],row["after"]
+        def flag(kind):
+            signals.append(dict(chapter_id=n,line=line,check=kind))
+        if re.findall(r"\d+(?:[.,]\d+)*\s*\w*",old)!=re.findall(r"\d+(?:[.,]\d+)*\s*\w*",new):
+            flag("numbers or units")
+        if re.findall(r'[“”‘’«»「」『』()【】\[\]{}"]',old)!=re.findall(r'[“”‘’«»「」『』()【】\[\]{}"]',new):
+            flag("quotes or brackets")
+        if len(old.splitlines())!=len(new.splitlines()):
+            flag("layout")
+        if re.findall(NEGATION,old,re.I)!=re.findall(NEGATION,new,re.I):
+            flag("negation")
+        # Token-level edits expose dropped phrases even inside a long line or adjacent to a replacement.
+        tokenize = lambda s: re.findall(r"[\u3400-\u9fff]|[^\W\u3400-\u9fff]+|\s+|[^\w\s]|_",s)
+        a,b = tokenize(old),tokenize(new)
+        merged_ops = []
+        for tag,i,j,k,m in difflib.SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+            if tag == "equal":
+                seg = "".join(a[i:j])
+                if merged_ops and merged_ops[-1][0] != "equal" and not seg.strip() and "\n" not in seg and "\r" not in seg:
+                    merged_ops.append(("ws", i, j, k, m))
+                else:
+                    merged_ops.append(("equal", i, j, k, m))
+            elif len(merged_ops) >= 2 and merged_ops[-1][0] == "ws":
+                _, pi, _, pk, _ = merged_ops[-2]
+                merged_ops[-2:] = [("replace", pi, j, pk, m)]
+            else:
+                merged_ops.append((tag, i, j, k, m))
+        for tag,i,j,k,m in merged_ops:
+            if tag in ("equal", "ws"):
+                continue
+            x,y = "".join(a[i:j]).strip(),"".join(b[k:m]).strip()
+            x_toks = [t for t in a[i:j] if any(c.isalnum() for c in t)]
+            y_toks = [t for t in b[k:m] if any(c.isalnum() for c in t)]
+            if x_toks and (not y_toks or (len(x_toks) >= len(y_toks) + 2 and len(x_toks) >= 2 * len(y_toks))):
+                flag("deleted phrase")
+            if x and x.casefold()!=y.casefold() and any(c.isalpha() for c in x):
+                pairs[x,y].add((n,line))
+            elif tag == "insert" and not x and y_toks and len(y_toks) <= 2:
+                raw_y = "".join(b[k:m])
+                if "\n" not in raw_y and "\r" not in raw_y:
+                    if raw_y.endswith((" ", "\t")) and j < len(a) and any(c.isalpha() for c in a[j]):
+                        pairs[a[j], (raw_y + a[j]).strip()].add((n, line))
+                    elif raw_y.startswith((" ", "\t")) and i > 0 and any(c.isalpha() for c in a[i - 1]):
+                        pairs[a[i - 1], (a[i - 1] + raw_y).strip()].add((n, line))
+        dup = r"(?i)(?<!\w)(\w+(?:\s+\w+){0,5})\s+\1(?!\w)"
+        if Counter(re.findall(dup,new))-Counter(re.findall(dup,old)):
+            flag("new repetition")
+    if not pairs:
+        return signals,[]
+    # Index first tokens for a single scan of all chapters, including unchanged ones.
+    needles = defaultdict(list)
+    token = re.compile(r"[\u3400-\u9fff]|[^\W\u3400-\u9fff]+")
+    def _is_latin_word_char(ch):
+        return (ch.isalnum() or ch == "_") and not ("\u3400" <= ch <= "\u9fff")
+    noise = {"the","a","an","and","or","of","to","in","is","was","và","của","là","đã","đang","mà","thì","ở","với"}
+    for old,new in pairs:
+        if old.casefold() in noise:
+            continue
+        first = token.search(old)
+        if first:
+            needles[first[0].casefold()].append((old,new,first.start()))
+    hits = defaultdict(set)
+    for n,p in after.items():
+        for number,text in enumerate(p.raw_bytes.decode().splitlines(),p.start_line):
+            text = text.casefold()
+            for m in token.finditer(text):
+                for old,new,offset in needles.get(m[0],()):
+                    old_cf, new_cf = old.casefold(), new.casefold()
+                    pos = m.start() - offset
+                    end = pos + len(old_cf)
+                    if pos < 0 or not text.startswith(old_cf, pos):
+                        continue
+                    if _is_latin_word_char(old_cf[0]) and pos > 0 and _is_latin_word_char(text[pos - 1]):
+                        continue
+                    if _is_latin_word_char(old_cf[-1]) and end < len(text) and _is_latin_word_char(text[end]):
+                        continue
+                    if new_cf and old_cf in new_cf:
+                        # Skip occurrences already embedded inside the replacement phrase.
+                        shift = new_cf.find(old_cf)
+                        embedded = False
+                        while shift != -1:
+                            if pos >= shift and text.startswith(new_cf, pos - shift):
+                                embedded = True
+                                break
+                            shift = new_cf.find(old_cf, shift + 1)
+                        if embedded:
+                            continue
+                    hits[old,new].add((n,number))
+    return signals,[dict(before=x,after=y,lines=sorted(v)) for (x,y),v in hits.items()]
+
+
+def _safe_snippet(text, pos, before=20, after=50):
+    """Slice around pos without cutting inside a word, combining mark, or 《ruby》 block."""
+    import unicodedata
+    if not text:
+        return ""
+    n = len(text)
+    lo = max(0, min(pos - before, n))
+    hi = max(lo, min(pos + after, n))
+    def _is_word(ch):
+        return (ch.isalnum() or ch == "_") and not ("\u3400" <= ch <= "\u9fff")
+    while lo > 0 and unicodedata.combining(text[lo]):
+        lo -= 1
+    while lo > 0 and _is_word(text[lo - 1]) and _is_word(text[lo]):
+        lo -= 1
+    while hi < n and unicodedata.combining(text[hi]):
+        hi += 1
+    while hi < n and _is_word(text[hi - 1]) and _is_word(text[hi]):
+        hi += 1
+    for rm in re.finditer(r"｜[^《》\r\n]{1,24}《[^》\r\n]+》|[\u3400-\u9fff]+《[^》\r\n]+》", text):
+        if rm.start() < lo < rm.end():
+            lo = rm.start()
+        if rm.start() < hi < rm.end():
+            hi = rm.end()
+    return text[lo:hi].strip()
+
+
+def diff_report(items, scope):
+    from collections import defaultdict
+    by_change = defaultdict(list)
+    touched = set()
+    keep_lines = []
+    changed = 0
+    for row in items:
+        n = row["chapter_id"]
+        if "keep" in row:
+            keep_lines.append(f"KEEP C{n} L{row['line']} · {row['keep'].rstrip(chr(13) + chr(10))}")
+        else:
+            changed += 1
+            touched.add(n)
+            by_change[row["before"],row["after"]].append(f"C{n} L{row['before_line']} → L{row['after_line']}")
+    lines = ["# W4", f"Changed blocks · {changed} · Distinct edits · {len(by_change)}"]
+    lines.extend(keep_lines)
+    lines.append("Unchanged · "+", ".join(map(str,sorted(set(scope)-touched))))
+    for (a,b), refs in by_change.items():
+        lines.extend(["\n## "+", ".join(refs),a,"→",b])
+    return "\n".join(lines)+"\n"
 
 
 def run(workspace, args):
@@ -337,7 +615,7 @@ def process(workspace, args, nd, bd):
         cm.commit_files(nd, bd / "history", operation="begin-w4",
             batch_id=bd.name, targets=retained+[(draft, original), (meta, cm.dump_json_bytes(dict(**basis, chapters=scope)))],
             create_only=not resume, expected_before={**expected, bp:state_sha, base: basis["sha"], src: basis["source_sha"]})
-        return {"draft": str(draft), "must_read": [base.name, src.name, "staging/W4.txt"], "chapters": scope, "base": base.name, "earlier_draft":str(archive) if resume else None}
+        return {**_handoff(bd,state), "draft": str(draft), "must_read": [base.name, src.name, "staging/W4.txt"], "chapters": scope, "base": base.name, "earlier_draft":str(archive) if resume else None}
     meta_sha = cm.sha256_file(meta)
     info = cm.read_json_file(meta)
     require(all(info[key] == value for key, value in basis.items()),
@@ -352,7 +630,24 @@ def process(workspace, args, nd, bd):
     require(isinstance(keeps,list), "--keep expects a JSON array")
     items, scenes = independent_items(before, after, source, scope, keeps)
     if args.subcommand == "build-review-pkg":
-        # Filter only after validating the entire draft and all KEEP entries.
+        # A filtered view or a delta cannot replace the last full review checkpoint.
+        final_items = items
+        delta = getattr(args,"delta_from",None)
+        debug = getattr(args,"debug_json",False)
+        if delta:
+            require(not getattr(args,"chapters",None), "A Delta must cover the whole draft")
+            before = _reconstruct(original,info,delta,profile)
+            saved = info["review_mark"].get("keep",[])
+            # Resolve on the current draft first. Equal text at distinct positions is not one KEEP.
+            from collections import Counter
+            def identity(row):
+                return row["chapter_id"], row.get("text")
+            counts = Counter(map(identity, saved))
+            explicit = Counter(key for key, _ in {(identity(x), x["line"]) for x in keeps})
+            keeps = [x for x in saved if explicit[identity(x)] < counts[identity(x)]] + keeps
+            items, scenes = independent_items(before,after,source,scope,keeps,delta=True)
+            final_items = [x for x in final_items if "before" in x]+[x for x in items if "keep" in x]
+        _, remaining = patch_signals(final_items,after)
         required = sorted(scenes)
         if getattr(args,"chapters",None):
             selected = set(cm.parse_chapter_selection(args.chapters))
@@ -367,39 +662,54 @@ def process(workspace, args, nd, bd):
         master = cm.read_json_file(master_path) if master_path.exists() else {"terms":[]}
         names = ["MASTER_GLOSSARY.json","CANON_STYLE.md","DOMAIN_ERRORS_AND_LORE.md","NEGATIVE_KEEP.jsonl"]
         if master.get("schema_version")==2:
-            errors = validate_master(workspace, nd, master)
+            cast = load_cast(nd)
+            errors = validate_master(workspace, nd, master, cast=cast)
             require(not errors, str(errors[:1]))
             names.append("CAST_RELATIONS.json")
         knowledge = [str(nd / name) for name in names if (nd/name).is_file()]
         notes = scoped_notes(cm.read_negative_keep(workspace,nd),state,scenes.keys())
-        shared = _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source)
+        shared = _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source, cast if master.get("schema_version")==2 else None)
         packet = dict(items=items, chapters=scenes, shared_terms=shared, knowledge=knowledge,
                       source=str(src), target=str(draft), baseline=str(base),
                       profile=str(nd/"NOVEL_PROFILE.json"), edition=state.get("edition_id"))
-        if state.get("sample_guidance"):
+        if delta:
+            packet["baseline"] = delta
+        if remaining:
+            packet["remaining_in_batch"] = remaining
+        if state.get("raw0_origin")!="manual" and state.get("sample_guidance"):
             packet["sample_guidance"] = state["sample_guidance"]
         if raw.exists():
             packet["raw0"] = str(raw)
-        text = json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+        text = json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False) if debug else ""
         data = text.encode()
         out.mkdir(parents=True)
-        cm.atomic_write_bytes(out / "independent.json", data, expected_before=None)
+        if debug:
+            cm.atomic_write_bytes(out / "independent.json", data, expected_before=None)
         files, groups = _write_review(out, packet, sources)
+        report = out / "w4_diff_report.md"
+        cm.atomic_write_bytes(report,diff_report(final_items,scope).encode(),expected_before=None)
+        if not delta and not debug and not getattr(args,"chapters",None):
+            info["review_mark"] = dict(sha=digest,hunks=[x for x in items if "after" in x],
+                keep=[dict(chapter_id=x["chapter_id"],line=x["line"],text=x["keep"].rstrip("\r\n")) for x in items if "keep" in x])
+            require(cm.sha256_file(meta)==meta_sha and cm.sha256_file(draft)==digest, "Draft changed while building review")
+            cm.atomic_write_json(meta,info)
         if not getattr(args,"json",True):
             for item in items[:5]:
                 if "after" not in item:
                     continue
                 a,b = item["before"],item["after"]
                 i = next((k for k,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
-                print(f'C{item["chapter_id"]} L{item["after_line"]}', a[max(i-20,0):i+50].strip(), "→", b[max(i-20,0):i+50].strip())
+                print(f'C{item["chapter_id"]} L{item["after_line"]}', _safe_snippet(a, i), "→", _safe_snippet(b, i))
         spacing = cm.paragraph_spacing(profile, (
             (num, source[num].raw_bytes.decode(), after[num].raw_bytes.decode()) for num in scope))
-        return {**spacing, "output":str(out), "size_bytes":len(data), "text_chars":len(text), "changes":sum("after" in x for x in items),
+        return {"read_parts":files, **spacing, "output":str(out), "diff_report":str(report),
+                "reading_bytes":sum(g["reading_bytes"] for g in groups), "json_bytes":len(data),
+                "remaining_in_batch":len(remaining),"delta_from":delta, "size_bytes":len(data), "text_chars":len(text), "changes":sum("after" in x for x in items),
                 "keep":sum("keep" in x for x in items), "required_chapters":required,
                 "sliced_chapters":_sliced_chapters(scenes),
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),
-                "candidate_sha":digest,"qa_input_rule":"Delta only: candidate_sha and chapter/line list. Review the neutral packet.",
-                "read_parts":files,"review_groups":groups,"independent_work_needed":bool(required)}
+                "candidate_sha":digest,"qa_input_rule":"Review every read_part. For Delta pass the candidate SHA of the full review.",
+                "review_groups":groups,"independent_work_needed":bool(required)}
     require(args.accept == digest, "Draft changed since presentation. Review affected text and ask about the new result.")
     targets = []
     if state:

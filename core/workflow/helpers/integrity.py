@@ -284,30 +284,13 @@ def _path_is_within(child: Path, parent: Path) -> bool:
         return False
 
 
-def load_adapter(adapter_id: str) -> Any:
-    mapping = {
-        "tbl": ("core.workflow.adapters.tbl", "TBLAdapter"),
-        "ainiee": ("core.workflow.adapters.ainiee", "AiNieeAdapter"),
-        "linguagacha": ("core.workflow.adapters.linguagacha", "LinguaGachaAdapter"),
-        "galtransl": ("core.workflow.adapters.galtransl", "GalTranslAdapter"),
-        "generic_csv_md": ("core.workflow.adapters.generic_csv_md", "GenericCsvMdAdapter"),
-        "agent_direct": ("core.workflow.adapters.agent_direct", "AgentDirectAdapter"),
-        "custom": ("core.workflow.adapters.custom", "CustomDeclarativeAdapter"),
-    }
-    if adapter_id not in mapping:
-        raise c.UNTWError(c.EXIT_USAGE, "UNKNOWN_ADAPTER", f"Unsupported w3_adapter: {adapter_id!r}")
-    mod_name, cls_name = mapping[adapter_id]
-    mod = importlib.import_module(mod_name)
-    return getattr(mod, cls_name)()
-
-
 def _strip_exemptions(text: str, master_terms: list[dict[str, Any]]) -> str:
     cleaned = BRACKET_TAG_RE.sub(" ", unicodedata.normalize("NFC", text))
     exempt_tokens: list[str] = []
     for t in master_terms:
         if t.get("decision_status") == "deprecated":
             continue
-        for tok in [t.get("target") or ""]:
+        for tok in [t.get("target") or "", *(u.get("target") or "" for u in t.get("uses", []))]:
             s = unicodedata.normalize("NFC", str(tok))
             if not s:
                 continue
@@ -780,7 +763,7 @@ def _is_upgrade_managed_relpath(raw_rel: str) -> bool:
 
 
 def _workspace_upgrade(root, version):
-    """Merge only product version values. Never install a marker from the ZIP."""
+    """Merge only product version values and retire obsolete lane metadata. Never install a marker from the ZIP."""
     path = c.assert_no_junction_escape(root / _WORKSPACE_REL, root)
     if path != root / _WORKSPACE_REL or path.is_symlink():
         raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_WORKSPACE", "Invalid workspace path")
@@ -793,8 +776,17 @@ def _workspace_upgrade(root, version):
         raise c.UNTWError(c.EXIT_CONFLICT, "INVALID_WORKSPACE", "Missing workspace version")
     old, new = doc["version"], version
     doc["version"] = new
+    retired_meta = []
+    w3_lanes = doc.get("w3_lanes")
+    if isinstance(w3_lanes, dict) and "external_adapter" in w3_lanes:
+        w3_lanes.pop("external_adapter", None)
+        retired_meta.append("w3_lanes.external_adapter")
+        if "agent_direct" not in w3_lanes:
+            w3_lanes["agent_direct"] = {"worker_role": "w3-chunk-translator", "single_integrator": True}
+    if retired_meta:
+        preview["retired_metadata"] = retired_meta
     preview.update(previous=old, target=new)
-    updated = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode() if new != old else original
+    updated = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode() if (new != old or retired_meta) else original
     return path, original, updated, preview
 
 
@@ -912,12 +904,103 @@ def _download_release(workspace,folder):
     return target,tag,digest
 
 
+_RETIRED_CONFIG_KEYS = frozenset({
+    "default_w3_lane",
+    "default_w3_adapter",
+    "w3_lane",
+    "w3_adapter",
+    "no_ask_lane",
+})
+
+
+def _scan_pending_upgrades(workspace: Path, novel_filter: str | None = None) -> dict[str, Any]:
+    """Read-only summary of active novels needing Master v2 or retired config cleanup."""
+    root = workspace.resolve()
+    nf_fold = novel_filter.casefold() if isinstance(novel_filter, str) and novel_filter else None
+    legacy_master: list[str] = []
+    legacy_config: list[dict[str, Any]] = []
+    archived_ids: set[str] = set()
+    existing_ids: set[str] = set()
+    novels_dir = root / "novels"
+    if novels_dir.is_dir() and not novels_dir.is_symlink():
+        for nd in sorted(novels_dir.iterdir()):
+            if not nd.is_dir() or nd.name == "_template" or nd.is_symlink():
+                continue
+            existing_ids.add(nd.name.casefold())
+            if nf_fold and nd.name.casefold() != nf_fold:
+                continue
+            try:
+                pp = c.assert_no_junction_escape(nd / "NOVEL_PROFILE.json", nd)
+                prof = c.read_json_file(pp) if pp.is_file() else {}
+                if not isinstance(prof, dict):
+                    prof = {}
+            except Exception:
+                prof = {}
+            if prof.get("lifecycle_status") in ("completed", "archived"):
+                archived_ids.add(nd.name.casefold())
+                continue
+            pkeys = sorted(k for k in _RETIRED_CONFIG_KEYS if k in prof)
+            if pkeys:
+                legacy_config.append({"scope": "novel_profile", "novel_id": nd.name, "keys": pkeys})
+            try:
+                mp = c.assert_no_junction_escape(nd / "MASTER_GLOSSARY.json", nd)
+                if mp.is_file():
+                    master = c.read_json_file(mp)
+                    if isinstance(master, dict) and master.get("schema_version") == 1 and master.get("novel_id") == nd.name:
+                        legacy_master.append(nd.name)
+            except Exception:
+                pass
+    try:
+        prefs_path = c.assert_no_junction_escape(root / "user_config" / "USER_PREFERENCES.json", root)
+        if prefs_path.is_file() and not prefs_path.is_symlink():
+            prefs = c.read_json_file(prefs_path)
+            if isinstance(prefs, dict):
+                if not nf_fold:
+                    gkeys = sorted(k for k in _RETIRED_CONFIG_KEYS if k in prefs)
+                    if gkeys:
+                        legacy_config.append({"scope": "user_prefs", "keys": gkeys})
+                nprefs = prefs.get("novel_prefs")
+                if isinstance(nprefs, dict):
+                    for nid, entry in sorted(nprefs.items()):
+                        if nf_fold and nid.casefold() != nf_fold:
+                            continue
+                        if nid.casefold() in archived_ids or not isinstance(entry, dict):
+                            continue
+                        nkeys = sorted(k for k in _RETIRED_CONFIG_KEYS if k in entry)
+                        if nkeys:
+                            row: dict[str, Any] = {"scope": "novel_prefs", "novel_id": nid, "keys": nkeys}
+                            if nid.casefold() not in existing_ids:
+                                row["orphan"] = True
+                            legacy_config.append(row)
+    except Exception:
+        pass
+    suggested = None
+    if legacy_config:
+        first_existing_novel = next(
+            (row["novel_id"] for row in legacy_config if row.get("novel_id") and not row.get("orphan")),
+            None,
+        )
+        needs_prefs = any(row["scope"] in ("user_prefs", "novel_prefs") for row in legacy_config)
+        if needs_prefs and first_existing_novel:
+            suggested = f"batch migrate-novel --novel {first_existing_novel} --clean-config --include-user-prefs --dry-run"
+        elif needs_prefs:
+            suggested = "batch migrate-novel --clean-config --include-user-prefs --dry-run"
+        elif first_existing_novel:
+            suggested = f"batch migrate-novel --novel {first_existing_novel} --clean-config --dry-run"
+    return {
+        "legacy_master_novels": legacy_master,
+        "legacy_config": legacy_config,
+        "suggested_action": suggested,
+    }
+
+
 def _post_check(workspace, expected):
     """Read the installed code after the upgrade lock is released, including on NOOP."""
     import json, subprocess
     root = workspace.resolve()
     launcher = root / "untw.py"
     env = dict(os.environ, UNTW_ROOT=str(root))
+    fallback_pending = _scan_pending_upgrades(root)
     def invoke(*argv):
         return subprocess.run([sys.executable, "-X", "utf8", "-B", str(launcher), *argv],
                               cwd=root, env=env, capture_output=True, encoding="utf8", timeout=90)
@@ -938,11 +1021,13 @@ def _post_check(workspace, expected):
             status = "ERROR"
         elif total != 0 or issues:
             status = "WARN"
+        pending_upgrades = info.get("pending_upgrades") if isinstance(info.get("pending_upgrades"), dict) else fallback_pending
         return dict(status=status, version=expected, pending_wal_intents=total,
-                    retained_wal_count=retained, issues=issues, legacy_novels=info.get("legacy_novels",[]))
+                    retained_wal_count=retained, issues=issues, legacy_novels=info.get("legacy_novels",[]),
+                    pending_upgrades=pending_upgrades)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
         return dict(status="ERROR", pending_wal_intents=None, retained_wal_count=None,
-                    issues=[f"Installed Core check incomplete: {exc}"])
+                    issues=[f"Installed Core check incomplete: {exc}"], pending_upgrades=fallback_pending)
 
 
 def _upgrade_entry(workspace,args):
@@ -955,8 +1040,20 @@ def _upgrade_entry(workspace,args):
                       prior_saved_skill_sha256=options.prior_saved_skill_sha256,
                       saved_skill_changed=options.saved_skill_sha256!=options.prior_saved_skill_sha256)
         return result
+    def finalize(result, expected_version):
+        if args.check_only:
+            return result
+        check = _post_check(workspace, expected_version)
+        refresh = result.get("core_hydration_zip_refresh", {})
+        result.update(post_check=check, hydration_refreshed=refresh.get("refreshed", False),
+                      pending_upgrades=check.get("pending_upgrades", {}))
+        if check["status"] != "OK" or refresh.get("warning"):
+            result["message"] = f'Core {result["status"]}. Diagnose {check["status"]}. '+refresh.get("warning", "")
+        return result
     if not getattr(args,"latest",False):
-        return run(args)
+        result=run(args)
+        expected=getattr(args,"target_version",None) or str((result.get("workspace_version") or {}).get("target","")).lstrip("v")
+        return finalize(result, expected)
     if args.allow_retire:
         raise c.UNTWError(c.EXIT_USAGE,"RETIRE_REQUIRES_PINNED_ZIP","Use the reviewed ZIP for retirements")
     with tempfile.TemporaryDirectory(prefix="upgrade-") as tmp:
@@ -966,12 +1063,7 @@ def _upgrade_entry(workspace,args):
             raise c.UNTWError(c.EXIT_IO,"RELEASE_DOWNLOAD_FAILED",str(exc)) from exc
         result=run(argparse.Namespace(**{**vars(args),"zip":str(path),"release_tag":tag,"release_digest":digest,"allow_retire":True}))
         result.update(tag=tag,asset=path.name)
-        if not args.check_only:
-            check = _post_check(workspace, tag[1:])
-            refresh = result.get("core_hydration_zip_refresh", {})
-            result.update(post_check=check, hydration_refreshed=refresh.get("refreshed", False))
-            if check["status"] != "OK" or refresh.get("warning"):
-                result["message"] = f'Core {result["status"]}. Diagnose {check["status"]}. '+refresh.get("warning", "")
+        finalize(result, tag[1:])
         result.pop("zip_path",None)
         return result
 
@@ -1045,6 +1137,7 @@ def cmd_upgrade_zip(args: Any, workspace: Path) -> dict[str, Any]:
     project = tomllib.loads(members["pyproject.toml"].decode("utf-8-sig")).get("project", {})
     if project.get("name") != "universal-novel-translation-workflow" or not isinstance(project.get("version"), str) or not project["version"].strip():
         raise c.UNTWError(c.EXIT_CONFLICT, "UPGRADE_WRONG_PRODUCT", "Check the release product and version.")
+    args.target_version = project["version"].strip()
     inc_tracked: dict[str, dict[str, Any]] = inc_sv["tracked_files"]
     skill_name = "docs/GEMINI_TASK_USER_SKILL.md"
     args.saved_skill_sha256 = inc_tracked.get(skill_name,{}).get("sha256")
@@ -1277,10 +1370,20 @@ def cmd_upgrade_zip(args: Any, workspace: Path) -> dict[str, Any]:
         if crash_stage == "after_added":
             os._exit(99)
 
+        ws_real = workspace.resolve()
         for rel in sorted(removed_files):
             dest = c.assert_no_junction_escape(workspace / rel, workspace)
             if dest.is_file():
                 dest.unlink()
+                parent = dest.parent
+                while parent != ws_real and parent.is_relative_to(ws_real):
+                    try:
+                        if parent.is_symlink() or any(parent.iterdir()):
+                            break
+                        parent.rmdir()
+                    except OSError:
+                        break
+                    parent = parent.parent
         if crash_stage == "before_workspace":
             os._exit(99)
         if marker.read_bytes() != original:
@@ -1793,17 +1896,17 @@ def _w2_master(workspace, nd, state, profile, source, args):
     """Validate before projection. Scope terms by actual chapter before source matching."""
     from core.workflow.helpers import _common as cm
     from core.workflow.helpers.terms import validate_master, relations_for, has_unresolved_remark
-    from core.workflow.adapters._base import active_projected_terms
+    from core.workflow.helpers.terms import active_projected_terms
     path = assert_no_junction_escape(nd/"MASTER_GLOSSARY.json", nd)
     doc = read_json_file(path)
-    errors = validate_master(workspace, nd, doc)
+    from core.workflow.helpers.terms import load_cast
+    cast = load_cast(nd) if doc.get("schema_version")==2 else None
+    errors = validate_master(workspace, nd, doc, cast=cast)
     if errors:
         raise UNTWError(EXIT_CONFLICT, "W2_MASTER_GLOSSARY_INVALID", errors[0], {"errors": errors})
     chapters, edition = state["active_chapters"], state["edition_id"]
     if doc.get("schema_version") != 2:
-        return dict(doc, terms=project(doc["terms"], edition, chapters)), None
-    if getattr(args, "w2_decisions", None):
-        raise UNTWError(EXIT_USAGE, "W2_MASTER_ONLY", "Use Master v2 for approved decisions. Omit --w2-decisions.")
+        raise UNTWError(EXIT_CONFLICT, "W2_MASTER_ONLY", "Migrate the selected novel to Master v2 before Direct")
     if state.get("stage") == "CLOSED" or state.get("w3_chunks"):
         raise UNTWError(EXIT_CONFLICT, "W2_ALREADY_DELIVERED", "Keep the closed batch or assigned Direct input")
     parts = cm.indexed_chapters(source, profile, "source")
@@ -1816,7 +1919,7 @@ def _w2_master(workspace, nd, state, profile, source, args):
     cast_path = assert_no_junction_escape(nd/"CAST_RELATIONS.json", nd)
     edges = {}
     for n, text in texts.items():
-        for edge in relations_for(nd, doc["terms"], edition, [n], text, texts.get(n-1, "")[-1600:]):
+        for edge in relations_for(nd, doc["terms"], edition, [n], text, texts.get(n-1, "")[-1600:],cast=cast):
             edges[edge["id"]] = edge
     participants = {cid for edge in edges.values() for side in ("from", "to") for cid in edge[side].get("ids", [])}
     names = {t["canonical_id"]: t["target"] for t in project(
@@ -1826,116 +1929,6 @@ def _w2_master(workspace, nd, state, profile, source, args):
     return dict(doc, terms=terms, relations=list(edges.values()), relation_names=names), evidence
 
 
-def _verify_direct_v2(args, nd, bd, state, master, evidence, folder):
-    """Sign off the local inputs, preserving .13's optional ID for callers that pass it at intake."""
-    if getattr(args, "out_zip", None) or getattr(args, "zip", None):
-        raise UNTWError(EXIT_USAGE, "ZIP_MODE", "Direct reads the batch source locally")
-    if (bd/"RAW0.txt").exists():
-        raise UNTWError(EXIT_CONFLICT, "RAW0_ALREADY_BOUND", "Keep the received input")
-    if state.get("delivery_files") or (state.get("delivery_id") and not state.get("w2_verified")):
-        raise UNTWError(EXIT_CONFLICT, "DELIVERY_PINNED", "Check the existing delivery before switching inputs")
-    if state.get("w3_lane") != "agent_direct" or state.get("w3_adapter") != "agent_direct":
-        raise UNTWError(EXIT_CONFLICT, "LANE_MISMATCH", "Select Direct before verification")
-    if folder is not None and folder.exists() and (not folder.is_dir() or any(work_members(folder))):
-        raise UNTWError(EXIT_CONFLICT, "INVALID_DELIVERY_DIR", "Do not reuse an existing delivery for Direct")
-    canon = assert_no_junction_escape(nd/"CANON_STYLE.md", nd)
-    if not read_utf8_strict(canon).strip():
-        raise UNTWError(EXIT_CONFLICT, "EMPTY_CANON_STYLE", str(canon))
-    if folder is not None:
-        state["delivery_id"] = folder.name
-    now = c.utc_now_iso()
-    state.update(stage="W3", w2_verified=dict(evidence, verified_at=now), updated_at=now)
-    atomic_write_json(bd/"BATCH_STATE.json", state)
-    return dict(status="OK", stage="W3", adapter="agent_direct", files=[],
-                w2_verified=state["w2_verified"], check_name_meanings=mismatches(master["terms"]),
-                **({"delivery_id": state["delivery_id"]} if state.get("delivery_id") else {}))
-
-
-def cmd_project_w2_delivery(workspace,args):
-    from core.workflow.helpers.batch import active_style_lines,RULE_TAG_STRIP_RE
-    nd=get_novel_dir(workspace,args.novel)
-    bd=get_batch_dir(nd,args.batch)
-    with novel_commit_lock(nd):
-        state=load_batch_state(workspace,bd)
-        profile=load_novel_profile(workspace,nd)
-        folder=check_input_path(args.out_dir,workspace,novel_id=args.novel,allowed_root=bd/"deliveries")
-        if folder.parent!=bd/"deliveries" or (folder.exists() and (not folder.is_dir() or any(work_members(folder)))):
-            raise UNTWError(EXIT_CONFLICT,"INVALID_DELIVERY_DIR",str(folder))
-        if folder.is_dir() and any(folder.iterdir()):
-            raise UNTWError(EXIT_CONFLICT,"INVALID_DELIVERY_DIR","Use a new directory for atomic delivery. OS metadata left untouched.")
-        c.validate_safe_id(folder.name,"delivery")
-        if not state.get("w3_adapter"):
-            raise UNTWError(EXIT_USAGE,"LANE_REQUIRED","Select the translation lane with batch switch-w3-lane")
-        adapter_id=args.adapter or state["w3_adapter"]
-        if adapter_id!=state["w3_adapter"]:
-            raise UNTWError(EXIT_CONFLICT,"LANE_MISMATCH",adapter_id)
-        if getattr(args, "w2_decisions", None) and adapter_id != "agent_direct":
-            raise UNTWError(EXIT_USAGE,"DIRECT_ONLY","Verify external deliveries separately")
-        adapter=load_adapter(adapter_id)
-        from core.workflow.adapters.custom import validate_custom_adapter_config
-        config = None
-        path = None
-        if args.adapter_config is not None:
-            path = check_input_path(args.adapter_config, workspace, novel_id=nd.name)
-        elif adapter_id == "custom":
-            fallback = nd / "custom_adapter.json"
-            if fallback.exists() or fallback.is_symlink():
-                path = check_input_path(fallback, workspace, novel_id=nd.name, allowed_root=nd)
-        if path is not None:
-            try:
-                config = read_json_file(path)
-            except ValueError as exc:
-                raise UNTWError(EXIT_USAGE, "INVALID_CUSTOM_ADAPTER_CONFIG", str(exc)) from exc
-            errors = validate_custom_adapter_config(config)
-            if errors:
-                raise UNTWError(EXIT_USAGE, "INVALID_CUSTOM_ADAPTER_CONFIG", errors[0])
-        if adapter_id == "custom" and config is None:
-            raise UNTWError(EXIT_USAGE, "MISSING_CUSTOM_ADAPTER_CONFIG", "Set --adapter-config or save custom_adapter.json in the novel folder")
-        source=assert_no_junction_escape(bd/"SOURCE_CLEAN.txt",bd)
-        if sha256_file(source)!=state.get("source_clean_sha") or (bd/"RAW0.txt").exists():
-            raise UNTWError(EXIT_CONFLICT,"CHECK_SOURCE","Check current source and existing work")
-        master, evidence = _w2_master(workspace, nd, state, profile, read_bytes_strict(source), args)
-        if evidence and adapter_id == "agent_direct":
-            return dict(status="PREVIEW", adapter_id=adapter_id, file_shas={}, **evidence)
-        path=check_input_path(args.style_file,workspace,novel_id=nd.name,allowed_root=nd) if args.style_file else nd/"CANON_STYLE.md"
-        style="\n".join(RULE_TAG_STRIP_RE.sub("",line) for line in active_style_lines(read_utf8_strict(path)))
-        folder.parent.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
-            staging=Path(tmp)/folder.name
-            staging.mkdir()
-            adapter.serialize_delivery(out_dir=staging,source_clean_path=source,master_glossary=master,novel_profile=profile,
-                                       style_text=style,batch_id=bd.name,adapter_config=config)
-            files={name:sha256_file(assert_no_junction_escape(staging/name,staging)) for name in adapter.expected_delivery_files(staging)}
-            if folder.exists():
-                folder.rmdir()
-            staging.rename(folder)
-        result = dict(adapter_id=adapter_id,file_shas=files,out_dir=str(folder),app_import="unverified")
-        if getattr(args, "w2_decisions", None):
-            result.update(_verify_locked(workspace, args, nd, bd))
-        return result
-
-
-def _watch_issues(terms,watch,source):
-    from core.workflow.adapters._base import forms, watch_matches_term, term_matches_in_text as present
-    missing,ambiguous=[],[]
-    for term in terms:
-        branch={"branch_b_watchlist":"B","branch_c_watchlist":"C"}.get(term.get("decision_status"))
-        names = forms(term)
-        if not branch or not any(present(x, source) for x in names):
-            continue
-        cid = term["canonical_id"]
-        matches = [w for w in watch if watch_matches_term(w, term)]
-        if any(str(w.get("canonical_id") or "").strip() == cid and not watch_matches_term(w, term) for w in watch):
-            missing.append(cid)
-            continue
-        if any(w.get("branch")==branch and w.get("expected_target")==term["target"] for w in matches):
-            continue
-        uncertain = (term.get("uses") or len(matches)>1 or len(term.get("senses",[]))>1 or
-                     any(other is not term and other["source"] in names for other in terms))
-        (ambiguous if uncertain else missing).append(cid)
-    return missing,ambiguous
-
-
 def cmd_verify_w2_delivery(workspace, args):
     nd = get_novel_dir(workspace,args.novel)
     bd = get_batch_dir(nd,args.batch)
@@ -1943,118 +1936,52 @@ def cmd_verify_w2_delivery(workspace, args):
         return _verify_locked(workspace, args, nd, bd)
 
 
+def _check_input_scope(nd, bd, state, profile, source):
+    if state.get("novel_id") != nd.name or state.get("batch_id") != bd.name:
+        raise UNTWError(EXIT_CONFLICT, "BATCH_ID_MISMATCH", str(bd))
+    if state.get("edition_id") not in {e["edition_id"] for e in profile["editions"]}:
+        raise UNTWError(EXIT_CONFLICT, "EDITION_MISMATCH", bd.name)
+    if sha256_bytes(source) != state.get("source_clean_sha"):
+        raise UNTWError(EXIT_CONFLICT, "SOURCE_CHANGED", bd.name)
+
+
 def _verify_locked(workspace, args, nd, bd):
-    folder = None
-    if args.out_dir:
-        folder = check_input_path(args.out_dir,workspace,novel_id=args.novel,allowed_root=bd/"deliveries")
-        if folder.parent != bd/"deliveries":
-            raise UNTWError(EXIT_CONFLICT,"INVALID_DELIVERY_DIR",str(folder))
-        c.validate_safe_id(folder.name,"delivery")
-    state = load_batch_state(workspace,bd)
-    adapter_id = args.adapter or state.get("w3_adapter") or "tbl"
-    if adapter_id != state.get("w3_adapter",adapter_id):
-        raise UNTWError(EXIT_CONFLICT,"LANE_MISMATCH","Choose the intended lane before delivery")
-    adapter = load_adapter(adapter_id)
-    profile = load_novel_profile(workspace,nd)
+    from core.workflow.helpers import _common as cm
+    state = load_batch_state(workspace, bd)
+    profile = load_novel_profile(workspace, nd)
     source = read_bytes_strict(bd/"SOURCE_CLEAN.txt")
-    digest = sha256_bytes(source)
-    if digest!=state.get("source_clean_sha"):
-        raise UNTWError(EXIT_CONFLICT,"SOURCE_CHANGED",str(bd))
+    _check_input_scope(nd, bd, state, profile, source)
+    if (bd/"RAW0.txt").exists():
+        raise UNTWError(EXIT_CONFLICT, "RAW0_ALREADY_BOUND", "Keep the received input")
+    if cm.pinned_delivery(state) or state.get("w3_merged_sha"):
+        raise UNTWError(EXIT_CONFLICT, "DELIVERY_PINNED", "Check existing work before changing inputs")
     master, evidence = _w2_master(workspace, nd, state, profile, source, args)
-    if evidence and adapter_id == "agent_direct":
-        return _verify_direct_v2(args, nd, bd, state, master, evidence, folder)
-    if folder is None or not folder.is_dir():
-        raise UNTWError(EXIT_CONFLICT, "INVALID_DELIVERY_DIR", "Supply --out-dir for app or legacy delivery")
-    if evidence:
-        decisions, watch_issues = None, ([], [])
-    else:
-        try:
-            decisions = read_json_file(check_input_path(args.w2_decisions,workspace,novel_id=nd.name)) if args.w2_decisions else None
-        except (ValueError, UNTWError) as exc:
-            if isinstance(exc,UNTWError) and "JSON" not in exc.code:
-                raise
-            raise UNTWError(EXIT_USAGE,"INVALID_W2_DECISIONS",str(exc)) from exc
-        if decisions == {"decisions": []}:  # legacy empty delivery
-            decisions = {"w4_watchlist": []}
-        if args.w2_decisions and (not isinstance(decisions, dict) or "w4_watchlist" not in decisions):
-            raise UNTWError(EXIT_USAGE, "INVALID_W2_DECISIONS", "Expected an object with w4_watchlist. Use an empty list to clear it.")
-        if decisions is None:
-            from core.workflow.helpers.batch import _watch
-            watch = state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
-            if watch:
-                decisions = {"w4_watchlist": watch}
-        if decisions is not None and "w4_watchlist" in decisions:
-            try:
-                decisions["w4_watchlist"] = normalize_watch(decisions["w4_watchlist"], strict=bool(args.w2_decisions))
-            except ValueError as exc:
-                raise UNTWError(EXIT_USAGE, "INVALID_W2_DECISIONS", str(exc)) from exc
-        watch_issues = _watch_issues(master["terms"],(decisions or {}).get("w4_watchlist",[]),source.decode("utf-8-sig"))
-        if args.w2_decisions and watch_issues[0]:
-            raise UNTWError(EXIT_CONFLICT,"W2_WATCHLIST_MISMATCH","Check missing or mismatched B/C decisions",{"ids":watch_issues[0]})
-    files = adapter.expected_delivery_files(folder)
-    if set(files)!={p.name for p in work_members(folder)}:
-        raise UNTWError(EXIT_CONFLICT,"WRONG_DELIVERY_MEMBERS",str(files))
-    data = {name:read_bytes_strict(assert_no_junction_escape(folder/name,folder)) for name in files}
-    errors = adapter.verify_delivery(delivery_dir=folder,master_glossary=master,novel_profile=profile,
-                                     expected_source_sha=digest,w2_decisions=decisions,
-                                     **({"source_clean_path": assert_no_junction_escape(bd/"SOURCE_CLEAN.txt",bd)}
-                                        if adapter_id=="agent_direct" else {}))
-    if adapter_id=="agent_direct":
-        brief = data["W3_DIRECT_BRIEF.md"].decode()
-        if not brief.strip().startswith("# Lane B W3_DIRECT Brief"):
-            errors.append("Missing direct brief header")
-    elif data.get("SOURCE_CLEAN.txt",source)!=source:
-        errors.append("Wrong SOURCE_CLEAN")
-    if errors:
-        raise UNTWError(EXIT_CONFLICT,"W2_DELIVERY_INVALID",errors[0],{"errors":errors})
-    if (bd/"RAW0.txt").exists():
-        raise UNTWError(EXIT_CONFLICT,"RAW0_ALREADY_BOUND","Keep the received input")
-    if getattr(args, "out_zip", None) or getattr(args, "zip", None):
-        if adapter_id=="agent_direct" or (args.out_zip and args.zip):
-            raise UNTWError(EXIT_USAGE,"ZIP_MODE","Choose one external ZIP operation")
-        if args.out_zip:
-            path = c.new_output(args.out_zip,bd/"deliveries",workspace,novel_id=nd.name)
-            if path.is_relative_to(folder):
-                raise UNTWError(EXIT_CONFLICT,"ZIP_INSIDE_DELIVERY",str(path))
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf,"w",zipfile.ZIP_DEFLATED) as z:
-                for name,blob in data.items():
-                    z.writestr(name,blob)
-            atomic_write_bytes(path,buf.getvalue(),expected_before=None)
-        else:
-            path = check_input_path(args.zip,workspace,novel_id=nd.name)
-        if c.safe_zip_read(path)!=data:
-                raise UNTWError(EXIT_CONFLICT,"ZIP_CONTENT_MISMATCH",str(path))
-    if (bd/"RAW0.txt").exists():
-        raise UNTWError(EXIT_CONFLICT,"RAW0_ALREADY_BOUND","Keep the received input")
-    if any(read_bytes_strict(folder/k)!=v for k,v in data.items()):
-        raise UNTWError(EXIT_CONFLICT,"DELIVERY_CHANGED",str(folder))
-    state.update(delivery_id=folder.name, w3_adapter=adapter_id, stage="W3",
-                 delivery_files={k:sha256_bytes(v) for k,v in data.items()})
-    state["updated_at"] = c.utc_now_iso()
-    if evidence:
-        state["w2_verified"] = dict(evidence, verified_at=state["updated_at"])
-    else:
-        state["w4_watchlist"] = (decisions or {}).get("w4_watchlist",[])
-    atomic_write_json(bd/"BATCH_STATE.json",state)
-    grouped = ["Review B/C watchlist: "+cid for cid in watch_issues[0]+watch_issues[1]]
-    for item in (() if evidence else state["w4_watchlist"]):
-        label = item["term_source"]
-        if "/" in label and label.encode() not in source:
-            names = [s.strip() for s in label.split("/")]
-            if all(s and s.encode() in source for s in names):
-                grouped.append(f"{label}: check separate watch entries or source_variants")
-    return dict(delivery_id=folder.name,files=files,adapter=adapter_id,app_import="unverified",
-                **({"w2_verified": state["w2_verified"]} if evidence else {}),
-                check_name_meanings=mismatches(master["terms"]), **({"warnings": grouped} if grouped else {}))
+    canon = assert_no_junction_escape(nd/"CANON_STYLE.md", nd)
+    if not read_utf8_strict(canon).strip():
+        raise UNTWError(EXIT_CONFLICT, "EMPTY_CANON_STYLE", str(canon))
+    now = cm.utc_now_iso()
+    state.update(stage="W3", w2_verified=dict(evidence, verified_at=now), updated_at=now)
+    atomic_write_json(bd/"BATCH_STATE.json", state)
+    return dict(status="OK", stage="W3", w2_verified=state["w2_verified"],
+                check_name_meanings=mismatches(master["terms"]))
 
 
+def _check_intake(state, origin, digest):
+    from core.workflow.helpers import _common as cm
+    if state.get("stage") == "CLOSED" or cm.pinned_delivery(state):
+        raise UNTWError(EXIT_CONFLICT, "DELIVERY_PINNED", "Resolve the existing delivery or closed batch")
+    if origin == "manual":
+        if state.get("w3_chunks") or state.get("w3_merged_sha"):
+            raise UNTWError(EXIT_CONFLICT, "DIRECT_IN_PROGRESS", "Preserve existing assignments and merge")
+    elif state.get("w3_merged_sha") != digest:
+        raise UNTWError(EXIT_CONFLICT, "CHECK_MERGED_TRANSLATION", "Use the verified merge output")
 
-def check_language(text,profile,nd):
+
+def check_language(text,profile,nd,master_terms=None):
     eff=profile["effective_config"]
     ok,info=verify_target_language_2stage(text,source_lang=profile["source_language"],target_lang=profile["target_language"],
         source_markers=eff.get("source_detection_markers",{}),target_markers=eff.get("target_detection_markers",{}),
-        master_terms=read_json_file(nd/"MASTER_GLOSSARY.json")["terms"])
+        master_terms=master_terms if master_terms is not None else read_json_file(nd/"MASTER_GLOSSARY.json")["terms"])
     if not ok:
         raise UNTWError(EXIT_CONFLICT,"TARGET_LANGUAGE_MISMATCH","Inspect this translation",info)
     return info
@@ -2075,27 +2002,24 @@ def cmd_intake_raw0(workspace,args):
         state_sha = c.sha256_file(bd/"BATCH_STATE.json")
         state=load_batch_state(workspace,bd)
         profile=load_novel_profile(workspace,nd)
-        raw=bd/"RAW0.txt"
-        direct=state.get("w3_adapter")=="agent_direct"
-        if state.get("novel_id",nd.name)!=nd.name or state.get("batch_id",bd.name)!=bd.name:
-            raise UNTWError(EXIT_CONFLICT,"BATCH_ID_MISMATCH",str(bd))
-        if not direct and (not args.delivery_id or not state.get("delivery_id")):
-            raise UNTWError(EXIT_CONFLICT,"MISSING_DELIVERY","Check the actual W2 app delivery and specify its ID")
-        if args.delivery_id and state.get("delivery_id")!=args.delivery_id:
-            raise UNTWError(EXIT_CONFLICT,"WRONG_DELIVERY",args.delivery_id)
+        raw=assert_no_junction_escape(bd/"RAW0.txt",nd)
         source=read_bytes_strict(bd/"SOURCE_CLEAN.txt")
-        if state.get("source_clean_sha") and sha256_bytes(source)!=state["source_clean_sha"]:
-            raise UNTWError(EXIT_CONFLICT,"SOURCE_CHANGED",bd.name)
-        for leaf,expected in state.get("delivery_files",{}).items():
-            folder=assert_no_junction_escape(bd/"deliveries"/state["delivery_id"],bd/"deliveries")
-            if sha256_file(assert_no_junction_escape(folder/leaf,folder))!=expected:
-                raise UNTWError(EXIT_CONFLICT,"DELIVERY_CHANGED",leaf)
+        _check_input_scope(nd,bd,state,profile,source)
         data=read_bytes_strict(check_input_path(args.raw0,workspace,novel_id=nd.name,allow_external=True))
         digest=sha256_bytes(data)
-        if args.origin and (args.origin=="w3_direct")!=direct:
-            raise UNTWError(EXIT_CONFLICT,"LANE_MISMATCH",args.origin)
-        if direct and digest!=state.get("w3_merged_sha"):
-            raise UNTWError(EXIT_CONFLICT,"CHECK_MERGED_TRANSLATION","Use the verified merge output")
+        origin = args.origin or "w3_direct"
+        if raw.exists():
+            if read_bytes_strict(raw)!=data:
+                raise UNTWError(EXIT_CONFLICT,"RAW0_IMMUTABLE",str(raw))
+            existing_origin = state.get("raw0_origin")
+            if existing_origin and existing_origin != origin:
+                raise UNTWError(
+                    EXIT_CONFLICT,
+                    "RAW0_ORIGIN_MISMATCH",
+                    f"Existing RAW0 origin is {existing_origin!r}; cannot relabel as {origin!r}",
+                )
+            return dict(status="NOOP", raw0=str(raw), raw0_sha=digest, raw0_origin=existing_origin, reader_unchanged=True)
+        _check_intake(state, origin, digest)
         try:
             decoded=data.decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -2107,23 +2031,26 @@ def cmd_intake_raw0(workspace,args):
         if list(parts)!=state["active_chapters"] or list(spans)!=list(parts):
             raise UNTWError(EXIT_CONFLICT,"RAW0_RANGE_MISMATCH",str(list(parts)))
         evidence={}
+        title_only_chs = {
+            int(r["canonical_chapter"])
+            for r in c.load_chapter_map(nd)
+            if r["edition_id"].casefold() == state["edition_id"].casefold() and r["status"] == "TITLE_ONLY"
+        } if (nd / "CHAPTER_MAP.csv").is_file() else set()
+        master_terms=read_json_file(nd/"MASTER_GLOSSARY.json")["terms"]
         for num,part in parts.items():
-            if num in state.get("title_only",[]) and not part.body_text.strip():
+            if (num in state.get("title_only",[]) or num in title_only_chs) and not part.body_text.strip():
                 continue
             if not part.body_text.strip() or "\ufffd" in part.body_text:
                 raise UNTWError(EXIT_CONFLICT,"CHECK_BODY",str(num))
-            evidence[num]=check_language(part.body_text,profile,nd)
-        if raw.exists():
-            if read_bytes_strict(raw)!=data:
-                raise UNTWError(EXIT_CONFLICT,"RAW0_IMMUTABLE",str(raw))
-        else:
-            state.update(stage="W4",updated_at=c.utc_now_iso())
-            meta = bd/"BATCH_STATE.json"
-            c.commit_files(nd,bd/"history",operation="intake",batch_id=bd.name,
-                targets=[(raw,data),(meta,c.dump_json_bytes(state))],expected_before={raw:None,meta:state_sha})
+            evidence[num]=check_language(part.body_text,profile,nd,master_terms)
         spacing = c.paragraph_spacing(profile, (
             (num, spans[num].raw_bytes.decode(), part.raw_bytes.decode()) for num, part in parts.items()))
-        return dict(**spacing,**c.merged_hint(bd,digest),raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True,warnings=_quote_mix(decoded))
+        state.update(stage="W4",raw0_origin=origin,updated_at=c.utc_now_iso())
+        meta = bd/"BATCH_STATE.json"
+        c.commit_files(nd,bd/"history",operation="intake",batch_id=bd.name,
+            targets=[(raw,data),(meta,c.dump_json_bytes(state))],expected_before={raw:None,meta:state_sha})
+        return dict(**spacing,**(c.merged_hint(bd,digest) if origin=="w3_direct" else {}),raw0_origin=origin,raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True,warnings=_quote_mix(decoded)+_intake_quote_warnings(
+            ((num, spans[num].raw_bytes.decode(), part.raw_bytes.decode()) for num, part in parts.items())))
 
 
 def _proposal_notes(chunks, parts, master, edition):
@@ -2142,7 +2069,7 @@ def _proposal_notes(chunks, parts, master, edition):
                 if chunk.get("lines"):
                     i,j = chunk["lines"]
                     lines = lines[i-1:j]
-                from core.workflow.adapters._base import term_text
+                from core.workflow.helpers.terms import term_text
                 example = next((term_text(name, line) for line in lines if name in term_text(name, line)),None)
                 if example is None:
                     continue
@@ -2221,6 +2148,52 @@ def _open_dialogue(marks):
     return not stack
 
 
+def _bad_quote_balance(marks):
+    closing = {"“": "”", "‘": "’", "「": "」", "『": "』"}
+    stack = []
+    straight = False
+    for mark in marks:
+        if mark == '"':
+            straight = not straight
+        elif mark in closing:
+            stack.append(closing[mark])
+        elif mark in closing.values():
+            if not stack or stack.pop() != mark:
+                return True
+    return bool(stack) or straight
+
+
+def _line_quotes(line):
+    import unicodedata as ud
+    from core.workflow.helpers.inline_notes import without_note_markup
+    text = without_note_markup(line, body=True)
+    def apostrophe(i):
+        if not (0 < i < len(text) - 1):
+            return False
+        pair = (text[i - 1], text[i + 1])
+        return all((c.isalnum() or c == "_" or ud.category(c).startswith("M")) and not
+                   ud.name(c, "").startswith(("CJK ", "HIRAGANA ", "KATAKANA ", "HANGUL ")) for c in pair)
+    return "".join(c for i, c in enumerate(text) if c in '“”「」『』"‘’' and not (c == "’" and apostrophe(i)))
+
+
+def _intake_quote_warnings(pairs):
+    alerts = []
+    for ch, src, dst in pairs:
+        left = [_line_quotes(x) for x in src.splitlines() if x.strip()]
+        right = [_line_quotes(x) for x in dst.splitlines() if x.strip()]
+        wrong = set()
+        if len(left) == len(right):
+            w = [i for i, (x, y) in enumerate(zip(left, right), 1) if x != y and sorted(x) == sorted(y)]
+            if w:
+                wrong = set(w)
+                alerts.append(dict(check="quote order", chapter=ch, paragraphs=w))
+        uneven = [i for i, q in enumerate(right, 1) if i not in wrong and _bad_quote_balance(q) and
+                  (len(right) != len(left) or not (_open_dialogue(q) and (q == left[i - 1] or _open_dialogue(left[i - 1]))))]
+        if uneven:
+            alerts.append(dict(check="unbalanced quotes", chapter=ch, side="target", paragraphs=uneven))
+    return alerts
+
+
 def validate_chunk(workspace,args,*,record=False):
     from core.workflow.helpers import batch, _common as cm
     nd = get_novel_dir(workspace,args.novel)
@@ -2229,7 +2202,7 @@ def validate_chunk(workspace,args,*,record=False):
         state = load_batch_state(workspace,bd)
         profile = load_novel_profile(workspace,nd)
         chunk = next((c for c in state.get("w3_chunks",[]) if c["chunk_id"]==args.chunk_id),None)
-        if not chunk or state.get("w3_adapter")!="agent_direct" or (bd/"RAW0.txt").exists():
+        if not chunk or cm.pinned_delivery(state) or (bd/"RAW0.txt").exists():
             raise UNTWError(EXIT_CONFLICT,"NO_ACTIVE_CHUNK",str(args.chunk_id) + next(
                 (f" — use --chunk-id {row['chunk_id']}" for row in state.get("w3_chunks",[])
                  if Path(row.get("output_relpath","")).parent.name==args.chunk_id and row.get("output_relpath")),""))
@@ -2249,7 +2222,8 @@ def validate_chunk(workspace,args,*,record=False):
         if not chunk.get("input_sha"):
             raise UNTWError(EXIT_CONFLICT,"LEGACY_CHUNK","Compare the existing translation and reissue just this assignment with w3-next --reissue")
         parts = cm.indexed_chapters(source,profile,"source")
-        inputs = batch._direct_pack(nd,bd,profile,state,parts,chunk)
+        authority = batch._authority(nd)
+        inputs = batch._direct_pack(nd,bd,profile,state,parts,chunk,master=authority)
         if batch._compact_mode(chunk):
             cm.read_parts(path.parent,read_bytes_strict(path.parent/"input.md"),direct=True,verify=True)
         if (sha256_bytes(dump_json_bytes(inputs))!=chunk["input_sha"]
@@ -2264,7 +2238,7 @@ def validate_chunk(workspace,args,*,record=False):
         src = inputs["source"]
         if not text.strip() or "\ufffd" in text:
             raise UNTWError(EXIT_CONFLICT,"CHECK_TRANSLATION",str(path))
-        language=check_language(text,profile,nd)
+        language=check_language(text,profile,nd,authority["terms"])
         sections = cm.parse_chapters_from_bytes(data,cm.get_target_heading_regex(profile),target_number_regex=cm.get_target_number_regex(profile))
         expected = [] if chunk.get("lines",[1])[0]>1 else chunk["chapters"]
         if [s.chapter_num for s in sections]!=expected or (sections and data[:sections[0].start_byte].strip()):
@@ -2277,7 +2251,7 @@ def validate_chunk(workspace,args,*,record=False):
             if not section.body_text.strip():
                 raise UNTWError(EXIT_CONFLICT,"MISSING_BODY",str(section.chapter_num))
             if not chunk.get("lines"):
-                check_language(section.body_text, profile, nd)
+                check_language(section.body_text, profile, nd, authority["terms"])
         warnings = _quote_mix(text)
         pairs = ([(chunk["chapters"][0], src, text)] if chunk.get("lines") else
                  ((s.chapter_num, parts[s.chapter_num].raw_bytes.decode(), s.raw_bytes.decode())
@@ -2297,16 +2271,18 @@ def validate_chunk(workspace,args,*,record=False):
                            ud.name(c,"").startswith(("CJK ","HIRAGANA ","KATAKANA ","HANGUL ")) for c in pair)
             return "".join(c for i,c in enumerate(text) if c in '“”「」『』"‘’' and not (c=="’" and apostrophe(i)))
         left,right=([quotes(x) for x in t.splitlines() if x.strip()] for t in (src,text))
+        wrong_set = set()
         if len(left)==len(right):
             offsets=[i for i,(x,y) in enumerate(zip(left,right),1) if len(x)!=len(y)]
             if offsets:
                 warnings.append(dict(check="dialogue by paragraph",paragraphs=offsets))
             wrong=[i for i,(x,y) in enumerate(zip(left,right),1) if x!=y and sorted(x)==sorted(y)]
             if wrong:
+                wrong_set = set(wrong)
                 warnings.append(dict(check="quote order",paragraphs=wrong))
         for side,lines,other in (("source",left,right),("target",right,left)):
-            uneven=[i for i,q in enumerate(lines,1) if len(q)%2 and
-                    (len(lines)!=len(other) or q!=other[i-1] or not _open_dialogue(q))]
+            uneven=[i for i,q in enumerate(lines,1) if (side != "target" or i not in wrong_set) and _bad_quote_balance(q) and
+                    (len(lines)!=len(other) or not (_open_dialogue(q) and (q==other[i-1] or _open_dialogue(other[i-1]))))]
             if uneven:
                 warnings.append(dict(check="unbalanced quotes",side=side,paragraphs=uneven))
         right = [x for x in text.splitlines() if x.strip()]
@@ -2334,7 +2310,7 @@ def validate_chunk(workspace,args,*,record=False):
         stats = language.get("script_profile",{})
         suspect = sorted(key for key in unexpected if stats.get(key))
         if suspect:
-            clean = _strip_exemptions(without_note_markup(text, body=True), read_json_file(nd/"MASTER_GLOSSARY.json")["terms"])
+            clean = _strip_exemptions(without_note_markup(text, body=True), authority["terms"])
             marks = {"han": HAN_RE, "kana": KANA_RE, "hangul": HANGUL_RE}
             hits = [(n, m.group()) for n,line in enumerate(clean.splitlines(),1)
                     for k in suspect for m in marks[k].finditer(line) if m.group().isalpha()]
@@ -2351,11 +2327,11 @@ def validate_chunk(workspace,args,*,record=False):
         terms = []
         if args.newterms:
             terms,errors = _validate_newterms_tsv_bytes(read_bytes_strict(staged(args.newterms) if candidate is not None else check_input_path(args.newterms,workspace,novel_id=nd.name)),
-                                                      read_json_file(nd/"MASTER_GLOSSARY.json"))
+                                                      authority)
             if errors:
                 raise UNTWError(EXIT_CONFLICT,"NEWTERMS_ERROR",str(errors))
             _, alerts = _proposal_notes([dict(chunk,newterms=terms)],parts,
-                                        read_json_file(nd/"MASTER_GLOSSARY.json")["terms"],state.get("edition_id"))
+                                        authority["terms"],state.get("edition_id"))
             warnings.extend(alerts)
         if record:
             fields = dict(status="validated", output_sha256=sha256_bytes(data),newterms=terms,warnings=warnings)
@@ -2375,7 +2351,7 @@ def cmd_merge_w3_direct(workspace,args):
         state = load_batch_state(workspace,bd)
         profile = load_novel_profile(workspace,nd)
         raw = read_bytes_strict(bd/"SOURCE_CLEAN.txt")
-        if (bd/"RAW0.txt").exists() or state.get("w3_adapter")!="agent_direct" or sha256_bytes(raw)!=state.get("source_clean_sha"):
+        if (bd/"RAW0.txt").exists() or cm.pinned_delivery(state) or sha256_bytes(raw)!=state.get("source_clean_sha"):
             raise UNTWError(EXIT_CONFLICT,"CHECK_MERGE_INPUT",str(bd))
         parts = cm.indexed_chapters(raw,profile,"source")
         active = state["active_chapters"]
@@ -2453,30 +2429,15 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_sha.add_argument("--file", required=True)
     p_sha.add_argument("--expect", default=None)
 
-    p_pw2 = sub.add_parser("project-w2-delivery", help="Serialize W2 delivery bundle for any external adapter or agent_direct")
-    p_pw2.add_argument("--novel", required=True, help="Novel ID")
-    p_pw2.add_argument("--batch", required=True, help="Batch ID")
-    p_pw2.add_argument("--out-dir", required=True, help="Target empty/new delivery folder inside batches/<id>/deliveries/")
-    p_pw2.add_argument("--w2-decisions", help="Direct v1 only: verify and pin the new delivery with this approved list")
-    p_pw2.add_argument("--adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"], help="Target W3 adapter ID (defaults to batch w3_adapter)")
-    p_pw2.add_argument("--adapter-config", default=None, help="Custom JSON override (default: novels/<id>/custom_adapter.json)")
-    p_pw2.add_argument("--style-file", default=None, help="Optional style Markdown file inside novels/<id>/ (defaults to CANON_STYLE.md)")
-
-    p_w2d = sub.add_parser("verify-w2-delivery", help="Verify W2 artifacts (legacy 3-file TBL or adapter-projected bundle, optional ZIP)")
+    p_w2d = sub.add_parser("verify-w2-delivery", help="Verify local Direct inputs against W1 source, edition, Master, CAST and CANON")
     p_w2d.add_argument("--novel", required=True, help="Novel ID")
     p_w2d.add_argument("--batch", required=True, help="Batch ID")
-    p_w2d.add_argument("--out-dir", help="Required inside batches/<id>/deliveries/ for external or v1 deliveries. Omit for Direct v2.")
-    p_w2d.add_argument("--w2-decisions", help="Master v1 only")
-    p_w2d.add_argument("--zip",help="Compare existing ZIP to actual folder")
-    p_w2d.add_argument("--out-zip", default=None, help="Optional W2 ZIP path inside batch deliveries/")
-    p_w2d.add_argument("--adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"], help="Optional explicit W3 adapter ID")
 
-    p_raw0 = sub.add_parser("intake-raw0", help="Intake RAW0 translation output with W4 gate checks")
-    p_raw0.add_argument("--novel", required=True, help="Novel ID")
-    p_raw0.add_argument("--batch", required=True, help="Batch ID")
-    p_raw0.add_argument("--raw0", required=True, help="Incoming RAW0 UTF-8 text file")
-    p_raw0.add_argument("--delivery-id", help="Verified W2 delivery ID for external app returns")
-    p_raw0.add_argument("--origin", default=None, choices=["external_tbl", "external_adapter", "w3_direct"], help="Optional explicit RAW0 origin lane")
+    p_raw0 = sub.add_parser("intake-raw0", help="Bind verified Direct output or an explicitly supplied translation")
+    p_raw0.add_argument("--novel", required=True)
+    p_raw0.add_argument("--batch", required=True)
+    p_raw0.add_argument("--raw0", required=True)
+    p_raw0.add_argument("--origin", default="w3_direct", choices=["w3_direct", "manual"])
 
     for name in ("validate-w3-chunk","merge-w3-direct"):
         sp = sub.add_parser(name)

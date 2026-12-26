@@ -25,10 +25,10 @@ Each stage has a clear completion point and stopping rule so you stay in control
 | Stage & command | What must finish | Stopping point & how work continues | Example request |
 | --- | --- | --- | --- |
 | **Setup · `NEW`** | Up to two discovery turns, one initialization, one setup verification. | **Confirm setup once before initialization.** Follow-up Q&A does not count as an extra discovery turn. Reports results and the next path. | “Adopt this book from chapter 701, compare the newer edition, and show the proposed profile before creating files.” |
-| **Source · `W1`** | Identify the edition, inspect and clean source, split/build the chapter map, and verify the real chapter range. | **Always report and wait for W1 sign-off**, even on clean source. If W1 and W2 were requested together, continue straight into W2 in the same session after sign-off. | “Match chapter 701 to the end of 700. Keep author notes, flag suspected ads, and check for skipped or duplicated headings.” |
-| **Voice & terms · `W2`** | Read 100% of the range, research and self-check terminology, resolve well-grounded items, and present real choices with a recommended default. | **Wait for W2 sign-off**, then apply decisions and emit the exact W3 inputs. | “Compare names with my glossary. Keep Captain on duty and May at home. Flag edition differences and ambiguous compounds.” |
-| **Translate · `W3` (External app)** | Deliver the external app pack, wait for the returned draft, run technical validation, and bind immutable `RAW0`. | Wait for the actual returned draft before continuing. Never claim an external app imported or translated chapters when only the pack was created. | “Prepare the W3 input pack for my translation app, then validate and lock `RAW0` once I return the draft.” |
+| **Source · `W1`** | Identify the edition, inspect and clean source, split/build the chapter map, and verify the real chapter range. | **Clean source, matched range, no deletions, and W1+W2 requested together -> report and continue directly into W2.** W1-only or any dirty/ambiguous/excluded item waits for sign-off. | “Match chapter 701 to the end of 700. Keep author notes, flag suspected ads, and check for skipped or duplicated headings.” |
+| **Voice & terms · `W2`** | Read 100% of the range, research and self-check terminology, resolve well-grounded items, and present real choices with a recommended default. | **Wait for W2 sign-off**, then apply decisions and run the Direct readiness check before W3. | “Compare names with my glossary. Keep Captain on duty and May at home. Flag edition differences and ambiguous compounds.” |
 | **Translate · `W3` (Direct)** | One translator drafts a **5-chapter sample** from the start of scope (or the full batch if shorter). | **Wait for sample feedback/sign-off** on each batch unless you explicitly ask to translate straight through (`--direct`). Revise the sample, pass updated guidance forward, and translate the rest continuously. | “Draft the first 5 chapters directly and keep the sentences short as the river rises. Wait for my notes before continuing.” |
+| **Translate · `W3` (Manual copy)** | User-supplied pre-translated copy validated and locked as immutable `RAW0` (no external lane or delivery folder). | Validates edition, source, order, body, and spacing; keeps originals untouched and never overwrites mismatches. | “I already translated chapters 701–720. Intake this file so we can review it in W4.” |
 | **Bilingual review · `W4`** | Open a **fresh session after W3**. Proactively review 100% of `SOURCE` ↔ target (target-reader readability is built into this pass; no separate blind-reader pass), patch the W4 draft, and run **Independent QA Option A** on the real baseline-to-candidate diff plus consequential `KEEP`s. | **Always report and wait for W4 sign-off**, even when zero disputes remain. Sign-off commits the verified draft to `CURRENT`. Feedback raised during W4 is resolved right inside W4. | “Check who returns the lantern to whom, keep good lines intact, and run independent QA on all actual changes and risky keeps.” |
 | **Revise & export · `W5`** | Apply targeted edits on live current text and/or export or prepare publishing. Use a dedicated session for full multi-turn work. | Execute only the requested scope, even months after a batch closed. Never expand chapter scope or remote permissions automatically. | “I edited the ending in this copy. Fix the same address slip across chapters 701–710 and export only 701 and 703. Keep 702 on hold.” |
 | **Learn · `W6`** | Use the W5 chat or the current chat if skipping W5. | Always review before closing. Updates only authorized project files and reports verified effect plus limits. | “Remember the sisters’ on-duty names for this book, keep the flashback exception, and check the next delivery brief.” |
@@ -62,37 +62,37 @@ For a reading copy, ask “Send me a Google Docs reading copy of chapters 11–5
 If the chat has no image tool, ask for a prompt and the order of the reference images to use in another tool. [See examples on page 6](docs/QUICK_START_EN.pdf#page=6).
 
 ## Posting copies
-### Optional Hako publishing
+### Optional Fast Hako publishing
 
-> “Preview chapters 21–24 for volume 2. Keep the note in chapter 22 at the same phrase. Wait before posting.”
+> “Post chapters 150–169 into volume 2 using this Hako story link. Chapter 155 has two saved images — place them at their anchors and verify.”
 
-Name the novel and the change. The assistant checks the live destination, volume, and chapter IDs, prepares the request, and shows the proposed changes before any remote write. Keep chapters that require rich formatting or anchored notes out of a plain-text batch.
+Just **send the Hako story page link** (accepts both story pages like `/truyen/...`, `/ai-dich/...`, `/sang-tac/...` and management links like `/action/series/{id}/manage`, inferring the public section from same-ID chapter links on the same page with no extra GET) plus your range and goal. When the target and range are clear, the assistant runs directly through **Fast Hako** (4 commands: `publish map`, `publish push`, `publish edit`, `publish admin` and one ledger `publish/hako_ledger.json`). If you ask for a preview or anything is ambiguous, it stops right there.
 
-Upload images to [ImgBB](https://imgbb.com) or another direct image host. Send the AI one file with the HTML or direct image links and the matching passages. “Insert the images at those passages, post to Hako, and verify placement.”
+**Illustrations & ImgBB.** When an explicit publish request includes images, the assistant reuses direct HTTPS URLs you paste (including `LINK_ANH_IMGBB*.txt` files) or URLs cached in the Hako ledger first. It asks for an ImgBB key (`IMGBB_API_KEY` or `user_config/hako_config.json["imgbb_api_key"]`) only when uploading local uncached images — never for text-only books, direct links, previews, or text-only edits. If missing, it shows a 2-step guide:
+> “1. Sign in to [ImgBB](https://imgbb.com). 2. Open the [API page](https://api.imgbb.com) and click **Get API key**. You can paste the key in this private chat so I can save it and continue posting, or upload the images yourself and send the direct links.”
+On success it replies only “ImgBB key saved” without echoing the key. Text edits keep existing images locked; explicit image additions/changes use `--allow-image-change`. Manual ImgBB upload and web image editing remain available as fallbacks.
 
 | Goal | What the assistant does |
 | --- | --- |
 | Retrieve authorized text | Preview the table of contents, select volumes, a range, or individual chapters, resume or update a saved download, and rebuild TXT, Markdown, or EPUB 3 offline. |
 | Preserve notes | Place `[[note: explanation]]` after the phrase. Keep notes inline, collect endnotes, or omit notes from the export on request. EPUB 3 supports linked footnotes. |
-| Publish and revise | Create one chapter or upload a batch of 1–20 plain-text chapters up to 5 MB. Update existing chapters by ID, move or reorder chapters, and create, edit, reposition, or remove notes. |
-| Manage volumes and deletions | Create, rename, and reorder volumes. Delete only empty volumes. Send one deletion request per chapter ID and distinguish a pending moderator request from a confirmed deletion. Never remove comments automatically. |
+| Map and publish (`map` / `push`) | Match live chapters with the single Hako ledger; batch 1–20 plain-text chapters (up to 5 MB) or create HTML, image, note, or `***`-leading chapters singly. |
+| Edit, manage, and delete (`edit` / `admin`) | Edit exact slices in place on the live Hako baseline (locking images and notes unless explicitly changed), move or reorder chapters, manage volumes, add notes (≤500 chars), and delete by ID (distinguishing pending moderator requests from confirmed removal). |
 
-**Mobile-Only** users prepare readable exports and post manually in a browser. With **Hybrid**, ask Gemini Tasks to save the Hako TXT package to Drive. On your PC, ask the AI to open the synced folder, verify the package SHA-256 and post the approved chapters. **On PC**, authenticated actions require Playwright and a local browser profile outside synced folders. Keep passwords and cookies out of packets, chat, and Drive.
-
-Review the target and proposed changes before submission. After each submission, the assistant re-reads the live server state; if the outcome is uncertain or drifted, it stops to reconcile without blindly retrying. Exporting a file leaves publication status unchanged.
+**Mobile-Only** users export 20-chapter Hako TXT splits (`w5-export`) for manual posting in a browser. **On PC**, authenticated actions require Playwright and a local browser profile outside synced folders (check with `publish admin doctor`, which reports `"imgbb_configured"`). Keep passwords and cookies out of chat and Drive. On timeout or uncertain state, the assistant reconciles via `publish map` rather than blindly retrying POST. Exporting a file leaves publication status unchanged.
 
 <details>
-<summary>Operator CLI quick reference (W1–W6, recovery, and Hako)</summary>
+<summary>Operator CLI quick reference (W1–W6, recovery, and Fast Hako)</summary>
 
 All novel commands accept `--novel <id>` (and `--batch <id>` where batch-scoped). Run `python -B untw.py <group> --help` for full options.
 
-- **Diagnostics & recovery:** `python -B untw.py diagnose --json` (read-only) · `python -B untw.py batch resume --novel N --batch B` (read-only) · `python -B untw.py batch recover --novel N --intent <filename>`
-- **W1 Source:** `python -B untw.py batch start --novel N --range <R>` · `python -B untw.py batch check-source --novel N --batch B --build-map [--exclude-chapters <list> --reason "..."]`
-- **W2.** Open a source window, compare candidate names against the project with `batch glossary-query`, then apply approved terms and inspect the W3 delivery.
-- **W3 Translation:** `python -B untw.py batch w3-next --novel N --batch B --chunk-id <ID> --chapters <spec> [--lines START END] [--sample-guidance <F>] [--direct] [--reissue]` (emits `input.md`, brief, and separate output path) · `python -B untw.py batch w3-record --novel N --batch B --chunk-id <ID> --output <F> [--newterms <TSV>]` · `python -B untw.py integrity merge-w3-direct --novel N --batch B` · `python -B untw.py integrity intake-raw0 --novel N --batch B --raw0 <F>`
-- **W4 Review & sign-off:** `python -B untw.py batch begin-w4 --novel N --batch B [--chapters <spec>] [--reopen]` (creates `staging/W4.txt` and `W4.json`) · `python -B untw.py batch slice-window --novel N --batch B --mode w4-semantic --chapters <spec> --out-dir <DIR>` · `python -B untw.py patch apply-reader --novel N --batch B --draft --patch-file <F>` · `python -B untw.py batch build-review-pkg --novel N --batch B --out-dir <DIR> [--keep <F>]` (`{chapter_id, line}, include text when reusing a selection` array; read `read_parts` first) · `python -B untw.py batch accept-w4 --novel N --batch B --accept <draft_sha256>` (writes `CURRENT` after sign-off) · Review W6 before `python -B untw.py batch close --novel N --batch B [--completed preparation|draft|reader]`
-- **W5 and W6.** Use `patch apply-reader` for accepted prose and `export w5-export` for the requested output. Review W6 even if skipping W5. Carry a recurring lesson into project knowledge only where it changes a future decision.
-- **Optional Hako publishing:** Check `python -B untw.py publish --help` and `publish doctor` first. If `manage` is unavailable, stop after export. For novel `N` and a fresh run ID `RUN`, prepare `novels/<novel_id>/staging/RUN/request.json` and preview via `python -B untw.py publish manage --novel N --packet RUN` (`prepared.json`). Pass `--apply` only after explicit approval covering the exact operation and bytes. For mapped multi-chapter updates, use a separate `update.json` with `python -B untw.py publish sync --novel N --batch B --packet RUN`.
+- **Diagnostics & recovery:** `python -B untw.py diagnose --json` · `python -B untw.py batch resume --novel N --batch B` · `python -B untw.py batch recover --novel N --intent <filename>`
+- **W1 Source:** `python -B untw.py batch probe-source --novel N --source <F> --full` · `python -B untw.py batch start --novel N --range <R>` · `python -B untw.py batch check-source --novel N --batch B --source <F> --build-map`
+- **W2:** `batch slice-window --mode w2-source` · `batch glossary-query` · `batch reduce-staging --emit-2b-packs` · `patch term` · `patch relation` · `integrity verify-w2-delivery --novel N --batch B`
+- **W3 Direct / Manual:** `batch w3-next --chunk-id <ID> --chapters <spec> [--sample-guidance <F>] [--direct]` · `batch w3-record --chunk-id <ID> --output <F>` · `integrity merge-w3-direct` · `integrity intake-raw0 --raw0 <F> --origin <w3_direct|manual>`
+- **W4 Review & sign-off:** `batch begin-w4` · `radar scan --draft` · `batch slice-window --mode w4-semantic|w4-native` · `batch slice-window --mode w4-verify --chapters N --lines 101,120 --draft-sha <sha> --out-dir <DIR>` · `patch apply-reader --draft` · `batch build-review-pkg --out-dir <DIR> [--delta-from <sha>] [--keep <F>] [--debug-json]` *(omit `--chapters` with `--delta-from`)* · `batch accept-w4 --accept <draft_sha256>` · Review W6 before `batch close [--keep-staging]`
+- **W5 and W6:** `patch apply-reader` · `export w5-export` (incl. 20-chapter Hako TXT split). Review W6 even if skipping W5.
+- **Optional Fast Hako:** `publish map --novel N --series URL [--apply]` · `publish push --novel N --series URL --chapters 150-169 --book ID --file PATH [--apply]` · `publish edit --novel N --series URL --id ID --before TEXT --after TEXT [--allow-image-change] [--apply]` · `publish admin doctor` · `publish admin delete --novel N --series URL --id ID [--apply]`
 
 </details>
 
@@ -100,11 +100,11 @@ All novel commands accept `--novel <id>` (and `--batch <id>` where batch-scoped)
 
 ## Keep your book settings
 
-You can ask for shorter replies, a different review preference, or scoped conventions for a specific arc anytime. All book data (`novels/<novel_id>/`) and personal preferences (`user_config/`) stay separate from UNTW Core. 
+You can ask for shorter replies, a different review preference, or scoped conventions for a specific arc anytime. All book data (`novels/<novel_id>/`) and personal preferences (`user_config/`) stay separate from UNTW Core.
 
-> “Upgrade UNTW to 2.0.3, back up and remove only the superseded workflow files I haven’t edited.”
+> “Upgrade UNTW to the latest release, back up and remove only the superseded workflow files I haven’t edited.”
 
-UNTW 2.0.0 is a major redesign. The upgrade backs up and retires superseded workflow files and refreshes new-novel templates while leaving your novels untouched. You can still make small edits or export a finished novel immediately. After the upgrade, choose which novels to organize now or wait until you resume translation. The assistant backs up each selected novel, organizes its glossary and notes, and requests an independent review. Names, forms of address and existing translations stay intact. See [Upgrading](UPGRADE.md).
+When upgrading, the AI backs up and retires superseded workflow files and refreshes new-novel templates while leaving your novels untouched. Minor edits and re-exports remain available immediately. After upgrading, you can choose which older novels to organize or clean up retired settings (`--clean-config`) now or wait until you resume translation. See [Upgrading](UPGRADE.md).
 
 ## Output Ownership
 

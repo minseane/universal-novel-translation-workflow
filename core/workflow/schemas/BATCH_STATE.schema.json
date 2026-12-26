@@ -84,6 +84,14 @@
         "type": "integer",
         "minimum": 1
       }
+    },
+    "raw0_origin": {
+      "enum": [
+        "manual",
+        "w3_direct",
+        "external_tbl",
+        "external_adapter"
+      ]
     }
   }
 }

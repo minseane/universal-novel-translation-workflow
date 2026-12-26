@@ -14,8 +14,7 @@ from core.workflow.tests.test_helpers_and_locks import _sample_term
 
 class ReaderFlow(unittest.TestCase):
     def test_export_keeps_projected_interval(self):
-        from core.workflow.helpers.terms import project
-        from core.workflow.adapters._base import contextual_notes
+        from core.workflow.helpers.terms import project, contextual_notes
         term = dict(source="星", target="Star", remark="migrated from legacy · 星 → Star")
         self.assertFalse(list(contextual_notes([term])))
         term["remark"] += " · Migrated from historical milestones... · Demo_TERM_001 · chờ Main tra"
@@ -30,8 +29,7 @@ class ReaderFlow(unittest.TestCase):
         self.assertIn("legacy",term["remark"])
 
     def test_brief_skips_plain_remarks_but_keeps_context(self):
-        from core.workflow.helpers.terms import project
-        from core.workflow.adapters._base import contextual_notes
+        from core.workflow.helpers.terms import project, contextual_notes
         history = "Migrated from historical milestones: C001_120_APPROVED_157: Hilichurl -> C121_240_EFFECTIVE_209: Hilichurl"
         term = dict(source="丘丘人", target="Hilichurl", remark="Previously approved in C1")
         self.assertEqual(list(contextual_notes([term])), [])
@@ -200,19 +198,13 @@ class ReaderFlow(unittest.TestCase):
         return json.loads(proc.stdout)
 
     def start(self, lang, target, text):
-        self.cli("batch init-novel","--source-lang",lang,"--target-lang",target,"--w3-lane","agent_direct")
+        self.cli("batch init-novel","--source-lang",lang,"--target-lang",target)
         self.assertFalse(json.loads((self.nd/"NOVEL_PROFILE.json").read_bytes())["author_note_policy"]["strip_in_publish"])
         self.cli("batch start","--range","1-2")
         src = self.nd/"SOURCE/ORIGINAL/book.txt"
         src.write_bytes(text.encode())
         self.cli("batch check-source","--source",src,"--build-map")
         self.assertEqual(len(c.load_chapter_map(self.nd)),2)
-
-    def delivery(self, did, *flags):
-        folder = self.bd/"deliveries"/did
-        self.cli("integrity project-w2-delivery","--out-dir",folder)
-        self.cli("integrity verify-w2-delivery","--out-dir",folder,*flags)
-        return folder
 
 
 
@@ -233,7 +225,7 @@ class ReaderFlow(unittest.TestCase):
             return any(cid in w and "remark" in w for w in reply["warnings"])
         self.assertTrue(warns(created))
         out = self.bd/"staging"/"debt"
-        self.cli("batch slice-window", "--chapters", "1-2", "--mode", "w2-source", "--out-dir", out)
+        self.cli("batch slice-window","--debug-json", "--chapters", "1-2", "--mode", "w2-source", "--out-dir", out)
         pack = json.loads((out/"window.json").read_bytes())
         for chapter in ("1", "2"):
             ref = pack["chapters"][chapter]["terms"][0]
@@ -374,7 +366,7 @@ class ReaderFlow(unittest.TestCase):
 
     def test_latest_across_projects_during_review(self):
         from pathlib import Path
-        self.cli("batch init-novel","--source-lang","zh","--target-lang","vi","--w3-lane","agent_direct")
+        self.cli("batch init-novel","--source-lang","zh","--target-lang","vi")
         def run(group,action,*args,fail=False):
             r = subprocess.run([sys.executable,"-B","untw.py",group,action,"--novel",self.nd.name,"--json",*args],
                 cwd=self.ws,capture_output=True,encoding="utf8")
@@ -418,7 +410,7 @@ class ReaderFlow(unittest.TestCase):
         from core.workflow.helpers.terms import project, set_use
         def run(group,action,*args,**kw):
             return self.cli(group+" "+action,*args,**kw)
-        run("batch","init-novel","--source-lang","zh","--target-lang","vi","--w3-lane","agent_direct")
+        run("batch","init-novel","--source-lang","zh","--target-lang","vi")
         self.seed_v1_master()
         self.bd = self.nd/"batches"/"C1_3"
         run("batch","start","--range","1-3")
@@ -489,7 +481,7 @@ class ReaderFlow(unittest.TestCase):
         self.assertEqual(list(terms.old_names(term,"A Ninh Nhi")),["A Ninh Nhi"])
         self.assertEqual(list(terms.old_names(term,"A Ninh và A")),["A"])
         from types import SimpleNamespace
-        from core.workflow.adapters._base import term_matches_in_text
+        from core.workflow.helpers.terms import term_matches_in_text
         self.assertTrue(term_matches_in_text("高千穂小学校","高千穂《たかちほ》小学校"))
         parts = [SimpleNamespace(raw_bytes=x,start_line=n) for x,n in [(b"A\n\n",1),(b"B\n",3),(b"C\n\n",1),(b"D",3)]]
         self.assertEqual(export._stitch_reader_bytes(parts),b"A\n\nB\n\nC\n\nD")
@@ -547,26 +539,15 @@ class ReaderFlow(unittest.TestCase):
         self.cli("integrity intake-raw0","--raw0",merged["output"])
         self.assertEqual(json.loads((self.bd/"BATCH_STATE.json").read_bytes())["stage"],"W4")
         self.cli("batch begin-w4")
-        self.cli("batch slice-window","--chapters","1","--mode","w4-semantic","--out-dir",self.stage/"win")
+        self.cli("batch slice-window","--debug-json","--chapters","1","--mode","w4-semantic","--out-dir",self.stage/"win")
         self.assertIn("Check the speaker.",(self.stage/"win/window.json").read_text(encoding="utf8"))
 
-    def test_custom_reuse_and_members(self):
+    def test_direct_only_rejects_retired_lane_flags(self):
         self.start("ja", "en", "第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。｜聖遺物《いぶつ》だ。\n")
-        self.cli("batch switch-w3-lane", "--lane", "external_adapter", "--adapter", "custom")
-        cfg = self.nd/"custom_adapter.json"
-        project = ("integrity project-w2-delivery", "--out-dir", self.bd/"deliveries"/"mapped")
-        self.cli(*project, error="MISSING_CUSTOM_ADAPTER_CONFIG")
-        cfg.write_bytes(b"{}")
-        self.cli(*project, error="INVALID_CUSTOM_ADAPTER_CONFIG")
-        override = self.nd/"override.json"
-        override.write_bytes(json.dumps(dict(format="json_array", filename="words.json",
-            columns=[dict(header="s",field="source"),dict(header="d",field="target")])).encode())
-        self.cli(*project, "--adapter-config", override)
-        cfg.write_bytes(override.read_bytes())
-        folder = self.delivery("mapped2")
-        self.assertTrue((folder/"words.json").is_file())
-        (folder/"extra.txt").write_bytes(b"other")
-        self.cli("integrity verify-w2-delivery", "--out-dir", folder, error="WRONG_DELIVERY_MEMBERS")
+        self.cli("batch switch-w3-lane", "--lane", "external_adapter", error="CLI_USAGE_ERROR")
+        self.cli("integrity project-w2-delivery", "--out-dir", self.bd/"deliveries"/"mapped", error="CLI_USAGE_ERROR")
+        self.cli("integrity verify-w2-delivery")
+        self.assertTrue(json.loads((self.bd/"BATCH_STATE.json").read_bytes()).get("w2_verified"))
 
     def test_spacing_and_dialogue_through_draft(self):
         from pathlib import Path
@@ -686,11 +667,11 @@ class ReaderFlow(unittest.TestCase):
             self.assertEqual(saved,prefs)
 
     def test_v2_reader_basis_keep_cast_and_real_reading(self):
-        self.start("ja","en","第1章 Book\n雪。\n昔。\n第2章 End\n雪。\n")
+        self.start("ja","en","第1章 Book\n雪と師。\n昔。\n第2章 End\n雪。\n")
         reader, stage = self.bd/"Reader_CURRENT.txt", self.stage
         def batch(action, *args):
             return self.cli("batch "+action, *args)
-        text = "Chapter 1: Book\nSnow.\nEarlier.\nChapter 2: End\nSnow.\n"
+        text = "Chapter 1: Book\nSnow and Teacher.\nEarlier.\nChapter 2: End\nSnow.\n"
         reader.write_bytes(text.encode())
         (self.bd/"RAW0.txt").write_bytes(text.replace("Earlier","RAW_DIFFERENT").encode())
         master = dict(schema_version=2, updated_at="2026-01-01T00:00:00Z", novel_id=self.nd.name, terms=[
@@ -709,7 +690,7 @@ class ReaderFlow(unittest.TestCase):
         keep = stage/"intent.json"
         keep.write_bytes(json.dumps([dict(chapter_id=2,line=5,text="Snow.",verdict="HIDDEN")]*2).encode())
         out = stage/"independent"
-        report = batch("build-review-pkg", "--keep", keep, "--out-dir", out)
+        report = batch("build-review-pkg","--debug-json", "--keep", keep, "--out-dir", out)
         packet = json.loads((out/"independent.json").read_bytes())
         flat = b"".join(Path(f).read_bytes().split(b"\n",1)[1] for f in report["read_parts"]).decode()
         self.assertEqual(report["required_chapters"], [1,2])
@@ -738,13 +719,17 @@ class ReaderFlow(unittest.TestCase):
         findings = path.read_text(encoding="utf8")
         self.assertNotIn("STALE",findings)
         self.assertIn("w4_watchlist_hit",findings)
+        watches = [r for r in map(json.loads,findings.splitlines()) if r["check"]=="w4_watchlist_hit"]
+        self.assertTrue(all(r["source_chapter_lines"] and 0<len(r["snippet"])<=120
+                            and "ordinary_senses_note" not in r for r in watches))
         self.assertIn("Snow",findings)
 
     def test_ja_en_conditional_term_and_feedback(self):
         self.start("ja","en","第1章 星\n星は駅で空を見上げた。\n第2章 夜\n空には星がなかった。駅は静かだった。｜聖遺物《いぶつ》だ。\n")
-        self.seed_v1_master()
         token = _sample_term("A1","星","Star")
-        token.update(decision_status="branch_c_watchlist",scope="global",negative_guards=["Keep stars in the sky literal."])
+        token.update(decision_status="branch_c_watchlist",scope="global",
+                     usage_note="Keep stars in the sky literal.",
+                     negative_guards=["Keep stars in the sky literal."])
         p = self.stage/"proposal.jsonl"
         def save():
             p.write_bytes(c.dump_jsonl_bytes([dict(target_file="MASTER_GLOSSARY.json",op="upsert",term=token)]))
@@ -758,31 +743,13 @@ class ReaderFlow(unittest.TestCase):
         ruby="聖遺物《いぶつ》"
         added=self.cli("patch term","--add","--source",ruby,"--target","Relic")
         self.assertEqual(added["terms"][0]["provenance"],"manual_patch")
-        self.cli("batch switch-w3-lane","--lane","external_adapter","--adapter","tbl")
-        self.cli("integrity intake-raw0","--raw0",approved,"--delivery-id","wrong",error="MISSING_DELIVERY")
-        self.assertFalse((self.bd/"RAW0.txt").exists())
-        folder = self.delivery("tbl","--out-zip",self.bd/"deliveries/tbl.zip")
-        self.assertIn("Relic",(folder/"BATCH_GLOSSARY.json").read_text(encoding="utf8"))
+        state_file=self.bd/"BATCH_STATE.json"
+        self.cli("integrity verify-w2-delivery")
+        self.assertEqual(json.loads(state_file.read_bytes())["stage"],"W3")
         broken = self.stage/"broken.txt"
         broken.write_bytes(bytes([255,254,0]))
-        self.cli("integrity intake-raw0","--delivery-id","tbl","--raw0",broken,error="UTF8_DECODE_ERROR")
-        self.assertNotIn("Hoshi",(folder/"BATCH_GLOSSARY.json").read_text(encoding="utf8"))
-        self.cli("batch switch-w3-lane","--lane","agent_direct")
-        decisions = self.stage/"decisions.json"
-        decisions.write_bytes(c.dump_json_bytes(dict(w4_watchlist=[
-            dict(term_cn="星",branch="C",expected_target="Hoshi",ordinary_senses_note="name")])))
-        state_file=self.bd/"BATCH_STATE.json"
-        previous=state_file.read_bytes()
-        direct=self.bd/"deliveries/direct"
-        self.cli("integrity project-w2-delivery","--adapter","agent_direct","--out-dir",direct)
-        self.assertEqual(state_file.read_bytes(),previous)
-        bad=self.stage/"old.json"
-        bad.write_bytes(b'{"w4_watchlist":[{"branch":"C"}]}')
-        self.cli("integrity verify-w2-delivery","--out-dir",direct,"--w2-decisions",bad,error="INVALID_W2_DECISIONS")
-        self.assertEqual(state_file.read_bytes(),previous)
-        self.cli("integrity verify-w2-delivery","--out-dir",direct,"--w2-decisions",decisions)
-        self.assertEqual(json.loads(state_file.read_bytes())["stage"],"W3")
-        self.assertEqual(c.read_json_file(self.bd/"BATCH_STATE.json")["w4_watchlist"][0]["term_source"],"星")
+        self.cli("integrity intake-raw0","--origin","manual","--raw0",broken,error="UTF8_DECODE_ERROR")
+        self.assertFalse((self.bd/"RAW0.txt").exists())
         texts = ["Chapter 1: Stars\nHoshi looked up at the sky from the station.\n",
                  "Chapter 2: Evening\nThere were no stars in the sky. The station was quiet.\n"]
         outputs=[]
@@ -818,7 +785,7 @@ class ReaderFlow(unittest.TestCase):
         self.cli("batch w3-record","--chunk-id","p1","--output",part["output"])
         merged = self.cli("integrity merge-w3-direct")
         self.assertIn(outputs[1].read_bytes(),Path(merged["output"]).read_bytes())
-        self.cli("integrity intake-raw0","--delivery-id","direct","--raw0",merged["output"])
+        self.cli("integrity intake-raw0","--raw0",merged["output"])
         raw = (self.bd/"RAW0.txt").read_bytes()
         current = self.bd/"Reader_CURRENT.txt"
         self.assertFalse(current.exists())
@@ -830,11 +797,11 @@ class ReaderFlow(unittest.TestCase):
         self.cli("batch begin-w4")
         draft = self.stage/"W4.txt"
         draft.write_bytes(raw.replace(b"Evening",b"Night"))
-        self.cli("batch slice-window","--mode","w4-semantic","--chapters","1-2","--out-dir",self.stage/"scene")
+        self.cli("batch slice-window","--debug-json","--mode","w4-semantic","--chapters","1-2","--out-dir",self.stage/"scene")
         self.assertIn("Hoshi",(self.stage/"scene/window.json").read_text(encoding="utf8"))
-        pkg = self.cli("batch build-review-pkg","--out-dir",self.stage/"read")
+        pkg = self.cli("batch build-review-pkg","--debug-json","--out-dir",self.stage/"read")
         self.check_sizes(pkg,self.stage/"read/independent.json")
-        native = self.cli("batch slice-window","--mode","w4-native","--chapters","1-2","--out-dir",self.stage/"native")
+        native = self.cli("batch slice-window","--debug-json","--mode","w4-native","--chapters","1-2","--out-dir",self.stage/"native")
         self.assertEqual(next(iter(native)), "read_parts")
         self.assertEqual(native["draft_sha256"], c.sha256_file(draft))
         self.check_sizes(native,self.stage/"native/window.json")
@@ -896,7 +863,7 @@ class ReaderFlow(unittest.TestCase):
 
 class TestAnnotatedSource(unittest.TestCase):
     def test_verbatim_and_plain(self):
-        from core.workflow.adapters._base import count_term_matches, term_matches_in_text
+        from core.workflow.helpers.terms import count_term_matches, term_matches_in_text
         src="｜聖遺物《いぶつ》と聖遺物《せいいぶつ》。字《・》 Kana Kanata"
         for key, count in [("聖遺物",2), ("聖遺物《いぶつ》",1), ("聖遺物《せいいぶつ》",1),
                            ("聖遺物《ほか》",0), ("字《・》",1), ("Kana",1), ("Kan",0), ("｜聖遺物",0)]:
@@ -1049,8 +1016,7 @@ import unittest
 
 class TestRevision13(unittest.TestCase):
     def test_watch_identity_across_delivery_and_windows(self):
-        from core.workflow.helpers import batch, integrity, terms
-        from core.workflow.adapters import _base
+        from core.workflow.helpers import batch, terms
         term = dict(canonical_id="T1", source="Rose", target="R", decision_status="branch_b_watchlist")
         for name, aliases, wid, valid in [("Rose", [], "T1", True), ("Rosa", ["Rose"], "T1", True),
                                           ("Rosa", [], "T1", False), ("Rose", [], "T2", False),
@@ -1060,18 +1026,9 @@ class TestRevision13(unittest.TestCase):
             if wid:
                 row["canonical_id"] = wid
             watch = terms.normalize_watch([row], strict=True)
-            self.assertEqual(_base.watch_matches_term(watch[0], term), valid)
-            self.assertEqual(integrity._watch_issues([term], watch, "Rosemary"), ([], []))
-            self.assertEqual(integrity._watch_issues([term], watch, "Rose")[0], [] if valid else ["T1"])
-            errors = _base.verify_projected_glossary_semantics(projected_pairs=(), master_glossary={"terms":[term]},
-                artifact_label="brief", source_text="Rose", w2_decisions={"w4_watchlist":watch}, check_pairs=False)
-            self.assertEqual(bool(errors), not valid)
+            self.assertEqual(terms.watch_matches_term(watch[0], term), valid)
             rows, _, _ = batch._window_glossary([term], watch, "Rose", compact=True)
             self.assertEqual("CHECK_FLOWER" in rows[0], valid)
-        errors = _base.verify_projected_glossary_semantics(projected_pairs=[("Rose","R")], master_glossary={"terms":[]},
-            artifact_label="flat", source_text="Rose", w2_decisions={"w4_watchlist":[dict(term_source="Rosa",
-            source_variants=["Rose"], branch="C")]})
-        self.assertTrue(errors)
 
     def test_estimates_keep_and_numbering(self):
         from types import SimpleNamespace

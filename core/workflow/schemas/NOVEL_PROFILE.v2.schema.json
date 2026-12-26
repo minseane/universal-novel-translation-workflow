@@ -21,8 +21,6 @@
     "coord_mode",
     "chapter_heading_regex",
     "false_heading_guards",
-    "w3_lane",
-    "w3_adapter",
     "export_profile",
     "author_note_policy",
     "source_hygiene_state",
@@ -376,8 +374,12 @@
         "target_word_spaced": {
           "type": "boolean"
         },
-        "proper_noun_strategy_by_source": {"type":"object"},
-        "magnitude_false_friends": {"type":"object"},
+        "proper_noun_strategy_by_source": {
+          "type": "object"
+        },
+        "magnitude_false_friends": {
+          "type": "object"
+        },
         "target_magnitude_false_friends": {
           "type": "object"
         },
@@ -482,6 +484,13 @@
     },
     "notes": {
       "type": "string"
+    },
+    "lifecycle_status": {
+      "enum": [
+        "active",
+        "completed",
+        "archived"
+      ]
     }
   }
 }

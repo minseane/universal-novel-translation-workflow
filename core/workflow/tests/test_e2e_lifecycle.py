@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -49,10 +50,24 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         self.assertNotIn("<foreignObject", svg)
         self.assertNotIn("https://", svg)
 
-        # 3. CLI_INTERFACE.md documents every subcommand exposed by all 5 helpers + lint & bridges
+        # 3. CLI_INTERFACE.md documents every active v2.1.0 subcommand exposed by helpers + publish + lint & bridges
         cli_doc = (REPO_ROOT / "core" / "workflow" / "helpers" / "CLI_INTERFACE.md").read_text(encoding="utf-8")
-        expected_subcmds = "apply-reader bulk-replace check-source clean-source term convert-source core-hydration-zip estimate glossary-query init-novel intake-raw0 parse-range pending-terms preset-list probe-source project-w2-delivery recover reduce-staging scan scan-adoption-inputs sha256 slice-window split-source start sweep-family switch-w3-lane term-locus-delta upgrade-recover upgrade-zip verify-w2-delivery w5-export resume close w3-next w3-record begin-w4 build-review-pkg accept-w4 merge-w3-direct validate-w3-chunk --strict --core-only --scan-archive --check --apply".split()
-        for retired in ("init-preset-snapshot", "preset-scaffold", "sync-manual-edit", "mark-posted"):
+        expected_subcmds = [
+            "apply-reader", "bulk-replace", "check-source", "clean-source", "term", "relation",
+            "convert-source", "core-hydration-zip", "estimate", "glossary-query", "init-novel",
+            "intake-raw0", "migrate-novel", "parse-range", "pending-terms", "preset-list",
+            "probe-source", "recover", "reduce-staging", "scan", "scan-adoption-inputs", "sha256",
+            "slice-window", "split-source", "start", "sweep-family", "term-locus-delta",
+            "upgrade-recover", "upgrade-zip", "verify-w2-delivery", "w5-export", "resume", "close",
+            "w3-next", "w3-record", "begin-w4", "build-review-pkg", "accept-w4", "merge-w3-direct",
+            "validate-w3-chunk", "publish map", "publish push", "publish edit", "publish admin",
+            "--strict", "--core-only", "--scan-archive", "--check", "--apply",
+            "--delta-from", "--debug-json", "--keep-staging", "--clean-config",
+        ]
+        for retired in (
+            "init-preset-snapshot", "preset-scaffold", "sync-manual-edit", "mark-posted",
+            "project-w2-delivery", "switch-w3-lane", "export-bundle", "verify-bundle", "plan-delete", "undo",
+        ):
             self.assertNotIn(f"| `{retired}` |", cli_doc)
         for subcmd in expected_subcmds:
             if subcmd.startswith("--"):
@@ -60,20 +75,13 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             else:
                 self.assertIn(f"`{subcmd}`", cli_doc, f"Subcommand {subcmd!r} missing from CLI_INTERFACE.md")
     def test_blind_qa_invariant_and_security_regressions(self) -> None:
-        """Regression proofs covering Blind QA P0/P1/P2 fixes across locks/WAL, adapters, multilang, radar, export, and sensors."""
-        from core.workflow.adapters.custom import validate_custom_adapter_config
-        from core.workflow.adapters.tbl import _validate_single_key_style_yaml
-
+        """Regression proofs covering Blind QA P0/P1/P2 fixes across locks/WAL, Direct/manual, multilang, radar, export, and sensors."""
         py312_errs: list[str] = []
         lint_harness._check_py_ast_311_compat("bad312.py", "type Alias = int\n", py312_errs)
         self.assertTrue(any("S04_PY311_SYNTAX" in e for e in py312_errs))
 
-        # 2. Adapter & STYLE.yaml regressions (Slice 2)
-        self.assertEqual(_validate_single_key_style_yaml("# Header comment\ntranslation: |-\n  tone: quiet\n  Keep voices distinct.\n"), [])
-        self.assertTrue(validate_custom_adapter_config({"format": "csv", "filename": "SOURCE_CLEAN.txt", "columns": [{"header": "s", "field": "source"}]}))
-        self.assertTrue(validate_custom_adapter_config({"format": "csv", "filename": "D:escape.csv", "columns": [{"header": "s", "field": "source"}]}))
-        self.assertTrue(validate_custom_adapter_config({"format": "csv", "filename": "ok.csv", "delimiter": "::", "columns": [{"header": "s", "field": "source"}]}))
-        self.assertTrue(validate_custom_adapter_config({"format": "json_array", "filename": "ok.json", "columns": [{"header": "dup", "field": "source"}, {"header": "dup", "field": "target"}]}))
+        # Retired adapter package must not contain live files or symlinks in v2.1
+        self.assertFalse(lint_harness.has_live_retired_entries(REPO_ROOT / "core" / "workflow" / "adapters"))
 
         ok_ko, diag_ko = integrity.verify_target_language_2stage(
             "Chapter 1: Hello\nThis is untranslated English text that should fail Korean target check.",
@@ -120,11 +128,8 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         self.assertNotIn("deprecated_target_resurfaced", checks)
 
     def test_prerelease_blind_qa_round2_regressions(self) -> None:
-        """Regression proofs for all Round-2 pre-release Blind QA fixes (r2a + r2b + r2c)."""
-        from core.workflow.adapters._base import always_inject_cast_gender_block
-        from core.workflow.adapters.custom import CustomDeclarativeAdapter
-        from core.workflow.adapters.galtransl import GalTranslAdapter
-        from core.workflow.adapters.tbl import TBLAdapter
+        """Regression proofs for all Round-2 pre-release Blind QA fixes (r2a + r2b + r2c) under Direct/manual v2.1."""
+        from core.workflow.helpers.terms import always_inject_cast_gender_block
 
         # 1. validate_schemas: 400-digit int & trailing newline rejection
         self.assertTrue(vs.is_strict_number(10 ** 400))
@@ -158,7 +163,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         )
         self.assertTrue(any(f["check"] == "cjk_magnitude_mismatch" and f["severity"] == "blocking" for f in r_f))
 
-        # 4. Adapters: Branch C excluded from cast block; TBL per-alias ceo_lock; GalTransl exact columns; Custom content parse
+        # 4. Cast block retains both Branch C and approved speakers
         cast_md = always_inject_cast_gender_block([
             {"canonical_id": "C1", "source": "林", "target": "Lin", "category": "character", "gender": "male", "decision_status": "branch_c_watchlist"},
             {"canonical_id": "C2", "source": "苏晴", "target": "Su Qing", "category": "character", "gender": "female", "decision_status": "approved"},
@@ -168,49 +173,6 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             troot = Path(tmp).resolve()
-            # TBL alias B in source missing from delivery -> error!
-            tbl_dir = troot / "tbl_alias"
-            tbl_dir.mkdir()
-            (tbl_dir / "SOURCE_CLEAN.txt").write_text("第1章\n老魔登场。\n", encoding="utf-8")
-            (tbl_dir / "STYLE.yaml").write_text("translation: |-\n  Keep crisp.\n", encoding="utf-8")
-            (tbl_dir / "BATCH_GLOSSARY.json").write_text(
-                json.dumps({"name": "n1_C1_1", "source_lang": "zh", "target_lang": "en", "terms": [{"category": "character", "source": "魔尊", "target": "Demon Lord"}]}),
-                encoding="utf-8",
-            )
-            tbl_errs = TBLAdapter().verify_delivery(
-                delivery_dir=tbl_dir,
-                master_glossary={"terms": [{"source": "魔尊", "source_variants": ["老魔"], "target": "Demon Lord", "target_lock": "ceo_lock", "decision_status": "approved"}]},
-                novel_profile={},
-            )
-            self.assertTrue(any("老魔" in e for e in tbl_errs))
-
-            # GalTransl 3-column preDict rejected
-            gt_dir = troot / "gt"
-            gt_dir.mkdir()
-            (gt_dir / "SOURCE_CLEAN.txt").write_text("a\n", encoding="utf-8")
-            (gt_dir / "TRANSLATOR_BRIEF.md").write_text("brief\n", encoding="utf-8")
-            (gt_dir / "GPT字典.txt").write_text("甲\tAlpha\tinfo\n", encoding="utf-8")
-            (gt_dir / "preDict.txt").write_text("甲\tAlpha\textra_bad_col\n", encoding="utf-8")
-            (gt_dir / "postDict.txt").write_text("", encoding="utf-8")
-            gt_errs = GalTranslAdapter().verify_delivery(delivery_dir=gt_dir, master_glossary={"terms": []}, novel_profile={})
-            self.assertTrue(any("preDict.txt" in e for e in gt_errs))
-
-            # Custom adapter corrupt JSON glossary rejected
-            c_dir = troot / "cust"
-            c_src = troot / "src.txt"
-            c_src.write_text("第1章\n林风\n", encoding="utf-8")
-            CustomDeclarativeAdapter().serialize_delivery(
-                out_dir=c_dir,
-                source_clean_path=c_src,
-                master_glossary={"terms": [{"canonical_id": "T1", "source": "林风", "target": "Lin Feng", "category": "character", "gender": "male", "decision_status": "approved"}]},
-                novel_profile={"novel_id": "n1"},
-                style_text="Crisp.",
-                batch_id="C1_1",
-                adapter_config={"format": "json_array", "filename": "terms.json", "columns": [{"header": "s", "field": "source"}, {"header": "t", "field": "target"}]},
-            )
-            self.assertEqual(CustomDeclarativeAdapter().verify_delivery(delivery_dir=c_dir, master_glossary={"terms": []}, novel_profile={}), [])
-            (c_dir / "terms.json").write_text("{corrupt json", encoding="utf-8")
-            self.assertTrue(CustomDeclarativeAdapter().verify_delivery(delivery_dir=c_dir, master_glossary={"terms": []}, novel_profile={}))
 
             # sync_agent_bridges strict anchored header: user file quoting marker in body is NOT treated as generated
             user_md = troot / "user_agent.md"
@@ -247,15 +209,26 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
             self.assertEqual(batch.main(["--workspace", str(ws), "preset-list"]), c.EXIT_GATE_BLOCKED)
             ah.unlink()
 
-            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "r2_n", "--source-lang", "zh", "--target-lang", "en", "--w3-lane", "agent_direct"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "r2_n", "--source-lang", "zh", "--target-lang", "en"]), 0)
             nd = ws / "novels" / "r2_n"
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "r2_n", "--range", "1-1"]), 0)
             bd = nd / "batches" / "C1_1"
             src = nd / "SOURCE" / "ORIGINAL" / "ch1.txt"
-            src.write_text("第1章 试\n林风走路。\n", encoding="utf-8")
+            src.write_text("第1章 试\n林风走路。\n", encoding="utf-8", newline="\n")
             # convert-source in-place blocked
             self.assertEqual(batch.main(["--workspace", str(ws), "convert-source", "--input", str(src), "--out", str(src)]), c.EXIT_CONFLICT)
             self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--build-map", "--novel", "r2_n", "--batch", "C1_1", "--source", str(src)]), 0)
+            # Direct verify-w2-delivery + manual intake-raw0 succeed without retired lane/adapter flags
+            self.assertEqual(integrity.main(["--workspace", str(ws), "verify-w2-delivery", "--novel", "r2_n", "--batch", "C1_1"]), 0)
+            man_raw0 = bd / "staging" / "manual_ch1.txt"
+            man_raw0.write_text("Chapter 1: Trial\nLin Feng walked down the quiet street.\n", encoding="utf-8", newline="\n")
+            self.assertEqual(
+                integrity.main(["--workspace", str(ws), "intake-raw0", "--novel", "r2_n", "--batch", "C1_1", "--raw0", str(man_raw0), "--origin", "manual"]),
+                0,
+            )
+            st = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            self.assertEqual(st["raw0_origin"], "manual")
+            self.assertNotIn("w3_lane", st)
 
             # WAL STAGING missing existed_before fails closed (does not delete live file!)
             (nd / "history" / "intent_bad_stage.json").write_text(
@@ -280,6 +253,26 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
                 rc_leak, errs_leak, _sum_leak = lint_harness.run_lint(leak_repo, strict=False)
                 self.assertEqual(rc_leak, 1)
                 self.assertTrue(any("S05_PRIVATE_DATA_TRACKED" in e for e in errs_leak))
+
+    def test_retired_dirs_only_allow_local_noise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            retired = ["core/workflow/adapters","core/workflow/subagents/qa",".agents/skills/untw-source"]
+            archive = root/"noise.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                for rel in retired:
+                    folder = root/rel
+                    cache = folder/"__pycache__"
+                    cache.mkdir(parents=True)
+                    (cache/"legacy.pyc").touch()
+                    (folder/"desktop.ini").touch()
+                    self.assertFalse(lint_harness.has_live_retired_entries(folder))
+                    (folder/"SKILL.md").touch()
+                    self.assertTrue(lint_harness.has_live_retired_entries(folder))
+                    z.writestr("pkg/"+rel+"/desktop.ini",b"")
+            issues = lint_harness.scan_archive(archive)
+            self.assertEqual(sum("S05_ARCHIVE_RETIRED" in e for e in issues),len(retired),issues)
+
 
 class TestDecisionContext(unittest.TestCase):
     def test_window_keeps_conditions_and_history(self):

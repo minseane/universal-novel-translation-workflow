@@ -23,8 +23,6 @@
   "coord_mode": "nonempty_index",
   "chapter_heading_regex": "^(?:Chapter\\s+[0-9]+|第[0-9一二三四五六七八九十百千万两兩０-９]+[章话話回节節]|\\d+화)(?:\\s|$|[:：.\\-—–\\s].*)$",
   "false_heading_guards": [],
-  "w3_lane": "external_adapter",
-  "w3_adapter": "tbl",
   "export_profile": {
     "publish_format": "markdown",
     "full_reader_format": "plain_txt",

@@ -7,7 +7,7 @@ description: >-
 
 # Illustrate a moment in a novel
 
-Use this skill only when requested. Placing a finished image in a chapter stays with the existing export workflow.
+Use this skill only when requested. Output stays under `novels/<id>/assets/`; when the same request also authorizes publishing to Hako, hand the saved images to W5 (`core/workflow/stages/W5_CORRECTION_EXPORT.md`) to resolve URLs and place them (this image-step boundary does not block authorized W5 uploads).
 
 ## Find the moment
 

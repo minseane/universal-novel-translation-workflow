@@ -96,6 +96,18 @@ EXPECTED_STRICT_SKILLS = frozenset(
 
 BINARY_EXTS = frozenset({".epub", ".zip", ".whl", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf"})
 LEGACY_FIXTURE_PREFIX = "core/workflow/tests/fixtures/multilang/"
+RETIRED_V210_DIRS = ("core/workflow/adapters", "core/workflow/subagents/qa")
+RETIRED_V210_FILES = (
+    "core/workflow/schemas/BATCH_GLOSSARY.schema.json",
+    "core/workflow/publishers/base.py",
+)
+RETIRED_SKILL_NAMES = frozenset(
+    "untw-" + key
+    for key in ("direct-translate", "file-integrity", "lesson-repair", "reader-qa", "source", "terminology")
+)
+INERT_RETIRED_FILES = frozenset({"desktop.ini", "thumbs.db", ".ds_store"})
+FORBIDDEN_BENCH_NAMES = frozenset({"bench_c1.py", "bench_report.json"})
+DEAD_QA_ROUTE_RE = re.compile(r"core/workflow/subagents/qa/")
 
 
 def is_reparse_or_symlink(path: Path) -> bool:
@@ -105,6 +117,21 @@ def is_reparse_or_symlink(path: Path) -> bool:
     if os.name == "nt":
         attrs = ctypes.windll.kernel32.GetFileAttributesW(os.fspath(path))
         if attrs not in (-1, 0xFFFFFFFF) and bool(attrs & 0x0400):
+            return True
+    return False
+
+
+def has_live_retired_entries(path: Path) -> bool:
+    """Working tree only. Archive checks remain unconditional."""
+    if is_reparse_or_symlink(path) or (os.path.lexists(path) and not path.is_dir()):
+        return True
+    for p in path.iterdir() if path.is_dir() else ():
+        if is_reparse_or_symlink(p):
+            return True
+        if p.is_dir() and p.name == "__pycache__":
+            if any(is_reparse_or_symlink(f) or not f.is_file() or (f.suffix.lower() not in (".pyc", ".pyo") and f.name.lower() not in INERT_RETIRED_FILES) for f in p.iterdir()):
+                return True
+        elif not p.is_file() or p.name.lower() not in INERT_RETIRED_FILES:
             return True
     return False
 
@@ -150,6 +177,8 @@ def _git_tracked_files(repo_root: Path) -> list[str]:
             filenames = [f for f in filenames if f == ".gitkeep"]
         for fn in filenames:
             p = Path(dirpath) / fn
+            if fn.lower() in INERT_RETIRED_FILES and not is_reparse_or_symlink(p):
+                continue
             files.append(p.relative_to(repo_root).as_posix())
     return sorted(files)
 
@@ -197,6 +226,18 @@ def scan_archive(archive_path: Path) -> list[str]:
                 if seg == "user_config" and idx + 1 < len(parts) and parts[idx + 1] != ".gitkeep":
                     errors.append(f"S05_ARCHIVE: private user_config packaged: {name}")
                     break
+            joined = "/".join(parts)
+            joined_low = joined.lower()
+            for rdir in (*RETIRED_V210_DIRS, *(f".agents/skills/{sk}" for sk in RETIRED_SKILL_NAMES)):
+                if f"/{rdir}/" in f"/{joined_low}/":
+                    errors.append(f"S05_ARCHIVE_RETIRED: retired directory packaged: {name}")
+                    break
+            for rfile in RETIRED_V210_FILES:
+                if joined == rfile or joined.endswith("/" + rfile):
+                    errors.append(f"S05_ARCHIVE_RETIRED: retired file packaged: {name}")
+                    break
+            if parts and parts[-1] in FORBIDDEN_BENCH_NAMES:
+                errors.append(f"S05_ARCHIVE_BENCH: benchmark artifact packaged: {name}")
             if info.is_dir():
                 continue
             ext = Path(name).suffix.lower()
@@ -253,11 +294,12 @@ def run_lint(repo_root: Path, *, strict: bool, scan_archives: list[Path] | None 
         errors.append("S03_NO_SHADOWING: forbidden core/.agents/skills/ directory exists")
     skills_dir = repo_root / ".agents" / "skills"
     if skills_dir.is_dir():
-        # v1.5.13 retires managed files only. Its six empty directories are inert.
-        retired = {"untw-" + key for key in ("direct-translate", "file-integrity",
-                   "lesson-repair", "reader-qa", "source", "terminology")}
-        found_skills = {p.name for p in skills_dir.iterdir() if p.is_dir()
-                        and (p.name not in retired or is_reparse_or_symlink(p) or any(p.iterdir()))}
+        # v1.5.13 retires managed files only; retired dirs with only OS/cache noise are inert.
+        found_skills = {
+            p.name
+            for p in skills_dir.iterdir()
+            if (has_live_retired_entries(p) if p.name in RETIRED_SKILL_NAMES else (p.is_dir() or is_reparse_or_symlink(p)))
+        }
         for sk in sorted(found_skills):
             if sk in SHADOW_GLOBAL_SKILLS:
                 errors.append(f"S03_NO_SHADOWING: forbidden shadowed global skill {sk!r}")
@@ -301,6 +343,26 @@ def run_lint(repo_root: Path, *, strict: bool, scan_archives: list[Path] | None 
                     errors.append(f"S03_NO_SHADOWING: missing artwork route {target}")
             if "[`/clean-source`](core/workflow/stages/W1_SOURCE.md)" not in entry:
                 errors.append("S01_ENTRYPOINT: missing standalone W1 clean-source route")
+        for rdir in RETIRED_V210_DIRS:
+            if has_live_retired_entries(repo_root / rdir):
+                errors.append(f"S01_RETIRED_PATH: retired directory must not exist: {rdir}")
+        for rfile in RETIRED_V210_FILES:
+            rfp = repo_root / rfile
+            if rfp.exists() or is_reparse_or_symlink(rfp):
+                errors.append(f"S01_RETIRED_PATH: retired file must not exist: {rfile}")
+        doc_targets: list[Path] = [
+            repo_root / rel
+            for rel in ("AGENTS.md", "UPGRADE.md", "README.md", "START_HERE.md", "docs/GEMINI_TASK_USER_SKILL.md")
+        ]
+        for folder in ("stages", "subagents"):
+            fpath = repo_root / "core" / "workflow" / folder
+            if fpath.is_dir():
+                doc_targets.extend(sorted(fpath.glob("*.md")))
+        for dp in doc_targets:
+            if dp.is_file():
+                dtext = dp.read_text(encoding="utf-8", errors="replace")
+                if DEAD_QA_ROUTE_RE.search(dtext):
+                    errors.append(f"S01_DEAD_QA_ROUTE: retired subagents/qa/ route referenced in {dp.relative_to(repo_root).as_posix()}")
 
     # S04: Surface guard, license/SPDX compliance, nested LICENSE* guard, Python 3.11 AST check
     surfaces_file = repo_root / "harness_surfaces.json"
@@ -320,6 +382,11 @@ def run_lint(repo_root: Path, *, strict: bool, scan_archives: list[Path] | None 
                     entries = surfaces_map.get(key)
                     if not isinstance(entries, list) or not entries or not all(isinstance(x, str) and x.strip() for x in entries):
                         errors.append(f"S04_SURFACE_GUARD: harness_surfaces.json surface {key!r} must be a non-empty string list")
+                    else:
+                        for entry_pat in entries:
+                            for retired_tok in (*RETIRED_V210_DIRS, *RETIRED_V210_FILES):
+                                if retired_tok in entry_pat:
+                                    errors.append(f"S04_SURFACE_GUARD: harness_surfaces.json references retired path {entry_pat!r}")
             prot = s_obj.get("protected_evaluators")
             required_evaluators = (
                 ".agents/rules/untw-safety-invariants.md",
@@ -372,6 +439,8 @@ def run_lint(repo_root: Path, *, strict: bool, scan_archives: list[Path] | None 
             errors.append(f"S05_PRIVATE_DATA_TRACKED: forbidden tracked path under novels/: {rel}")
         if rel.startswith("user_config/") and rel != "user_config/.gitkeep":
             errors.append(f"S05_PRIVATE_DATA_TRACKED: forbidden tracked path under user_config/: {rel}")
+        if Path(rel).name in FORBIDDEN_BENCH_NAMES:
+            errors.append(f"S05_BENCH_LEAK: forbidden benchmark artifact tracked: {rel}")
         p = repo_root / rel
         if not p.is_file():
             continue

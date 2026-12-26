@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.0 (2026-12-26)
+
+UNTW 2.1.0 streamlines the W1–W6 workflow, cuts redundant context overhead, and unifies fast publishing and safer project upgrades.
+
+- **Single direct translation path:** Retires external translation adapters and redundant bundle packaging; translates directly with an optional 5-chapter sample while still accepting ready drafts supplied by the user.
+- **Fast Hako publishing & automatic image hosting:** Unifies `map`, `push`, `edit`, and `admin` over direct session requests with cross-volume mapping, fast chapter updates, and optional free ImgBB image uploads (with a 2-step key setup guide when unset).
+- **Leaner payloads & streamlined independent review:** Window slicing and review packaging emit direct reading parts by default (skipping duplicate full JSON), independent reviewers default to balanced tier with fresh single-reviewer delta checks, and batch closure cleans leftover staging artifacts.
+- **Safer upgrades & novel lifecycle:** Adds optional `lifecycle_status` (`active`, `completed`, `archived`) so finished books pause periodic upgrade reminders, plus backed-up cleanup of retired config keys. Refresh your UNTW Saved Skill if you use Gemini Tasks.
+
 ## 2.0.3 (2026-12-26)
 
 Flags missing paragraph breaks, reduces false alarms for nested dialogue and previews relationship edits before writing. Reviewers check term identity across changed packets and distinguish exact reader-requested formatting edits from changes in meaning. The optional address_style preference applies to user communication. No project migration is required.

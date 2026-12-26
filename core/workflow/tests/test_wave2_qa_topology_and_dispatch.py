@@ -27,14 +27,14 @@ class UNTWWave2TopologyAndDispatchTests(unittest.TestCase):
         shutil.copytree(REPO_ROOT / "presets", ws / "presets")
         novel = "UW2"
         nd = ws / "novels" / novel
-        batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", novel, "--source-lang", "zh", "--target-lang", "en", "--w3-lane", "agent_direct"])
+        batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", novel, "--source-lang", "zh", "--target-lang", "en"])
         src = nd / "SOURCE" / "ORIGINAL" / "ch1_3.txt"
         src.parent.mkdir(parents=True, exist_ok=True)
         src.write_text(
             "第1章 Start\n青云城外，玄铁重剑。\n"
             "第2章 Next\n玄铁矿脉。\n"
             "第3章 End\n玄铁重剑再现。\n",
-            encoding="utf-8",
+            encoding="utf-8", newline="\n",
         )
         _, res_s, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", novel, "--range", "1-3"])
         bid = res_s["batch_id"]

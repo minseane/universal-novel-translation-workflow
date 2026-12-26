@@ -14,8 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.workflow.adapters._base import always_inject_cast_gender_block
-from core.workflow.adapters.tbl import TBLAdapter
+from core.workflow.helpers.terms import always_inject_cast_gender_block
 from core.workflow.tests import validate_schemas as vs
 from tools import lint_harness
 
@@ -78,11 +77,6 @@ class TestSchemasAndContracts(unittest.TestCase):
         bad_mixin["secondary_mixins"] = ["generic_prose"]
         self.assertTrue(any("primary_genre" in e for e in vs.validate_document("NOVEL_PROFILE", bad_mixin)))
 
-        bad_lane = dict(tpl)
-        bad_lane["w3_lane"] = "agent_direct"
-        bad_lane["w3_adapter"] = "tbl"
-        self.assertTrue(any("agent_direct" in e for e in vs.validate_document("NOVEL_PROFILE", bad_lane)))
-
         bad_scope = dict(tpl)
         bad_scope["qa_mode"] = "full_mode"
         bad_scope["review_scope"] = "flagged_only"
@@ -143,28 +137,6 @@ class TestSchemasAndContracts(unittest.TestCase):
         block = always_inject_cast_gender_block(terms, limit=80)
         lines = [ln for ln in block.splitlines() if ln.startswith("- ")]
         self.assertEqual(len(lines), 80)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp).resolve()
-            src = tdir / "src.txt"
-            src.write_text("第1章 开端\n角色0走向角色1。\n", encoding="utf-8")
-            profile = vs.strict_json_loads((REPO_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
-            adapter = TBLAdapter()
-            out_dir = tdir / "delivery"
-            adapter.serialize_delivery(
-                out_dir=out_dir,
-                source_clean_path=src,
-                master_glossary={"schema_version": 1, "novel_id": "demo", "updated_at": "2026-12-07T00:00:00Z", "terms": terms[:3]},
-                novel_profile=profile,
-                style_text="Keep dialogue concise and faithful.",
-                batch_id="C1_1",
-            )
-            errs = adapter.verify_delivery(
-                delivery_dir=out_dir,
-                master_glossary={"terms": terms[:3]},
-                novel_profile=profile,
-            )
-            self.assertEqual(errs, [])
 
     def test_untw_launcher_foreign_cwd_unicode_path_and_bad_env_root(self) -> None:
         with tempfile.TemporaryDirectory(prefix="untw_thử_nghiệm_") as tmp:

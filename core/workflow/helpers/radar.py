@@ -16,7 +16,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from core.workflow.helpers.terms import normalize_watch, review_terms, old_names, _fold_for_lang, uncovered, target_context, current_labels, watch_rows, validate_master
-from core.workflow.adapters._base import term_matches_in_text, _term_aliases
+from core.workflow.helpers.terms import term_matches_in_text, _term_aliases
 from core.workflow.helpers import _common as c  # noqa: E402
 from core.workflow.tests import validate_schemas as vs  # noqa: E402
 
@@ -82,14 +82,18 @@ def _strip_exemptions_for_strays(text: str, master_terms: list[dict[str, Any]]) 
     for t in master_terms:
         if t.get("decision_status") == "deprecated":
             continue
-        for tok in [t.get("target") or ""]:
+        for tok in [t.get("target") or "",*(u["target"] for u in t.get("uses",[]))]:
             s = unicodedata.normalize("NFC", str(tok))
             if not s:
                 continue
             if len(s) >= 2 or (len(s) == 1 and ord(s) > 127):
                 tokens.append(s)
     for tok in sorted(set(tokens), key=len, reverse=True):
-        cleaned = cleaned.replace(tok, " ")
+        if tok in cleaned:
+            from core.workflow.helpers.terms import _leading_boundary_class, _trailing_boundary_class, _has_valid_boundaries
+            left,right = _leading_boundary_class(tok),_trailing_boundary_class(tok)
+            cleaned = re.sub(re.escape(tok),lambda m: " "*len(tok) if _has_valid_boundaries(
+                m.string,m.start(),m.end(),left,right) else m[0],cleaned)
     return cleaned
 
 
@@ -138,7 +142,7 @@ def _get_arinashi_pairs(punct: dict[str, Any], eff: dict[str, Any], dst_base: st
 
 def _valid_spans(token, view):
     """Boundary checks belong to each occurrence in this exact source/target view."""
-    from core.workflow.adapters._base import _has_valid_boundaries, _leading_boundary_class, _trailing_boundary_class
+    from core.workflow.helpers.terms import _has_valid_boundaries, _leading_boundary_class, _trailing_boundary_class
     left, right = _leading_boundary_class(token), _trailing_boundary_class(token)
     start = view.find(token) if token else -1
     while start >= 0:
@@ -172,7 +176,7 @@ def scan_chapter_pair(
     word_spaced = bool(eff.get("target_word_spaced", dst_script not in {"cjk_han", "japanese", "thai"}))
     min_ratio_chars = int(eff.get("min_ratio_chars", 80))
 
-    from core.workflow.adapters._base import reading_text, term_text
+    from core.workflow.helpers.terms import reading_text, term_text
     from core.workflow.helpers.inline_notes import without_note_markup
     src_nfc = unicodedata.normalize("NFC", source_text)
     raw_source = src_nfc
@@ -189,7 +193,7 @@ def scan_chapter_pair(
                 "check": check,
                 "severity": severity,
                 "detail": detail,
-                "snippet": snippet[:180],
+                **({"snippet":snippet[:180]} if snippet else {}),
             }
         )
 
@@ -422,7 +426,7 @@ def scan_chapter_pair(
     target_inflected = bool(eff.get("target_inflected", False))
     for term in master_terms:
         for old in old_names(term, dst_body, context):
-            _add("glossary_longest_match","info",f"Check earlier form {old!r} against {term['target']!r} in context")
+            _add("glossary_longest_match","info",f"{old!r} → {term['target']!r}?")
         for dep in term.get("deprecated_targets", []) or []:
             stale_t = unicodedata.normalize("NFC", str(dep["stale_target"]))
             src_exact = unicodedata.normalize("NFC", str(dep["source_exact"]))
@@ -469,8 +473,25 @@ def scan_chapter_pair(
     # 9. W4 Watchlist triggers
     for w in normalize_watch(watchlist):
         key = w["term_source"]
-        if any(term_matches_in_text(v,raw_source) for v in [key,*w.get("source_variants",[])] if v):
-            _add("w4_watchlist_hit", "warning", f"Branch {w.get('branch','?')} term {key!r} · verify {w.get('expected_target','')!r} in context")
+        names = [key,*w.get("source_variants",[])]
+        if any(term_matches_in_text(v,raw_source) for v in names if v):
+            target = w.get("expected_target","")
+            source_lines,reader_lines = raw_source.splitlines(),rdr_nfc.splitlines()
+            grouped = {}
+            for i,line in enumerate(source_lines):
+                if any(term_matches_in_text(v,line) for v in names if v):
+                    present = term_matches_in_text(target,reader_lines[i]) if len(source_lines)==len(reader_lines) else None
+                    grouped.setdefault(present,[]).append(i+1)
+            for present,indices in grouped.items():
+                # All source locations, one local example. Conditions live with the term.
+                line = source_lines[indices[0]-1]
+                hit = next((v for v in names if v and v in line),key)
+                start = max(0,line.find(hit)-3)
+                example = line[start:start+min(120,len(hit)+6)]
+                mark = {True:"present",False:"absent",None:"unaligned"}[present]
+                ref = w.get("canonical_id") or key
+                _add("w4_watchlist_hit","warning",f"{w['branch']} {ref} → {target} ({mark})",example)
+                findings[-1]["source_chapter_lines"] = indices
 
     # 10. Intra-lingual RAW0 <-> Reader alignment safety check
     if raw0_nfc is not None:
@@ -512,7 +533,7 @@ def scan_chapter_pair(
                 _add(
                     "glossary_longest_match",
                     "info",
-                    f"Active longest-match term {al!r} -> {dst_t!r} absent from Reader chapter (advisory)",
+                    f"{al!r} → {dst_t!r} absent",
                 )
 
     # 11b. Reverse glossary leak (target proper term appears in Reader while NO source variant appears in Source)
@@ -668,11 +689,7 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
             for finding in all_findings[start:]:
                 if finding["check"] in {"locked_glossary_term_missing","glossary_longest_match","reverse_glossary_leak","w4_watchlist_hit","deprecated_target_resurfaced"}:
                     finding["check_exceptions"]=[dict(line=n,text=value) for n,value in protected]
-    for finding in all_findings:
-        detail=finding.get("detail")
-        if isinstance(detail,dict) and detail.get("reader_context_sentences")==finding.get("context_sentences"):
-            detail.pop("reader_context_sentences",None)
-    out_lines = [json.dumps(f, ensure_ascii=False) for f in all_findings]
+    out_lines = [json.dumps(f, ensure_ascii=False,separators=(",",":")) for f in all_findings]
     out_sha = c.atomic_write_bytes(out_p, ("\n".join(out_lines) + ("\n" if out_lines else "")).encode("utf-8"), expected_before=None, allowed_root=bd/"staging")
     blocking = sum(1 for f in all_findings if f["severity"] == "blocking")
     return {
@@ -683,6 +700,7 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
             for num in bstate["active_chapters"] if num in src_spans and num in rdr_spans))
            if getattr(args, "draft", False) else {}),
         "reader":str(reader),
+        "main_only": [r for r in all_findings if r.get("chapter_id") is None],
         "total_findings": len(all_findings),
         "blocking_findings": blocking,
         "out_path": str(out_p),

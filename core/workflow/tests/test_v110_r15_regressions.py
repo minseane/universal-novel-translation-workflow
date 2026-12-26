@@ -25,8 +25,7 @@ def _deliver_w2_direct(ws,novel,batch_id,did,*,raw0_path):
     bd=ws/"novels"/novel/"batches"/batch_id
     args=["--workspace",str(ws)]
     pair=["--novel",novel,"--batch",batch_id]
-    integrity._dispatch([*args,"project-w2-delivery",*pair,"--out-dir",str(bd/"deliveries"/did)])
-    integrity._dispatch([*args,"verify-w2-delivery",*pair,"--out-dir",str(bd/"deliveries"/did)])
+    integrity._dispatch([*args,"verify-w2-delivery",*pair])
     batch._dispatch([*args,"w3-next",*pair,"--chunk-id","first","--chapters",batch_id[1:].replace("_","-"),"--direct"])
     out=bd/json.loads((bd/"BATCH_STATE.json").read_bytes())["w3_chunks"][0]["output_relpath"]
     out.write_bytes(raw0_path.read_bytes())
@@ -148,7 +147,7 @@ class TestV110R15Regressions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = _make_ws(Path(tmp).resolve())
             self.assertEqual(
-                batch.main(["--workspace", str(ws), "init-novel", "--novel", "f_demo", "--source-lang", "zh", "--target-lang", "vi", "--w3-lane", "agent_direct"]),
+                batch.main(["--workspace", str(ws), "init-novel", "--novel", "f_demo", "--source-lang", "zh", "--target-lang", "vi"]),
                 0,
             )
             nd = ws / "novels" / "f_demo"
@@ -194,7 +193,7 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "f_demo", "--range", "1-1"]), 0)
             bd = nd / "batches" / "C1_1"
             src = nd / "SOURCE" / "ORIGINAL" / "c1.txt"
-            src.write_text("第1章 启程\n青云宗长老走进大殿。\n青云山下起雨。\n", encoding="utf-8")
+            src.write_text("第1章 启程\n青云宗长老走进大殿。\n青云山下起雨。\n", encoding="utf-8", newline="\n")
             self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--build-map", "--novel", "f_demo", "--batch", "C1_1", "--source", str(src)]), 0)
     def test_07_tier1_qa_hardening_regressions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -208,13 +207,13 @@ class TestV110R15Regressions(unittest.TestCase):
                     shutil.copy2(REPO_ROOT / rf, ws / rf)
 
             # 1. render-gate-report lock/canonical guards, dynamic backtick fence, diff-master & unhold
-            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "h_demo", "--source-lang", "zh", "--target-lang", "vi", "--w3-lane", "agent_direct"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "h_demo", "--source-lang", "zh", "--target-lang", "vi"]), 0)
             nd = ws / "novels" / "h_demo"
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "h_demo", "--range", "1-3"]), 0)
             bd = nd / "batches" / "C1_3"
             # Volume banner 第一卷 does NOT collide as duplicate Chapter 1 with 第一章
             src_vol = nd / "SOURCE" / "ORIGINAL" / "vol_src.txt"
-            src_vol.write_text("第一卷 风起云涌\n\n第1章 初见\n林风在山道上停住脚步，长风拂袖。\n\n第2章 旧居\n木门虚掩，屋内陈设依旧完好。\n\n第3章 远行\n天色渐亮，众人再度启程。\n", encoding="utf-8")
+            src_vol.write_text("第一卷 风起云涌\n\n第1章 初见\n林风在山道上停住脚步，长风拂袖。\n\n第2章 旧居\n木门虚掩，屋内陈设依旧完好。\n\n第3章 远行\n天色渐亮，众人再度启程。\n", encoding="utf-8", newline="\n")
             self.assertEqual(batch.main(["--workspace", str(ws), "check-source", "--novel", "h_demo", "--batch", "C1_3", "--source", str(src_vol), "--build-map"]), 0)
 
             # 3. Multilang & Parsing: UTF-16-LE/BE BOM, Roman Chapitre XII, en->id Spanish fail, radar heading & reverse missing source, ja kanji title-only
@@ -253,7 +252,7 @@ class TestV110R15Regressions(unittest.TestCase):
             self.assertEqual(cy_diag["reason"], "same_script_source_language_detected")
 
             # Radar heading leftover CJK + reverse sweep missing SOURCE_CLEAN.txt fail
-            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "ja_title", "--source-lang", "zh", "--target-lang", "ja", "--w3-lane", "agent_direct"]), 0)
+            self.assertEqual(batch.main(["--workspace", str(ws), "init-novel", "--novel", "ja_title", "--source-lang", "zh", "--target-lang", "ja"]), 0)
             self.assertEqual(batch.main(["--workspace", str(ws), "start", "--novel", "ja_title", "--range", "1-1"]), 0)
             nd_j = ws / "novels" / "ja_title"
             bd_j = nd_j / "batches" / "C1_1"

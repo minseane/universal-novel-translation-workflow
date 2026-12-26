@@ -247,6 +247,77 @@ class TestPresetsAndBridges(unittest.TestCase):
             self.assertTrue(any("private novel data" in e for e in bad_errs))
             self.assertTrue(any("S05_ARCHIVE_ENCODING" in e for e in bad_errs))
 
+    def test_lint_harness_v210_distribution_guards_and_surfaces(self) -> None:
+        surfaces = vs.strict_json_loads((REPO_ROOT / "harness_surfaces.json").read_text(encoding="utf-8"))
+        self.assertIn("docs/**", surfaces["surfaces"]["MUTABLE"])
+        all_surface_entries = [x for vals in surfaces["surfaces"].values() for x in vals]
+        for retired_tok in (*lint_harness.RETIRED_V210_DIRS, *lint_harness.RETIRED_V210_FILES):
+            self.assertFalse(any(retired_tok in item for item in all_surface_entries), retired_tok)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            # 1. scan_archive rejects retired adapters, subagents/qa, BATCH_GLOSSARY, publishers/base, and C1 bench files
+            retired_zip = base / "retired_leak.zip"
+            with zipfile.ZipFile(retired_zip, "w") as zf:
+                zf.writestr("untw-2.1.0/core/workflow/adapters/tbl.py", "# stale\n")
+                zf.writestr("untw-2.1.0/core/workflow/subagents/qa/w4.md", "# stale\n")
+                zf.writestr("untw-2.1.0/core/workflow/schemas/BATCH_GLOSSARY.schema.json", "{}\n")
+                zf.writestr("untw-2.1.0/core/workflow/publishers/base.py", "# stale\n")
+                zf.writestr("untw-2.1.0/bench_report.json", "{}\n")
+            arch_errs = lint_harness.scan_archive(retired_zip)
+            for needle in ("adapters/tbl.py", "subagents/qa/w4.md", "BATCH_GLOSSARY.schema.json", "publishers/base.py"):
+                self.assertTrue(any("S05_ARCHIVE_RETIRED" in e and needle in e for e in arch_errs), (needle, arch_errs))
+            self.assertTrue(any("S05_ARCHIVE_BENCH" in e and "bench_report.json" in e for e in arch_errs), arch_errs)
+
+            # 2. run_lint --strict rejects retired paths, dead subagents/qa/ doc links, retired surface refs, and bench files
+            fake = base / "fake_repo"
+            fake.mkdir()
+            (fake / "AGENTS.md").write_text("# Entry\nSee core/workflow/subagents/qa/w4.md\n", encoding="utf-8")
+            (fake / "harness_surfaces.json").write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "surfaces": {
+                        "LOCKED": ["core/workflow/schemas/BATCH_GLOSSARY.schema.json"],
+                        "GOVERNANCE": ["AGENTS.md"],
+                        "MUTABLE": ["core/workflow/subagents/*.md"],
+                        "DATA": ["novels/*/**"],
+                    },
+                    "protected_evaluators": [
+                        ".agents/rules/untw-safety-invariants.md",
+                        "tools/lint_harness.py",
+                        "core/workflow/tests/",
+                        "core/workflow/schemas/",
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            (fake / "THIRD_PARTY_NOTICES.json").write_text(
+                json.dumps({"schema_version": 1, "allowed_bundled_spdx": ["MIT"], "components": []}),
+                encoding="utf-8",
+            )
+            for rel in (
+                "core/workflow/adapters/old.py",
+                "core/workflow/subagents/qa/w4.md",
+                "core/workflow/schemas/BATCH_GLOSSARY.schema.json",
+                "core/workflow/publishers/base.py",
+                "bench_c1.py",
+            ):
+                fp = fake / rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text("# stub\n", encoding="utf-8")
+            rc, errs, _ = lint_harness.run_lint(fake, strict=True)
+            self.assertEqual(rc, 1)
+            for expected_code in (
+                "S01_RETIRED_PATH: retired directory must not exist: core/workflow/adapters",
+                "S01_RETIRED_PATH: retired directory must not exist: core/workflow/subagents/qa",
+                "S01_RETIRED_PATH: retired file must not exist: core/workflow/schemas/BATCH_GLOSSARY.schema.json",
+                "S01_RETIRED_PATH: retired file must not exist: core/workflow/publishers/base.py",
+                "S01_DEAD_QA_ROUTE",
+                "S04_SURFACE_GUARD: harness_surfaces.json references retired path",
+                "S05_BENCH_LEAK",
+            ):
+                self.assertTrue(any(expected_code in e for e in errs), (expected_code, errs))
+
 
 if __name__ == "__main__":
     unittest.main()

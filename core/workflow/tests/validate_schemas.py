@@ -268,8 +268,6 @@ def apply_legacy_defaults(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     out = copy.deepcopy(payload)
     if kind == "NOVEL_PROFILE":
         out.setdefault("secondary_mixins", [])
-        out.setdefault("w3_lane", "external_adapter")
-        out.setdefault("w3_adapter", "tbl")
         out.setdefault("source_hygiene_state", "UNPROBED")
         out.setdefault("ruby_policy", "keep_paren")
         out.setdefault("preserve_fullwidth_lenticular_brackets", False)
@@ -336,10 +334,6 @@ def validate_document(
         mixins = data["secondary_mixins"]
         if primary in mixins:
             errors.append("$.secondary_mixins: cannot contain primary_genre")
-        if data["w3_lane"] == "agent_direct" and data["w3_adapter"] != "agent_direct":
-            errors.append("$.w3_adapter: must be 'agent_direct' when w3_lane == 'agent_direct'")
-        if data["w3_lane"] == "external_adapter" and data["w3_adapter"] == "agent_direct":
-            errors.append("$.w3_adapter: cannot be 'agent_direct' when w3_lane == 'external_adapter'")
         edition_ids = [e["edition_id"] for e in data["editions"]]
         if len(set(edition_ids)) != len(edition_ids):
             errors.append("$.editions: duplicate edition_id")
@@ -347,15 +341,9 @@ def validate_document(
             errors.append("$.primary_edition_id: not present in editions[]")
 
     elif kind == "BATCH_STATE" and not errors:
-        if ("w3_lane" in data)!=("w3_adapter" in data) or (data.get("w3_chunks") or data.get("delivery_id")) and not data.get("w3_lane"):
-            errors.append("Choose both lane and adapter for translation")
         rr = data["chapter_range"]
         if rr["start"] > rr["end"]:
             errors.append("$.chapter_range: start must be <= end")
-        if data.get("w3_lane") == "agent_direct" and data.get("w3_adapter") != "agent_direct":
-            errors.append("$.w3_adapter: must be 'agent_direct' when w3_lane == 'agent_direct'")
-        if data.get("w3_lane") == "external_adapter" and data.get("w3_adapter") == "agent_direct":
-            errors.append("$.w3_adapter: cannot be 'agent_direct' when w3_lane == 'external_adapter'")
         if any(not rr["start"] <= ch <= rr["end"] for ch in data["active_chapters"]):
             errors.append("active chapter outside reserved range")
 

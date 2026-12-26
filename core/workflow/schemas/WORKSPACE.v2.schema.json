@@ -41,7 +41,6 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "external_adapter",
         "agent_direct"
       ],
       "properties": {

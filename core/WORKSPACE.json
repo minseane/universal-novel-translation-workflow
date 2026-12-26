@@ -3,17 +3,9 @@
   "workspace_id": "untw-universal-workspace",
   "name": "Universal Novel Translation Workflow",
   "workspace_type": "standalone_universal_novel_workflow",
-  "version": "2.0.3",
+  "version": "2.1.0",
   "license": "AGPL-3.0-only",
   "w3_lanes": {
-    "external_adapter": [
-      "tbl",
-      "ainiee",
-      "linguagacha",
-      "galtransl",
-      "generic_csv_md",
-      "custom"
-    ],
     "agent_direct": {
       "worker_role": "w3-chunk-translator",
       "single_integrator": true

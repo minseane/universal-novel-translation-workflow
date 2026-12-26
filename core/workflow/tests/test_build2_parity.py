@@ -15,6 +15,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from core.workflow.helpers import _common as c
 from core.workflow.helpers import batch, export, guarded_patch, integrity, radar
+from tools import lint_harness
 
 
 def _make_isolated_ws(tmp: Path) -> Path:
@@ -29,7 +30,7 @@ def _make_isolated_ws(tmp: Path) -> Path:
 
 class TestBuild2WP4ParityUNTW(unittest.TestCase):
     def _init_novel(self, ws: Path, novel_id: str = "SYNTH_U4", src_lang: str = "zh", tgt_lang: str = "vi") -> Path:
-        rc, out, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", novel_id, "--source-lang", src_lang, "--target-lang", tgt_lang, "--primary-genre", "cultivation_eastern_fantasy", "--w3-lane", "agent_direct"])
+        rc, out, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", novel_id, "--source-lang", src_lang, "--target-lang", tgt_lang, "--primary-genre", "cultivation_eastern_fantasy"])
         self.assertEqual(rc, 0, out)
         nd = ws / "novels" / novel_id
         prof_p = nd / "NOVEL_PROFILE.json"
@@ -162,7 +163,7 @@ class TestBuild2WP5SurgicalPostedErrataUNTW(unittest.TestCase):
     def test_surgical_errata_and_readonly_family(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = _make_isolated_ws(Path(tmp).resolve())
-            rc, _, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_UERR", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "cultivation_eastern_fantasy", "--w3-lane", "agent_direct"])
+            rc, _, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_UERR", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "cultivation_eastern_fantasy"])
             self.assertEqual(rc, 0)
             nd = ws / "novels" / "SYNTH_UERR"
             prof_p = nd / "NOVEL_PROFILE.json"
@@ -286,66 +287,25 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.0.3")
+        self.assertEqual(pyp["project"]["version"], "2.1.0")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
         self.assertNotIn("QUICK_START", flat_vals)
 
     def test_tier2_astra_blind_qa_regressions(self) -> None:
-        from core.workflow.adapters import _base, ainiee, galtransl
         from core.workflow.helpers import batch, radar
 
-        mg = {
-            "terms": [
-                {"canonical_id": "T1", "source": "纽约", "target": "New York", "decision_status": "approved", "target_lock": "ceo_lock",
-                 "deprecated_targets": [{"stale_target": "York", "replacement": "Y"}]},
-            ]
-        }
-        # 1. agent_direct Branch C check_pairs=False must not raise UnboundLocalError
-        b_errs = _base.verify_projected_glossary_semantics(
-            projected_pairs=(),
-            master_glossary=mg,
-            source_text="纽约",
-            artifact_label="lane_b_contract.json",
-            w2_decisions={"w4_watchlist": [{"term_source": "短", "branch": "C"}]},
-            check_pairs=False,
-        )
-        self.assertEqual(b_errs, [])
-
-        # 2. GalTransl & AiNiee block substring mutation of ceo_lock target ("York" -> "Y" corrupts "New York")
-        with tempfile.TemporaryDirectory() as tmp:
-            gd = Path(tmp).resolve() / "gal"
-            gd.mkdir()
-            (gd / "SOURCE_CLEAN.txt").write_text("第1章\n\n纽约\n", encoding="utf-8", newline="\n")
-            (gd / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8", newline="\n")
-            (gd / "GPT字典.txt").write_text("纽约\tNew York\tlocation\n", encoding="utf-8", newline="\n")
-            (gd / "preDict.txt").write_text("", encoding="utf-8", newline="\n")
-            (gd / "postDict.txt").write_text("York\tY\n", encoding="utf-8", newline="\n")
-            g_errs = galtransl.GalTranslAdapter().verify_delivery(delivery_dir=gd, master_glossary=mg, novel_profile={})
-            self.assertTrue(any("current" in e for e in g_errs), g_errs)
-
-            ad = Path(tmp).resolve() / "ainiee"
-            ad.mkdir()
-            (ad / "SOURCE_CLEAN.txt").write_text("第1章\n\n纽约\n", encoding="utf-8", newline="\n")
-            (ad / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8", newline="\n")
-            (ad / "prompt_dictionary.json").write_text(json.dumps([{"src": "纽约", "dst": "New York", "info": "loc"}]), encoding="utf-8")
-            (ad / "exclusion_list.json").write_text("[]", encoding="utf-8")
-            (ad / "pre_translation.json").write_text("[]", encoding="utf-8")
-            (ad / "post_translation.json").write_text(json.dumps([{"src": "York", "dst": "Y"}]), encoding="utf-8")
-            a_errs = ainiee.AiNieeAdapter().verify_delivery(delivery_dir=ad, master_glossary=mg, novel_profile={})
-            self.assertTrue(any("current" in e for e in a_errs), a_errs)
-
-        # 3. build-review-pkg rejects invalid JSON/oversized item & sweep-posted blocks overwrite
+        # Obsolete global sweep cannot overwrite a file
         with tempfile.TemporaryDirectory() as tmp:
             ws = _make_isolated_ws(Path(tmp).resolve())
-            batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_T2", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "cultivation_eastern_fantasy", "--w3-lane", "agent_direct"])
+            batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_T2", "--source-lang", "zh", "--target-lang", "vi", "--primary-genre", "cultivation_eastern_fantasy"])
             nd = ws / "novels" / "SYNTH_T2"
             prof_p = nd / "NOVEL_PROFILE.json"
             prof = json.loads(prof_p.read_text(encoding="utf-8"))
             prof["source_authority_state"] = "PINNED_PRIMARY"
             prof_p.write_text(json.dumps(prof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            _, st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_T2", "--range", "1-1", "--w3-lane", "agent_direct"])
+            _, st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_T2", "--range", "1-1"])
             bid = st["batch_id"]
             bd = nd / "batches" / bid
             # The obsolete global sweep cannot overwrite a file.
@@ -362,11 +322,25 @@ class TestReviewRoutes(unittest.TestCase):
     def test_each_stage_has_real_module(self):
         workflow = Path(__file__).resolve().parents[1]
         root = workflow.parents[1]
-        role = (workflow / "subagents/independent-qa-reviewer.md").read_text(encoding="utf-8")
-        self.assertNotIn("independent.json", role)
-        for stage, part in (("NEW","new"), ("W2","w1-w2"), ("W4","w4"),
-                            ("W5","w5-w6"), ("W6","w5-w6"), ("upgrade","upgrade")):
-            caller = root / "UPGRADE.md" if stage == "upgrade" else next((workflow/"stages").glob(stage+"*.md"))
-            module = workflow / "subagents/qa" / (part+".md")
-            self.assertTrue(module.is_file())
-            self.assertIn(module.relative_to(root).as_posix(), caller.read_text(encoding="utf-8"))
+        self.assertFalse(
+            lint_harness.has_live_retired_entries(workflow / "subagents/qa"),
+            "Retired subagents/qa/ directory must not contain live files or symlinks",
+        )
+        role_path = workflow / "subagents/independent-qa-reviewer.md"
+        self.assertTrue(role_path.is_file())
+        role = role_path.read_text(encoding="utf-8")
+        for marker in ("read_parts", "--debug-json", "mid-tier High", "Zero-Shell", "--delta-from"):
+            self.assertIn(marker, role)
+        for section in ("NEW / W1", "W2", "W3", "W4", "W5", "W6 & Knowledge", "Upgrade"):
+            self.assertIn(f"## Section `{section}`", role)
+        single_rel = role_path.relative_to(root).as_posix()
+        for stage in ("NEW", "W2", "W3", "W4", "W5", "W6", "upgrade"):
+            caller = root / "UPGRADE.md" if stage == "upgrade" else next((workflow / "stages").glob(stage + "*.md"))
+            text = caller.read_text(encoding="utf-8")
+            self.assertTrue(
+                single_rel in text or "../subagents/independent-qa-reviewer.md" in text,
+                f"{caller.name} missing consolidated QA role link",
+            )
+            self.assertNotIn("subagents/qa/", text, f"{caller.name} still references retired subagents/qa/")
+        for extra in (root / "AGENTS.md", workflow / "stages/W1_SOURCE.md"):
+            self.assertNotIn("subagents/qa/", extra.read_text(encoding="utf-8"))

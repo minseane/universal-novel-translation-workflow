@@ -263,44 +263,20 @@ class CurrentPatchTestBase(unittest.TestCase):
             (bd / sub).mkdir(parents=True, exist_ok=True)
         start_ch, end_ch = chapters_range
         active_chs = list(range(start_ch, end_ch + 1))
+        bstate: dict[str, Any] = {
+            "schema_version": 2 if legacy_state else 3,
+            "novel_id": nd.name, "batch_id": batch_id, "edition_id": "main",
+            "reserved_range": {"start": start_ch, "end": end_ch},
+            "active_chapters": active_chs, "stage": stage, "chapters_hold": list(chapters_hold or []),
+            "chapters": {}, "w3_chunks": [],
+        }
         if legacy_state:
-            ch_map = {
-                str(ch): {
-                    "state": "hold" if ch in (chapters_hold or []) else "verified",
-                    "reviewed_authority_version": 1,
-                }
-                for ch in active_chs
-            }
-            bstate: dict[str, Any] = {
-                "schema_version": 2,
-                "novel_id": nd.name,
-                "batch_id": batch_id,
-                "edition_id": "main",
-                "reserved_range": {"start": start_ch, "end": end_ch},
-                "active_chapters": active_chs,
-                "w3_lane": "agent_direct",
-                "w3_adapter": "agent_direct",
-                "stage": stage,
-                "chapters_hold": list(chapters_hold or []),
-                "chapters": ch_map,
-                "w3_chunks": [],
-                "reader_current_sha": c.sha256_bytes(reader_text.encode("utf-8")),
-                "legacy_custom_note": "keep_readable",
-            }
-        else:
-            bstate = {
-                "schema_version": 3,
-                "novel_id": nd.name,
-                "batch_id": batch_id,
-                "edition_id": "main",
-                "reserved_range": {"start": start_ch, "end": end_ch},
-                "active_chapters": active_chs,
-                "w3_lane": "agent_direct",
-                "w3_adapter": "agent_direct",
-                "stage": stage,
-                "chapters_hold": list(chapters_hold or []),
-                "chapters": {},
-                "w3_chunks": [],
+            bstate.update(w3_lane="agent_direct",w3_adapter="agent_direct",
+                          reader_current_sha=c.sha256_bytes(reader_text.encode("utf-8")),
+                          legacy_custom_note="keep_readable")
+            bstate["chapters"] = {
+                str(ch): {"state":"hold" if ch in (chapters_hold or []) else "verified",
+                          "reviewed_authority_version":1} for ch in active_chs
             }
         (bd / "BATCH_STATE.json").write_text(json.dumps(bstate, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         (bd / "Reader_CURRENT.txt").write_bytes(reader_text.encode())

@@ -1,0 +1,550 @@
+"""Focused v2.1.0 P0.1 §3 A1/A2 tests for UNTW (terms, batch W1/W2/resume, guarded_patch term/relation, integrity W2 loader)."""
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from core.workflow.helpers import _common as cm
+from core.workflow.helpers import batch, guarded_patch as gp, integrity, terms as tm
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _make_workspace(tmp: Path) -> Path:
+    ws = tmp / "ws"
+    ws.mkdir(parents=True, exist_ok=True)
+    for rel in ("core/WORKSPACE.json", "core/workflow/schemas", "novels/_template", "presets"):
+        src = REPO_ROOT / rel
+        dst = ws / rel
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        elif src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    (ws / "user_config").mkdir(parents=True, exist_ok=True)
+    return ws
+
+
+def _init_v2_novel(
+    ws: Path,
+    novel_id: str = "DemoKnow",
+    *,
+    eol: str = "LF",
+    trailing_eol: bool = True,
+    blank_policy: str = "single_blank_between_paragraphs",
+) -> Path:
+    batch._dispatch(["--workspace", str(ws), "--json", "init-novel", "--novel", novel_id, "--source-lang", "zh", "--target-lang", "en"])
+    nd = ws / "novels" / novel_id
+    prof_path = nd / "NOVEL_PROFILE.json"
+    prof = cm.read_json_file(prof_path)
+    prof["source_eol"] = eol
+    prof["trailing_eol"] = trailing_eol
+    prof["blank_line_policy"] = blank_policy
+    cm.atomic_write_json(prof_path, prof, allowed_root=nd)
+    master = {
+        "schema_version": 2,
+        "updated_at": "2026-12-26T00:00:00Z",
+        "novel_id": novel_id,
+        "terms": [],
+    }
+    cm.atomic_write_json(nd / "MASTER_GLOSSARY.json", master, allowed_root=nd)
+    cast = {
+        "schema_version": 1,
+        "novel_id": novel_id,
+        "relations": [],
+    }
+    cm.atomic_write_json(nd / "CAST_RELATIONS.json", cast, allowed_root=nd)
+    (nd / "CANON_STYLE.md").write_text("# Canon\nKeep formal tone.\n", encoding="utf-8")
+    return nd
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    return path
+
+
+class TestKnowledge210UNTW(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="untw_know210_")
+        self.tmp = Path(self._tmp.name)
+        self.ws = _make_workspace(self.tmp)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    # --- A1: probe-source summary vs --full, W1 compact/CRLF/trailing_eol, POSTED_CLEAN_GUARD, resume user_prefs ---
+
+    def test_probe_source_summary_and_full_with_boundaries_and_transitions(self):
+        nd = _init_v2_novel(self.ws, "ProbeBook", eol="CRLF", trailing_eol=True, blank_policy="compact")
+        src = nd / "SOURCE" / "ORIGINAL" / "big.txt"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        chunks = []
+        for i in range(1, 106):
+            if i in (1, 21, 41, 61, 81, 101):
+                chunks.append(f"第{i // 20 + 1}卷 卷名{i}")
+            if i < 55:
+                chunks.extend([f"第{i}章 标题{i}", f"正文甲{i}。", f"正文乙{i}。"])
+            else:
+                chunks.extend([f"第{i}章 标题{i}", "", f"正文甲{i}。", "", f"正文乙{i}。"])
+        src.write_bytes(("\r\n".join(chunks) + "\r\n").encode("utf-8"))
+
+        _, summary, _ = batch._dispatch(["--workspace", str(self.ws), "--json", "probe-source", "--source", str(src), "--novel", "ProbeBook"])
+        self.assertEqual(summary["source_eol"], "CRLF")
+        self.assertTrue(summary["trailing_eol"])
+        self.assertIsInstance(summary["chapter_ids"], dict)
+        self.assertEqual(summary["chapter_ids"]["count"], 105)
+        self.assertEqual(summary["total_headings_count"], 105)
+        self.assertEqual(summary["unique_chapter_count"], 105)
+        self.assertLessEqual(len(summary["boundary_samples"]), 5)
+        self.assertTrue(summary["format_issues"])  # compact policy rejects blank lines introduced at ch 55
+        self.assertTrue(summary["format_transitions"])
+        self.assertEqual(summary["format_transitions"][0]["chapter"], 55)
+
+        _, full, _ = batch._dispatch(["--workspace", str(self.ws), "--json", "probe-source", "--source", str(src), "--novel", "ProbeBook", "--full"])
+        self.assertIsInstance(full["chapter_ids"], list)
+        self.assertEqual(len(full["chapter_ids"]), 105)
+        self.assertGreater(len(full["boundary_samples"]), 5)
+        self.assertEqual(len(full["boundary_samples"][1]["before"]), 5)
+        self.assertGreaterEqual(len(full["boundary_samples"][1]["after"]), 3)
+
+    def test_w1_compact_crlf_trailing_eol_and_posted_clean_guard(self):
+        nd = _init_v2_novel(self.ws, "ZeroCrlf", eol="CRLF", trailing_eol=False, blank_policy="compact")
+        # A separator can also match noise, e.g. JA あとがき. Only the explicit note wins.
+        profile = nd / "NOVEL_PROFILE.json"
+        cfg = json.loads(profile.read_text(encoding="utf-8"))
+        cfg["author_note_policy"].update(preserve_in_full_reader=True, separator_patterns=["^上架感言$"])
+        profile.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        src = nd / "SOURCE" / "ORIGINAL" / "raw.txt"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        raw_text = "第1章 开篇\r\n第一段正文。\r\n求月票！\r\n第二段正文。\r\n上架感言\r\n谢谢读者。\r\n第2章 启程\r\n第二章正文。"
+        src.write_bytes(raw_text.encode("utf-8"))
+
+        _, preview, _ = batch._dispatch([
+            "--workspace", str(self.ws), "--json", "clean-source", "--novel", "ZeroCrlf", "--source", str(src),
+        ])
+        self.assertEqual(preview["removed_lines"], 1)
+        cleaned_out = nd / "SOURCE" / "CORRECTED" / "clean.txt"
+        batch._dispatch([
+            "--workspace", str(self.ws), "--json", "clean-source", "--novel", "ZeroCrlf",
+            "--source", str(src), "--apply", "--plan-sha", preview["plan_sha256"], "--out", str(cleaned_out),
+        ])
+        cleaned_bytes = cleaned_out.read_bytes()
+        expected = "第1章 开篇\r\n第一段正文。\r\n第二段正文。\r\n上架感言\r\n谢谢读者。\r\n第2章 启程\r\n第二章正文。".encode("utf-8")
+        self.assertEqual(cleaned_bytes, expected)
+        self.assertNotIn(b"\r\n\r\n", cleaned_bytes)
+        self.assertFalse(cleaned_bytes.endswith(b"\r\n"))
+
+        batch._dispatch(["--workspace", str(self.ws), "--json", "start", "--novel", "ZeroCrlf", "--range", "1-2"])
+        _, chk, _ = batch._dispatch([
+            "--workspace", str(self.ws), "--json", "check-source", "--novel", "ZeroCrlf", "--batch", "C1_2",
+            "--source", str(cleaned_out), "--build-map",
+        ])
+        self.assertEqual(chk["active_chapters"], [1, 2])
+        self.assertEqual((nd / "batches" / "C1_2" / "SOURCE_CLEAN.txt").read_bytes(), expected)
+
+        # Mark chapter 1 POSTED -> POSTED_CLEAN_GUARD blocks clean-source unless --allow-above-posted-only
+        cmap_path = nd / "CHAPTER_MAP.csv"
+        rows = cm.load_chapter_map(nd)
+        first = next(r for r in rows if r["canonical_chapter"] == "1")
+        first.update(status="ADOPTED_EXTERNAL_POSTED", notes="adopted_external: witness")
+        cmap_path.write_bytes(cm.updated_map(nd, [first])[1])
+        with self.assertRaises(cm.UNTWError) as exc:
+            batch._dispatch([
+                "--workspace", str(self.ws), "--json", "clean-source", "--novel", "ZeroCrlf",
+                "--source", str(src),
+            ])
+        self.assertEqual(exc.exception.code, "POSTED_CLEAN_GUARD")
+
+        _, prev_skip, _ = batch._dispatch([
+            "--workspace", str(self.ws), "--json", "clean-source", "--novel", "ZeroCrlf",
+            "--source", str(src), "--allow-above-posted-only",
+        ])
+        self.assertEqual(prev_skip["skipped_posted_chapters"], [1])
+        self.assertEqual(prev_skip["chapters"], 1)
+
+        # Repeated root path rejected
+        with self.assertRaises(cm.UNTWError):
+            cm.assert_no_junction_escape(Path("novels/ZeroCrlf/SOURCE/ORIGINAL/raw.txt"), nd)
+
+    def test_resume_user_prefs_legacy_and_no_rewrite(self):
+        nd = _init_v2_novel(self.ws, "PrefsBook")
+        batch._dispatch(["--workspace", str(self.ws), "--json", "start", "--novel", "PrefsBook", "--range", "1-1"])
+        prefs_path = self.ws / "user_config" / "USER_PREFERENCES.json"
+        original_payload = {
+            "address_style": "formal",
+            "lang_proficiency": "basic",
+            "unrelated_secret": "do_not_leak",
+        }
+        raw_before = (json.dumps(original_payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        prefs_path.write_bytes(raw_before)
+
+        _, res, _ = batch._dispatch(["--workspace", str(self.ws), "--json", "resume", "--novel", "PrefsBook", "--batch", "C1_1"])
+        self.assertEqual(res["user_prefs"], {"address_style": "formal", "language_proficiency": "basic"})
+        self.assertNotIn("unrelated_secret", res["user_prefs"])
+        self.assertEqual(prefs_path.read_bytes(), raw_before)
+
+        original_payload["language_proficiency"] = None
+        prefs_path.write_bytes(json.dumps(original_payload).encode("utf-8"))
+        _, res2, _ = batch._dispatch(["--workspace", str(self.ws), "--json", "resume", "--novel", "PrefsBook", "--batch", "C1_1"])
+        self.assertEqual(res2["user_prefs"]["language_proficiency"], "basic")
+
+    # --- A2: --proposal main.jsonl --proposal extra.jsonl, discard/merge, Q058/Q011, manual ok, audit remark block ---
+
+    def test_patch_term_multi_proposal_verification_and_manual_ok(self):
+        nd = _init_v2_novel(self.ws, "PropBook")
+        _, manual_res, _ = gp._dispatch([
+            "--workspace", str(self.ws), "term", "--novel", "PropBook",
+            "--add", "--source", "旧城", "--target", "Old City", "--category", "location.general", "--json",
+        ])
+        self.assertTrue(manual_res["written"])
+        existing_cid = manual_res["terms"][0]["canonical_id"]
+        self.assertEqual(manual_res["terms"][0]["gender"], "not_applicable")
+
+        _, generic_res, _ = gp._dispatch([
+            "--workspace", str(self.ws), "term", "--novel", "PropBook",
+            "--add", "--source", "迷雾", "--target", "Mist", "--json",
+        ])
+        self.assertEqual(generic_res["terms"][0]["gender"], "unknown")
+
+        # Block writing audit logs into new remark
+        with self.assertRaises(cm.UNTWError) as exc_audit:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--add", "--source", "暗影", "--target", "Shadow",
+                "--remark", "[QA] PASS 2026-12-26 C1_50", "--json",
+            ])
+        self.assertEqual(exc_audit.exception.code, "AUDIT_LOG_IN_REMARK")
+
+        staging = nd / "batches" / "C1_5" / "staging"
+        main_p = _write_jsonl(staging / "main.jsonl", [
+            {"qa_id": "Q001", "op": "new_term", "source": "林青", "proposed_target": "Lin Qing", "category": "character.name"},
+            {"qa_id": "Q011", "op": "new_term", "source": "星辰剑", "proposed_target": "Starlight Blade", "category": "object.item"},
+            {"qa_id": "Q058", "op": "new_term", "source": "苍穹阁", "proposed_target": "Azure Vault", "category": "location.general"},
+            {"qa_id": "Q090", "op": "new_term", "source": "路人甲", "proposed_target": "Passerby A"},
+        ])
+        extra_p = _write_jsonl(staging / "extra.jsonl", [
+            {"qa_id": "Q001", "op": "adjust_master", "source_variants": ["古城"], "canonical_id": existing_cid, "source": "旧城", "old_target": "Old City", "proposed_target": "Ancient City"},
+            {"qa_id": "Q002", "op": "new_term", "source": "林青儿", "proposed_target": "Lin Qing"},
+        ])
+
+        # 1) Ambiguous qa_id without pack -> rejected
+        amb_patch = _write_jsonl(staging / "amb.jsonl", [
+            {"qa_id": "Q001", "op": "add", "source": "林青", "target": "Lin Qing", "category": "character.name"},
+        ])
+        with self.assertRaises(cm.UNTWError) as exc:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--proposal", str(main_p), "--proposal", str(extra_p), "--patch-file", str(amb_patch), "--json",
+            ])
+        self.assertEqual(exc.exception.code, "PROPOSAL_AMBIGUOUS_QA_ID")
+
+        # 2) Q058 given Q011's near-similar target -> rejected naming both rows!
+        swap_patch = _write_jsonl(staging / "swap.jsonl", [
+            {"pack": "main.jsonl", "qa_id": "Q001", "op": "add", "source": "林青", "target": "Lin Qing", "category": "character.name"},
+            {"pack": "main.jsonl", "qa_id": "Q011", "op": "add", "source": "星辰剑", "target": "Starlight Blade", "category": "object.item"},
+            {"pack": "main.jsonl", "qa_id": "Q058", "op": "add", "source": "苍穹阁", "target": "Starlite Blade", "category": "location.general"},
+            {"pack": "main.jsonl", "qa_id": "Q090", "decision": "discard", "source": "路人甲"},
+            {"pack": "extra.jsonl", "qa_id": "Q001", "op": "update", "canonical_id": existing_cid, "target": "Ancient City"},
+            {"pack": "extra.jsonl", "qa_id": "Q002", "decision": "merge", "source": "林青儿", "merged_into": "Q001"},
+        ])
+        with self.assertRaises(cm.UNTWError) as exc:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--proposal", str(main_p), "--proposal", str(extra_p), "--patch-file", str(swap_patch), "--json",
+            ])
+        self.assertEqual(exc.exception.code, "PROPOSAL_TARGET_MISMATCH")
+        self.assertIn("Q058", str(exc.exception))
+        self.assertIn("Q011", str(exc.exception))
+
+        # 3) Extra pack dropped -> rejected
+        dropped_patch = _write_jsonl(staging / "dropped.jsonl", [
+            {"pack": "main.jsonl", "qa_id": "Q001", "op": "add", "source": "林青", "target": "Lin Qing", "category": "character.name"},
+            {"pack": "main.jsonl", "qa_id": "Q011", "op": "add", "source": "星辰剑", "target": "Starlight Blade", "category": "object.item"},
+            {"pack": "main.jsonl", "qa_id": "Q058", "op": "add", "source": "苍穹阁", "target": "Azure Vault", "category": "location.general"},
+            {"pack": "main.jsonl", "qa_id": "Q090", "decision": "discard", "source": "路人甲"},
+        ])
+        with self.assertRaises(cm.UNTWError) as exc:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--proposal", str(main_p), "--proposal", str(extra_p), "--patch-file", str(dropped_patch), "--json",
+            ])
+        self.assertEqual(exc.exception.code, "DROPPED_PROPOSAL_ITEMS")
+        self.assertIn("extra.jsonl", str(exc.exception))
+
+        # 4) Valid ID format pointing to wrong entity -> rejected
+        wrong_id_p = _write_jsonl(staging / "wrong_id_prop.jsonl", [
+            {"qa_id": "Q700", "op": "adjust_master", "canonical_id": existing_cid, "source": "完全无关", "proposed_target": "Other"},
+        ])
+        wrong_id_patch = _write_jsonl(staging / "wrong_id_patch.jsonl", [
+            {"pack": "wrong_id_prop.jsonl", "qa_id": "Q700", "op": "update", "canonical_id": existing_cid, "target": "Other"},
+        ])
+        with self.assertRaises(cm.UNTWError) as exc:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--proposal", str(wrong_id_p), "--patch-file", str(wrong_id_patch), "--json",
+            ])
+        self.assertEqual(exc.exception.code, "PROPOSAL_MISMATCH")
+
+        # 5) Complete valid multi-proposal patch with discard & merge retained -> succeeds, zero QA metadata in Master!
+        good_patch = _write_jsonl(staging / "good.jsonl", [
+            {"pack": "main.jsonl", "qa_id": "Q001", "op": "add", "source": "林青", "source_variants": ["林青", "阿青", "林青儿"], "target": "Lin Qing", "category": "character.name"},
+            {"pack": "main.jsonl", "qa_id": "Q011", "op": "add", "source": "星辰剑", "target": "Starlight Blade", "category": "object.item"},
+            {"pack": "main.jsonl", "qa_id": "Q058", "op": "add", "source": "苍穹阁", "target": "Azure Vault", "category": "location.general"},
+            {"pack": "main.jsonl", "qa_id": "Q090", "decision": "discard", "source": "路人甲"},
+            {"pack": "extra.jsonl", "qa_id": "Q001", "op": "update", "source_variants": ["古城"], "canonical_id": existing_cid, "target": "Ancient City"},
+            {"pack": "extra.jsonl", "qa_id": "Q002", "decision": "merge", "source": "林青儿", "merged_into": "main.jsonl:Q001"},
+        ])
+        originals = [json.loads(x) for x in good_patch.read_text(encoding="utf-8").splitlines()]
+        master_path = nd / "MASTER_GLOSSARY.json"
+        before = master_path.read_bytes()
+        for bad_ref in ("Q999", "Q001", "extra.jsonl:Q001", "lost_merge", "lost_adjust"):
+            with self.subTest(ref=bad_ref):
+                broken = [dict(x) for x in originals]
+                if bad_ref == "lost_merge":
+                    broken[0]["source_variants"] = ["阿青"]
+                elif bad_ref == "lost_adjust":
+                    broken[-2].pop("source_variants")
+                else:
+                    broken[-1]["merged_into"] = bad_ref
+                bad = _write_jsonl(staging / ("bad_" + bad_ref.replace(":", "_") + ".jsonl"), broken)
+                with self.assertRaises(cm.UNTWError) as lost:
+                    gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "PropBook",
+                                  "--proposal", str(main_p), "--proposal", str(extra_p),
+                                  "--patch-file", str(bad), "--check-only", "--json"])
+                self.assertIn(lost.exception.code, ("INVALID_MERGE_DECISION", "PROPOSAL_MISMATCH"))
+                self.assertEqual(master_path.read_bytes(), before)
+
+        _, ok_res, _ = gp._dispatch([
+            "--workspace", str(self.ws), "term", "--novel", "PropBook",
+            "--proposal", str(main_p), "--proposal", str(extra_p), "--patch-file", str(good_patch), "--json",
+        ])
+        self.assertTrue(ok_res["written"])
+        self.assertEqual(ok_res["proposal_audit"]["proposals_checked"], 6)
+        self.assertEqual(ok_res["proposal_audit"]["applied"], 4)
+        self.assertEqual(len(ok_res["proposal_audit"]["discarded"]), 1)
+        self.assertEqual(len(ok_res["proposal_audit"]["merged"]), 1)
+        saved = cm.read_json_file(nd / "MASTER_GLOSSARY.json")
+        raw_saved = json.dumps(saved, ensure_ascii=False)
+        for forbidden in ("qa_id", "proposal_pack", "merged_into", "discard"):
+            self.assertNotIn(forbidden, raw_saved)
+        lin = next(t for t in saved["terms"] if t["source"] == "林青")
+        self.assertEqual(lin.get("source_variants"), ["阿青", "林青儿"])
+
+        # 6) Near-duplicate target warning
+        _, near_res, _ = gp._dispatch([
+            "--workspace", str(self.ws), "term", "--novel", "PropBook",
+            "--add", "--source", "林庆", "--target", "Lin Qeng", "--category", "character.name", "--json",
+        ])
+        self.assertTrue(any("NEAR_DUPLICATE_TARGET_WARNING" in w for w in near_res["warnings"]))
+
+    def test_patch_relation_endpoints_soft_category_warning_id_view_and_resume_noop(self):
+        nd = _init_v2_novel(self.ws, "RelBook")
+        _, r1, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "RelBook", "--add", "--source", "主角", "--target", "Protagonist", "--category", "character.name", "--json"])
+        _, r2, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "RelBook", "--add", "--source", "铁剑盟", "--target", "Iron Sword League", "--category", "organization.general", "--json"])
+        cid_char = r1["terms"][0]["canonical_id"]
+        cid_org = r2["terms"][0]["canonical_id"]
+
+        staging = nd / "batches" / "C1_5" / "staging"
+        rel1 = {"id": "rel_char_org", "from": {"ids": [cid_char]}, "to": {"ids": [cid_org]}, "from_ch": 1, "through_ch": 10, "call": "Your League", "note": "Formal"}
+        rel2 = {"id": "rel_big", "from": {"ids": [cid_char]}, "to": {"ids": [cid_org]}, "from_ch": 11, "through_ch": None, "call": "Everyone", "note": "x" * 34000}
+        pf = staging / "rels.json"
+        pf.parent.mkdir(parents=True, exist_ok=True)
+        pf.write_text(json.dumps([rel1, rel2], ensure_ascii=False), encoding="utf-8")
+
+        _, omitted, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(pf), "--check-only", "--json"])
+        self.assertTrue(omitted["preview_omitted"])
+        self.assertTrue(any("non-character" in w for w in omitted["warnings"]))
+        self.assertIn(f"{cid_char} · 主角 → Protagonist (character.name)", omitted["relation_views"][0]["from_display"])
+        self.assertIn(f"{cid_org} · 铁剑盟 → Iron Sword League (organization.general)", omitted["relation_views"][0]["to_display"])
+
+        _, by_id, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(pf), "--check-only", "--id", "rel_char_org", "--json"])
+        self.assertFalse(by_id.get("preview_omitted", False))
+        self.assertEqual(len(by_id["preview"]), 1)
+        self.assertEqual(by_id["preview"][0]["id"], "rel_char_org")
+
+        p1 = staging / "rel1.json"
+        p1.write_text(json.dumps([rel1], ensure_ascii=False), encoding="utf-8")
+        _, c1, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(p1), "--json"])
+        self.assertTrue(c1["written"])
+        self.assertEqual(c1["added_ids"], ["rel_char_org"])
+        self.assertNotEqual(c1["before_sha"], c1["after_sha"])
+
+        _, c2, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(pf), "--json"])
+        self.assertTrue(c2["written"])
+        self.assertEqual(c2["unchanged_ids"], ["rel_char_org"])
+        self.assertEqual(c2["added_ids"], ["rel_big"])
+
+        _, c3, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(pf), "--json"])
+        self.assertFalse(c3["written"])
+        self.assertTrue(c3["noop"])
+        self.assertEqual(c3["before_sha"], c3["after_sha"])
+
+    # --- A2: scoped CAST 4096 parity, ruby/boundary matching, compact_term audit stripping, risky_old_hits, single-load caching ---
+
+    def test_migration_annotation_preserves_domain_conditions(self):
+        log = "Migrated from historical milestones: C001_100_APPROVED"
+        original = dict(remark="at school only", usage_note=log+" | at school only")
+        row = tm.compact_term(original)
+        self.assertEqual(row["remark"],"at school only")
+        self.assertFalse(row.get("usage_note"))
+        self.assertIn(log,original["usage_note"])
+        self.assertEqual(tm.compact_term(dict(usage_note=log+" | title only"))["usage_note"],"title only")
+        prefix = "Migrated from historical milestones: C1-C100"
+        audit = prefix + " audited in batch v2.0.1 (ref R8, unchanged across 4 passes, zero collisions detected)"
+        self.assertEqual(tm.reading_note(audit + " | at school only"), "at school only")
+        self.assertIn("at school only", tm.reading_note(prefix + " at school only"))
+
+    def test_cast_4096_parity_pin_narrator_and_compact_term_audit_strip(self):
+        nd = _init_v2_novel(self.ws, "CastBook")
+        terms_list = [
+            {"canonical_id": "C1", "source": "阿雪", "target": "Ah Xue", "category": "character.name", "decision_status": "approved", "locked": True,
+             "remark": "[QA] PASS 2026-12-20 C1_50 | Keep icy tone; Independent QA verified 2026-12-21"},
+            {"canonical_id": "C2", "source": "師父", "target": "Master", "category": "character.name", "decision_status": "approved"},
+            {"canonical_id": "C3", "source": "路人", "target": "Stranger", "category": "character.name", "decision_status": "approved"},
+        ]
+        comp = tm.compact_term(terms_list[0], linked=True)
+        self.assertIn("Keep icy tone", comp["remark"])
+        self.assertIn("CEO_LOCK", comp["remark"])
+        self.assertNotIn("[QA] PASS", comp["remark"])
+        self.assertNotIn("Independent QA verified", comp["remark"])
+
+        edges = [
+            {"id": "active_scene", "from": {"ids": ["C1"]}, "to": {"ids": ["C2"]}, "from_ch": 1, "through_ch": 5, "call": "Master"},
+            {"id": "off_scene", "from": {"ids": ["C1"]}, "to": {"ids": ["C3"]}, "from_ch": 1, "through_ch": 5, "call": "You"},
+            {"id": "narrator_role", "from": {"triggers": ["narrator"]}, "to": {"ids": ["C1"]}, "from_ch": 1, "through_ch": 5, "note": "3rd person"},
+            {"id": "pinned_in_range", "from": {"triggers": ["narrator"]}, "to": {"ids": ["C3"]}, "from_ch": 1, "through_ch": 2, "pin": True, "note": "Keep title"},
+            {"id": "pinned_expired", "from": {"triggers": ["narrator"]}, "to": {"ids": ["C3"]}, "from_ch": 1, "through_ch": 1, "pin": True, "note": "Ch1 only"},
+        ]
+        small_cast = {"schema_version": 1, "novel_id": nd.name, "relations": edges}
+        small_bytes = json.dumps(small_cast, ensure_ascii=False).encode("utf-8")
+        self.assertLess(len(small_bytes), 4096)
+        (nd / "CAST_RELATIONS.json").write_bytes(small_bytes)
+        res_small = [r["id"] for r in tm.relations_for(nd, terms_list, "ed1", [2], text="｜師父《しふ》が言った。", prev_tail="阿雪点头。")]
+
+        big_bytes = small_bytes + b"\n" + b" " * 5000
+        self.assertGreater(len(big_bytes), 4096)
+        (nd / "CAST_RELATIONS.json").write_bytes(big_bytes)
+        res_big = [r["id"] for r in tm.relations_for(nd, terms_list, "ed1", [2], text="｜師父《しふ》が言った。", prev_tail="阿雪点头。")]
+
+        self.assertEqual(res_small, res_big)
+        self.assertEqual(set(res_small), {"active_scene", "narrator_role", "pinned_in_range"})
+        self.assertNotIn("off_scene", res_small)
+        self.assertNotIn("pinned_expired", res_small)
+
+    def test_w2_risky_old_hits_reduce_staging_byte_packs_and_single_load_cast(self):
+        nd = _init_v2_novel(self.ws, "W2Book")
+        master = {
+            "schema_version": 2,
+            "updated_at": "2026-12-26T00:00:00Z",
+            "novel_id": "W2Book",
+            "terms": [
+                {"canonical_id": "T_CLEAN", "source": "灵石", "target": "Spirit Stone", "category": "object.item", "decision_status": "approved", "locked": True},
+                {"canonical_id": "T_SUB", "source": "黑铁", "target": "Black Iron", "category": "object.item", "decision_status": "approved"},
+                {"canonical_id": "T_LONG", "source": "黑铁城", "target": "Black Iron City", "category": "location.general", "decision_status": "approved"},
+                {"canonical_id": "T_VAR", "source": "陈玄", "source_variants": ["老陈"], "target": "Chen Xuan", "category": "character.name", "decision_status": "approved"},
+                {"canonical_id": "T_BRANCH", "source": "青云", "target": "Azure Cloud", "category": "organization.general", "decision_status": "branch_b_watchlist", "usage_note": "Sect name only"},
+                {"canonical_id": "T_CASE", "source": "Helios", "target": "Helios", "category": "character.name", "decision_status": "approved"},
+            ],
+        }
+        cm.atomic_write_json(nd / "MASTER_GLOSSARY.json", master, allowed_root=nd)
+        cast = {
+            "schema_version": 1,
+            "novel_id": "W2Book",
+            "relations": [
+                {"id": "r1", "from": {"ids": ["T_VAR"]}, "to": {"ids": ["T_CASE"]}, "from_ch": 1, "through_ch": None, "call": "Helios"},
+            ],
+        }
+        cm.atomic_write_json(nd / "CAST_RELATIONS.json", cast, allowed_root=nd)
+
+        src_file = nd / "SOURCE" / "ORIGINAL" / "w2.txt"
+        src_file.parent.mkdir(parents=True, exist_ok=True)
+        src_text = (
+            "第1章 开端\n\n"
+            "老陈拿着灵石走进黑铁城，看着青云牌匾，喊了一声HELIOS。\n\n"
+            "第2章 继续\n\n"
+            "黑铁城里灵石很多。\n\n"
+            "第3章 尾声\n\n"
+            "老陈离开了。\n"
+        )
+        src_file.write_bytes(src_text.encode("utf-8"))
+        batch._dispatch(["--workspace", str(self.ws), "--json", "start", "--novel", "W2Book", "--range", "1-3"])
+        batch._dispatch(["--workspace", str(self.ws), "--json", "check-source", "--novel", "W2Book", "--batch", "C1_3", "--source", str(src_file), "--build-map"])
+
+        out_dir = nd / "batches" / "C1_3" / "staging" / "w2_slice"
+        with mock.patch("core.workflow.helpers.terms.load_cast", wraps=tm.load_cast) as spy_cast:
+            _, sl_res, _ = batch._dispatch([
+                "--workspace", str(self.ws), "--json", "slice-window", "--novel", "W2Book", "--batch", "C1_3",
+                "--mode", "w2-source", "--chapters", "1-3", "--out-dir", str(out_dir),
+            ])
+            self.assertEqual(spy_cast.call_count, 1)
+        risky = set(sl_res["risky_old_hits"])
+        self.assertIn("T_SUB", risky)
+        self.assertIn("T_VAR", risky)
+        self.assertIn("T_BRANCH", risky)
+        self.assertIn("T_CASE", risky)
+        self.assertNotIn("T_CLEAN", risky)
+
+        with mock.patch("core.workflow.helpers.terms.load_cast", wraps=tm.load_cast) as spy_w2:
+            _, v_res, _ = integrity._dispatch([
+                "--workspace", str(self.ws), "--json", "verify-w2-delivery", "--novel", "W2Book", "--batch", "C1_3",
+            ])
+            self.assertEqual(v_res["status"], "OK")
+            self.assertEqual(spy_w2.call_count, 1)
+
+        # Single Master load on multi-chapter manual intake-raw0 (U integrity.py W2/language loader)
+        raw0_file = nd / "batches" / "C1_3" / "staging" / "manual_raw0.txt"
+        raw0_file.parent.mkdir(parents=True, exist_ok=True)
+        raw0_file.write_text(
+            "Chapter 1: Beginning\n\n"
+            "Old Chen carried a Spirit Stone into Black Iron City and looked at the Azure Cloud plaque while calling Helios.\n\n"
+            "Chapter 2: Continuing\n\n"
+            "There were many Spirit Stones inside Black Iron City.\n\n"
+            "Chapter 3: Epilogue\n\n"
+            "Old Chen departed quietly.\n",
+            encoding="utf-8",
+        )
+        orig_read_json = integrity.read_json_file
+        master_reads = []
+        def _count_master(p, *a, **kw):
+            if Path(p).name == "MASTER_GLOSSARY.json":
+                master_reads.append(p)
+            return orig_read_json(p, *a, **kw)
+        with mock.patch("core.workflow.helpers.integrity.read_json_file", side_effect=_count_master):
+            _, intake_res, _ = integrity._dispatch([
+                "--workspace", str(self.ws), "--json", "intake-raw0", "--novel", "W2Book", "--batch", "C1_3",
+                "--raw0", str(raw0_file), "--origin", "manual",
+            ])
+        self.assertEqual(intake_res["raw0_origin"], "manual")
+        self.assertEqual(len(master_reads), 1)
+
+        # reduce-staging --emit-2b-packs respects byte budget (~35 KB) & carries related_locked & qa_identity_conflict
+        st = nd / "batches" / "C1_3" / "staging"
+        big_rows = [
+            {"qa_id": f"Q{i:03d}", "op": "new_term", "source": f"灵石脉{i}", "needs_research": True, "context": "文" * 600}
+            for i in range(1, 26)
+        ]
+        big_rows.append({"qa_id": "Q001", "op": "new_term", "source": "冲突词", "needs_research": True})
+        big_rows.extend({"qa_id": q, "source": "龙石", "op": "new_term", "needs_research": True,
+                         "context": "文" * 6000} for q in ("Q058", "Q111"))
+        in_p = _write_jsonl(st / "raw_2a.jsonl", big_rows)
+        out_p = st / "reduced_2a.jsonl"
+        _, red, _ = batch._dispatch([
+            "--workspace", str(self.ws), "--json", "reduce-staging", "--novel", "W2Book", "--batch", "C1_3",
+            "--stage", "w2", "--emit-2b-packs", "--inputs", str(in_p), "--out", str(out_p),
+        ])
+        self.assertGreater(len(red["research_packs"]), 1)
+        self.assertTrue(any("qa_identity_conflict" in x for x in red["resolve_first"]))
+        parts = [g for pack in red["research_packs"] for g in pack if g["root"] == "龙石"]
+        self.assertEqual([g["qa_ids"] for g in parts], [["Q058"], ["Q111"]])
+        first_group = red["research_packs"][0][0]
+        self.assertTrue(any(lk["canonical_id"] == "T_CLEAN" for lk in first_group.get("related_locked", [])))
+
+
+if __name__ == "__main__":
+    unittest.main()

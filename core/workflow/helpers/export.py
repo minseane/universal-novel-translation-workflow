@@ -1439,7 +1439,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                             raise c.UNTWError(c.EXIT_CONFLICT, "EXPORT_FILENAME_COLLISION", f"Template filename {fname!r} collides with Reader output.")
                         _stage_write(
                             fname,
-                            "\n\n".join(x[2] for x in group).encode("utf-8"),
+                            "\n".join(x[2] for x in group).encode("utf-8"),
                             {
                                 "kind": "custom",
                                 "headers": [x[1] for x in group],
@@ -1451,7 +1451,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     fname = f"PUBLISH{ext}"
                     _stage_write(
                         fname,
-                        "\n\n".join(x[2] for x in rendered_list).encode("utf-8"),
+                        "\n".join(x[2] for x in rendered_list).encode("utf-8"),
                         {
                             "kind": "custom",
                             "headers": [x[1] for x in rendered_list],

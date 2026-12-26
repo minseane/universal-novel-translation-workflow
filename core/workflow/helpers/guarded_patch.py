@@ -18,8 +18,8 @@ from typing import Any
 
 from core.workflow.helpers import _common as cm
 from core.workflow.tests import validate_schemas as vs
-from core.workflow.helpers.review import changes, export_warnings
-from core.workflow.helpers.terms import DIMENSIONS, has_unresolved_remark, next_id, set_use, live_glossary, sync_name, validate_master, sparse, overlap
+from core.workflow.helpers.review import changes, export_warnings, patch_signals
+from core.workflow.helpers.terms import DIMENSIONS, has_audit_log_remark, has_unresolved_remark, next_id, set_use, live_glossary, sync_name, validate_master, sparse, overlap
 
 def _split_lines_keep_eol(text: str) -> list[tuple[str, str]]:
     """Split text into [(content_without_eol, eol)] strictly on ASCII CR/LF (matching bytes.splitlines)."""
@@ -320,6 +320,102 @@ def _meanings(term):
             for s in term.get("senses") or [] if isinstance(s,dict) and s.get("meaning")}
 
 
+_PROPOSAL_META_KEYS = frozenset({
+    "qa_id", "pack", "proposal_pack", "proposal_file", "proposal_source", "proposal_row",
+    "decision", "resolution", "merged_into", "merge_into", "discard_reason",
+    "override_target", "override_reason", "old_target", "current_target",
+})
+_NON_WRITE_DECISIONS = frozenset({"discard", "drop", "reject", "merge", "merged", "skip", "keep"})
+_NON_CHAR_CAT_PREFIXES = frozenset({
+    "location", "place", "object", "item", "mechanic", "skill", "lore", "realm", "event",
+    "organization", "faction", "ui", "media", "language", "artifact", "technique",
+})
+_CHARACTER_REL_CAT_PREFIXES = frozenset({"character", "person", "creature", "title", "role"})
+
+
+def _norm_target_key(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", str(text or ""))
+    stripped = "".join(ch for ch in decomposed if not unicodedata.category(ch).startswith("M"))
+    return " ".join(stripped.casefold().split())
+
+
+def _is_near_duplicate_target(a: str, b: str) -> bool:
+    if not a or not b or a == b:
+        return False
+    na, nb = _norm_target_key(a), _norm_target_key(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    if min(len(na), len(nb)) >= 4:
+        return difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio() >= 0.85
+    return False
+
+
+def _load_proposals(workspace, nd, proposal_paths):
+    by_key = {}
+    by_qa = {}
+    pack_aliases = {}
+    for raw_path in proposal_paths or []:
+        path = cm.check_input_path(raw_path, workspace, novel_id=nd.name)
+        if path.suffix.lower() == ".jsonl":
+            rows = [vs.strict_json_loads(line) for line in cm.read_utf8_strict(path).splitlines() if line.strip()]
+        else:
+            loaded = cm.read_json_file(path)
+            rows = loaded if isinstance(loaded, list) else [loaded]
+        check(isinstance(rows, list) and rows and all(isinstance(r, dict) for r in rows),
+              "INVALID_PROPOSAL", f"{path.name}: expected non-empty JSON/JSONL objects")
+        for idx, prop in enumerate(rows, 1):
+            inner = prop.get("term") if isinstance(prop.get("term"), dict) else prop
+            qa_id = str(prop.get("qa_id") or inner.get("qa_id") or "").strip()
+            check(qa_id, "INVALID_PROPOSAL", f"{path.name} row {idx}: missing qa_id")
+            pack = str(prop.get("pack") or prop.get("proposal_pack") or path.name).strip()
+            src = str(inner.get("source") or inner.get("term_source") or inner.get("term_cn")
+                      or prop.get("source") or prop.get("term_source") or prop.get("term_cn") or "").strip()
+            check(src, "INVALID_PROPOSAL", f"{pack} {qa_id}: missing source")
+            key = (pack, qa_id)
+            check(key not in by_key, "PROPOSAL_DUPLICATE_QA_ID", f"Duplicate proposal key {key}")
+            entry = {
+                "pack": pack,
+                "file_name": path.name,
+                "file_stem": path.stem,
+                "row_index": idx,
+                "qa_id": qa_id,
+                "source": src,
+                "canonical_id": str(inner.get("canonical_id") or prop.get("canonical_id") or "").strip() or None,
+                "old_target": inner.get("old_target") or prop.get("old_target") or inner.get("current_target") or prop.get("current_target"),
+                "target": inner.get("target") or inner.get("proposed_target") or inner.get("expected_target")
+                          or prop.get("target") or prop.get("proposed_target") or prop.get("expected_target"),
+                "op": str(prop.get("op") or inner.get("op") or "").strip().lower() or None,
+                "source_variants": inner.get("source_variants", prop.get("source_variants")) or [],
+                "meaning": inner.get("meaning") or prop.get("meaning"),
+                "scope": {k: (inner.get(k) if k in inner else prop.get(k))
+                          for k in (*DIMENSIONS, "from_chapter", "through_chapter")
+                          if (inner.get(k) if k in inner else prop.get(k)) is not None},
+            }
+            by_key[key] = entry
+            by_qa.setdefault(qa_id, []).append(key)
+            for alias in (pack, path.name, path.stem):
+                pack_aliases.setdefault(alias, set()).add(pack)
+    return by_key, by_qa, pack_aliases
+
+
+def _fmt_relation_side(who, by_cid, edge_id):
+    parts = []
+    for cid in who.get("ids", []):
+        t = by_cid.get(cid)
+        if t:
+            parts.append(f"{cid} · {t['source']} → {t['target']} ({t.get('category', '')})")
+        else:
+            parts.append(cid)
+    triggers = [str(x).strip() for x in who.get("triggers", []) if str(x).strip()]
+    if triggers:
+        parts.append("triggers: " + ", ".join(triggers))
+    if not parts and edge_id.casefold().startswith(("narrator_", "narration_")):
+        return "narrator"
+    return "; ".join(parts) or "narrator"
+
+
 def cmd_relation(workspace, args):
     from core.workflow.helpers.batch import _dump_one_record_per_line_json_bytes
     nd = cm.get_novel_dir(workspace,args.novel)
@@ -327,6 +423,7 @@ def cmd_relation(workspace, args):
     rows = payload if isinstance(payload,list) else [payload]
     check(rows and all(isinstance(r,dict) and isinstance(r.get("id"),str) for r in rows)
           and len({r["id"] for r in rows})==len(rows),"INVALID_RELATION","Supply unique relation IDs")
+    filter_ids = set(getattr(args, "filter_ids", None) or [])
     with cm.novel_commit_lock(nd):
         path = cm.assert_no_junction_escape(nd/"CAST_RELATIONS.json",nd)
         master = cm.read_json_file(nd/"MASTER_GLOSSARY.json")
@@ -335,25 +432,66 @@ def cmd_relation(workspace, args):
         doc = cm.read_json_file(path)
         errors = validate_master(workspace,nd,master,cast=doc)
         check(not errors,"INVALID_RELATION",str(errors[:3]))
+        by_cid = {t["canonical_id"]: t for t in master["terms"]}
         by_id = {r["id"]:r for r in doc["relations"]}
-        old = [by_id.get(row["id"]) for row in rows] if args.check_only else None
+        old = [by_id.get(row["id"]) for row in rows]
+        added_ids, updated_ids, unchanged_ids = [], [], []
+        rel_warnings, rel_views = [], []
+        for before, row in zip(old, rows):
+            if before is None:
+                status = "add"
+                added_ids.append(row["id"])
+            elif before == row:
+                status = "unchanged"
+                unchanged_ids.append(row["id"])
+            else:
+                status = "update"
+                updated_ids.append(row["id"])
+            from_disp = _fmt_relation_side(row["from"], by_cid, row["id"])
+            to_disp = _fmt_relation_side(row["to"], by_cid, row["id"])
+            milestone = f"C{row['from_ch']}–{row.get('through_ch') or '∞'}"
+            if row.get("edition_id"):
+                milestone += f" ({row['edition_id']})"
+            rel_views.append(dict(id=row["id"], status=status, from_display=from_disp, to_display=to_disp,
+                                  direction=f"{from_disp} → {to_disp}", milestone=milestone))
+            for side in ("from", "to"):
+                for cid in row[side].get("ids", []):
+                    t = by_cid.get(cid)
+                    if not t:
+                        continue
+                    cat_raw = str(t.get("category") or "")
+                    cat_prefix = cat_raw.strip().lower().removeprefix("entity.").split(".", 1)[0]
+                    if cat_prefix and cat_prefix not in _CHARACTER_REL_CAT_PREFIXES:
+                        rel_warnings.append(
+                            f"{row['id']} ({side}): {cid} · {t['source']} → {t['target']} ({cat_raw}) "
+                            "is non-character; verify scene (organizations/personified objects allowed)"
+                        )
+        noop = not added_ids and not updated_ids
         by_id.update((r["id"],r) for r in rows)
         doc["relations"] = list(by_id.values())
         errors = validate_master(workspace,nd,master,cast=doc)
         check(not errors,"INVALID_RELATION",str(errors[:3]))
         data = _dump_one_record_per_line_json_bytes(doc)
-        if not args.check_only:
+        if not args.check_only and not noop:
             cm.commit_files(nd,nd/"history",operation="relation",targets=[(path,data)],expected_before={path:sha})
             check(cm.read_bytes_strict(path)==data,"READBACK_FAILED",str(path))
-        result = dict(written=not args.check_only, ids=[r["id"] for r in rows],
-                      before_sha=sha, after_sha=cm.sha256_bytes(data))
+        result = dict(written=(not args.check_only and not noop), noop=noop, ids=[r["id"] for r in rows],
+                      added_ids=added_ids, updated_ids=updated_ids, unchanged_ids=unchanged_ids,
+                      warnings=list(dict.fromkeys(rel_warnings)), warning_count=len(set(rel_warnings)),
+                      before_sha=sha, after_sha=sha if noop else cm.sha256_bytes(data))
         if args.check_only:
-            result["preview"] = [dict(id=row["id"], before=before, after=row)
-                                 for before, row in zip(old, rows)]
-            rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
-            if len(rendered.replace("\n", os.linesep).encode("utf-8")) > 32 * 1024:
-                del result["preview"]
-                result.update(preview_omitted=True, preview_count=len(rows))
+            full_preview = [dict(id=row["id"], before=before, after=row)
+                            for before, row in zip(old, rows)]
+            if filter_ids:
+                result["preview"] = [p for p in full_preview if p["id"] in filter_ids]
+                result["relation_views"] = [v for v in rel_views if v["id"] in filter_ids]
+            else:
+                result["preview"] = full_preview
+                result["relation_views"] = rel_views
+                rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+                if len(rendered.replace("\n", os.linesep).encode("utf-8")) > 32 * 1024:
+                    del result["preview"]
+                    result.update(preview_omitted=True, preview_count=len(rows))
         return result
 
 
@@ -365,6 +503,8 @@ def cmd_term(workspace, args):
         check(args.update and not (args.patch_file or args.stdin or args.source_variants or args.replace_source_variants)
               and all(getattr(args,k,None) is None for k in (*DIMENSIONS,"from_chapter","through_chapter")),
               "INVALID_TERMS", "Clear aliases only on a single unscoped --update without other alias flags")
+    proposal_paths = getattr(args, "proposal", None) or []
+    proposals, proposals_by_qa, pack_aliases = _load_proposals(workspace, nd, proposal_paths) if proposal_paths else ({}, {}, {})
     payload = read_input(args,workspace,nd)
     if payload is None:
         payload = {k:v for k,v in vars(args).items() if k in (
@@ -384,6 +524,7 @@ def cmd_term(workspace, args):
         terms = doc["terms"]
         profile = cm.load_novel_profile(workspace,nd)
         changed, warnings, renamed = [], [], {}
+        accounted, discarded_items, merged_items, skipped_items = {}, [], [], []
         owners = {}
         for t in terms:
             for name in [t["source"], *t.get("source_variants",[])]:
@@ -391,14 +532,74 @@ def cmd_term(workspace, args):
         for number,item in enumerate(rows,1):
             check(isinstance(item.get("term",item),dict),"INVALID_TERMS",f"Row {number}")
             row = item.get("term",item).copy()
+            qa_id = str(item.get("qa_id") or row.get("qa_id") or "").strip() or None
+            pack_ref = str(item.get("pack") or item.get("proposal_pack") or row.get("pack") or row.get("proposal_pack") or "").strip() or None
+            decision = str(item.get("decision") or item.get("resolution") or row.get("decision") or row.get("resolution") or "").strip().lower()
+            merged_into = item.get("merged_into") or item.get("merge_into") or row.get("merged_into") or row.get("merge_into")
+            override_target = bool(item.get("override_target") or row.get("override_target") or item.get("override_reason") or row.get("override_reason"))
+            expected_old_target = item.get("old_target") or item.get("current_target") or row.get("old_target") or row.get("current_target")
+            for mk in _PROPOSAL_META_KEYS:
+                row.pop(mk, None)
+            prop = None
+            prop_key = None
+            if proposals:
+                check(qa_id, "PROPOSAL_MISMATCH", f"Row {number}: missing qa_id required by --proposal")
+                if pack_ref:
+                    cand_packs = pack_aliases.get(pack_ref, {pack_ref})
+                    found_keys = [(p, qa_id) for p in cand_packs if (p, qa_id) in proposals]
+                    check(len(found_keys) == 1, "PROPOSAL_MISMATCH",
+                          f"Row {number}: ({pack_ref}, {qa_id}) not found in proposals; available for {qa_id}: {proposals_by_qa.get(qa_id, [])}")
+                    prop_key = found_keys[0]
+                else:
+                    found_keys = proposals_by_qa.get(qa_id, [])
+                    check(bool(found_keys), "PROPOSAL_MISMATCH",
+                          f"Row {number}: qa_id {qa_id!r} not found in any --proposal file")
+                    check(len(found_keys) == 1, "PROPOSAL_AMBIGUOUS_QA_ID",
+                          f"Row {number}: qa_id {qa_id!r} exists in multiple proposal packs {[proposals[k] for k in found_keys]}; specify 'pack'")
+                    prop_key = found_keys[0]
+                prop = proposals[prop_key]
+            raw_op = str(item.get("op") or row.get("op") or "").strip().lower()
+            if raw_op in _NON_WRITE_DECISIONS or decision in _NON_WRITE_DECISIONS:
+                disp = decision or raw_op
+                patch_src = str(row.get("source") or item.get("source") or "").strip() or None
+                patch_cid = str(row.get("canonical_id") or item.get("canonical_id") or "").strip() or None
+                if prop is not None:
+                    if patch_src and patch_src != prop["source"]:
+                        check(False, "PROPOSAL_MISMATCH",
+                              f"Row {number}: source mismatch on {disp} — proposal={prop} vs patch={dict(qa_id=qa_id, pack=pack_ref, source=patch_src)}")
+                    if prop["canonical_id"] and patch_cid and patch_cid != prop["canonical_id"]:
+                        check(False, "PROPOSAL_MISMATCH",
+                              f"Row {number}: canonical_id mismatch on {disp} — proposal={prop} vs patch={dict(qa_id=qa_id, canonical_id=patch_cid)}")
+                record = dict(pack=prop["pack"] if prop else pack_ref, qa_id=qa_id,
+                              source=patch_src or (prop["source"] if prop else None), decision=disp)
+                if disp in ("merge", "merged"):
+                    target_ref = merged_into or patch_cid or row.get("target")
+                    check(bool(target_ref), "INVALID_MERGE_DECISION", f"Row {number} ({qa_id}): merge decision requires merged_into")
+                    record["merged_into"] = target_ref
+                    merged_items.append(record)
+                elif disp in ("discard", "drop", "reject"):
+                    discarded_items.append(record)
+                else:
+                    skipped_items.append(record)
+                if prop_key is not None:
+                    accounted[prop_key] = record
+                continue
             flags = (item.get("needs_research", False), row.pop("needs_research", False))
             check(all(type(v) is bool for v in flags), "INVALID_TERMS", f"Row {number}: needs_research must be boolean")
             for k in ("owner","authority_tier","target_lock","version","occurrences_by_batch","change_history"):
                 row.pop(k,None)
+            explicit_gender = "gender" in row and row.get("gender") is not None
+            if "remark" in row and row.get("remark") is not None:
+                check(not has_audit_log_remark(row["remark"]), "AUDIT_LOG_IN_REMARK",
+                      f"Row {number}: do not write QA/audit log stamps into Master remark")
             op = row.pop("op", "add" if args.add else "update" if args.update else None)
             op = item.get("op") or op
             if op == "upsert" and args.add:
                 op = "add"
+            if op == "new_term":
+                op = "add"
+            elif op in ("adjust_master", "master_adjustment"):
+                op = "update"
             replace = item.get("replace_source_variants",row.pop("replace_source_variants",False))
             check(type(replace) is bool,"INVALID_TERMS","Expected boolean replace_source_variants")
             if replace:
@@ -414,6 +615,36 @@ def cmd_term(workspace, args):
             scope = {k:row.pop(k) for k in (*DIMENSIONS,"from_chapter","through_chapter") if k in row}
             if scope.get("edition_id"):
                 check(scope["edition_id"] in {ed["edition_id"] for ed in profile["editions"]},"UNKNOWN_EDITION",scope["edition_id"])
+            if prop is not None:
+                if source is not None and source != prop["source"]:
+                    check(False, "PROPOSAL_MISMATCH",
+                          f"Row {number}: source mismatch — proposal=({prop['pack']}, {prop['qa_id']}, source={prop['source']!r}, target={prop['target']!r}) vs patch=(source={source!r}, target={proposed_target!r})")
+                if prop["canonical_id"] and key and key != prop["canonical_id"]:
+                    check(False, "PROPOSAL_MISMATCH",
+                          f"Row {number}: canonical_id mismatch — proposal=({prop['pack']}, {prop['qa_id']}, id={prop['canonical_id']!r}) vs patch=(id={key!r})")
+                if prop["op"] in ("new_term", "add") and op != "add":
+                    check(False, "PROPOSAL_OP_MISMATCH",
+                          f"Row {number}: op mismatch — proposal=({prop['pack']}, {prop['qa_id']}, op={prop['op']!r}) vs patch=(op={op!r})")
+                if prop["op"] in ("adjust_master", "master_adjustment", "update") and op != "update":
+                    check(False, "PROPOSAL_OP_MISMATCH",
+                          f"Row {number}: op mismatch — proposal=({prop['pack']}, {prop['qa_id']}, op={prop['op']!r}) vs patch=(op={op!r})")
+                for sk, sv in prop["scope"].items():
+                    pv = scope.get(sk)
+                    if pv is None and isinstance(row.get("uses"), list) and len(row["uses"]) == 1:
+                        pv = row["uses"][0].get(sk)
+                    check(pv == sv, "PROPOSAL_SCOPE_MISMATCH",
+                          f"Row {number}: scope {sk!r} mismatch — proposal=({prop['pack']}, {prop['qa_id']}, {sk}={sv!r}) vs patch=({sk}={pv!r})")
+                if prop["target"] and proposed_target and proposed_target != prop["target"] and not override_target:
+                    resembles = [
+                        (opk, other["source"], other["target"])
+                        for opk, other in proposals.items()
+                        if opk != prop_key and other["target"] and (
+                            other["target"] == proposed_target or _is_near_duplicate_target(other["target"], proposed_target)
+                        )
+                    ]
+                    extra = f" (matches/resembles other proposal {resembles[:2]})" if resembles else ""
+                    check(False, "PROPOSAL_TARGET_MISMATCH",
+                          f"Row {number}: target mismatch{extra} — proposal=({prop['pack']}, {prop['qa_id']}, source={prop['source']!r}, target={prop['target']!r}) vs patch=(source={source or prop['source']!r}, target={proposed_target!r})")
             if op=="add":
                 if scope and v2:
                     check("uses" not in row and row.get("target"),"INVALID_SCOPE","Supply one interval or uses")
@@ -440,6 +671,16 @@ def cmd_term(workspace, args):
                            or term.get("target_lock")=="ceo_lock"),"LOCKED_TERM",term["canonical_id"])
                 if key and source:
                     check(source in [term["source"],*term.get("source_variants",[])],"SOURCE_MISMATCH",source)
+                if prop is not None:
+                    check(prop["source"] in [term["source"], *term.get("source_variants", [])], "PROPOSAL_MISMATCH",
+                          f"Row {number}: ID {term['canonical_id']!r} belongs to {term['source']!r}, not proposal ({prop['pack']}, {prop['qa_id']}, source={prop['source']!r})")
+                    if prop["canonical_id"]:
+                        check(term["canonical_id"] == prop["canonical_id"], "PROPOSAL_MISMATCH",
+                              f"Row {number}: resolved ID {term['canonical_id']!r} != proposal ID {prop['canonical_id']!r}")
+                check_old = expected_old_target or (prop["old_target"] if prop is not None else None)
+                if check_old is not None:
+                    check(term.get("target") == check_old, "OLD_TARGET_MISMATCH",
+                          f"Row {number} ({term['canonical_id']}): current target {term.get('target')!r} != expected old_target {check_old!r}")
                 if scope:
                     check(set(row)=={"target"} or v2 and set(row)=={"target","usage_note"},
                           "SCOPED_TARGET","Supply the scoped target and optionally its v2 usage_note")
@@ -455,12 +696,17 @@ def cmd_term(workspace, args):
                 row["category"]="location.general"
             elif row.get("category")=="character":
                 row["category"]="character.name"
+            if op=="add" and not explicit_gender:
+                cat_eff = str(row.get("category") or term.get("category") or "").strip().lower()
+                cat_prefix = cat_eff.removeprefix("entity.").split(".", 1)[0]
+                if cat_eff not in ("entity.term", "term.general") and cat_prefix in _NON_CHAR_CAT_PREFIXES:
+                    row["gender"] = "not_applicable"
             cid = term["canonical_id"]
             previous = term.get("target")
             if op=="update" and "source_variants" in row and not replace:
                 row["source_variants"] = list(dict.fromkeys([*term.get("source_variants",[]),*variants]))
             if "source_variants" in row:
-                row["source_variants"] = [v for v in row["source_variants"] if v != term["source"]]
+                row["source_variants"] = list(dict.fromkeys(v for v in row["source_variants"] if v != term["source"]))
             if replace:
                 for alias in term.get("source_variants",[]):
                     if alias not in variants and alias != term["source"]:
@@ -483,6 +729,14 @@ def cmd_term(workspace, args):
                 touched = "remark" in row or "decision_status" in row or uses_changed or previous != term.get("target")
                 if touched and has_unresolved_remark(term.get("remark")):
                     warnings.append(f"{cid}: check possible open research in remark")
+                rem_txt = str(term.get("remark") or "")
+                if touched and rem_txt:
+                    if re.search(r"\b(?:deprecated|do not use|không dùng nữa|đã bỏ)\b", rem_txt, re.I):
+                        warnings.append(f"{cid}: check conflicting remark vs approved status")
+                    for dep in term.get("deprecated_targets") or []:
+                        dep_str = dep.get("stale_target") if isinstance(dep, dict) else dep
+                        if isinstance(dep_str, str) and dep_str.strip() and dep_str in rem_txt:
+                            warnings.append(f"{cid}: remark still mentions deprecated target {dep_str!r}")
             if proposed_target is not None and re.search(
                     r"[(（][^()（）]*(?:\bnick(?:name)?\b|source typo|biệt danh|tinh hồn|ghi chú|fan name)[^()（）]*[)）]",
                     str(proposed_target), re.I):
@@ -495,6 +749,36 @@ def cmd_term(workspace, args):
                 warnings.append(f"{cid}: check alternatives in target")
             check(isinstance(term.get("target"),str) and term["target"].strip(),"EMPTY_TARGET","Research before approval")
             changed.append(term["canonical_id"])
+            if prop_key is not None:
+                accounted[prop_key] = dict(pack=prop["pack"], qa_id=prop["qa_id"], source=term["source"],
+                                           canonical_id=cid, target=term["target"], decision="applied")
+        if proposals:
+            dropped = [proposals[k] for k in proposals if k not in accounted]
+            check(not dropped, "DROPPED_PROPOSAL_ITEMS",
+                  f"Unaccounted proposal item(s): {[(d['pack'], d['qa_id'], d['source']) for d in dropped]}")
+            # Check the final state, including changes from later rows and cross-pack merges.
+            by_id = {t["canonical_id"]: t for t in terms}
+            for key, result in accounted.items():
+                decision = result["decision"]
+                if decision not in ("applied", "merge", "merged"):
+                    continue
+                cid = result.get("canonical_id")
+                if decision != "applied":
+                    ref = str(result["merged_into"]).strip()
+                    pack, sep, qid = ref.rpartition(":")
+                    keys = [(pack, qid)] if sep else proposals_by_qa.get(ref, [])
+                    ids = [accounted.get(k, {}).get("canonical_id") for k in keys]
+                    if ref in by_id:
+                        ids.append(ref)
+                    check(len(ids) == 1 and ids[0] in by_id, "INVALID_MERGE_DECISION",
+                          f"{key}: use an existing canonical_id or a unique applied pack:qa_id for {ref}")
+                    cid = ids[0]
+                dest = by_id[cid]
+                declared = proposals[key]["source_variants"]
+                check(isinstance(declared, list) and all(isinstance(x, str) for x in declared),
+                      "INVALID_PROPOSAL", f"{key}: source_variants must be a list of strings")
+                missing = {proposals[key]["source"], *declared} - {dest["source"], *dest.get("source_variants", [])}
+                check(not missing, "PROPOSAL_MISMATCH", f"{key}: missing source forms on {cid}: {sorted(missing)}")
         check(len({t["canonical_id"] for t in terms})==len(terms),"DUPLICATE_ID",str(path))
         doc["updated_at"]=cm.utc_now_iso()
         errors = validate_master(workspace,nd,doc)
@@ -505,19 +789,23 @@ def cmd_term(workspace, args):
             stored = dict(doc,terms=[sparse(t) for t in terms])
             current = set(changed)
             groups = {}
-            for t in terms:
-                if t["decision_status"]!="deprecated":
-                    groups.setdefault(t["target"],[]).append(t)
-            for t in terms:
+            active_list = [t for t in terms if t["decision_status"]!="deprecated"]
+            for t in active_list:
+                groups.setdefault(t["target"],[]).append(t)
+            for t in active_list:
                 cid = t["canonical_id"]
-                if cid in current and t["decision_status"]!="deprecated":
+                if cid in current:
                     for other in groups[t["target"]]:
                         if other is not t and overlap(t,other):
                             warnings.append(f"DUPLICATE_TARGET_WARNING {cid} / {other['canonical_id']}")
+                    for other in active_list:
+                        if other is not t and other["target"] != t["target"] and overlap(t, other) and _is_near_duplicate_target(t["target"], other["target"]):
+                            warnings.append(f"NEAR_DUPLICATE_TARGET_WARNING {cid} ({t['target']}) / {other['canonical_id']} ({other['target']})")
             data = _dump_one_record_per_line_json_bytes(stored)
         else:
             data = cm.dump_json_bytes(doc)
-        if not args.check_only:
+        did_write = bool(changed) and not args.check_only
+        if did_write:
             cm.commit_files(nd,nd/"history",operation="term",targets=[(path,data)],expected_before={path:sha})
             check(cm.read_json_file(path)==stored,"READBACK_FAILED",str(path))
         related = _find_related_compound_review_candidates(terms,{t["source"] for t in terms if t["canonical_id"] in changed})
@@ -529,7 +817,18 @@ def cmd_term(workspace, args):
                     fields.append("decision_status")
                 if fields:
                     warnings.append(f"{cid} → {t['canonical_id']} {t['source']}: check {', '.join(fields)}")
-        return dict(warning_count=len(set(warnings)),changed_count=len(set(changed)),related_count=len(related),warnings=list(dict.fromkeys(warnings)),written=not args.check_only,related=related,terms=[t for t in terms if t["canonical_id"] in changed])
+        out = dict(warning_count=len(set(warnings)),changed_count=len(set(changed)),related_count=len(related),
+                   warnings=list(dict.fromkeys(warnings)),written=did_write,related=related,
+                   terms=[t for t in terms if t["canonical_id"] in changed])
+        if proposals:
+            out["proposal_audit"] = dict(
+                proposals_checked=len(proposals),
+                applied=len([v for v in accounted.values() if v.get("decision") == "applied"]),
+                discarded=discarded_items,
+                merged=merged_items,
+                skipped=skipped_items,
+            )
+        return out
 
 
 def _check_detached_out_path(out_path: Path, reader_path: Path, workspace: Path, nd: Path | None) -> Path:
@@ -634,8 +933,10 @@ def cmd_apply_reader(workspace,args):
                 files.setdefault(path,set()).add(num)
         check(not args.out or args.reader,"INVALID_OUTPUT","Use --out only with --reader")
         expected,targets,changeset = {},[],[]
+        signals,remaining = [],[]
         changed_readers = {}
         for path,scope in files.items():
+            offset = len(changeset)
             data=cm.read_bytes_strict(path)
             expected[path]=cm.sha256_bytes(data)
             check(patch.get("expected_before_sha",expected[path])==expected[path],"BEFORE_SHA_MISMATCH",str(path))
@@ -674,6 +975,10 @@ def cmd_apply_reader(workspace,args):
                     changeset.extend(changes(old,after[num]))
                     if not (args.draft or args.reader or args.check_only):
                         changed_readers.setdefault(path.parent, set()).add(num)
+            if len(changeset)>offset:
+                warnings,hits = patch_signals(changeset[offset:],after)
+                signals.extend(warnings)
+                remaining.extend(hits)
             if args.reader:
                 path=out
                 check(not path.exists(),"OUTPUT_EXISTS",str(path))
@@ -690,6 +995,7 @@ def cmd_apply_reader(workspace,args):
                 check(cm.read_bytes_strict(path)==result,"READBACK_FAILED",str(path))
         return dict(after_sha=cm.sha256_bytes(result) if len(files)==1 else None,draft=bool(args.draft),changes=len(changeset),affected_chapters=sorted({e["chapter_id"] for e in changeset}),
                     outputs=[str(p) for p,_ in targets],written=bool(targets and not args.check_only),
+                    patch_signals=signals, batch_remaining_hits=remaining,
                     preview=changeset if args.check_only else [], **export_warnings(nd, changed_readers))
 
 
@@ -707,8 +1013,10 @@ def build_parser():
             sp.add_argument("--patch-file",help="Approved JSON/JSONL. term: new_term → add, adjust_master → update. Use source, target, category and gender. Aliases merge unless replace_source_variants is true.")
             sp.add_argument("--stdin",action="store_true",help="UTF-8 JSON object or list")
         if name=="relation":
+            sp.add_argument("--id",dest="filter_ids",action="append",default=[],help="Inspect specific relation ID(s) in full during --check-only preview")
             continue
         if name=="term":
+            sp.add_argument("--proposal",action="append",default=[],help="Source proposal JSON/JSONL file(s) to cross-check (pack, qa_id, source) against the patch")
             op=sp.add_mutually_exclusive_group()
             op.add_argument("--add",action="store_true")
             op.add_argument("--update",action="store_true")

@@ -104,7 +104,7 @@ def _print_help() -> None:
     try:
         from core import __version__ as _ver
     except Exception:
-        _ver = "2.0.3"
+        _ver = "2.1.0"
     sys.stdout.write(
         f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
@@ -117,7 +117,7 @@ def _print_help() -> None:
         "  export     W5 multi-format & EPUB 3 export\n"
         "  radar      Deterministic Layer-1 multilang radar & Layer-3 family sweep\n"
         "  crawl      Optional pluggable crawler / pull adapter (--source hako|doctor; resume, offline --rebuild)\n"
-        "  publish    Optional pluggable publisher adapter (--target hako doctor|sync|export-bundle|plan-delete)\n"
+        "  publish    Fast Hako (map | push | edit | admin; optional Playwright)\n"
         "  hydrate    Verify an external manifest and extract Core into a clean folder\n"
         "  diagnose   Read-only workspace, Python, helper-import, WAL/lock & upgrade health check (0 writes)\n"
         "  lint       Run harness integrity & leak sensor (tools/lint_harness.py)\n"
@@ -322,13 +322,22 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
                     master = store.read_json_file(store.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json",nd))
                     if master.get("schema_version")==1 and master.get("novel_id")==nd.name:
                         profile = store.read_json_file(store.assert_no_junction_escape(nd/"NOVEL_PROFILE.json",nd))
-                        legacy.append(profile.get("display_title") or nd.name)
+                        if not isinstance(profile, dict) or profile.get("lifecycle_status") not in ("completed", "archived"):
+                            legacy.append((profile.get("display_title") if isinstance(profile, dict) else None) or nd.name)
                 except (OSError, ValueError, AttributeError, store.UNTWError):
                     issues.append(f"CHECK_NOVEL_AUTHORITY:{nd.name}")
                 novels_report.append({
                     "novel_id": nd.name,
                     "pending_wal_intents": None if wal_unverified else len(wal_intents),
                 })
+
+    pending_upgrades = {"legacy_master_novels": [], "legacy_config": [], "suggested_action": None}
+    if ws_valid and ws_root is not None:
+        try:
+            from core.workflow.helpers import integrity as _integ
+            pending_upgrades = _integ._scan_pending_upgrades(ws_root, novel_filter=novel_filter)
+        except Exception:
+            pass
 
     status = "OK" if not issues else ("ERROR" if (not py_supported or not ws_valid or any(v != "ok" for v in helper_imports.values())) else "WARN")
     payload = {
@@ -346,6 +355,7 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
         "helper_imports": helper_imports,
         "novels": novels_report,
         "legacy_novels": legacy,
+        "pending_upgrades": pending_upgrades,
         "issues": issues,
         "recommended_next_steps": next_steps,
     }

@@ -183,12 +183,15 @@ class ReleaseChecks(unittest.TestCase):
             self.assertEqual(list(cm.work_members(d)),[d/"Thumbs.db"])
         root=Path(__file__).resolve().parents[3]
         rules=(root/"AGENTS.md").read_text(encoding="utf8")
-        for key in ("429","inherit","open_questions","uncertain_items","/compact"):
+        for key in ("429","mid-tier","Zero-Shell","--delta-from","open_questions","uncertain_items","/compact"):
             self.assertIn(key,rules)
+        for retired in ("subagents/qa/","export-bundle","verify-bundle"):
+            self.assertNotIn(retired,rules)
         self.assertIn("w4-native",(Path(batch.__file__).parents[1]/"stages/W4_READER_QA.md").read_text(encoding="utf8"))
         guide=(root/"docs/GEMINI_TASK_USER_SKILL.md").read_text(encoding="utf8")
-        for key in ("_drive_superseded","application/octet-stream","hydrate --zip","export-bundle"):
+        for key in ("_drive_superseded","application/octet-stream","hydrate --zip","w5-export","--delta-from","Zero-Shell"):
             self.assertIn(key,guide)
+        self.assertNotIn("export-bundle",guide)
 
     def test_crawl_range_via_parser(self):
         plan=NS(all_chapters=lambda:[NS(chapter_id=str(n),global_index=n) for n in (1,2,3,4)])
@@ -198,64 +201,27 @@ class ReleaseChecks(unittest.TestCase):
             _,rows,_=crawler._dispatch(["hako","--range","2-3"])
         self.assertEqual([x.global_index for x in rows],[2,3])
 
-    def test_verified_create_and_exact_markup(self):
+    def test_same_created_html(self):
         self.assertTrue(h._same_created_html('<p class="x" id="1">','<p class="x">'))
         self.assertFalse(h._same_created_html('<p class="x" id="1">','<p class="y">'))
         self.assertFalse(h._same_created_html('<p id="1">','<p id="2">'))
         self.assertTrue(h._same_created_html('<p id="1">','<p id="1">'))
-        before=dict(books=["1"],chapters={"1":[]},titles={"1":"Book"})
-        after=dict(before,chapters={"1":["51"]})
-        job=dict(op="create",site="https://example.com",book="1",series="8",chapter_num=2,title="Title")
-        fields=dict(title="Title",content="<p>Hi</p>")
-        observed=dict(row=dict(fields,complete="1",content='<p id="81">Hi</p>'),notes=[])
-        with patch.object(h,"_admin_snapshot",return_value=(after,None)),patch.object(h,"_admin_editor",return_value=(observed,None)):
-            def verify():
-                return h._verify_admin(None,job,before,None,dict(fields=fields,before=None),"/action/chapter/51/edit")[2]
-            result=verify()
-            observed["row"]["content"]='<p id="81"><i>Hi</i></p>'
-            with self.assertRaises(h.HakoPublishError):
-                verify()
-        for status in ("deleted","pending_request","unknown_submit","remote_verified"):
-            ledger=dict(chapters={"2":dict(sync_status=status,chapter_id="40",remote_notes=["old"])})
-            h._finish_admin(ledger,dict(results=[]),job,None,after,result.copy())
-            row=ledger["chapters"]["2"]
-            if status=="deleted":
-                self.assertEqual(row["chapter_id"],"51")
-                self.assertTrue(row["url"].endswith("/truyen/8/c51"))
-                self.assertNotIn("remote_notes",row)
-            else:
-                self.assertEqual(row["chapter_id"],"40")
-        req=dict(op="delete",ids=["51","52"],expected_order=["51","52","53"])
-        run=dict(results=[dict(id="51",status="DELETED"),dict(id="52",status="PENDING_REQUEST")])
-        self.assertEqual(h._remaining(req,run)["expected_order"],["52","53"])
-        self.assertEqual(len(req["expected_order"]),3)
-
-    def test_edition_and_multi_delete_scope(self):
-        with tempfile.TemporaryDirectory() as td:
-            d=Path(td).resolve()
-            b=d/"batches"/"B"
-            b.mkdir(parents=True)
-            (b/"BATCH_STATE.json").write_text('{"edition_id":"b"}')
-            with patch.object(cm,"load_novel_profile",return_value=dict(editions=[dict(edition_id=k) for k in "ab"])):
-                self.assertEqual(h._bundle_edition(d,d,"B",None),"b")
-                with self.assertRaises(h.HakoPublishError):
-                    h._bundle_edition(d,d,None,None)
-                with self.assertRaises(h.HakoPublishError):
-                    h._bundle_edition(d,d,"B","a")
-        job=dict(op="delete",ids=["1","2"],expected_order=["1","2","3"])
-        pending=dict(results=[dict(status="PENDING_REQUEST",id="1")])
-        self.assertEqual(h._remaining(job,pending)["expected_order"],job["expected_order"])
 
     def test_preferences_and_lane_priority(self):
         with tempfile.TemporaryDirectory() as td:
             d=Path(td).resolve()
             (d/"user_config").mkdir()
-            (d/"user_config"/"USER_PREFERENCES.json").write_text('{"default_w3_lane":"agent_direct"}')
-            self.assertEqual(cm.lane_defaults(d,"A",None,None,{},"external_adapter"),("agent_direct","agent_direct"))
-            self.assertEqual(cm.lane_defaults(d,"A",None,None,dict(default_w3_lane="external_adapter"),"agent_direct")[0],"external_adapter")
-            self.assertEqual(cm.lane_defaults(d,"A","agent_direct",None,dict(default_w3_lane="external_adapter"),"external_adapter")[0],"agent_direct")
+            (d/"user_config"/"USER_PREFERENCES.json").write_text(
+                '{"default_w3_lane":"external_adapter","address_style":"friendly","lang_proficiency":{"zh":"basic"}}',
+                encoding="utf-8",
+            )
+            self.assertFalse(hasattr(cm, "lane_defaults"))
+            prefs = batch._resume_prefs(d)
+            self.assertEqual(prefs.get("address_style"), "friendly")
+            self.assertEqual(prefs.get("language_proficiency"), {"zh": "basic"})
+            self.assertNotIn("default_w3_lane", prefs)
 
-    def test_lock_and_mirror(self):
+    def test_profile_lock(self):
         with tempfile.TemporaryDirectory() as td:
             args=NS(subcommand="inspect",series="1")
             with h._profile_lock(td,args):
@@ -265,25 +231,13 @@ class ReleaseChecks(unittest.TestCase):
                 self.assertEqual(exc.exception.code,"HAKO_BUSY")
             with h._profile_lock(td,args):
                 pass
-        a,b=["https://"+x for x in sorted(h.ALLOWED_HAKO_HOSTS)[:2]]
-        req=dict(site=a,series="8",url=a+"/truyen/8-book/c1?x=2")
-        self.assertEqual(h._preview_site(req,b)["url"],b+"/truyen/8-book/c1?x=2")
-        self.assertEqual(req["site"],a)
-        self.assertEqual(h._preview_site(dict(req,site=b),b)["url"],b+"/truyen/8-book/c1?x=2")
-        with self.assertRaises(h.HakoPublishError):
-            h._preview_site(dict(req,id="10"),b)
-        with self.assertRaises(h.HakoPublishError):
-            h._preview_site(dict(req,series="80"),b)
 
-    def test_empty_book_and_http_stop(self):
+    def test_http_stop_strips_query_and_fragment(self):
         site="https://example.com"
         req=NS(get=lambda *a,**kw:NS(status=403,url=site+"/p?x=1#f"))
         with self.assertRaises(h.HakoPublishError) as e:
             h._get(req,site,"/p?x=1#f")
         self.assertEqual(e.exception.details,dict(status=403,url=site+"/p"))
-        with patch.object(h,"_get",return_value="/action/series/2/manage"),patch.object(h,"_read_order",side_effect=[["3"],[]]) as read:
-            self.assertEqual(h._inventory(None,site,"2","3","translation","self",allow_empty=True),(["3"],[]))
-            self.assertTrue(read.call_args.kwargs["allow_empty"])
 
     def test_trailing_titled_multi_para_author_note_stripped(self):
         for header in ("Lời tác giả: Về Kỷ Nguyên Thứ Ba và xin nghỉ phép", "Lời tác giả:"):
