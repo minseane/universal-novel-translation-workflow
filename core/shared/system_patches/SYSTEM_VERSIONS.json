@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "rules_version": 32,
-  "updated_at": "2026-12-26",
+  "rules_version": 33,
+  "updated_at": "2026-12-27",
   "tracked_files": {
     ".gitignore": {
       "sha256": "b20e784ef31f56ab514f8b9aa651acc2a87ca39d448f9adf6fbb56d7e38082fd",
@@ -12,7 +12,7 @@
       "bytes": 320
     },
     "pyproject.toml": {
-      "sha256": "7d79921b163d90d1b8be88fe4620166cdb97ac909e27887b526128329162ed2b",
+      "sha256": "82e8005e1f1ea2754030f8f3c30df7e502ce6ead7f3dcf5fcba92c9ea0c8fc15",
       "bytes": 1312
     },
     "LICENSE": {
@@ -36,8 +36,8 @@
       "bytes": 2145
     },
     "CHANGELOG.md": {
-      "sha256": "4a11e57a906274a4bd7f469d4faf19b313a5c1bc97c5efa16b01bb050881a949",
-      "bytes": 36546
+      "sha256": "624c903006b123f36de0e2d9798c3d8baf5ed0a66848d60352c356fe86e7ce62",
+      "bytes": 37287
     },
     "assets/untw-cover-banner.png": {
       "sha256": "4c58678f66162b8280fda305a51fc3629aef5c3cab80dcd029fd6f9409627053",
@@ -56,7 +56,7 @@
       "bytes": 17427
     },
     "UPGRADE.md": {
-      "sha256": "b7f1864b90020a1d737ebdc1bbb289afbe122f8307dcecdf1981407dc4f46778",
+      "sha256": "fe7e59dc1501506fbccd3678a05d693b06cb0d594a0c2b7ec3195d54453bd919",
       "bytes": 21057
     },
     "docs/GEMINI_TASK_USER_SKILL.md": {
@@ -80,7 +80,7 @@
       "bytes": 1608
     },
     "untw.py": {
-      "sha256": "e71ef4b0166dd793aad25aa97ce229b2b50231ca717bc84d70ac179a0854005e",
+      "sha256": "a34fafbcd809ab5d3a480fe2774f3fdb21b83be11293d0b32b5b5f8a0df7cbb5",
       "bytes": 28978
     },
     "harness_surfaces.json": {
@@ -232,7 +232,7 @@
       "bytes": 3357
     },
     "core/__init__.py": {
-      "sha256": "41f51445e19b81172194ca05e1a3471124e6a5ba64fb27829bc25b48674e6021",
+      "sha256": "e59d60b4bd548f094efac5f6f5e4b578f48319bfc0d6702dfbde5427e12c4307",
       "bytes": 817
     },
     "core/workflow/__init__.py": {
@@ -468,7 +468,7 @@
       "bytes": 31327
     },
     "core/workflow/tests/test_build2_parity.py": {
-      "sha256": "26292dba69092a8b211538b3e51638e27a60a4f3e1ef30d4754d59ebef5d9019",
+      "sha256": "22c6e4fc9e3494b2c45d6fc78423bca12b59847c448dac561212c182ea94f5a1",
       "bytes": 21261
     },
     "core/workflow/tests/test_current_patch.py": {

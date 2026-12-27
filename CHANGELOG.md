@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.1 (2026-12-27)
+
+- **Reader review.** Each recurring issue has one owner. Delta review uses the latest checkpoint and revisits affected cases. When the draft changes after sign-off, acceptance produces an updated report for the delivered Reader.
+- **Terminology and delivery.** Flag review notes in glossary entries and scoped usage, check relationship IDs against roles and chapter ranges, and catch clear editorial or OCR labels before delivery. Manual drafts can still enter review for correction.
+- **Fast Hako.** Pace requests using server limits, refine multi-edit handling and check the public table of contents after publishing.
+
+Gemini Tasks users should refresh the UNTW Saved Skill and use the matching CORE_HYDRATION.zip.
+
 ## 2.1.0 (2026-12-26)
 
 UNTW 2.1.0 streamlines the W1–W6 workflow, cuts redundant context overhead, and unifies fast publishing and safer project upgrades.
