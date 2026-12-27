@@ -78,7 +78,169 @@ class TestKnowledge210UNTW(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    # --- A1: probe-source summary vs --full, W1 compact/CRLF/trailing_eol, POSTED_CLEAN_GUARD, resume user_prefs ---
+    def _patch_cli(self, nd, action, *args, fail=False):
+        import subprocess, sys
+        proc = subprocess.run([sys.executable,"-B",str(REPO_ROOT/"untw.py"),"patch","--workspace",
+                               str(self.ws),"--json",action,"--novel",nd.name,*map(str,args)],
+                              capture_output=True)
+        self.assertEqual(bool(proc.returncode), fail, proc.stderr[:500])
+        if "--full-output" not in args:
+            self.assertLessEqual(len(proc.stdout),32768)
+        return json.loads(proc.stdout)
+
+    def test_patch_limits(self):
+        import os
+        def size(row):
+            return len(gp.patch_json(row).replace("\n",os.linesep).encode())
+        for limit in (32767,32768,32769):
+            row = dict(written=False,preview=["名"])
+            row["preview"][0] += "z"*(limit-size(row))
+            self.assertLessEqual(size(row),32768)
+            self.assertEqual("preview" in json.loads(gp.patch_json(row)),limit<=32768)
+        for count in (25,26):
+            hit = dict(before="a",after="b",lines=list(range(count)))
+            data = dict(after_sha=None,written=True,batch_remaining_hits=[hit])
+            view = json.loads(gp.patch_json(data))
+            self.assertIsNone(view["after_sha"])
+            shown = view["batch_remaining_hits"][0]
+            if count==25:
+                self.assertEqual(shown,hit)
+            else:
+                self.assertEqual(shown["total_hits"],26)
+                self.assertEqual(shown["sample_lines"],[0,1,2,11,12,13,14,23,24,25])
+            self.assertEqual(json.loads(gp.patch_json(data,True)),data)
+        data = dict(warnings=["字"*12000],patch_signals=["z"*34000],written=True)
+        self.assertEqual(json.loads(gp.patch_json(data))["omitted"],dict(patch_signals=1,warnings=1))
+        nd = _init_v2_novel(self.ws)
+        stage = nd/"batches/C1/staging"
+        huge = "数"*12000
+        proposal = dict(op="add",source="春天",target="Spring",category="object.item",
+                        remark="字"*300,usage_note=huge)
+        pf = _write_jsonl(stage/"proposal.jsonl",[proposal])
+        args = ["--patch-file",pf]
+        for flags in (["--check-only"],[]):
+            out = self._patch_cli(nd,"term",*args,*flags)
+            self.assertTrue(out["terms_omitted"])
+            self.assertEqual(out["written"],not flags)
+            self.assertTrue(any("long usage_note" in w for w in out["warnings"]))
+            self.assertFalse(any("long remark" in w for w in out["warnings"]))
+        term = cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"][0]
+        self.assertEqual(term["usage_note"],huge)
+        proposal.update(op="update",remark="字"*301)
+        _write_jsonl(pf,[proposal])
+        out = self._patch_cli(nd,"term",*args,"--check-only","--full-output")
+        self.assertTrue(any("long remark" in w for w in out["warnings"]))
+        self.assertEqual(len(out["terms"][0]["remark"]),301)
+        err = self._patch_cli(nd,"relation",*args,fail=True)
+        self.assertEqual(err["status"],"ERROR")
+        import untw as launcher
+        for length in (6144,6145):
+            (nd/"CANON_STYLE.md").write_bytes(b"a"*length)
+            self.assertEqual(any("CANON_STYLE_LARGE" in x for x in launcher._novel_issues(nd)),length>6144)
+
+    def test_patch_heading_and_readback(self):
+        nd = _init_v2_novel(self.ws)
+        st = nd/"batches/C152_162/staging"
+        st.mkdir(parents=True,exist_ok=True)
+        title = "Chapter"
+        body = "excerpt " + "ラ"*12000
+        payload = "".join(f"{title} {c}: Same\r\n{body if c==152 else 'Text.'}\r\n" for c in range(152,163))
+        source = st/"in.txt"
+        source.write_bytes(payload.encode())
+        dest = st/"out.txt"
+        opts = ["--batch",st.parent.name,"--reader",source,"--out",dest]
+        args = ["--find","S.me","--regex","--replace","New"]
+        out = self._patch_cli(nd,"bulk-replace",*opts,*args,"--check-only")
+        self.assertEqual(out["changes"],0)
+        self.assertIn("11 matching headings",str(out["warnings"]))
+        changed = self._patch_cli(nd,"bulk-replace",*opts,*args,"--allow-heading-edit","--check-only")
+        self.assertEqual(changed["changes"],11)
+        mixed = ["--find","Same|excerpt","--regex","--replace","New"]
+        out = self._patch_cli(nd,"bulk-replace",*opts,*mixed,"--check-only")
+        self.assertIn("11 matching headings",str(out["warnings"]))
+        self.assertTrue(out["preview_omitted"])
+        for flags in ([],["--full-output"]):
+            path = st/("full.txt" if flags else "short.txt")
+            args = [*opts[:-1],path,"--chapter","152","--before","excerpt","--after","New",*flags]
+            check = self._patch_cli(nd,"apply-reader",*args,"--check-only")
+            self.assertEqual("preview" in check,bool(flags))
+            result = self._patch_cli(nd,"apply-reader",*args)
+            self.assertEqual(result["after_sha"],check["after_sha"])
+            self.assertEqual(result["after_sha"],cm.sha256_bytes(path.read_bytes()))
+            self.assertEqual(path.read_bytes(),payload.replace("excerpt","New").encode())
+
+    def test_reading_budgets(self):
+        from argparse import Namespace
+        nd = _init_v2_novel(self.ws,"Budget")
+        src = nd/"SOURCE/ORIGINAL/book.txt"
+        src.parent.mkdir(parents=True,exist_ok=True)
+        words = [f"花{i:03}号" for i in range(100)]
+        text = "".join(f"第{i}章 一\n\n"+(" ".join(words)+"。\n\n")*10 for i in range(1,7))
+        target = "".join(f"Chapter {i}: A\n\n"+("The story. "*70+"\n")*10 for i in range(1,7))
+        src.write_bytes(text.encode())
+        dispatch = ["--workspace",str(self.ws),"--json"]
+        batch._dispatch([*dispatch,"start","--novel",nd.name,"--range","1-6"])
+        batch._dispatch([*dispatch,"check-source","--novel",nd.name,"--batch","C1_6","--source",str(src),"--build-map"])
+        bd = nd/"batches/C1_6"
+        state = cm.read_json_file(bd/"BATCH_STATE.json")
+        state["sample_guidance"] = "OLD SAMPLE "*600
+        (bd/"BATCH_STATE.json").write_bytes(cm.dump_json_bytes(state))
+        master = cm.read_json_file(nd/"MASTER_GLOSSARY.json")
+        master["terms"] = [dict(source=w,target=f"Flower{i}",gender="not_applicable",canonical_id=f"T{i}",
+                                category="object.item",decision_status="approved",remark="W2 C1-6: variant 利/莉, OCR me神话")
+                           for i,w in enumerate(words)]
+        (nd/"MASTER_GLOSSARY.json").write_bytes(cm.dump_json_bytes(master))
+        (bd/"staging").mkdir(exist_ok=True)
+        (bd/"staging/W4.txt").write_bytes(target.encode())
+        sizes = []
+        for mode,story in [("w2-source",text),("w4-semantic",text+target),("w4-native",target)]:
+            out = batch.cmd_slice_window(self.ws,Namespace(novel=nd.name,batch=bd.name,chapters="1-6",
+                                         mode=mode,radar=None,out_dir=str(bd/"staging"/mode)))
+            body = b"".join(Path(p).read_bytes().split(b"\n",1)[1] for p in out["read_parts"])
+            self.assertNotIn(b"OLD SAMPLE",body)
+            self.assertNotIn(b"not_applicable",body)
+            self.assertEqual("利/莉".encode() in body,mode!="w4-native")
+            self.assertEqual("花000号".encode() in body,mode!="w4-native")
+            sizes.append((out["reading_bytes"],len(story.encode())))
+        kw = dict(novel=nd.name,batch=bd.name,chunk_id="all",chapters="1-6",lines=None,
+                  check_only=False,reissue=False,direct=False,sample_guidance="nowhere")
+        out = batch.cmd_w3_next(self.ws,Namespace(**kw))
+        brief = Path(out["prefix"]).read_bytes()
+        self.assertNotIn(b"OLD SAMPLE",brief)
+        sizes.append((out["size_bytes"]+len(brief),len(text.encode())))
+        # UTF-8 totals and overhead percentage. Allow for variable workspace path length.
+        for (total,base),(cap,pct) in zip(sizes,[[68400, 13.5], [116200, 9], [47400, 2.3], [67500, 12]]):
+            self.assertLessEqual(total,cap,sizes)
+            self.assertLessEqual(100*(total-base),pct*base,sizes)
+        profile = cm.load_novel_profile(self.ws,nd)
+        parts = cm.indexed_chapters(src.read_bytes(),profile,"source")
+        chunk = cm.read_json_file(bd/"BATCH_STATE.json")["w3_chunks"][0]
+        self.assertEqual(chunk["pack_mode"],"compact_v2")
+        for mode in ("compact_v1",None):
+            old = dict(chunk)
+            old.pop("pack_mode")
+            if mode:
+                old["pack_mode"] = mode
+            def pack(s):
+                return batch._direct_pack(nd,bd,profile,s,parts,old)
+            plain = pack(dict(state,sample_guidance=""))
+            old["input_sha"] = cm.sha256_bytes(cm.dump_json_bytes(plain))
+            self.assertEqual(pack(state),plain)
+            old["input_sha"] = "x"*64
+            with_sample = pack(state)
+            self.assertIn("OLD SAMPLE",with_sample["style"])
+            old["input_sha"] = cm.sha256_bytes(cm.dump_json_bytes(with_sample))
+            self.assertEqual(pack(state),with_sample)
+        with self.assertRaises(cm.UNTWError) as error:
+            batch._compact_mode({"pack_mode":"compact_v9"})
+        self.assertEqual(error.exception.code,"UNKNOWN_PACK_MODE")
+
+    def test_core_doc_budget(self):
+        root = REPO_ROOT/"core/workflow"
+        groups = [[REPO_ROOT/"AGENTS.md"],(root/"stages").glob("*.md"),
+                  (root/"subagents").glob("*.md"),[root/"helpers/CLI_INTERFACE.md"]]
+        for paths, limit in zip(groups,(13706,86326,33246,30793)):
+            self.assertLessEqual(sum(len(p.read_text("utf8").encode()) for p in paths),limit)
 
     def test_probe_source_summary_and_full_with_boundaries_and_transitions(self):
         nd = _init_v2_novel(self.ws, "ProbeBook", eol="CRLF", trailing_eol=True, blank_policy="compact")
@@ -265,12 +427,13 @@ class TestKnowledge210UNTW(unittest.TestCase):
         flagged = _write_jsonl(staging / "note.jsonl", [
             dict(op="update", canonical_id=existing_cid, source="旧城", usage_note="Thành cũ (đã kiểm chứng 2B)"),
             dict(op="add", source="新城", target="New City", uses=[
-                dict(target="New City", through_chapter=3, usage_note="Unit 2B in class W2."),
+                dict(target="New City", through_chapter=3, usage_note="Unit 2B in class W2." + "字"*301),
                 dict(target="New Town", from_chapter=4, usage_note="Verified by 2B")])])
         preview = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "PropBook",
                                 "--patch-file", str(flagged), "--check-only", "--json"])[1]
         self.assertTrue(any("workflow note in usage_note" in w for w in preview["warnings"]))
-        self.assertEqual([i for i in (0, 1) if any(f"uses[{i}].usage_note" in w for w in preview["warnings"])], [1])
+        self.assertEqual([i for i in (0, 1) if any(f"workflow note in uses[{i}].usage_note" in w for w in preview["warnings"])], [1])
+        self.assertTrue(any("long uses[0].usage_note" in w for w in preview["warnings"]))
         main_p = _write_jsonl(staging / "main.jsonl", [
             {"qa_id": "Q001", "op": "new_term", "source": "林青", "proposed_target": "Lin Qing", "category": "character.name"},
             {"qa_id": "Q011", "op": "new_term", "source": "星辰剑", "proposed_target": "Starlight Blade", "category": "object.item"},
@@ -407,7 +570,13 @@ class TestKnowledge210UNTW(unittest.TestCase):
         pf.write_text(json.dumps([rel1, rel2], ensure_ascii=False), encoding="utf-8")
 
         _, omitted, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(pf), "--check-only", "--json"])
+        self.assertEqual(json.loads(gp.patch_json(omitted, full=True)), omitted)
+        omitted = json.loads(gp.patch_json(omitted))
         self.assertTrue(omitted["preview_omitted"])
+        opts = ("--patch-file",pf,"--check-only","--id","rel_big")
+        self.assertTrue(self._patch_cli(nd,"relation",*opts)["preview_omitted"])
+        full = self._patch_cli(nd,"relation",*opts,"--full-output")
+        self.assertEqual([item["id"] for item in full["preview"]],["rel_big"])
         self.assertTrue(any("non-character" in w for w in omitted["warnings"]))
         self.assertIn(f"{cid_char} · 主角 → Protagonist (character.name)", omitted["relation_views"][0]["from_display"])
         self.assertIn(f"{cid_org} · 铁剑盟 → Iron Sword League (organization.general)", omitted["relation_views"][0]["to_display"])

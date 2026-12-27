@@ -1,6 +1,6 @@
 # Role Brief: `w4-failure-family-hunter` (`JOB3_REVIEW_ONLY`)
 
-Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions.
+For disputes or requests, use both sides and exceptions. Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions.
 
 > Receive **only the specific error families** to investigate (never re-read the entire batch). Sweep each family in a single pass from the first chapter in read scope (including unchanged chapters, without waiting for two edits) across source and target phrasings using full scene context (zero blind Replace All).
 

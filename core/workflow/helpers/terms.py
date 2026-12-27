@@ -1031,6 +1031,21 @@ def _app_remark(text, source, target):
     return " · ".join(notes)
 
 
+def window_term(term):
+    """Render only. Leave authority, conflicts and contextual uses intact."""
+    row = compact_term(term)
+    if row.get("gender") == "not_applicable":
+        row.pop("gender")
+    if (row.get("decision_status","approved") == "approved" and not row.get("needs_research")
+            and row.get("scope","global") == "global" and len(row.get("senses") or []) <= 1
+            and not any(row.get(k) for k in ("uses","negative_guards","condition","context_condition"))
+            and not has_unresolved_remark(row.get("remark"))):
+        note = _app_remark(row.get("remark",""), row["source"], row["target"])
+        # A batch label may precede a real variant or OCR correction.
+        row["remark"] = re.sub(r"(?i)(^| · )W2 C\d+[-_]C?\d+(?:\s*[:·]\s*|$)", r"\1", note).removesuffix(" · ")
+    return row
+
+
 def contextual_notes(terms):
     """Keep actual distinctions (including Branch C, aliases, nicknames, pronouns, exceptions, scene cues) without forcing flat replacements."""
     for term in terms or []:

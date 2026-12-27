@@ -120,8 +120,19 @@ def _reading_sources(items, scenes, before, evidence=None, *, verify=False):
             near = a[max(0,rank-5):rank+width+5]
             if evidence is not None:
                 evidence.setdefault(n, []).extend(src[j] for j in near)
+                out.append([(scene["source_line"]+j,src[j]) for j in near])
+                continue
             out.append("[ESTIMATED SOURCE] "+" ".join(f"[L{scene['source_line']+j}] {src[j]}" for j in near))
     return out
+
+
+def sample_hits(hit):
+    lines = hit["lines"]
+    if len(lines) <= 25:
+        return hit
+    mid = len(lines)//2
+    return dict(before=hit["before"], after=hit["after"], total_hits=len(lines),
+                sample_lines=lines[:3]+lines[mid-2:mid+2]+lines[-3:])
 
 
 def review_text(packet, sources=None):
@@ -131,12 +142,17 @@ def review_text(packet, sources=None):
                           if "keep" not in item and "before" in item and "after" in item)
     mech_grouped = {k: [] for k, cnt in mech_counts.items() if cnt >= 5}
     rows, rendered_keeps, shown = [], [], set()
+    estimated = {}
     if re.fullmatch(r"[0-9a-f]{64}", str(packet.get("baseline",""))):
         rows.append("Delta baseline = prior candidate SHA. Net report and mark use original text. "
                     "Unchanged KEEP stays on the mark unless reopened. Family hits match exact edits, not all senses.")
     for idx, item in enumerate(packet["items"]):
         n = item["chapter_id"]
         anchor = None if sources is None else sources[idx]
+        if isinstance(anchor, list):
+            estimated.setdefault(n, {}).update(anchor)
+            span = f"L{anchor[0][0]}–L{anchor[-1][0]}" if anchor else "empty"
+            anchor = f"[ESTIMATED SOURCE] C{n} {span}"
         if "keep" in item:
             shown.add((n, item["line"]))
         elif "after" in item and "after_line" in item:
@@ -167,6 +183,9 @@ def review_text(packet, sources=None):
         if sources is not None:
             block += "\n" + "\n".join(f"{c}: {a}" for c, a in entries if a is not None)
         rows.append(block)
+    for n, lines in estimated.items():
+        rows.append(f"C{n} · estimated source ranges")
+        rows.extend(f"[L{i}] {text}" for i,text in sorted(lines.items()))
     # Compare the actual ordered rendering, including duplicate physical anchors.
     expected = [f"[KEEP C{x['chapter_id']} L{x['line']}]\n"
                 + ("" if x["keep"].strip() else "[EMPTY LINE]") + x["keep"]
@@ -202,9 +221,7 @@ def review_text(packet, sources=None):
     if families:
         rows.append("remaining_in_batch:")
         for hit in families:
-            lines = hit["lines"]
-            if len(lines)>25:
-                hit = dict(before=hit["before"],after=hit["after"],total_hits=len(lines),sample_lines=lines[:10])
+            hit = sample_hits(hit)
             rows.append(json.dumps({k:v for k,v in hit.items() if k!="first_chapter"},ensure_ascii=False,separators=(",",":")))
     return "\n".join(rows)+"\n"+cm.scene_text(packet)
 
@@ -229,12 +246,13 @@ def qa_term(term):
     return result
 
 
-def _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source=None, cast=None):
+def _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source=None, cast=None, anchors=None):
     """Select against the delivered scene and real evidence, never the formatted anchor labels."""
     from collections import defaultdict
     rows = defaultdict(list)
     for item in items:
         rows[item["chapter_id"]].append(item)
+    estimated = {id(x) for x,a in zip(items, anchors or ()) if isinstance(a,list)}
     terms, edition = master["terms"], state.get("edition_id")
     shared, indices = [], {}
     for num, scene in scenes.items():
@@ -247,7 +265,11 @@ def _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, ev
         if evidence is not None:
             starts = [(x.get("after_line",x.get("line"))-scene["target_line"],
                        len(x.get("after",x.get("keep","")).splitlines())) for x in changes]
-            context = context_lines(full_target.splitlines(), starts, scene["target_line"], 2)
+            lines = full_target.splitlines()
+            context = context_lines(lines, starts, scene["target_line"], 2)
+            wide = [pair for pair,x in zip(starts,changes) if id(x) in estimated]
+            if wide:
+                context = sorted(set(context + context_lines(lines, wide, scene["target_line"], 4)))
             scene["target_context"] = [f"[L{i}] {text}" for i,text in context]
             selected = "\n".join(text for _,text in context)
             compact_scene(scene, changes)
@@ -761,7 +783,7 @@ def process(workspace, args, nd, bd):
             names.append("CAST_RELATIONS.json")
         knowledge = [str(nd / name) for name in names if (nd/name).is_file()]
         notes = scoped_notes(cm.read_negative_keep(workspace,nd),state,scenes.keys())
-        shared = _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source, cast if master.get("schema_version")==2 else None)
+        shared = _prepare_scenes(nd, master, state, profile, items, scenes, before, notes, evidence, source, cast if master.get("schema_version")==2 else None, sources)
         packet = dict(items=items, chapters=scenes, shared_terms=shared, knowledge=knowledge,
                       source=str(src), target=str(draft), baseline=str(base),
                       profile=str(nd/"NOVEL_PROFILE.json"), edition=state.get("edition_id"))
@@ -769,8 +791,6 @@ def process(workspace, args, nd, bd):
             packet["baseline"] = delta
         if remaining:
             packet["remaining_in_batch"] = remaining
-        if state.get("raw0_origin")!="manual" and state.get("sample_guidance"):
-            packet["sample_guidance"] = state["sample_guidance"]
         if raw.exists():
             packet["raw0"] = str(raw)
         text = json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False) if debug else ""

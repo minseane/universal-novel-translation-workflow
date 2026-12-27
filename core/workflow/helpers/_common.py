@@ -803,13 +803,13 @@ def _wal_require(ok: bool, detail: str, code: str = "WAL_CORRUPT_INTENT") -> Non
         raise UNTWError(EXIT_CONFLICT, code, detail)
 
 
-def _wal_hash(root: Path, path: Path) -> str | None:
+def _wal_hash(root: Path, path: Path, phase="hash") -> str | None:
     path = assert_no_junction_escape(path, root)
     if not os.path.lexists(path):
         return None
     started = time.monotonic()
     if not path.is_file() or not unique_link(path):
-        _wal_require(False, "WAL hash: not a unique regular file: "+_link_detail(path, started))
+        _wal_require(False, f"WAL {phase}: not a unique regular file: "+_link_detail(path, started))
     return sha256_file(path)
 
 
@@ -863,14 +863,14 @@ def _wal_plan(root: Path, journal: Path, doc: dict, *, fresh: bool = False):
                      re.fullmatch(r"[\w.-]+", name) and re.fullmatch("[0-9a-f]{64}", digest),
                      "Malformed WAL payload reference")
         src = stage / name
-        _wal_require(_wal_hash(root, src) == digest, f"Missing or changed backup: {src}", "WAL_STAGE_CORRUPT")
+        _wal_require(_wal_hash(root, src, "recovery") == digest, f"Missing or changed backup: {src}", "WAL_STAGE_CORRUPT")
         payloads[src] = digest
         return digest, src
 
     members = [(t["relpath"], t, False) for t in targets] + [(d, backups.get(d), True) for d in deletes]
     for rel, row, removing in members:
         dest = _wal_path(root, rel)
-        live = _wal_hash(root, dest)
+        live = _wal_hash(root, dest, "recovery")
         if removing and version == 1:
             _wal_require(not rollback and live is None, f"Legacy delete lacks before image: {rel}", "WAL_CONFLICT")
             changes.append((dest, None, None, None))
@@ -887,7 +887,7 @@ def _wal_plan(root: Path, journal: Path, doc: dict, *, fresh: bool = False):
 
 
 def _finish_wal(root: Path, journal: Path, authorize=None) -> str:
-    digest = _wal_hash(root, journal)
+    digest = _wal_hash(root, journal, "recovery")
     try:
         doc = vs.strict_json_loads(read_utf8_strict(journal))
         changes, payloads, dirs, stage = _wal_plan(root, journal, doc)
@@ -900,7 +900,7 @@ def _finish_wal(root: Path, journal: Path, authorize=None) -> str:
         if os.path.lexists(d):
             _wal_require(not any(work_members(d)), f"Unexpected rollback member: {d}", "WAL_CONFLICT")
     for idx, (dest, observed, want, src) in enumerate(changes):
-        _wal_require(_wal_hash(root, dest) == observed, f"Changed at step {idx+1}: {dest}", "WAL_CONFLICT")
+        _wal_require(_wal_hash(root, dest, "recovery") == observed, f"Changed at step {idx+1}: {dest}", "WAL_CONFLICT")
         if observed == want:
             if os.environ.get("UNTW_TEST_CRASH_AFTER_TARGET_INDEX") == str(idx):
                 raise SystemExit(99)
@@ -915,8 +915,8 @@ def _finish_wal(root: Path, journal: Path, authorize=None) -> str:
         if os.environ.get("UNTW_TEST_CRASH_AFTER_TARGET_INDEX") == str(idx):
             raise SystemExit(99)
     for dest, _, want, _ in changes:
-        _wal_require(_wal_hash(root, dest) == want, f"Readback failed: {dest}", "WAL_CONFLICT")
-    _wal_require(_wal_hash(root, journal) == digest, f"Intent changed: {journal}")
+        _wal_require(_wal_hash(root, dest, "recovery") == want, f"Readback failed: {dest}", "WAL_CONFLICT")
+    _wal_require(_wal_hash(root, journal, "recovery") == digest, f"Intent changed: {journal}")
     for d in reversed(dirs):
         if os.path.lexists(d):
             try:
@@ -977,7 +977,7 @@ def run_wal_transaction(
     stage.mkdir(parents=True, exist_ok=False)
     for i, (rel, data) in enumerate(members):
         dest = _wal_path(root, rel)
-        old = _wal_hash(root, dest)
+        old = _wal_hash(root, dest, "preflight")
         _wal_require(not create_only or old is None, f"Output already exists: {rel}")
         row = dict(existed_before=old is not None, before_sha256=old, stage_before_name=f"before_{i}.bin")
         if old is not None:
@@ -2307,12 +2307,15 @@ def commit_files(nd, history, *, operation, targets, expected_before=None, batch
     return run_wal_transaction(nd, history, writes, op_name=operation, deletes=deletes, expected_before=expected_before, create_only=kw.get("create_only", False), created_dirs=kw.get('created_dirs'))
 
 
-def run_cli_main(dispatch_fn: Callable[[list[str] | None], tuple[int, dict[str, Any], bool]], argv: list[str] | None = None) -> int:
+def run_cli_main(dispatch_fn: Callable[[list[str] | None], tuple[int, dict[str, Any], bool]], argv: list[str] | None = None, *, json_output=None) -> int:
     configure_utf8_stdio()
     as_json = "--json" in (argv if argv is not None else sys.argv[1:])
     try:
         rc, payload, emit_json_flag = dispatch_fn(argv)
-        emit_result(payload, as_json=emit_json_flag)
+        if emit_json_flag and json_output:
+            sys.stdout.write(json_output(payload))
+        else:
+            emit_result(payload, as_json=emit_json_flag)
         return rc
     except UNTWError as exc:
         err_payload = {
@@ -2323,7 +2326,7 @@ def run_cli_main(dispatch_fn: Callable[[list[str] | None], tuple[int, dict[str, 
             "details": exc.details,
         }
         if as_json:
-            sys.stdout.write(json.dumps(err_payload, ensure_ascii=False, indent=2) + "\n")
+            sys.stdout.write(json_output(err_payload) if json_output else json.dumps(err_payload, ensure_ascii=False, indent=2) + "\n")
         else:
             sys.stderr.write(f"ERROR [{exc.code}] (exit {exc.exit_code}): {exc.message}\n")
         return exc.exit_code
@@ -2411,8 +2414,8 @@ def unique_link(path):
     if first.st_nlink < 2 or not first.st_ino:
         return False
     # Drive can hold an upload link for 2–8 s. Never trust a link by its name.
-    deadline = time.monotonic() + 10
-    delays = (0, .025, .050, .100, .150) + (.5,) * 18 if os.name == "nt" else (0,)
+    deadline = time.monotonic() + 15
+    delays = (0, .025, .050, .100, .150) + (.5,) * 30 if os.name == "nt" else (0,)
     for delay in delays:
         if delay:
             left = deadline - time.monotonic()
@@ -2559,6 +2562,16 @@ def paragraph_spacing(profile, pairs):
                                "unaligned": uncertain, "review_chapters": review}}
 
 
+def _reading_radar(row):
+    if not isinstance(row,dict) or row.get("check") != "w4_watchlist_hit" or not row.get("source_chapter_lines"):
+        return row
+    if row.get("check_exceptions") or "chapter_id" not in row or "detail" not in row:
+        return row
+    lines = ",".join(map(str,row["source_chapter_lines"]))
+    return (f"C{row['chapter_id']} watchlist {row.get('severity','')} · source lines in chapter "
+            f"{lines} · {row['detail']} · {row.get('snippet','')}")
+
+
 def scene_text(pack, *, numbered=False):
     """Resolve shared indices before presentation. Native scenes only carry target text."""
     def render(value):
@@ -2569,7 +2582,7 @@ def scene_text(pack, *, numbered=False):
             continue
         # Keep the ordered JSON array, but let reading parts break between findings.
         if key == "radar" and isinstance(val,list) and val:
-            rows.append("radar: [\n" + ",\n".join(json.dumps(x,ensure_ascii=False,separators=(",",":")) for x in val) + "\n]")
+            rows.append("radar: [\n" + ",\n".join(json.dumps(_reading_radar(x),ensure_ascii=False,separators=(",",":")) for x in val) + "\n]")
         else:
             rows.append(f"{key}: {render(val)}")
     refs = {}

@@ -18,7 +18,7 @@ from typing import Any
 
 from core.workflow.helpers import _common as cm
 from core.workflow.tests import validate_schemas as vs
-from core.workflow.helpers.review import changes, export_warnings, patch_signals
+from core.workflow.helpers.review import changes, export_warnings, patch_signals, sample_hits
 from core.workflow.helpers.terms import DIMENSIONS, has_workflow_note, has_audit_log_remark, has_unresolved_remark, next_id, set_use, live_glossary, sync_name, validate_master, sparse, overlap, load_cast
 
 def _split_lines_keep_eol(text: str) -> list[tuple[str, str]]:
@@ -493,10 +493,6 @@ def cmd_relation(workspace, args):
             else:
                 result["preview"] = full_preview
                 result["relation_views"] = rel_views
-                rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
-                if len(rendered.replace("\n", os.linesep).encode("utf-8")) > 32 * 1024:
-                    del result["preview"]
-                    result.update(preview_omitted=True, preview_count=len(rows))
         return result
 
 
@@ -615,6 +611,10 @@ def cmd_term(workspace, args):
             for k in ("owner","authority_tier","target_lock","version","occurrences_by_batch","change_history"):
                 row.pop(k,None)
             explicit_gender = "gender" in row and row.get("gender") is not None
+            notes = [(k,row.get(k)) for k in ("remark","usage_note")]
+            if isinstance(row.get("uses"),list):
+                notes.extend((f"uses[{i}].usage_note",u.get("usage_note"))
+                             for i,u in enumerate(row["uses"]) if isinstance(u,dict))
             workflow_notes = [k for k in ("remark", "usage_note") if has_workflow_note(row.get(k))]
             if "remark" in row and row.get("remark") is not None:
                 check(not has_audit_log_remark(row["remark"]), "AUDIT_LOG_IN_REMARK",
@@ -744,6 +744,9 @@ def cmd_term(workspace, args):
             if "source_variants" in row:
                 row["source_variants"] = list(dict.fromkeys(v for v in row["source_variants"] if v != term["source"]))
             term.update(row)
+            for field, value in notes:
+                if isinstance(value,str) and len(value) > 300:
+                    warnings.append(f"{cid}: long {field} ({len(value)} characters, >300)")
             for field in workflow_notes:
                 warnings.append(f"{cid}: check workflow note in {field} before carrying into translation")
             if term.get("decision_status", "approved") == "approved":
@@ -971,6 +974,7 @@ def cmd_apply_reader(workspace,args):
         expected,targets,changeset = {},[],[]
         signals,remaining = [],[]
         changed_readers = {}
+        skipped_headings = []
         for path,scope in files.items():
             offset = len(changeset)
             data=cm.read_bytes_strict(path)
@@ -992,6 +996,9 @@ def cmd_apply_reader(workspace,args):
                 lines=_split_lines_keep_eol(data.decode())
                 for num in scope:
                     part=parts[num]
+                    if not args.allow_heading_edit and any(
+                            rx.search(lines[part.start_line-1][0]) for rx, _, _ in patterns):
+                        skipped_headings.append(num)
                     for i in range(part.start_line-int(args.allow_heading_edit),part.end_line):
                         line,eol=lines[i]
                         line = _bulk_line(line, patterns, f"C{num} line {i+1}")
@@ -1031,10 +1038,15 @@ def cmd_apply_reader(workspace,args):
                 cm.commit_files(nd,nd/"history",operation=args.subcommand,targets=targets,expected_before=expected)
             for path,result in targets:
                 check(cm.read_bytes_strict(path)==result,"READBACK_FAILED",str(path))
+        alerts = export_warnings(nd, changed_readers)
+        if skipped_headings:
+            ids = ", ".join(f"C{k}" for k in sorted(skipped_headings))
+            alerts.setdefault("warnings", []).append(
+                f"Skipped {len(skipped_headings)} matching headings ({ids}). Use --allow-heading-edit to include them.")
         return dict(after_sha=cm.sha256_bytes(result) if len(files)==1 else None,draft=bool(args.draft),changes=len(changeset),affected_chapters=sorted({e["chapter_id"] for e in changeset}),
                     outputs=[str(p) for p,_ in targets],written=bool(targets and not args.check_only),
                     patch_signals=signals, batch_remaining_hits=remaining,
-                    preview=changeset if args.check_only else [], **export_warnings(nd, changed_readers))
+                    preview=changeset if args.check_only else [], **alerts)
 
 
 def build_parser():
@@ -1047,11 +1059,12 @@ def build_parser():
         sp.add_argument("--json",action="store_true",default=argparse.SUPPRESS)
         sp.add_argument("--novel",required=name in ("term","relation"))
         sp.add_argument("--check-only",action="store_true",help="Preview without writing content")
+        sp.add_argument("--full-output",action="store_true",help="Return complete JSON instead of the 32 KiB summary")
         if name!="bulk-replace":
             sp.add_argument("--patch-file",help="Approved JSON/JSONL. term: \"op\": \"add\" or \"update\" (aliases new_term, adjust_master). Use source, target, category and gender. Aliases merge unless replace_source_variants is true.")
             sp.add_argument("--stdin",action="store_true",help="UTF-8 JSON object or list")
         if name=="relation":
-            sp.add_argument("--id",dest="filter_ids",action="append",default=[],help="Inspect specific relation ID(s) in full during --check-only preview")
+            sp.add_argument("--id",dest="filter_ids",action="append",default=[],help="Filter --check-only by relation ID (use --full-output for large rows)")
             continue
         if name=="term":
             sp.add_argument("--proposal",action="append",default=[],help="Source proposal JSON/JSONL file(s) to cross-check (pack, qa_id, source) against the patch")
@@ -1095,8 +1108,57 @@ def _dispatch(argv):
     return cm.EXIT_OK, result, bool(args.json)
 
 
+def patch_json(result, full=False):
+    """Project only the CLI response. Never mutate the transaction or the review evidence."""
+    def encode(row):
+        return json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+    if full:
+        return encode(result)
+    priority = ("status", "exit_code", "code", "after_sha", "written", "noop", "changes",
+                "changed_count", "warning_count")
+    head = {k: result[k] for k in priority if k in result}
+    body = {k: result[k] for k in ("affected_chapters", "warnings", "patch_signals") if k in result}
+    body.update((k, v) for k, v in result.items() if k not in head)
+    hits = body.get("batch_remaining_hits")
+    if hits:
+        body["batch_remaining_hits"] = [sample_hits(hit) for hit in hits]
+        if any(len(hit["lines"]) > 25 for hit in hits):
+            head["hits_sampled"] = True
+    omitted = {}
+    def render():
+        meta = dict(omitted=omitted, full_output_flag="--full-output") if omitted else {}
+        text = encode({**head, **meta, **body})
+        return text if len(text.encode("utf-8")) + len(os.linesep) - 1 <= 32768 else None
+
+    text = render()
+    # Omit whole fields, with exact counts. Protect warnings and signals until last.
+    for key in ("preview", "terms", "batch_remaining_hits", "related", "relation_views",
+                "proposal_audit", "outputs", "ids", "added_ids", "updated_ids", "unchanged_ids",
+                "details", "message", "affected_chapters", "patch_signals", "warnings"):
+        if text:
+            return text
+        if not body.get(key):
+            continue
+        value = body.pop(key)
+        omitted[key] = len(value) if isinstance(value, list) else 1
+        if key in ("preview", "terms"):
+            head[key+"_omitted"] = True
+            head[key+"_count"] = len(value)
+        if key in ("warnings", "patch_signals"):
+            for count in range(min(3,len(value)),0,-1):
+                body[key] = value[:count]
+                text = render()
+                if text:
+                    return text
+            del body[key]
+        text = render()
+    return text or encode(dict(head, output_omitted=True, full_output_flag="--full-output"))
+
+
 def main(argv=None):
-    return cm.run_cli_main(_dispatch,argv)
+    args = sys.argv[1:] if argv is None else argv
+    return cm.run_cli_main(_dispatch, args, json_output=lambda data: patch_json(data, "--full-output" in args))
 
 
 if __name__=="__main__":

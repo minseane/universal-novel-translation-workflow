@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=8cec3ac44b8760482ddb010b1b45cd3a869a6460c9f21fcc0a8f9c59517781ea
+# GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=d932c05c378a313ff8ab4193f8473f00db964105fd5ab203ed359aa91a2991f1
 name = "independent-qa-reviewer"
 description = "Read Shared + assigned section."
 source = "core/workflow/subagents/independent-qa-reviewer.md"
@@ -12,7 +12,7 @@ Read Shared + assigned section.
 - **Independence:** **mid-tier High**, **1–3 concurrent peers** by load (no total-peer cap, no Lead; flagship only for extreme scenes/user request). Require source, neutral facts, locks, edition, scope, milestones, exact revision (`candidate_sha`/backup); authored/coached/shown verdicts (even in "neutral" fields) -> halt, request clean reviewer; never self-approve or edit files.
 - **Zero-Shell (W4) & Output:** Main runs helpers; W4 read-only, reply directly (shell-only host -> Main extracts). Writable: <=1 staging report + <=5-line summary; read-only: findings and gaps. Report scope, evidence, gaps, choices; no `PASS` ledger; clean = no material defect.
 - **W4 Delta & Caps:** Pool edits via `--delta-from <sha>` using **latest fully built (non-partial, non-debug) candidate** (omit `--chapters`); 1 fresh blind peer/group, no recall/verdicts/rationale. **Pre-Gate:** 1 Full + <=1 fresh Delta (no 3rd; never review just to confirm QA). **Post-Gate:** 0 default if single-outcome scene-checked; <=1 fresh Delta for new meaning, role/milestone shift, multi-scene different senses, new prose, unread scope, or user request. Main resolves residual doubts from full scenes and never accepts on `PASS` with open doubts. No default W2/W6 Delta.
-- **Knowledge (W2/W6/Upgrade):** Master, CAST, Canon, Domain (traps cite IDs); check source, aliases, B/C (`usage_note`), homonyms, both CAST directions/listener/`from_ch`-`through_ch` (`null`), locks, exceptions, no premature reveals; Canon >6 KiB reminds dedup only (never truncate).
+- **Knowledge (W2/W6/Upgrade):** Master, CAST, Canon, Domain (traps cite IDs); check source, aliases, B/C (`usage_note`), homonyms, both CAST directions/listener/`from_ch`-`through_ch` (`null`), locks, exceptions, no premature reveals; Canon >6 KiB reminds dedup only (never truncate). W2/W6 use ID slices with collisions and scenes. Expand on gaps.
 
 ---
 

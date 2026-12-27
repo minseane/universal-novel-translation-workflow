@@ -74,6 +74,32 @@ def _init_batch(nd: Path, batch_id: str, chapters: list[int], source: str, raw0:
 
 
 class TestP02ReviewRadarExportUNTW(unittest.TestCase):
+    def test_estimate_union_is_local_to_each_group(self):
+        from unittest.mock import patch
+        items = [dict(chapter_id=c,line=i,keep=f"text {i}") for c in [1,2] for i in [1,2]]
+        scenes = {c:dict(target_context=["[L1] text 1","[L2] text 2","[L3] reply"]) for c in [1,2]}
+        packet = dict(items=items,chapters=scenes)
+        anchors = [[(10,"common line"),(11,"answer")],[(11,"answer"),(12,"next")]]*2
+        with patch.object(review,"QA_ITEMS",2):
+            groups = review._review_groups(packet,anchors)
+        self.assertEqual(len(groups),2)
+        for view,refs in groups:
+            body = review.review_text(view,refs)
+            self.assertEqual(body.count("[ESTIMATED SOURCE]"),2)
+            for clue in ("[L10] common line","[L11] answer","[L12] next","[L3] reply","text 1","text 2"):
+                self.assertEqual(body.count(clue),1)
+
+    def test_watchlist_coordinates_are_relative(self):
+        hit = dict(check="w4_watchlist_hit",chapter_id=9,detail="B T4 → Moon (unaligned)",
+                   source_chapter_lines=[2,4,6],severity="warning")
+        text = cm._reading_radar(hit)
+        self.assertIn("source lines in chapter 2,4,6",text)
+        self.assertIn(hit["detail"],text)
+        protected = dict(hit, check_exceptions=[dict(line=4, text="Moon")])
+        self.assertEqual(cm._reading_radar(protected), protected)
+        hit.pop("source_chapter_lines")
+        self.assertEqual(cm._reading_radar(hit),hit)
+
     def test_visible_markers_and_game_tags(self):
         for tag in ("[UNCLEAR: 暗杀]", "[đoạn này nguồn OCR hỏng nặng]", "【原文缺失】",
                     "［原文判読不能］", "[원문 판독 불가]", "[thiếu nguồn]", "[corrupted source]"):

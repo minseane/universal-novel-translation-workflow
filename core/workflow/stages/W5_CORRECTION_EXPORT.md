@@ -24,7 +24,7 @@ For a full terminology audit, start from glossary entries present in the source 
    - `patch bulk-replace` only for unambiguous authorized transforms after full preview and exception review (honoring protected fixes and occurrence-scoped `NEGATIVE_KEEP`).
    - `radar sweep-family` (inline patterns or pattern file; concise screen output, save to staging as needed) and `batch glossary-query` (real-parser loci, neighbors, occurrence vs line counts, continuation cues on pagination).
    - **Order:** Patch -> reopen and recheck edited text, neighbors, counterexamples, scope, and effect **before** reporting counts/chapters. For canon revisions, show downstream impact and preserve prior editions/deliveries; do not force re-export on correction-only tasks.
-6. **W5 Preview QA:** Pure exports, narrow literal fixes, and unambiguous bulk replaces (with context radar, post-patch check, positive/exception samples) skip QA. Meaning, polarity, negation, or role changes not literally pre-approved need preview QA on affected spots (even 1 word can invert meaning; never exempt by 15/20-line counts).
+6. **W5 Preview QA:** Pure exports, narrow literal fixes, and unambiguous bulk replaces (with context radar, post-patch check, positive/exception samples) skip QA. Meaning, polarity, negation, or role changes not literally pre-approved need preview QA on affected spots (even 1 word can invert meaning; never exempt by 15/20-line counts). Re-export changed Readers. Ask for `--full-output` up front for complete JSON.
 
 ## Scoped & Cross-Batch Re-Export (`export.py w5-export`)
 

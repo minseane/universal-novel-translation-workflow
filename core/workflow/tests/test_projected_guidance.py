@@ -589,16 +589,16 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
                 self.assertIn(clue, txt1)
             self.assertNotIn("QA PASS W2", txt1)
             self.assertNotIn("C2–2", txt1)
-            self.assertNotIn('"id":"R1"', txt1)
-            self.assertNotIn('"id":"R_OFF"', txt1)
+            self.assertNotIn('CAST R1 C2–*', txt1)
+            self.assertNotIn('CAST R_OFF ', txt1)
 
             # Chapter 2 pack: T4, T5/T6 disambiguation, and R1 relation present
             rc2, p2, _ = batch._dispatch([*prefix, "w3-next", *flags, "--chapters", "2", "--chunk-id", "c2"])
             self.assertEqual(rc2, 0, p2)
             txt2 = Path(p2["pack"]).read_text(encoding="utf-8")
-            for clue in ("Moon", "A safehouse", "A surname", '"id":"R1"', "Captain"):
+            for clue in ("Moon", "A safehouse", "A surname", 'CAST R1 C2–*', "ids=['T1'] → ids=['T2']", "call=Captain"):
                 self.assertIn(clue, txt2)
-            self.assertNotIn('"id":"R_OFF"', txt2)
+            self.assertNotIn('CAST R_OFF ', txt2)
 
             # Audit-stamp stripping preserves mixed craft rules while dropping standalone audit fragments
             self.assertEqual(reading_note("Keep rank formal | QA PASS W2 C1-2 2026-12-20"), "Keep rank formal")

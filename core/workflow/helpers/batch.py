@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import unicodedata
 import uuid
+import argparse
 import base64
 import contextlib
 import copy
@@ -26,7 +27,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from core.workflow.helpers.terms import forms, term_matches_in_text as matches, compact_term, has_unresolved_remark, normalize_watch, review_terms, old_names, target_context
+from core.workflow.helpers.terms import forms, term_matches_in_text as matches, compact_term, window_term, has_unresolved_remark, normalize_watch, review_terms, old_names, target_context
 from core.workflow.helpers.terms import (  # noqa: E402
     active_projected_terms,
     build_target_language_guidance,
@@ -3040,12 +3041,12 @@ def _brief(nd,bd,state):
 def _compact_mode(chunk):
     if "pack_mode" not in chunk:
         return False
-    if chunk["pack_mode"] != "compact_v1":
+    if chunk["pack_mode"] not in ("compact_v1", "compact_v2"):
         raise cm.UNTWError(cm.EXIT_CONFLICT,"UNKNOWN_PACK_MODE",str(chunk["pack_mode"]))
     return True
 
 
-def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None):
+def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,legacy=False):
     from core.workflow.helpers.terms import forms, watch_matches_term, sense_notes, term_matches_in_text as present
     hits = active_projected_terms(terms,source_text=text,include_branch_c=True)
     hits.sort(key=lambda term:-max(len(s) for s in forms(term) if present(s,text)))
@@ -3085,7 +3086,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None):
                 or any(word != term["source"] or word in longer or len(word) == 1 for word in matched)):
             risky.add(cid)
         if compact:
-            term = compact_term(term)
+            term = compact_term(term) if legacy else window_term(term)
         label = " | ".join(v for v in forms(term) if not compact or present(v,text))
         mode = term.get("decision_status","approved")
         meta = [str(term[k]) for k in ("canonical_id","scope","gender","remark","nicknames","ordinary_senses_note","witness","source_context_short","condition","context_condition","pronouns","address_notes","voice","usage_note") if term.get(k)]
@@ -3134,7 +3135,7 @@ def _authority(nd):
     return doc
 
 
-def _cast_lines(nd,master,state,chapters,text,parts,first_line=1,profile=None,tail=""):
+def _cast_lines(nd,master,state,chapters,text,parts,first_line=1,profile=None,tail="",*,legacy=False):
     from core.workflow.helpers.terms import relations_for
     if master.get("schema_version")!=2:
         return []
@@ -3146,7 +3147,17 @@ def _cast_lines(nd,master,state,chapters,text,parts,first_line=1,profile=None,ta
     if first_line>1:
         tail = (tail + b"".join(parts[first].raw_bytes.splitlines(True)[:first_line-1]).decode())[-1600:]
     rows = relations_for(nd,master["terms"],state.get("edition_id"),chapters,text,tail,cast=master.get("_cast"))
-    return ["CAST " + json.dumps(r,ensure_ascii=False,separators=(",",":")) for r in rows]
+    if legacy:
+        return ["CAST " + json.dumps(r,ensure_ascii=False,separators=(",",":")) for r in rows]
+
+    def fields(data):
+        return " ".join(f"{k}={v}" for k,v in data.items() if v not in (None, "", [], {}))
+    def render(edge):
+        extra = {k:v for k,v in edge.items() if k not in ("id","from","to","from_ch","through_ch")}
+        line = (f"CAST {edge['id']} C{edge['from_ch']}–{edge['through_ch'] or '*'} "
+                f"{fields(edge['from'])} → {fields(edge['to'])} · {fields(extra)}")
+        return " ".join(line.splitlines())
+    return [render(edge) for edge in rows]
 
 
 def _watch(bd):
@@ -3219,10 +3230,10 @@ def cmd_slice_window(workspace,args):
             names = target_context(context, row["target"], profile)
             for term in context:
                 for old in old_names(term, row["target"], names):
-                    row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {compact_term(term).get('remark','')}")
+                    row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {window_term(term).get('remark','')}")
                 labels = [term["target"], *(u["target"] for u in term.get("uses",[]))]
                 if any(matches(v,row["target"]) for v in labels if v) and not any(matches(v,row["source"]) for v in forms(term)):
-                    hint = "Compare target in context · "+term["source"]+" → "+term["target"]+" "+str(compact_term(term).get("remark") or "")
+                    hint = "Compare target in context · "+term["source"]+" → "+term["target"]+" "+str(window_term(term).get("remark") or "")
                     if hint not in row["terms"]:
                         row["terms"].append(hint)
             row["exceptions"] = scoped_notes(records,state,[n])
@@ -3240,8 +3251,6 @@ def cmd_slice_window(workspace,args):
                 if file.is_file():
                     yield str(file)
     pack = dict(chapters=rows, references=list(paths()),guidance=_brief(nd,bd,state))
-    if w4 and state.get("raw0_origin")!="manual" and state.get("sample_guidance"):
-        pack["sample_guidance"] = state["sample_guidance"]
     occurrences = {}
     for number, row in rows.items():
         for value in row["terms"]:
@@ -3844,8 +3853,9 @@ def _direct_pack(nd,bd,profile,state,parts,chunk,*,master=None):
     if master.get("schema_version")==2:
         texts = {n:text if chunk.get("lines") else parts[n].raw_bytes.decode() for n in numbers}
     terms = project(master["terms"],state.get("edition_id"),numbers,texts=texts)
-    rows,_,_ = _window_glossary(terms,watch,text,compact=_compact_mode(chunk))
-    rows.extend(_cast_lines(nd,master,state,numbers,text,parts,chunk.get("lines",[1])[0],profile))
+    legacy = chunk.get("pack_mode") != "compact_v2"
+    rows,_,_ = _window_glossary(terms,watch,text,compact=_compact_mode(chunk),legacy=legacy)
+    rows.extend(_cast_lines(nd,master,state,numbers,text,parts,chunk.get("lines",[1])[0],profile,legacy=legacy))
     # Reader anchors are contextual guidance, never source line coordinates.
     for rec in scoped_notes(cm.read_negative_keep(nd.parent.parent, nd),state,chunk["chapters"]):
         ch, scope = rec["chapter_id"], rec["scope"]
@@ -3862,8 +3872,10 @@ def _direct_pack(nd,bd,profile,state,parts,chunk,*,master=None):
         style += "\n\n"+language
     if (nd/"DOMAIN_ERRORS_AND_LORE.md").exists():
         style += "\n\nFor scene-specific rules, open the relevant passage and its counterexample in "+str(nd/"DOMAIN_ERRORS_AND_LORE.md")+" before translating."
+    # Verification only: v1 chunks issued before feedback used the plain brief.
     sample = state.get("sample_guidance")
-    if sample:
+    if chunk.get("pack_mode") != "compact_v2" and sample and chunk.get("input_sha") != cm.sha256_bytes(
+            cm.dump_json_bytes(dict(style=style, terms=rows, source=text))):
         style += "\n\n## Approved tone and sample\n"+sample
     return dict(style=style, terms=rows, source=text)
 
@@ -3896,39 +3908,9 @@ def cmd_w3_next(workspace,args):
             raise cm.UNTWError(cm.EXIT_CONFLICT,"INVALID_SCOPE",args.chapters)
         if selected!=active[active.index(selected[0]):active.index(selected[-1])+1]:
             raise cm.UNTWError(cm.EXIT_CONFLICT,"NONCONTIGUOUS_SCOPE",args.chapters)
-        if args.sample_guidance:
-            sample = cm.read_utf8_strict(cm.check_input_path(args.sample_guidance, workspace, novel_id=nd.name))
-            if not sample.strip():
-                raise cm.UNTWError(cm.EXIT_USAGE,"EMPTY_SAMPLE_GUIDANCE",str(args.sample_guidance))
-            if not (args.direct or state.get("skip_sample") or state.get("sample_guidance")):
-                sample_ids = set(active[:5])
-                delivered = set()
-                slices = {}
-                for prev in chunks:
-                    if prev.get("status")!="validated" or not set(prev["chapters"]) <= sample_ids:
-                        continue
-                    _read_output(bd,prev)
-                    if prev.get("lines"):
-                        number = prev["chapters"][0]
-                        slices.setdefault(number,[]).append(prev["lines"])
-                    else:
-                        delivered.update(prev["chapters"])
-                for number,ranges in slices.items():
-                    end = 0
-                    for lo,hi in sorted(ranges):
-                        if lo != end+1:
-                            break
-                        end = hi
-                    if end == len(parts[number].raw_bytes.splitlines()):
-                        delivered.add(number)
-                if not delivered or (not set(selected) <= sample_ids and delivered != sample_ids):
-                    raise cm.UNTWError(cm.EXIT_CONFLICT,"SAMPLE_FIRST","Finish the sample before applying feedback, or use --direct if requested")
-            state["sample_guidance"]=sample
-        if args.direct:
-            state["skip_sample"]=True
-        if not (state.get("sample_guidance") or state.get("skip_sample")) and not set(selected)<=set(active[:5]):
-            raise cm.UNTWError(cm.EXIT_CONFLICT,"SAMPLE_FIRST","Get feedback on first five chapters or use --direct when requested")
-        chunk = dict(chapters=selected,chunk_id=cid,status="assigned",pack_mode="compact_v1")
+        if args.direct or args.sample_guidance is not None:
+            print("Deprecated: --direct and --sample-guidance are ignored. Direct covers the requested scope.", file=sys.stderr)
+        chunk = dict(chapters=selected,chunk_id=cid,status="assigned",pack_mode="compact_v2")
         if args.lines:
             first,last = args.lines
             if len(selected)!=1 or not 1<=first<=last<=len(parts[selected[0]].raw_bytes.splitlines()):
@@ -4280,8 +4262,8 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
         if name=="w3-next":
             sp.add_argument("--chapters",required=True)
             sp.add_argument("--lines",type=int,nargs=2,help="Inclusive line range within one chapter")
-            sp.add_argument("--sample-guidance",help="File with user feedback and approved sample excerpt")
-            sp.add_argument("--direct",action="store_true",help="Only on user request to skip sample")
+            sp.add_argument("--sample-guidance",help=argparse.SUPPRESS)
+            sp.add_argument("--direct",action="store_true",help=argparse.SUPPRESS)
             sp.add_argument("--check-only",action="store_true")
             sp.add_argument("--reissue",action="store_true")
             sp.add_argument("--same-worker-prev",metavar="CHUNK_ID",help="Same live worker, contiguous assigned predecessor only")

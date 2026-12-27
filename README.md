@@ -65,7 +65,7 @@ python -B untw.py --help
 
 ### 2. Start or adopt a book with `NEW`
 
-**Use `NEW` the first time you bring a book into UNTW.** The assistant sets up the project folder, source, languages, style and translation method. For a book in progress, attach any existing draft, glossary, rules or Skill and identify the last chapter you published.
+**Use `NEW` the first time you bring a book into UNTW.** The assistant sets up the project folder, source, languages and style. For a book in progress, attach any existing draft, glossary, rules or Skill and identify the last chapter you published.
 
 - **Provide the essentials.** Give the book title, genre, source language, target language and original file.
 - **Share preferences if you have them.** Name your AI agent, how well you read the original, and what voice you want in the translation.
@@ -150,7 +150,7 @@ Enable **Remote Control** in Antigravity **Settings** on the computer. On your p
 
 ## 🔄 The 6-Stage Translation Workflow
 
-> **One-Time Book Setup (`NEW`):** Start a new book — or adopt an in-progress translation — from `.txt`, `.md`, `.epub`, or `.docx`. Pick your languages, genre, and translation method once. You can also ask the AI to clean ads, watermarks, and web clutter from an entire raw file on its own (saving a clean copy while keeping the original intact) without starting W1 or translating.
+> **One-Time Book Setup (`NEW`):** Start a new book — or adopt an in-progress translation — from `.txt`, `.md`, `.epub`, or `.docx`. Choose the languages, genre and narrative voice. You can also ask the AI to clean ads, watermarks, and web clutter from an entire raw file on its own (saving a clean copy while keeping the original intact) without starting W1 or translating.
 
 You can take the reading copy right after W4. Use W5 for feedback or additional exports. The agent always reviews W6 before closing the batch.
 
@@ -160,7 +160,7 @@ You can take the reading copy right after W4. Use W5 for feedback or additional 
 | :--- | :--- | :--- |
 | **1. Prepare Your Batch** | `W1` | Start a new chat. Clean and split the chapter range and verify every chapter and line is intact. Clean source, matched range, no deletions, and W1+W2 requested together continues straight to W2; W1-only or dirty/ambiguous items wait for sign-off. |
 | **2. Lock Names & Voice** | `W2` | Continue in the W1 chat to scan upcoming chapters for new characters, terms, genders, and dialogue pairs. Approve only what is new or ambiguous before translation starts. |
-| **3. Translate Your Way** | `W3` | Start a new chat to translate directly inside your editor (reviewing a 5-chapter sample first, or ask to go straight through), **or** hand over a pre-translated file for intake and W4 review. |
+| **3. Translate the story** | `W3` | Start a fresh chat to translate the selected chapters in parallel, following each scene and the agreed terminology. |
 | **4. Source Review & Independent QA** | `W4` | Start a new chat to review. The assistant checks the entire batch against the original, fixes related errors, and runs a genuine independent review on all edits and important passages that should stay unchanged before you confirm the reading copy. |
 | **5. Revise, Export & Publish** | `W5` | Start a new chat to give feedback. Export to **EPUB 3**, **Markdown**, **TXT** or custom splits. Author notes stay unless you ask to hide them. Hako publishing is available on request. |
 | **6. Learn & Improve for Future Batches** | `W6` | Capture recurring edits and style preferences for this book only so later chapters come out smoother. Review W6 in the W5 chat or the current chat if you skip W5. |
@@ -228,10 +228,10 @@ Talk naturally in your own language — or type any of these shortcuts:
 
 | Command | What It Does |
 | :--- | :--- |
-| `NEW` | Start a new novel (or adopt an existing translation) and pick language, genre, and translation method. |
+| `NEW` | Start a new novel (or adopt an existing translation) and choose languages, genre and narrative voice. |
 | `W1` | Clean and split your next chapter range and confirm the source report. |
 | `W2` | Discover new characters, terms, and pronoun pairs and lock them before translating. |
-| `W3` | Translate directly inside your AI assistant (5-chapter sample first unless you ask to go straight through) or intake a pre-translated copy. |
+| `W3` | Translate the selected chapters in parallel. |
 | `W4` | Open a fresh chat to review against the original, run independent QA, and approve the reading copy. |
 | `W5` | Apply reader feedback, export clean **EPUB 3**, **Markdown**, **TXT**, or custom splits, or publish to Hako. |
 | `W6` | Turn recurring fixes into scoped style & glossary lessons for this book when useful. |

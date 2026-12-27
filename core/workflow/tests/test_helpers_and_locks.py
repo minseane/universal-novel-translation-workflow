@@ -76,10 +76,10 @@ class TestHelpersAndLocks(unittest.TestCase):
             history.mkdir(parents=True)
             dest = nd / "output"
             original = c._wal_hash
-            def guarded(root, path):
+            def guarded(root, path, *phase):
                 if path.name == "after_0.bin" and dest.exists() and not list(history.glob("intent_*.json")):
                     raise c.UNTWError(c.EXIT_CONFLICT, "WAL_CORRUPT_INTENT", "busy")
-                return original(root, path)
+                return original(root, path, *phase)
             with patch.object(c, "_wal_hash", side_effect=guarded):
                 c.run_wal_transaction(nd, history, [(dest, b"done")], op_name="batch.start")
             self.assertEqual(dest.read_bytes(), b"done")

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.2 (2026-12-27)
+
+- **Batch translation.** After source and terminology review, translate the agreed chapters in parallel using each scene and the novel’s voice. Existing batches remain resumable.
+- **Reader review.** Smaller reading packets preserve scoped terms, relationship cues and protected passages. Reviewers get more context around estimated source matches.
+- **Editing.** Patch JSON defaults to 32 KiB or less. Use `--full-output` for full details. Skipped headings, long notes and large style guides are flagged. Windows waits up to 15 seconds for a transient extra file link to clear.
+
+Gemini Tasks users should refresh the UNTW Saved Skill and use the matching CORE_HYDRATION.zip.
+
 ## 2.1.1 (2026-12-27)
 
 - **Reader review.** Each recurring issue has one owner. Delta review uses the latest checkpoint and revisits affected cases. When the draft changes after sign-off, acceptance produces an updated report for the delivered Reader.

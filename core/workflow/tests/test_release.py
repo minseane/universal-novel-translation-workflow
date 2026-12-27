@@ -74,16 +74,17 @@ class ReleaseChecks(unittest.TestCase):
             with patch.object(cm.time, "monotonic", return_value=1):
                 self.assertTrue(cm.unique_link(path))
             self.assertEqual([v.args[0] for v in wait.call_args_list], [.025, .05, .1, .15])
-            with patch.object(cm.time, "monotonic", return_value=1):
-                for last, accepted in [(one, True), (two, False), (sample(1, 43), False)]:
-                    wait.reset_mock()
-                    path.lstat.side_effect = [two] * 21 + [last] * 4
+            for release, accepted in [(12, True), (16, False)]:
+                clock = [0.0]
+                wait.side_effect = lambda dt: clock.__setitem__(0, clock[0]+dt)
+                path.lstat.side_effect = lambda: one if clock[0] >= release else two
+                with patch.object(cm.time, "monotonic", side_effect=lambda: clock[0]):
                     self.assertEqual(cm.unique_link(path), accepted)
-                    waited = sum(c.args[0] for c in wait.call_args_list)
-                    self.assertGreaterEqual(waited, 8)
-                    self.assertLessEqual(waited, 10)
+                self.assertGreaterEqual(clock[0], min(release, 15))
+                self.assertLessEqual(clock[0], 15)
+            wait.side_effect = None
             path.lstat.side_effect = [two, two, one]
-            with patch.object(cm.time, "monotonic", side_effect=[0, 10.1, 10.1, 10.1]):
+            with patch.object(cm.time, "monotonic", side_effect=[0, 15.1, 15.1, 15.1]):
                 self.assertFalse(cm.unique_link(path))
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()

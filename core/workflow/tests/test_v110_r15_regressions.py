@@ -26,7 +26,7 @@ def _deliver_w2_direct(ws,novel,batch_id,did,*,raw0_path):
     args=["--workspace",str(ws)]
     pair=["--novel",novel,"--batch",batch_id]
     integrity._dispatch([*args,"verify-w2-delivery",*pair])
-    batch._dispatch([*args,"w3-next",*pair,"--chunk-id","first","--chapters",batch_id[1:].replace("_","-"),"--direct"])
+    batch._dispatch([*args,"w3-next",*pair,"--chunk-id","first","--chapters",batch_id[1:].replace("_","-")])
     out=bd/json.loads((bd/"BATCH_STATE.json").read_bytes())["w3_chunks"][0]["output_relpath"]
     out.write_bytes(raw0_path.read_bytes())
     batch._dispatch([*args,"w3-record",*pair,"--chunk-id","first","--output",str(out)])
