@@ -1212,6 +1212,8 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                 )
             ordered_spans = [spans_by_ch[ch] for ch in selected_chapters]
 
+        for span in ordered_spans:
+            c.check_editorial(span.raw_bytes.decode(), chapter=span.chapter_num)
         if getattr(args,"use_publish_index",False):
             ordered_spans = _display_chapters(ordered_spans,c.load_chapter_map(nd),resolved_edition_id)
             selected_chapters = [s.chapter_num for s in ordered_spans]

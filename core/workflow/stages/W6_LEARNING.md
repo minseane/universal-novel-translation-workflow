@@ -1,6 +1,6 @@
 # Stage `W6` — Learn Enough for the Novel, Fix the Real Cause
 
-Independent QA · `core/workflow/subagents/independent-qa-reviewer.md` (Section `W6 & Knowledge`). Before every `batch close` (incl. `preparation/draft`), review actual decisions, recurrent defects, and open work in completed scope. If nothing new or only simple notes matching explicit user wording, say so briefly and close **without new files or QA**. Only for impactful reusable rule changes, run **one independent pass** (mid-tier High, by message, no draft file, no default W6 Delta); unresolved proposals stay unwritten. **Do not block batch closure for ceremony.** Re-exporting a closed batch needs no new review.
+Send preview, warnings, IDs and original sentences to Independent QA · [independent-qa-reviewer.md](../subagents/independent-qa-reviewer.md) (`core/workflow/subagents/independent-qa-reviewer.md`, Section `W6 & Knowledge`). Before every `batch close` (incl. `preparation/draft`), review actual decisions, recurrent defects, and open work. If nothing new or only simple notes matching user wording, say so briefly and close **without new files or QA**. Only impactful reusable rule changes take **one independent pass** (mid-tier High, by message, no draft file, no default Delta); unresolved proposals stay unwritten. **Do not block batch closure for ceremony.** Re-exporting a closed batch needs no new review.
 
 `python -B untw.py batch glossary-query --novel demo --chapters 1 --query 星川`
 
@@ -19,7 +19,7 @@ Draw from what worked, user feedback, over-corrected edits, publishing habits, a
 | `W6`, continuity | Reconcile overlapping guidance where supplied; keep scope changes and counterexamples. | Reopen next applicable scene and a contrasting one. |
 
 ## Teach Discrimination, Avoid Accumulating Reminders
-When drafting a diff, open real source/target lines (separate direct evidence from summaries), cross-check Master, CAST, CANON, and DOMAIN with a counterexample, and compare `RAW0`, delivered brief, and live Reader even after edits to tell translation errors from later edit defects. Avoid global bans across different source phrases; distinguish pronouns by context (zh→vi: `她` vs `祂`) and Reader masking from export-only rules.
+When drafting a diff, quote real source/target lines, keep decisions without Gate stamps, cross-check Master, CAST, CANON, and DOMAIN with a counterexample, and compare `RAW0`, delivered brief, and live Reader even after edits to tell translation errors from later edit defects. For spelling changes search all fields including notes case-insensitively, judging each exception in context. Avoid global bans across different source phrases; distinguish pronouns by context (zh→vi: `她` vs `祂`) and Reader masking from export-only rules.
 
 1. **Trace Historical Inputs:** Compare `SOURCE`, scene, `RAW0`, `Reader`, delta, feedback, and existing W2/W3 inputs against what the AI **actually received then** (do not archive packs solely for W6; today's `MASTER_GLOSSARY.json` cannot prove yesterday's input — state gaps plainly).
    - Wrong decision -> fix at decision source.
@@ -27,7 +27,7 @@ When drafting a diff, open real source/target lines (separate direct evidence fr
    - Clear guidance ignored -> check speaker, referent, and context judgment before adding exceptions; never blame a model without evidence.
 2. **Discriminate Instead of Blacklisting:** Teach directional/contextual distinctions (antagonistic vs allied register, default naming with contextual/pronoun allowances, source segmentation, homophones, loanwords, regional profanity) instead of blacklisting words or imposing novel-specific canon elsewhere.
 3. **Refine Before Adding:** Improve existing text first; match `rule_id`, speakers, range, and effective period before merging in place; retire superseded wording in active briefs; keep rare exceptions, discriminative examples, chapter anchors, and valid earlier-arc knowledge (move expired operational notes to issue/history records only if useful). No arbitrary example cap, no triplicating rules across files, no auto-truncation. Omit logs, run IDs, operational counts, internal paths, guesses. Fix each wrong layer (names/senses/`usage_note`/scope in `MASTER_GLOSSARY.json`; traps in lore with ID; style in canon).
-4. **Never Spawn Work from Stale Counters:** Ignore permanent close-time `w6_signals_summary` (`_collect_w6_signals_summary`) or non-zero counts in old W3 newterm tables or resolved queues; start from real questions, feedback, latest decisions, and processed outcomes without building new queues. `stage` alone never proves completion — verify accepted lessons and related cases.
+4. **Ignore stale counters:** Old `w6_signals_summary`, W3 term counts and resolved queues trigger no work. Follow questions, feedback, decisions and actual outcomes. Check lessons and related cases, never infer completion from `stage` or create queues.
 
 ## Narrow Exceptions (`NEGATIVE_KEEP`) & Real Effect
 - **Smallest span:** Tie advice to the smallest meaningful passage with chapter, edition, and reason; reassess the scene when the user changes a choice. Learn only within this novel.

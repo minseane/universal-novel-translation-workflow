@@ -130,10 +130,19 @@ def review_text(packet, sources=None):
     mech_counts = Counter((item["before"], item["after"]) for item in packet["items"]
                           if "keep" not in item and "before" in item and "after" in item)
     mech_grouped = {k: [] for k, cnt in mech_counts.items() if cnt >= 5}
-    rows, rendered_keeps = [], []
+    rows, rendered_keeps, shown = [], [], set()
+    if re.fullmatch(r"[0-9a-f]{64}", str(packet.get("baseline",""))):
+        rows.append("Delta baseline = prior candidate SHA. Net report and mark use original text. "
+                    "Unchanged KEEP stays on the mark unless reopened. Family hits match exact edits, not all senses.")
     for idx, item in enumerate(packet["items"]):
         n = item["chapter_id"]
         anchor = None if sources is None else sources[idx]
+        if "keep" in item:
+            shown.add((n, item["line"]))
+        elif "after" in item and "after_line" in item:
+            shown.update((n, item["after_line"]+i) for i in range(len(item["after"].encode().splitlines())))
+        if item.get("checks"):
+            rows.append(f"C{n} L{item['after_line']} · " + ", ".join(item["checks"]))
         if "keep" in item:
             text = item["keep"]
             require("line" in item and isinstance(text,str) and text != "", "Missing KEEP anchor or text")
@@ -174,14 +183,29 @@ def review_text(packet, sources=None):
             links.setdefault(key, []).append(str(n))
     rows.extend("C"+",".join(ns)+" · "+edge for edge,ns in links.items())
     packet = dict(packet, chapters={n:{k:v for k,v in scene.items() if k!="relations"} for n,scene in packet["chapters"].items()})
+    for n, scene in packet["chapters"].items():
+        if isinstance(scene.get("target_context"),list):
+            scene["target_context"] = "\n".join(line for line in scene["target_context"]
+                if not ((m := re.match(r"\[L(\d+)\]", line)) and (n,int(m[1])) in shown))
+    # Only flatten genuinely simple terms. Other fields retain their explicit names.
+    def brief(t):
+        if (isinstance(t,dict) and t.get("source") and t.get("target")
+                and t.keys() <= {"canonical_id","source","target","source_variants","locked","gender"}):
+            labels = " / ".join([t["source"], *t.get("source_variants",[])])
+            return " · ".join(filter(None,[t.get("canonical_id"), labels+" → "+t["target"],
+                                          t.get("gender"), "locked" if t.get("locked") else ""]))
+        return t
+    if packet.get("shared_terms"):
+        packet["shared_terms"] = [brief(t) for t in packet["shared_terms"]]
     # Keep full coordinates in independent.json. Show one family per line.
-    if packet.get("remaining_in_batch"):
+    families = packet.pop("remaining_in_batch",[])
+    if families:
         rows.append("remaining_in_batch:")
-        for hit in packet.pop("remaining_in_batch"):
+        for hit in families:
             lines = hit["lines"]
             if len(lines)>25:
                 hit = dict(before=hit["before"],after=hit["after"],total_hits=len(lines),sample_lines=lines[:10])
-            rows.append(json.dumps(hit,ensure_ascii=False,separators=(",",":")))
+            rows.append(json.dumps({k:v for k,v in hit.items() if k!="first_chapter"},ensure_ascii=False,separators=(",",":")))
     return "\n".join(rows)+"\n"+cm.scene_text(packet)
 
 
@@ -200,7 +224,7 @@ def qa_term(term):
         result.pop("decision_status")
     senses = result.get("senses",[])
     if (len(senses)==1 and senses[0].get("meaning")==term["target"] and senses[0].get("usage_type") in ("proper","proper_noun")
-            and not (term.get("uses") or term.get("usage_note") or term.get("locked") or term.get("voice"))):
+            and senses[0].keys() <= {"sense_id","meaning","usage_type"} and not term.get("uses")):
         result.pop("senses")
     return result
 
@@ -269,7 +293,8 @@ def _review_groups(packet, sources):
         require(len(sources) == len(items), "Missing review evidence")
     def subset(selected):
         indexes = [i for i, item in enumerate(items) if item["chapter_id"] in selected]
-        return (dict(packet, chapters=selected, items=[items[i] for i in indexes]),
+        families = [h for h in packet.get("remaining_in_batch",[]) if h["first_chapter"] in selected]
+        return (dict(packet, chapters=selected, items=[items[i] for i in indexes], remaining_in_batch=families),
                 None if sources is None else [sources[i] for i in indexes])
     groups, current = [], {}
     for num, scene in chapters.items():
@@ -397,6 +422,33 @@ def _reconstruct(original, info, sha, profile):
     return cm.indexed_chapters(restored,profile)
 
 
+def _carry_keeps(before, after, saved):
+    """An equal opcode moves a KEEP. A changed or deleted line is now a CHANGE."""
+    maps, result = {}, {}
+    for row in saved:
+        n, line = row["chapter_id"], row["line"]
+        require(n in before and type(line) is int, "Invalid KEEP checkpoint")
+        if n not in maps:
+            a,b = (sl.raw_bytes.splitlines(True) for sl in (before[n],after[n]))
+            maps[n] = a,b,difflib.SequenceMatcher(None,a,b,autojunk=False).get_opcodes()
+        a,b,ops = maps[n]
+        pos = line-before[n].start_line
+        require(0 <= pos < len(a) and a[pos].decode().rstrip("\r\n")==row["text"], f"Stale KEEP C{n} L{line}")
+        for tag,i,j,k,m in ops:
+            if not i <= pos < j:
+                continue
+            if tag == "equal":
+                at = k+pos-i
+                require(not (a.count(a[pos])!=b.count(a[pos]) and
+                             ((pos==i and pos and a[pos-1]==a[pos]) or
+                              (pos==j-1 and j<len(a) and a[j]==a[pos]))),
+                        f"Ambiguous KEEP C{n} L{line}. Rebuild full review.")
+                new = after[n].start_line+at
+                result[n,new] = dict(chapter_id=n,line=new,keep=b[at].decode())
+            break
+    return result
+
+
 def context_lines(lines, starts, origin, pad):
     """Merge overlapping context while retaining physical line coordinates."""
     import bisect
@@ -422,7 +474,7 @@ def verify_slice(src,target,num,lines):
                                  target_context=[f"[L{i}] {t}" for i,t in rows])})
 
 
-def patch_signals(items, after):
+def _edit_pairs(items):
     """Observe the combined edit once. All matches need a reader's judgement."""
     from collections import Counter, defaultdict
     pairs, signals = defaultdict(set), []
@@ -477,6 +529,38 @@ def patch_signals(items, after):
         dup = r"(?i)(?<!\w)(\w+(?:\s+\w+){0,5})\s+\1(?!\w)"
         if Counter(re.findall(dup,new))-Counter(re.findall(dup,old)):
             flag("new repetition")
+    return signals, pairs
+
+
+def patch_signals(items, after, *, review=False, prior=()):
+    """Keep apply-reader's shape. A review family belongs to its first triggering chapter."""
+    from collections import defaultdict
+    signals, pairs = _edit_pairs(items)
+    if prior and items:
+        # Recheck the old direction on a revert, or a family explicitly reopened
+        # at another occurrence. Never send the entire historical hit list.
+        _, previous = _edit_pairs(prior)
+        for row in items:
+            n = row["chapter_id"]
+            line = row.get("after_line",row.get("line"))
+            if "keep" in row:
+                material = row["keep"].casefold()
+                for x,y in previous:
+                    if any(t and re.search(r"(?<!\w)"+re.escape(t.casefold())+r"(?!\w)",material) for t in (x,y)):
+                        pairs[x,y].add((n,line))
+            else:
+                start = row["before_line"]
+                end = start + len(row["before"].encode().splitlines(True))
+                touched = [p for p in prior if p["chapter_id"]==n and
+                           p["after_line"] < max(end,start+1) and start < p["after_line"]+
+                           max(1,len(p["after"].encode().splitlines(True)))]
+                for key in _edit_pairs(touched)[1]:
+                    pairs[key].add((n,line))
+        # A previously reported form may have been edited at a different occurrence.
+        for (x,y),where in list(pairs.items()):
+            for a,b in previous:
+                if x in (a,b) or y==a:
+                    pairs[a,b].update(where)
     if not pairs:
         return signals,[]
     # Index first tokens for a single scan of all chapters, including unchanged ones.
@@ -518,7 +602,11 @@ def patch_signals(items, after):
                         if embedded:
                             continue
                     hits[old,new].add((n,number))
-    return signals,[dict(before=x,after=y,lines=sorted(v)) for (x,y),v in hits.items()]
+    result = [dict(before=x,after=y,lines=sorted(v)) for (x,y),v in hits.items()]
+    if review:
+        for hit in result:
+            hit["first_chapter"] = min(pairs[hit["before"],hit["after"]])[0]
+    return signals,result
 
 
 def _safe_snippet(text, pos, before=20, after=50):
@@ -563,7 +651,7 @@ def diff_report(items, scope):
             by_change[row["before"],row["after"]].append(f"C{n} L{row['before_line']} → L{row['after_line']}")
     lines = ["# W4", f"Changed blocks · {changed} · Distinct edits · {len(by_change)}"]
     lines.extend(keep_lines)
-    lines.append("Unchanged · "+", ".join(map(str,sorted(set(scope)-touched))))
+    lines.append("Unchanged chapters · "+(", ".join(f"C{n}" for n in sorted(set(scope)-touched)) or "—"))
     for (a,b), refs in by_change.items():
         lines.extend(["\n## "+", ".join(refs),a,"→",b])
     return "\n".join(lines)+"\n"
@@ -630,30 +718,35 @@ def process(workspace, args, nd, bd):
     require(isinstance(keeps,list), "--keep expects a JSON array")
     items, scenes = independent_items(before, after, source, scope, keeps)
     if args.subcommand == "build-review-pkg":
-        # A filtered view or a delta cannot replace the last full review checkpoint.
+        # Only a complete, non-debug package can advance the checkpoint.
+        prior = ()
         final_items = items
         delta = getattr(args,"delta_from",None)
         debug = getattr(args,"debug_json",False)
         if delta:
             require(not getattr(args,"chapters",None), "A Delta must cover the whole draft")
             before = _reconstruct(original,info,delta,profile)
-            saved = info["review_mark"].get("keep",[])
-            # Resolve on the current draft first. Equal text at distinct positions is not one KEEP.
-            from collections import Counter
-            def identity(row):
-                return row["chapter_id"], row.get("text")
-            counts = Counter(map(identity, saved))
-            explicit = Counter(key for key, _ in {(identity(x), x["line"]) for x in keeps})
-            keeps = [x for x in saved if explicit[identity(x)] < counts[identity(x)]] + keeps
+            mark = info["review_mark"]
+            prior = mark["hunks"]
+            carried = _carry_keeps(before,after,mark.get("keep",[]))
             items, scenes = independent_items(before,after,source,scope,keeps,delta=True)
-            final_items = [x for x in final_items if "before" in x]+[x for x in items if "keep" in x]
-        _, remaining = patch_signals(final_items,after)
+            carried.update({(x["chapter_id"],x["line"]):x for x in items if "keep" in x})
+            final_items = [x for x in final_items if "before" in x]+list(carried.values())
+        signals, remaining = patch_signals(items,after,review=True,prior=prior)
+        checks = {}
+        for signal in signals:
+            checks.setdefault((signal["chapter_id"],signal["line"]),{})[signal["check"]] = None
+        for row in items:
+            if "after" in row and (key := (row["chapter_id"],row["after_line"])) in checks:
+                row["checks"] = list(checks[key])
         required = sorted(scenes)
         if getattr(args,"chapters",None):
             selected = set(cm.parse_chapter_selection(args.chapters))
             require(selected and selected.issubset(scope), "Review selection outside scope")
             items = [row for row in items if row["chapter_id"] in selected]
             scenes = {n:v for n,v in scenes.items() if n in selected}
+        unassigned = [h for h in remaining if h["first_chapter"] not in scenes]
+        remaining = [h for h in remaining if h["first_chapter"] in scenes]
         evidence = None if getattr(args, "full_scenes", False) else {}
         sources = None if evidence is None else _reading_sources(items, scenes, before, evidence)
         out = cm.new_output(args.out_dir, bd / "staging", workspace, novel_id=nd.name)
@@ -688,9 +781,9 @@ def process(workspace, args, nd, bd):
         files, groups = _write_review(out, packet, sources)
         report = out / "w4_diff_report.md"
         cm.atomic_write_bytes(report,diff_report(final_items,scope).encode(),expected_before=None)
-        if not delta and not debug and not getattr(args,"chapters",None):
-            info["review_mark"] = dict(sha=digest,hunks=[x for x in items if "after" in x],
-                keep=[dict(chapter_id=x["chapter_id"],line=x["line"],text=x["keep"].rstrip("\r\n")) for x in items if "keep" in x])
+        if not debug and not getattr(args,"chapters",None):
+            info["review_mark"] = dict(sha=digest,hunks=[{k:v for k,v in x.items() if k!="checks"} for x in final_items if "after" in x],
+                keep=[dict(chapter_id=x["chapter_id"],line=x["line"],text=x["keep"].rstrip("\r\n")) for x in final_items if "keep" in x])
             require(cm.sha256_file(meta)==meta_sha and cm.sha256_file(draft)==digest, "Draft changed while building review")
             cm.atomic_write_json(meta,info)
         if not getattr(args,"json",True):
@@ -704,12 +797,14 @@ def process(workspace, args, nd, bd):
             (num, source[num].raw_bytes.decode(), after[num].raw_bytes.decode()) for num in scope))
         return {"read_parts":files, **spacing, "output":str(out), "diff_report":str(report),
                 "reading_bytes":sum(g["reading_bytes"] for g in groups), "json_bytes":len(data),
-                "remaining_in_batch":len(remaining),"delta_from":delta, "size_bytes":len(data), "text_chars":len(text), "changes":sum("after" in x for x in items),
+                "remaining_in_batch":len(remaining), "unassigned_remaining_in_batch":unassigned,
+                "delta_from":delta, "size_bytes":len(data), "text_chars":len(text), "changes":sum("after" in x for x in items),
                 "keep":sum("keep" in x for x in items), "required_chapters":required,
                 "sliced_chapters":_sliced_chapters(scenes),
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),
-                "candidate_sha":digest,"qa_input_rule":"Review every read_part. For Delta pass the candidate SHA of the full review.",
+                "candidate_sha":digest,"qa_input_rule":"Review every read_part. Delta: latest complete non-debug candidate SHA. Omit carried KEEP unless reopening it. A package is not proof of reading.",
                 "review_groups":groups,"independent_work_needed":bool(required)}
+    cm.check_editorial(candidate.decode("utf8"))
     require(args.accept == digest, "Draft changed since presentation. Review affected text and ask about the new result.")
     targets = []
     if state:
@@ -721,14 +816,25 @@ def process(workspace, args, nd, bd):
         targets.append((bp, cm.dump_json_bytes(state)))
     if base != cur or candidate != original:
         targets.append((cur, candidate))
+    # After the last package, user edits can invalidate the linked net diff. Preserve
+    # the reviewed snapshot and publish the corrected report with the Reader.
+    mark = info.get("review_mark")
+    report = None
+    if mark and mark.get("sha") != digest:
+        prior = _reconstruct(original, info, mark.get("sha"), profile)
+        kept = _carry_keeps(prior, after, mark.get("keep", []))
+        report = path(f"staging/accepted_{uuid4().hex}/w4_diff_report.md")
+        targets.append((report, diff_report(items + list(kept.values()), scope).encode()))
     targets.extend([(draft, None), (meta, None)])
     cm.commit_files(nd, bd/"history", operation="accept-w4", batch_id=bd.name,
         targets=targets, expected_before={bp:state_sha, meta:meta_sha, cur:basis["sha"] if base==cur else None, base:basis["sha"],
-                                        draft:digest, src:basis["source_sha"]})
+                                        draft:digest, src:basis["source_sha"], **({report:None} if report else {})})
     require(cm.read_bytes_strict(cur) == candidate, "Check Reader after write")
     alerts = {}
     if base == cur and candidate != original:
         alerts = export_warnings(nd, {bd: {i["chapter_id"] for i in items if "after" in i}})
+    if report:
+        alerts["diff_report"] = str(report)
     if getattr(args, "reason", None):
         alerts.setdefault("warnings", []).append("--reason ignored. Only the reviewed draft SHA was accepted.")
     return {"reader":str(cur), "chapters":scope, "changes":len(items), **alerts}

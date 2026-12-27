@@ -789,6 +789,7 @@ class Session:
     def __init__(self, request, cfg, events):
         self.request, self.cfg, self.events = request, cfg, events
         self.next_at = 0.0
+        self.limit = self.remaining = self.window_end = 0
 
     def _send(self, method, url, kwargs):
         for attempt in range(2):
@@ -816,11 +817,22 @@ class Session:
             delay = random.uniform(low,high)
             remaining = headers.get("x-ratelimit-remaining","")
             limit = headers.get("x-ratelimit-limit","")
-            if self.cfg.get("pacing","adaptive") != "fixed" and remaining.isdigit() and limit.isdigit():
-                reset = headers.get("x-ratelimit-reset","")
-                seconds = max(0,int(reset)-time.time()) if reset.isdigit() else 60
-                delay = max(60/max(1,int(limit)),seconds/max(1,int(remaining)) if int(remaining)<=5 else 0)
             self.next_at = start+delay
+            if self.cfg.get("pacing","adaptive") != "fixed" and remaining.isdigit() and limit.isdigit() and int(limit)>0:
+                now = time.monotonic()
+                left, cap = int(remaining), int(limit)
+                if self.limit != cap or left > self.remaining or now >= self.window_end:
+                    self.window_end = now+60.25
+                self.limit, self.remaining = cap, left
+                reset = headers.get("x-ratelimit-reset","")
+                if reset.isdigit():
+                    self.window_end = now+max(0, int(reset)-time.time())+.25
+                self.next_at = start+60/cap
+                if left <= 5:
+                    wait = max(0,self.window_end-now)
+                    if not left:
+                        wait = max(wait or 60, _retry_seconds(headers.get("retry-after","")) or 0)
+                    self.next_at = max(self.next_at, now+wait/max(1,left))
             return response
 
     def get(self,url,**kwargs):
@@ -911,7 +923,11 @@ _BATCH_EDIT_ITEM_KEYS = frozenset({"id", "chapter", "book", "title", "reason", "
 _BATCH_EDIT_OP_KEYS = frozenset({"before", "after", "left", "right", "replace_all", "if_present"})
 
 
-def _apply_literal(content, old, new, left="", right="", *, replace_all=False, if_present=False):
+def _visible(markup):
+    return html.unescape(re.sub(r"""<(?:[^<>"']|"[^"]*"|'[^']*')*>|\[note\d+\]""", "", markup, flags=re.I))
+
+
+def _apply_literal(content, old, new, left="", right="", *, replace_all=False, if_present=False, samples=None):
     _require(isinstance(old, str) and old and isinstance(new, str) and not re.search(r"<[!/?a-z]|\[+note\d", new, re.I), "HAKO_EDIT_TEXT")
     _require(isinstance(left, str) and isinstance(right, str), "HAKO_EDIT_TEXT")
     if replace_all:
@@ -941,6 +957,25 @@ def _apply_literal(content, old, new, left="", right="", *, replace_all=False, i
             "HAKO_PROTECTED_HTML",
         )
         spans.append((i, j))
+    if spans and samples is not None and len(samples)<3:
+        # Cut only after removing tags. Include overlapping repetitions even in a long list.
+        words = html.escape(old, quote=False).split()
+        danger = next((p for p,(i,j) in enumerate(spans)
+                       if content.startswith(" "+words[-1], j) or
+                       content.endswith(words[0]+" ", 0, i)), None) if words else None
+        contexts = set()
+        for pos in dict.fromkeys((danger,0,len(spans)-1,len(spans)//2,*range(len(spans)))):
+            if len(samples)>=3:
+                break
+            if pos is None:
+                continue
+            i,j = spans[pos]
+            context = content[max(0,i-60):i],content[j:j+60]
+            if context in contexts:
+                continue
+            contexts.add(context)
+            a,b = _visible(content[:i])[-60:],_visible(content[j:])[:60]
+            samples.append(dict(hit=pos+1,total=len(spans),before=a+old[:120]+b,after=a+new[:120]+b))
     out, pos = [], 0
     for i, j in spans:
         out.append(content[pos:i])
@@ -960,7 +995,9 @@ def _edit_with_count(row, notes, job):
     if job.get("edits") is not None:
         edits = job["edits"]
         _require(isinstance(edits, list) and edits, "HAKO_EDIT_TEXT")
-        for step in edits:
+        samples = job.get("samples")
+        for index,step in enumerate(edits,1):
+            examples = [] if samples is not None else None
             _require(isinstance(step, dict) and set(step) <= _BATCH_EDIT_OP_KEYS, "HAKO_EDIT_TEXT")
             body, n = _apply_literal(
                 body,
@@ -969,8 +1006,12 @@ def _edit_with_count(row, notes, job):
                 step.get("left") or "",
                 step.get("right") or "",
                 replace_all=bool(step.get("replace_all")),
-                if_present=bool(step.get("if_present")),
+                if_present=bool(step.get("if_present")), samples=examples,
             )
+            if examples:
+                samples.insert(min(index-1,len(samples)),dict(examples[0],step=index))
+                samples.extend(dict(ex,step=index) for ex in examples[1:])
+                del samples[3:]
             replacements += n
     elif job.get("before") is not None:
         body, replacements = _apply_literal(
@@ -980,7 +1021,7 @@ def _edit_with_count(row, notes, job):
             job.get("left") or "",
             job.get("right") or "",
             replace_all=bool(job.get("replace_all")),
-            if_present=bool(job.get("if_present")),
+            if_present=bool(job.get("if_present")), samples=job.get("samples"),
         )
     if job.get("image"):
         _require(job.get("allow_image_change"),"HAKO_IMAGE_LOCK")
@@ -1184,6 +1225,9 @@ def _admin_form(request, job, state, page, cid):
             action = "/action/chapter/update"
         else:
             _require(False, "HAKO_OPERATION")
+    if op in ("edit", "create", "note-create", "note-edit"):
+        visible = _visible(fields["content"])
+        _require(not cm.find_editorial_placeholders(fields.get("title","")+"\n"+visible), "EDITORIAL_PLACEHOLDER")
     if "title" in fields:
         _require(fields["title"].strip() and len(fields["title"].splitlines()) == 1, "HAKO_TITLE")
     if path:
@@ -1246,7 +1290,7 @@ def _submit_admin(request, job, plan, token, upload):
 
 
 
-def _list(request, site, sid, section, need_titles, toc_retries=0):
+def _list(request, site, sid, section, need_titles):
     page = _get(request,site,f"/action/series/{sid}/manage")
     state = inventory(page,site,sid,section)
     if need_titles and set(state["labels"]) != set(state["parents"]):
@@ -1255,29 +1299,23 @@ def _list(request, site, sid, section, need_titles, toc_retries=0):
         path = "/"+state["section"]+"/"+sid
         if state["urls"]:
             path = urllib.parse.urlsplit(next(iter(state["urls"].values()))).path.rsplit("/",1)[0]
-        delays = (2.0, 3.0, 5.0)
-        for attempt in range(max(0, int(toc_retries)) + 1):
-            if attempt:
-                time.sleep(delays[min(attempt - 1, len(delays) - 1)])
-            toc = _HakoTocParser(site)
-            toc.feed(_get(request,site,path))
-            toc.close()
-            for volume in toc.volumes:
-                for row in volume.chapters:
-                    cid = str(row.chapter_id)
-                    if cid in state["parents"]:
-                        _require(re.match("/"+state["section"]+"/"+sid+r"(?=[-/])",urllib.parse.urlsplit(row.url).path),"HAKO_SCOPE")
-                        state["labels"][cid] = row.title
-                        state["urls"][cid] = row.url
-            if state["labels"].keys() == state["parents"].keys():
-                break
+        toc = _HakoTocParser(site)
+        toc.feed(_get(request,site,path))
+        toc.close()
+        for volume in toc.volumes:
+            for row in volume.chapters:
+                cid = str(row.chapter_id)
+                if cid in state["parents"]:
+                    _require(re.match("/"+state["section"]+"/"+sid+r"(?=[-/])",urllib.parse.urlsplit(row.url).path),"HAKO_SCOPE")
+                    state["labels"][cid] = row.title
+                    state["urls"][cid] = row.url
         _require(state["labels"].keys()==state["parents"].keys(),"HAKO_INCOMPLETE_TITLES")
     return state,page
 
 
 def _settle(state,ledger):
     """Only new IDs in the intended volume can settle an interrupted push."""
-    entries = ledger["chapters"]
+    entries = dict(ledger["chapters"])
     prior = ledger.get("prior_ids",{})
     for group in ledger.get("pending_push",[]):
         book = group["book"]
@@ -1287,7 +1325,12 @@ def _settle(state,ledger):
         ids = state["chapters"].get(book,[])
         titles = [_key(x["title"]) for x in expected]
         candidates = [i for i in ids if i not in old and _key(names.get(i,"")) in titles]
-        _require([_key(names[i]) for i in candidates]==titles,"HAKO_PENDING")
+        seen = [_key(names[i]) for i in candidates]
+        if seen != titles:
+            # Only a compatible subsequence may still be propagating.
+            expected_order = iter(titles)
+            partial = book in state["chapters"] and len(seen)<len(titles) and all(x in expected_order for x in seen)
+            _require(False,"HAKO_PENDING",details={"incomplete":partial})
         for row,cid in zip(expected,candidates):
             num = str(row["chapter_num"])
             _require(not any(str(e.get("chapter_id"))==cid and k!=num for k,e in entries.items()),
@@ -1295,6 +1338,7 @@ def _settle(state,ledger):
             entries[num] = dict(entries.get(num,{}),title=row["title"],book_id=book,
                                 chapter_id=cid,url=state["urls"][cid],sync_status="mapped")
             _invalidate(entries[num])
+    ledger["chapters"] = entries
     ledger.pop("prior_ids",None)
     ledger.pop("pending_push",None)
 
@@ -1450,6 +1494,7 @@ def execute(ws,args,request,events):
         _require(set(illustrations)<=keys and set(books)<=keys,"HAKO_RANGE")
         for row in rows:
             n = str(row["chapter_num"])
+            _require(not cm.find_editorial_placeholders(row["title"]+"\n"+row["text"]), "EDITORIAL_PLACEHOLDER")
             row["book"] = books.get(n,book)
             _require(row["book"] in state["chapters"],"HAKO_WRONG_BOOK")
             old = ledger["chapters"].get(n)
@@ -1478,8 +1523,18 @@ def execute(ws,args,request,events):
             save()
             _submit_admin(request,job,plan,token,upload)
         if write:
-            end,_ = _list(request,site,sid,section,True,toc_retries=3)
-            _settle(end,ledger)
+            for delay in (0,2,3,5):
+                if delay:
+                    time.sleep(delay)
+                try:
+                    end,_ = _list(request,site,sid,section,True)
+                    _settle(end,ledger)
+                    break
+                except HakoPublishError as exc:
+                    incomplete = exc.code=="HAKO_INCOMPLETE_TITLES" or (
+                        exc.code=="HAKO_PENDING" and (exc.details or {}).get("incomplete"))
+                    if not incomplete or delay==5:
+                        raise
             save()
         return dict(groups=summary, mapped={str(r["chapter_num"]):ledger["chapters"][str(r["chapter_num"])]["chapter_id"]
                                            for r in rows} if write else {})
@@ -1498,6 +1553,7 @@ def execute(ws,args,request,events):
             )
             resolved_items.append((item, tbook, ents))
         results = []
+        budget = 24
         for idx, (item, tbook, ents) in enumerate(resolved_items):
             icid = item["id"]
             try:
@@ -1505,13 +1561,18 @@ def execute(ws,args,request,events):
                     site=site, series=sid, book=tbook, op="edit", reason=item["reason"],
                     edits=item["edits"], title=item["title"], left=None, right=None, allow_image_change=False,
                 )
+                if not write:
+                    job["samples"] = []
                 plan, token, upload = _admin_form(request, job, state, page, icid)
                 reps = int(plan.get("replacements") or 0)
                 if plan.get("noop"):
                     results.append(dict(id=icid, chapter=item["chapter"], state="noop", replacements=0))
                     continue
                 if not write:
-                    results.append(dict(id=icid, chapter=item["chapter"], state="preview", replacements=reps))
+                    samples = job["samples"][:budget]
+                    budget -= len(samples)
+                    results.append(dict(id=icid, chapter=item["chapter"], state="preview", replacements=reps,
+                                        samples=samples, omitted_hits=reps-len(samples)))
                     continue
                 ledger["pending_admin"] = dict(
                     op="edit", book=tbook, id=icid,
@@ -1555,11 +1616,15 @@ def execute(ws,args,request,events):
     entries = [e for e in ledger["chapters"].values() if str(e.get("chapter_id"))==cid]
     _require(not any(e.get("sync_status") in ("pending","deleted","pending_delete") or e.get("pending") for e in entries),
              "HAKO_PENDING")
+    if not write and op=="edit":
+        job["samples"] = []
     plan,token,upload = _admin_form(request,job,state,page,cid)
     if plan.get("noop") or not write:
         out = dict(op=op,noop=bool(plan.get("noop")))
         if op == "edit":
             out["replacements"] = int(plan.get("replacements") or 0)
+            if not write:
+                out.update(samples=job["samples"], omitted_hits=max(0,out["replacements"]-len(job["samples"])))
         return out
     if args.image:
         job["image"] = resolve(args.image)

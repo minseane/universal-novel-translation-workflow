@@ -19,7 +19,7 @@ from typing import Any
 from core.workflow.helpers import _common as cm
 from core.workflow.tests import validate_schemas as vs
 from core.workflow.helpers.review import changes, export_warnings, patch_signals
-from core.workflow.helpers.terms import DIMENSIONS, has_audit_log_remark, has_unresolved_remark, next_id, set_use, live_glossary, sync_name, validate_master, sparse, overlap
+from core.workflow.helpers.terms import DIMENSIONS, has_workflow_note, has_audit_log_remark, has_unresolved_remark, next_id, set_use, live_glossary, sync_name, validate_master, sparse, overlap, load_cast
 
 def _split_lines_keep_eol(text: str) -> list[tuple[str, str]]:
     """Split text into [(content_without_eol, eol)] strictly on ASCII CR/LF (matching bytes.splitlines)."""
@@ -447,6 +447,11 @@ def cmd_relation(workspace, args):
             else:
                 status = "update"
                 updated_ids.append(row["id"])
+                for side in ("from", "to"):
+                    lost = set(before[side].get("ids", [])) - set(row[side].get("ids", []))
+                    for cid in sorted(lost):
+                        t = by_cid[cid]
+                        rel_warnings.append(f"{row['id']} ({side}): removed {cid} · {t['source']} → {t['target']}")
             from_disp = _fmt_relation_side(row["from"], by_cid, row["id"])
             to_disp = _fmt_relation_side(row["to"], by_cid, row["id"])
             milestone = f"C{row['from_ch']}–{row.get('through_ch') or '∞'}"
@@ -475,9 +480,9 @@ def cmd_relation(workspace, args):
         if not args.check_only and not noop:
             cm.commit_files(nd,nd/"history",operation="relation",targets=[(path,data)],expected_before={path:sha})
             check(cm.read_bytes_strict(path)==data,"READBACK_FAILED",str(path))
-        result = dict(written=(not args.check_only and not noop), noop=noop, ids=[r["id"] for r in rows],
+        result = dict(written=(not args.check_only and not noop), noop=noop, warning_count=len(set(rel_warnings)), ids=[r["id"] for r in rows],
                       added_ids=added_ids, updated_ids=updated_ids, unchanged_ids=unchanged_ids,
-                      warnings=list(dict.fromkeys(rel_warnings)), warning_count=len(set(rel_warnings)),
+                      warnings=list(dict.fromkeys(rel_warnings)),
                       before_sha=sha, after_sha=sha if noop else cm.sha256_bytes(data))
         if args.check_only:
             full_preview = [dict(id=row["id"], before=before, after=row)
@@ -493,6 +498,28 @@ def cmd_relation(workspace, args):
                     del result["preview"]
                     result.update(preview_omitted=True, preview_count=len(rows))
         return result
+
+
+def _ambiguous_owners(terms):
+    """Report only incompatible pairs, allowing distinct senses and guarded homographs."""
+    owners = {}
+    for t in terms:
+        if t.get("decision_status")=="deprecated":
+            continue
+        for name in dict.fromkeys([t["source"], *t.get("source_variants",[])]):
+            group = owners.setdefault(name, [])
+            for other in group:
+                if name == t["source"] == other["source"]:
+                    a, b = _meanings(t), _meanings(other)
+                    if a and b and a.isdisjoint(b):
+                        continue
+                elif (name not in (t["source"], other["source"]) and t["source"]!=other["source"]
+                      and t.get("decision_status")==other.get("decision_status")=="branch_c_watchlist"
+                      and t.get("negative_guards") and other.get("negative_guards")
+                      and t["negative_guards"]!=other["negative_guards"]):
+                    continue
+                yield name, other["canonical_id"], t["canonical_id"]
+            group.append(t)
 
 
 def cmd_term(workspace, args):
@@ -518,17 +545,16 @@ def cmd_term(workspace, args):
         sha = cm.sha256_file(path)
         doc = cm.read_json_file(path)
         check(doc["novel_id"]==nd.name,"WRONG_PROJECT",str(path))
-        errors = validate_master(workspace,nd,doc)
+        cast = load_cast(nd) if doc.get("schema_version")==2 else None
+        errors = validate_master(workspace,nd,doc,cast=cast)
         check(not errors,"INVALID_GLOSSARY",str(errors[:3]))
         v2 = doc.get("schema_version")==2
         terms = doc["terms"]
         profile = cm.load_novel_profile(workspace,nd)
         changed, warnings, renamed = [], [], {}
         accounted, discarded_items, merged_items, skipped_items = {}, [], [], []
-        owners = {}
-        for t in terms:
-            for name in [t["source"], *t.get("source_variants",[])]:
-                owners.setdefault(name, set()).add(t["canonical_id"])
+        existing_conflicts = set(_ambiguous_owners(terms))
+        active_before = {t["canonical_id"] for t in terms if t.get("decision_status")!="deprecated"}
         for number,item in enumerate(rows,1):
             check(isinstance(item.get("term",item),dict),"INVALID_TERMS",f"Row {number}")
             row = item.get("term",item).copy()
@@ -589,6 +615,7 @@ def cmd_term(workspace, args):
             for k in ("owner","authority_tier","target_lock","version","occurrences_by_batch","change_history"):
                 row.pop(k,None)
             explicit_gender = "gender" in row and row.get("gender") is not None
+            workflow_notes = [k for k in ("remark", "usage_note") if has_workflow_note(row.get(k))]
             if "remark" in row and row.get("remark") is not None:
                 check(not has_audit_log_remark(row["remark"]), "AUDIT_LOG_IN_REMARK",
                       f"Row {number}: do not write QA/audit log stamps into Master remark")
@@ -609,7 +636,7 @@ def cmd_term(workspace, args):
                   "INVALID_TERMS",f"Row {number}: expected source_variants list")
             key, source = row.pop("canonical_id",None), row.pop("source",None)
             matches = [t for t in terms if (t["canonical_id"]==key if key else
-                       source in [t["source"], *t.get("source_variants",[])])]
+                       t.get("decision_status")!="deprecated" and source in [t["source"], *t.get("source_variants",[])])]
             proposed_target = row.get("target")
             uses_changed = False
             scope = {k:row.pop(k) for k in (*DIMENSIONS,"from_chapter","through_chapter") if k in row}
@@ -646,6 +673,9 @@ def cmd_term(workspace, args):
                     check(False, "PROPOSAL_TARGET_MISMATCH",
                           f"Row {number}: target mismatch{extra} — proposal=({prop['pack']}, {prop['qa_id']}, source={prop['source']!r}, target={prop['target']!r}) vs patch=(source={source or prop['source']!r}, target={proposed_target!r})")
             if op=="add":
+                if isinstance(row.get("uses"), list):
+                    workflow_notes.extend(f"uses[{i}].usage_note" for i, use in enumerate(row["uses"])
+                                          if isinstance(use, dict) and has_workflow_note(use.get("usage_note")))
                 if scope and v2:
                     check("uses" not in row and row.get("target"),"INVALID_SCOPE","Supply one interval or uses")
                     scope.setdefault("from_chapter", 1)
@@ -655,7 +685,7 @@ def cmd_term(workspace, args):
                     check(not scope, "SCOPE_NOT_ALLOWED_ON_ADD", f"Row {number}: add first, then update the interval by ID")
                 check(isinstance(source, str) and source.strip(), "MISSING_SOURCE", f"Row {number}: source required")
                 row["provenance"] = str(row.get("provenance") or "").strip() or "manual_patch"
-                check(not matches,"CHECK_NEW_TERM",f"Row {number}: {source} {key}, existing IDs {sorted(owners.get(source,set()) | {t['canonical_id'] for t in matches})}. Update by ID or disambiguate the sense.")
+                check(not (key and matches),"CHECK_NEW_TERM",f"Row {number}: {source} {key}, existing IDs {sorted({t['canonical_id'] for t in matches})}. Update by ID or disambiguate the sense.")
                 term = dict(canonical_id=key or next_id(terms,nd.name),source=source,source_variants=[],
                             gender="unknown",decision_status="approved",scope="global",category="term.general")
                 terms.append(term)
@@ -688,6 +718,10 @@ def cmd_term(workspace, args):
                     set_use(term,dict(scope,**row))
                     row.clear()
                     uses_changed = previous_uses != term["uses"]
+                    if uses_changed:
+                        for u in previous_uses:
+                            if u not in term["uses"]:
+                                renamed[term["canonical_id"],u["target"]] = term
             check(v2 and op=="add" or "uses" not in row,"USE_INTERVAL","Set one interval per instruction")
             check(not any(x is None for x in scope.values()),"INVALID_SCOPE","Omit unused bounds")
             if op=="add" and "senses" not in row:
@@ -704,26 +738,14 @@ def cmd_term(workspace, args):
             cid = term["canonical_id"]
             previous = term.get("target")
             if op=="update" and "source_variants" in row and not replace:
+                if not variants and term.get("source_variants"):
+                    warnings.append(f"{cid}: empty source_variants merges, use replace_source_variants=true to clear")
                 row["source_variants"] = list(dict.fromkeys([*term.get("source_variants",[]),*variants]))
             if "source_variants" in row:
                 row["source_variants"] = list(dict.fromkeys(v for v in row["source_variants"] if v != term["source"]))
-            if replace:
-                for alias in term.get("source_variants",[]):
-                    if alias not in variants and alias != term["source"]:
-                        owners[alias].discard(cid)
-            for alias in [term["source"], *row.get("source_variants",term.get("source_variants",[]))]:
-                ids = owners.setdefault(alias,set())
-                if cid not in ids and ids:
-                    others = [t for t in terms if t["canonical_id"] in ids]
-                    meanings = _meanings(row)
-                    distinct = key and meanings and all(t["source"]==alias==source and _meanings(t)
-                                                        and meanings.isdisjoint(_meanings(t)) for t in others)
-                    if key and alias != source and row.get("decision_status")=="branch_c_watchlist" and row.get("negative_guards"):
-                        distinct = all(t["source"] not in (alias,source) and t.get("decision_status")=="branch_c_watchlist"
-                                       and t.get("negative_guards") and t["negative_guards"]!=row["negative_guards"] for t in others)
-                    check(distinct,"CHECK_NEW_TERM",f"Row {number}: {alias} in {sorted(ids)}. Update by ID or separate meanings.")
-                ids.add(cid)
             term.update(row)
+            for field in workflow_notes:
+                warnings.append(f"{cid}: check workflow note in {field} before carrying into translation")
             if term.get("decision_status", "approved") == "approved":
                 check(not any(flags), "NEEDS_RESEARCH", f"Row {number} ({cid}): resolve research before approval")
                 touched = "remark" in row or "decision_status" in row or uses_changed or previous != term.get("target")
@@ -742,7 +764,7 @@ def cmd_term(workspace, args):
                     str(proposed_target), re.I):
                 warnings.append(f"{cid}: check possible editorial note in target")
             if previous and previous != term["target"]:
-                renamed[cid] = previous
+                renamed[cid,previous] = term
                 if "senses" not in row:
                     sync_name(term,previous)
             if any(re.search(r"(?<!\d)/(?!\d)", str(label)) for label in (term.get("target"), proposed_target)):
@@ -781,8 +803,16 @@ def cmd_term(workspace, args):
                 check(not missing, "PROPOSAL_MISMATCH", f"{key}: missing source forms on {cid}: {sorted(missing)}")
         check(len({t["canonical_id"] for t in terms})==len(terms),"DUPLICATE_ID",str(path))
         doc["updated_at"]=cm.utc_now_iso()
-        errors = validate_master(workspace,nd,doc)
+        errors = validate_master(workspace,nd,doc,cast=cast)
         check(not errors,"INVALID_GLOSSARY",str(errors[:3]))
+        conflicts = set(_ambiguous_owners(terms)) - existing_conflicts
+        check(not conflicts,"CHECK_NEW_TERM",f"Conflicting active source forms: {sorted(conflicts)[:5]}")
+        retired = active_before - {t["canonical_id"] for t in terms if t.get("decision_status")!="deprecated"}
+        if retired and cast:
+            for edge in cast["relations"]:
+                for side in ("from","to"):
+                    for cid in sorted(retired.intersection(edge[side].get("ids",[]))):
+                        warnings.append(f"{edge['id']} ({side}): CAST still references retired {cid}")
         stored = doc
         if v2:
             from core.workflow.helpers.batch import _dump_one_record_per_line_json_bytes
@@ -804,19 +834,25 @@ def cmd_term(workspace, args):
             data = _dump_one_record_per_line_json_bytes(stored)
         else:
             data = cm.dump_json_bytes(doc)
+        related = _find_related_compound_review_candidates(terms,{t["source"] for t in terms if t["canonical_id"] in changed})
+        for (cid,old),owner in renamed.items():
+            target = owner["target"]
+            if old==target and not owner.get("uses"):
+                continue
+            def mentions(value):
+                value = str(value)
+                return old in value if old.casefold()==target.casefold() else old.casefold() in value.casefold()
+            for t in terms:
+                fields = [k for k in ("senses","remark","usage_note","source_context_short","target","uses")
+                          if mentions(t.get(k,""))]
+                if t["canonical_id"]==cid and t.get("decision_status","").startswith("branch_"):
+                    fields.append("decision_status")
+                if fields:
+                    warnings.append(f"{cid} ({old}) → {t['canonical_id']} {t['source']}: check {', '.join(fields)}")
         did_write = bool(changed) and not args.check_only
         if did_write:
             cm.commit_files(nd,nd/"history",operation="term",targets=[(path,data)],expected_before={path:sha})
             check(cm.read_json_file(path)==stored,"READBACK_FAILED",str(path))
-        related = _find_related_compound_review_candidates(terms,{t["source"] for t in terms if t["canonical_id"] in changed})
-        for cid,old in renamed.items():
-            for t in terms:
-                fields = [k for k in ("senses","remark","source_context_short","target","uses")
-                          if old in str(t.get(k,""))]
-                if t["canonical_id"]==cid and t.get("decision_status","").startswith("branch_"):
-                    fields.append("decision_status")
-                if fields:
-                    warnings.append(f"{cid} → {t['canonical_id']} {t['source']}: check {', '.join(fields)}")
         out = dict(warning_count=len(set(warnings)),changed_count=len(set(changed)),related_count=len(related),
                    warnings=list(dict.fromkeys(warnings)),written=did_write,related=related,
                    terms=[t for t in terms if t["canonical_id"] in changed])
@@ -972,6 +1008,8 @@ def cmd_apply_reader(workspace,args):
                 if old.raw_bytes!=after[num].raw_bytes:
                     check(num in scope,"OUTSIDE_SCOPE",str(num))
                     check(not old.body_text.strip() or after[num].body_text.strip(),"EMPTY_CHAPTER",str(num))
+                    if not args.draft:
+                        cm.check_editorial(after[num].raw_bytes.decode(), chapter=num)
                     changeset.extend(changes(old,after[num]))
                     if not (args.draft or args.reader or args.check_only):
                         changed_readers.setdefault(path.parent, set()).add(num)
@@ -1010,7 +1048,7 @@ def build_parser():
         sp.add_argument("--novel",required=name in ("term","relation"))
         sp.add_argument("--check-only",action="store_true",help="Preview without writing content")
         if name!="bulk-replace":
-            sp.add_argument("--patch-file",help="Approved JSON/JSONL. term: new_term → add, adjust_master → update. Use source, target, category and gender. Aliases merge unless replace_source_variants is true.")
+            sp.add_argument("--patch-file",help="Approved JSON/JSONL. term: \"op\": \"add\" or \"update\" (aliases new_term, adjust_master). Use source, target, category and gender. Aliases merge unless replace_source_variants is true.")
             sp.add_argument("--stdin",action="store_true",help="UTF-8 JSON object or list")
         if name=="relation":
             sp.add_argument("--id",dest="filter_ids",action="append",default=[],help="Inspect specific relation ID(s) in full during --check-only preview")

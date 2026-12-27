@@ -74,6 +74,108 @@ def _init_batch(nd: Path, batch_id: str, chapters: list[int], source: str, raw0:
 
 
 class TestP02ReviewRadarExportUNTW(unittest.TestCase):
+    def test_visible_markers_and_game_tags(self):
+        for tag in ("[UNCLEAR: 暗杀]", "[đoạn này nguồn OCR hỏng nặng]", "【原文缺失】",
+                    "［原文判読不能］", "[원문 판독 불가]", "[thiếu nguồn]", "[corrupted source]"):
+            self.assertTrue(cm.find_editorial_placeholders("Title\n" + tag), tag)
+        self.assertFalse(cm.find_editorial_placeholders(
+            "[OCR enabled] [Hệ thống: đã mở khóa OCR] 【原文阅读奖励】［OCRスキル獲得］ [원문 보기]"))
+
+    def test_direct_blocks_manual_warns_even_on_noop(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            nd = _init_novel(ws)
+            text = "Chapter 1: One\n\n[UNCLEAR: ...] The woman stood by the door and waited for her friend to arrive.\n"
+            bd = _init_batch(nd, "C1", [1], "第1章 一\n她在门口等朋友。\n", text,
+                             origin="manual", w3_merged_sha=None)
+            incoming = bd/"staging/incoming.txt"
+            (bd/"RAW0.txt").rename(incoming)
+            args = _ns(novel=nd.name,batch=bd.name,origin="w3_direct",raw0=str(incoming))
+            with self.assertRaisesRegex(cm.UNTWError,"EDITORIAL_PLACEHOLDER"):
+                integrity.cmd_intake_raw0(ws,args)
+            args.origin = "manual"
+            for _ in range(2):
+                result = integrity.cmd_intake_raw0(ws,args)
+                self.assertEqual(result["warnings"][0]["line_samples"],[3])
+            self.assertEqual(result["status"],"NOOP")
+            self.assertEqual((bd/"RAW0.txt").read_bytes(),incoming.read_bytes())
+
+    def test_direct_reader_and_accept_cannot_publish_markers(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            nd = _init_novel(ws)
+            text = "Chapter 1: One\nAlpha.\n"
+            bd = _init_batch(nd, "C1", [1], "第1章 一\n内容。\n", text, reader=text)
+            args = dict(novel=nd.name, batch=bd.name)
+            patch = bd / "staging" / "bad.json"
+            bad = "[UNCLEAR: 猫]"
+            patch.write_text(json.dumps({"edits":[dict(chapter_id=1,line=2,before="Alpha.",after=bad)]}),encoding="utf8")
+            for preview in (True, False):
+                with self.assertRaisesRegex(cm.UNTWError, "EDITORIAL_PLACEHOLDER"):
+                    guarded_patch.cmd_apply_reader(ws, _ns(**args, subcommand="apply-reader", chapters=None,
+                        draft=False, reader=None, out=None, edition=None, patch_file=str(patch),
+                        stdin=False, check_only=preview, chapter=None, before=None, after=None,
+                        previous=None, next=None, delete_line=False))
+            review.run(ws, _ns(**args,subcommand="begin-w4",reopen=False,chapters=None))
+            draft = bd / "staging/W4.txt"
+            draft.write_bytes(text.replace("Alpha.",bad).encode())
+            with self.assertRaisesRegex(cm.UNTWError, "EDITORIAL_PLACEHOLDER"):
+                review.run(ws, _ns(**args,subcommand="accept-w4",accept=cm.sha256_file(draft)))
+            self.assertEqual((bd / "Reader_CURRENT.txt").read_bytes(),text.encode())
+
+    def test_rolling_checkpoint_revert_and_reopened_family(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            nd = _init_novel(ws)
+            text = "Chapter 1: One\r\nMajor here.\r\nEnd.\r\nMajor here.\r\n"
+            bd = _init_batch(nd,"C1",[1],"第1章 一\n少校。\n结束。\n少校。\n",text,reader=text)
+            args = dict(novel=nd.name,batch=bd.name)
+            review.run(ws, _ns(**args,subcommand="begin-w4",reopen=False,chapters=None))
+            d = bd / "staging"
+            draft, meta, keep = d/"W4.txt", d/"W4.json", d/"keep.json"
+            def build(name, sha=None, lines=(), chapters=None):
+                keep.write_text(json.dumps([dict(chapter_id=1,line=n) for n in lines]),encoding="utf8")
+                return review.run(ws,_ns(**args,subcommand="build-review-pkg",delta_from=sha,
+                    keep=str(keep),debug_json=False,full_scenes=False,out_dir=str(d/name),chapters=chapters,json=True))
+            first = build("full",lines=[2,4])
+            draft.write_bytes(text.replace("Major","Captain",1).encode())
+            second = build("d1",first["candidate_sha"])
+            self.assertEqual(second["changes"],1)
+            self.assertIn("Delta baseline = prior candidate SHA",Path(second["read_parts"][0]).read_text("utf8"))
+            self.assertIn("Unchanged chapters · C1",Path(first["diff_report"]).read_text("utf8"))
+            self.assertEqual(second["keep"],0)
+            mark = cm.read_json_file(meta)["review_mark"]
+            self.assertEqual([k["line"] for k in mark["keep"]],[4])
+            self.assertEqual(mark["sha"],second["candidate_sha"])
+            self.assertEqual(build("reopen",mark["sha"],[4])["remaining_in_batch"],1)
+            draft.write_bytes(text.encode())
+            third = build("d2",mark["sha"])
+            self.assertEqual(third["remaining_in_batch"],1)
+            self.assertEqual(cm.read_json_file(meta)["review_mark"]["hunks"],[])
+            self.assertEqual(build("nochange",third["candidate_sha"])["changes"],0)
+            # A user edit after the last QA must not leave a stale report.
+            draft.write_bytes(text.replace("Major","General",1).encode())
+            result=review.run(ws,_ns(**args,subcommand="accept-w4",accept=cm.sha256_file(draft)))
+            report=Path(result["diff_report"]).read_text("utf8")
+            self.assertIn("General here.",report)
+            self.assertIn("KEEP C1 L4",report)
+            self.assertNotIn("General here.",Path(third["diff_report"]).read_text("utf8"))
+            self.assertEqual((bd/"Reader_CURRENT.txt").read_bytes(),text.replace("Major","General",1).encode())
+
+    def test_family_owner_keeps_outside_hits_and_flat_context(self):
+        from unittest.mock import patch
+        items = [dict(chapter_id=n,before="Blue\n",after="Red\n",before_line=n,after_line=n) for n in (2,3)]
+        packet = dict(items=items,chapters={n:dict(target_context=[f"[L{n}] Red",f"[L{n+1}] Red"]) for n in (2,3)},
+                      remaining_in_batch=[dict(first_chapter=2,before="Blue",after="Red",lines=[(1,1)])])
+        with patch.object(review,"QA_ITEMS",1):
+            views = review._review_groups(packet,["a","b"])
+        self.assertEqual([len(v.get("remaining_in_batch",[])) for v,_ in views],[1,0])
+        body = review.review_text(*views[0])
+        self.assertEqual(body,review.review_text(*views[0]))
+        self.assertNotIn("[L2] Red",body)
+        self.assertIn("[L3] Red",body)
+        self.assertEqual(len(packet["chapters"][2]["target_context"]),2)
+
     def test_delta_keeps_short_address_without_flooding_reader(self):
         from types import SimpleNamespace
         changes = [dict(chapter_id=1,after_line=i,before=x,after=y)
@@ -143,6 +245,13 @@ class TestP02ReviewRadarExportUNTW(unittest.TestCase):
             self.assertEqual(pkg1["required_chapters"], [2, 3])
             self.assertGreaterEqual(pkg1["remaining_in_batch"], 1)
             sha1 = pkg1["candidate_sha"]
+            sliced = review.run(ws, _ns(subcommand="build-review-pkg", novel=nd.name, batch=bd.name,
+                out_dir=str(bd / "staging" / "part"), keep=str(keep_file), delta_from=None,
+                debug_json=False, full_scenes=False, chapters="2", json=True))
+            self.assertEqual(sliced["remaining_in_batch"],0)
+            self.assertEqual(sliced["unassigned_remaining_in_batch"][0]["first_chapter"],3)
+            self.assertIn((1,2),sliced["unassigned_remaining_in_batch"][0]["lines"])
+
 
             # Debug build does NOT overwrite review_mark
             _ = review.run(ws, _ns(subcommand="build-review-pkg", novel=nd.name, batch=bd.name,
@@ -170,7 +279,7 @@ class TestP02ReviewRadarExportUNTW(unittest.TestCase):
             keep_item = [x for x in pkt2["items"] if "keep" in x][0]
             self.assertEqual(keep_item["line"], 7)
             rem2 = {tuple(pt) for h in pkt2["remaining_in_batch"] for pt in h["lines"]}
-            self.assertIn((1, 2), rem2)
+            self.assertNotIn((1, 2), rem2)
             self.assertIn((2, 8), rem2)
             self.assertIn((2, 9), rem2)
             rep_txt = Path(pkg2["diff_report"]).read_text(encoding="utf-8")

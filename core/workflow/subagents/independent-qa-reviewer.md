@@ -1,41 +1,41 @@
-# `independent-qa-reviewer` · Independent Review (Single File)
+# `independent-qa-reviewer`
 
-Read only the assigned section from workspace root.
+Read Shared + assigned section.
 
-## Shared Principles (All QA Runs)
+## Shared
 
-- **Independence:** **mid-tier High**, **1-3 peers** by load (flagship only for extreme scenes/explicit request). Require source, neutral facts, locks, edition, scope, milestones, exact revision (`candidate_sha`/backup); authored/coached/shown verdicts (even in "neutral" fields) -> halt, request clean reviewer; never self-approve or edit source/draft/authority.
-- **Zero-Shell (W4) & Reporting:** Main runs helpers; W4 read-only, reply directly (shell-only host → Main extracts). Other writable roles: <=1 staging report + <=5-line summary; read-only: full findings/unread gaps directly. Report scope, anchored defects + evidence, unread gaps, open choices; no `PASS` ledger; clean = no material defect.
-- **W4 Delta:** Pool all post-QA edits (incl. shifts/KEEP/families) in 1 `batch build-review-pkg --delta-from <sha>` (omit `--chapters`). One new blind reviewer, no recall, verdicts or fix rationale. Hold incomplete/wrong packs, lost independence or open issues. Only waive narrow user mechanical edits after QA pass (full-byte check, relocate KEEP, reread Reader; never meaning/address/family/regression). No default W2/W6 Delta.
-- **Knowledge (W2/W6/Upgrade):** Master (meanings/voices), CAST (relations), Canon (conventions), Domain (traps citing IDs); check source, aliases, B/C (`usage_note`), homonyms/same-name people, both CAST directions/listener/`from_ch`-`through_ch` (`null`), locks, exceptions, no premature reveals; Canon >6 KiB reminds duplication review only (no 10 KiB block, never truncate).
+- **Independence:** **mid-tier High**, **1–3 concurrent peers** by load (no total-peer cap, no Lead; flagship only for extreme scenes/user request). Require source, neutral facts, locks, edition, scope, milestones, exact revision (`candidate_sha`/backup); authored/coached/shown verdicts (even in "neutral" fields) -> halt, request clean reviewer; never self-approve or edit files.
+- **Zero-Shell (W4) & Output:** Main runs helpers; W4 read-only, reply directly (shell-only host -> Main extracts). Writable: <=1 staging report + <=5-line summary; read-only: findings and gaps. Report scope, evidence, gaps, choices; no `PASS` ledger; clean = no material defect.
+- **W4 Delta & Caps:** Pool edits via `--delta-from <sha>` using **latest fully built (non-partial, non-debug) candidate** (omit `--chapters`); 1 fresh blind peer/group, no recall/verdicts/rationale. **Pre-Gate:** 1 Full + <=1 fresh Delta (no 3rd; never review just to confirm QA). **Post-Gate:** 0 default if single-outcome scene-checked; <=1 fresh Delta for new meaning, role/milestone shift, multi-scene different senses, new prose, unread scope, or user request. Main resolves residual doubts from full scenes and never accepts on `PASS` with open doubts. No default W2/W6 Delta.
+- **Knowledge (W2/W6/Upgrade):** Master, CAST, Canon, Domain (traps cite IDs); check source, aliases, B/C (`usage_note`), homonyms, both CAST directions/listener/`from_ch`-`through_ch` (`null`), locks, exceptions, no premature reveals; Canon >6 KiB reminds dedup only (never truncate).
 
 ---
 
-## Section `NEW / W1` · Setup & Source (Conditional)
+## Section `NEW / W1`
 
-- Clear single-edition `NEW` + probes -> Main; complex takeover/voice-edition conflict/hard join -> 1 adversarial pass; clean `W1` skips (auditor != sign-off). Source start/mid/end & format shifts (decoding, parsing, false headings, scene breaks, author notes, missing/duplicate); profile, languages, voice, locks, prefs, ID (`MASTER_GLOSSARY.json` v2, `CAST_RELATIONS.json` v1); takeover: join, prior edition, relations, retained settings. Two empty lists != ready.
+- Clear single-edition `NEW` + probes -> Main; complex takeover/voice-edition conflict/hard join -> 1 adversarial pass; clean `W1` skips (auditor != sign-off). Check source start/mid/end & format shifts (decoding, false headings, breaks, author notes, missing/duplicate); profile, languages, voice, locks, prefs, ID (`MASTER_GLOSSARY.json` v2, `CAST_RELATIONS.json` v1); takeover join/edition/relations. Two empty lists != ready.
 
-## Section `W2` · Before Terminology Sign-Off
+## Section `W2`
 
-- 1 risk-based round (1-2 peers); exempt unchanged debt-free batches & verified unambiguous Branch A (0 collisions, no Master/CAST edits). B/C, existing edits, new/changed CAST edges, uncertain names, `risky_old_hits`, secondary packs (machine catches ID mismatches; resolve disputed meanings pre-lock). Match `(pack, qa_id, source)` & write rows (removals, merges, incomplete conditions, overbroad aliases; target edits cite ID+source) vs `SOURCE`, `shared_terms`, `legacy_verify_ids` (even 0 new terms; query missing IDs by form), cross-pack source/target. Post-lock: Direct (`verify-w2-delivery`, issued packs).
+- 1 risk-based round (1–2 peers); exempt unchanged debt-free batches & verified unambiguous Branch A (0 collisions, no Master/CAST edits). Check full `(pack, qa_id, source)`, B/C, role/CAST cards, coordinates, old edits, new/changed CAST edges, uncertain names, `risky_old_hits`, secondary packs (machine catches ID mismatches; resolve disputed meanings pre-lock). Match write rows (removals, merges, conditions, aliases; target edits cite ID+source) vs `SOURCE`, `shared_terms`, `legacy_verify_ids` (even 0 new terms; query missing IDs by form), cross-pack source/target. Post-lock: Direct (`verify-w2-delivery`, `expired_scope_hits`, issued packs).
 
-## Section `W3` · Direct Translation & Manual Input
+## Section `W3`
 
 - No prose QA. Narrow user edits -> machine check; reusable rule -> Section `W6 & Knowledge`.
 
-## Section `W4` · After Semantic, Native & Integration, Before Sign-Off
+## Section `W4` · Before sign-off
 
-- `build-review-pkg --json`: 1–3 peers, split >250 items/320k B by whole chapter (`oversized_chapter` solo). Check `candidate_sha`, `review_groups`, `required_chapters` incl. KEEP. Read `read_parts` in order. Open source/target/RAW0 for missing scenes, `sliced_chapters`, `[ESTIMATED SOURCE]`; ask Main for term lookup, `--full-scenes` or `--debug-json` (terms index shared_terms from 0). Check remarks against source.
-- Baseline vs draft: anchors, boundaries, inserts/deletes, shifted lines, mechanical edits (>=5 identical keep coords/exceptions). Deep-read full `FIX`/`KEEP` (even in changed lines): dropped speech vs break/wordplay, subjects, numbers/units, negation, modality, voice, plot, adjacent clauses, locks; **speaker -> group -> listener** through reply (allies may be excluded per target grammar). 1-pass bidirectional family sweeps across scope (incl. unchanged) & `remaining_in_batch` (samples ≠ all); report baseline defects separately. Empty pack -> report no QA target, still await 1 sign-off.
+- `build-review-pkg --json`: 1 fresh context/group, whole chapters (250 items/320k B; `oversized_chapter` solo). Match `candidate_sha`, `review_groups`, `required_chapters`. Read all `read_parts` in order. Delta compares the prior mark, the report compares baseline. Unchanged KEEP stays in the mark only unless reopened. For gaps, `sliced_chapters`, `[ESTIMATED SOURCE]`, open source/target/RAW0. Ask Main for lookup, `--full-scenes` or `--debug-json` (terms index `shared_terms` from 0). Check remarks against source. One group per family; Main handles `unassigned_remaining_in_batch`.
+- Baseline vs draft: anchors, boundaries, inserts/deletes, shifted lines, mechanical edits (>=5 identical keep coords/exceptions). Deep-read full `FIX`/`KEEP` (even in changed lines): dropped speech vs break/wordplay, subjects, numbers/units, negation, modality, voice, plot, adjacent clauses, locks; **speaker -> group -> listener** through reply (allies may be excluded per target grammar). Clear editorial/OCR markers -> `NEEDS_FIX`; ambiguous tags -> check source (keep valid system boxes). 1-pass bidirectional family sweeps across scope (incl. unchanged) & `remaining_in_batch` (10-line samples != all); report baseline defects separately. Empty pack -> report no QA target, await sign-off.
 
-## Section `W5` · Post-W4 Edits & Export
+## Section `W5`
 
-- Exempt pure export, narrow literal edits, unambiguous bulk fixes (radar + post-patch + positive/exception sample). Meaning/negation/role edits not approved verbatim -> targeted preview QA (1 word can invert meaning; never exempt by 15/20-line counts): `patch apply-reader --check-only` vs source, retentions, exceptions, scope, post-edit diff.
+- Exempt pure export, narrow literal edits, unambiguous bulk fixes (radar + post-patch + positive/exception sample). Unapproved meaning/negation/role edits -> preview QA (1 word can invert meaning; never exempt by 15/20-line counts): `patch apply-reader --check-only` vs source, retentions, exceptions, scope, post-edit diff.
 
-## Section `W6 & Knowledge` · Reusable Rules (No Default Delta)
+## Section `W6 & Knowledge`
 
-- Exempt no-change/simple notes matching user wording. Consequential reusable rule: Main checks hits -> 1 pass by message; intentional drafts allowed; unresolved stays unwritten; no ceremonial close block; never edits Core. Diffs of `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, profile, exceptions, `patch term --check-only`; CAST old/new via `patch relation --check-only` (`preview_omitted` -> compare CAST & payload by ID); root cause, scene, counterexample, missed lessons; verify writes & next occurrence.
+- Exempt no-change/simple user-worded notes. Impactful reusable rule: Main checks bidirectional hits -> 1 pass by message with preview, warnings, IDs & source sentences (`CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, profile, exceptions, `patch term --check-only`, CAST old/new via `patch relation --check-only`; `preview_omitted` -> compare by ID). Intentional drafts allowed; unresolved stays unwritten; no ceremonial close block; never edits Core. Check cause, scene, counterexample, both directions, milestones, missed lessons; verify writes & next occurrence.
 
-## Section `Upgrade` · Upgrade & Data Migration
+## Section `Upgrade`
 
-- Pure Core/mechanical config cleanup (backup + diff) -> machine checks; interpretive knowledge restructuring -> 1 read-only pass comparing backup, exceptions, real packet: (1) Changed ID/name/variant/sense/`uses`/voice/lock/exception/address; preserve `SOURCE`/`RAW0`/Reader/history/posted; config without private leaks. (2) Omissions, duplication, layer placement at any size. (3) Dangling IDs, stale names, shared targets, role shifts, unnamed-scene pins; mark sampled areas. (4) Scoped `diagnose --json` (old/new); open work -> slices, projection, Direct (`w3-next --check-only` insufficient); never reopen closed batches. (5) Main fixes & rechecks; keep backup until QA + confirm; report Core & data separately; withhold incomplete decisions.
+- Pure Core/mechanical config cleanup (backup + diff) -> machine checks; interpretive knowledge restructuring -> 1 read-only pass comparing backup, exceptions, real packet: (1) Changed ID/name/variant/sense/`uses`/voice/lock/exception/address; preserve `SOURCE`/`RAW0`/Reader/history/posted; config leak-free. (2) Omissions, duplication, layer placement. (3) Dangling IDs, stale names, shared targets, role shifts, unnamed-scene pins; mark sampled areas. (4) Scoped `diagnose --json`; open work -> slices, projection, Direct (`w3-next --check-only` insufficient); never reopen closed batches. (5) Keep backup until QA + confirm; report Core & data separately; withhold incomplete decisions.

@@ -1892,6 +1892,33 @@ from core.workflow.helpers._common import (
 )
 
 
+def _expired_scope_hits(terms, cast, edition, texts):
+    """Find reappearances before projection removes the term or its CAST edge."""
+    from core.workflow.helpers.terms import forms, term_matches_in_text
+    hits = []
+    for t in terms:
+        if t.get("scope") not in ("arc","chapter") or t.get("decision_status")=="deprecated":
+            continue
+        uses = [u for u in t.get("uses",[]) if not u.get("edition_id") or u["edition_id"]==edition]
+        ends = [u["through_chapter"] for u in uses if u.get("through_chapter")]
+        if not ends:
+            continue
+        expired = [n for n in texts if n>min(ends) and not any(
+            u.get("from_chapter",1)<=n and (not u.get("through_chapter") or n<=u["through_chapter"]) for u in uses)]
+        if not expired:
+            continue
+        cid = t["canonical_id"]
+        chapters = [n for n in expired if any(term_matches_in_text(word,texts[n]) for word in forms(t) if word)]
+        edges = [e["id"] for e in cast["relations"] if (not e.get("edition_id") or e["edition_id"]==edition)
+                 and any(cid in e[side].get("ids",[]) for side in ("from","to"))
+                 and any(e["from_ch"]<=n and (not e.get("through_ch") or n<=e["through_ch"]) for n in expired)]
+        if chapters or edges:
+            hits.append(dict(canonical_id=cid, chapter_count=len(chapters), chapters=chapters[:5],
+                             through_chapter=max(end for end in ends if end<=(chapters or expired)[0]-1),
+                             relation_ids=edges))
+    return hits
+
+
 def _w2_master(workspace, nd, state, profile, source, args):
     """Validate before projection. Scope terms by actual chapter before source matching."""
     from core.workflow.helpers import _common as cm
@@ -1926,7 +1953,8 @@ def _w2_master(workspace, nd, state, profile, source, args):
         [t for t in doc["terms"] if t["canonical_id"] in participants], edition, chapters)}
     evidence = dict(master_sha256=sha256_file(path), cast_sha256=sha256_file(cast_path),
                     source_clean_sha=sha256_bytes(source), legacy_verify_ids=pending)
-    return dict(doc, terms=terms, relations=list(edges.values()), relation_names=names), evidence
+    return dict(doc, terms=terms, relations=list(edges.values()), relation_names=names,
+                expired_scope_hits=_expired_scope_hits(doc["terms"],cast,edition,texts)), evidence
 
 
 def cmd_verify_w2_delivery(workspace, args):
@@ -1963,7 +1991,7 @@ def _verify_locked(workspace, args, nd, bd):
     state.update(stage="W3", w2_verified=dict(evidence, verified_at=now), updated_at=now)
     atomic_write_json(bd/"BATCH_STATE.json", state)
     return dict(status="OK", stage="W3", w2_verified=state["w2_verified"],
-                check_name_meanings=mismatches(master["terms"]))
+                expired_scope_hits=master["expired_scope_hits"], check_name_meanings=mismatches(master["terms"]))
 
 
 def _check_intake(state, origin, digest):
@@ -2008,6 +2036,7 @@ def cmd_intake_raw0(workspace,args):
         data=read_bytes_strict(check_input_path(args.raw0,workspace,novel_id=nd.name,allow_external=True))
         digest=sha256_bytes(data)
         origin = args.origin or "w3_direct"
+        editorial = c.check_editorial(data.decode("utf8", "replace"), manual=origin=="manual")
         if raw.exists():
             if read_bytes_strict(raw)!=data:
                 raise UNTWError(EXIT_CONFLICT,"RAW0_IMMUTABLE",str(raw))
@@ -2018,7 +2047,7 @@ def cmd_intake_raw0(workspace,args):
                     "RAW0_ORIGIN_MISMATCH",
                     f"Existing RAW0 origin is {existing_origin!r}; cannot relabel as {origin!r}",
                 )
-            return dict(status="NOOP", raw0=str(raw), raw0_sha=digest, raw0_origin=existing_origin, reader_unchanged=True)
+            return dict(status="NOOP", raw0=str(raw), raw0_sha=digest, raw0_origin=existing_origin, reader_unchanged=True, warnings=editorial)
         _check_intake(state, origin, digest)
         try:
             decoded=data.decode("utf-8")
@@ -2049,7 +2078,7 @@ def cmd_intake_raw0(workspace,args):
         meta = bd/"BATCH_STATE.json"
         c.commit_files(nd,bd/"history",operation="intake",batch_id=bd.name,
             targets=[(raw,data),(meta,c.dump_json_bytes(state))],expected_before={raw:None,meta:state_sha})
-        return dict(**spacing,**(c.merged_hint(bd,digest) if origin=="w3_direct" else {}),raw0_origin=origin,raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True,warnings=_quote_mix(decoded)+_intake_quote_warnings(
+        return dict(**spacing,**(c.merged_hint(bd,digest) if origin=="w3_direct" else {}),raw0_origin=origin,raw0=str(raw),raw0_sha=digest,chapters=list(parts),language=evidence,reader_unchanged=True,warnings=editorial+_quote_mix(decoded)+_intake_quote_warnings(
             ((num, spans[num].raw_bytes.decode(), part.raw_bytes.decode()) for num, part in parts.items())))
 
 
@@ -2235,6 +2264,7 @@ def validate_chunk(workspace,args,*,record=False):
         else:
             data = read_bytes_strict(staged(candidate) if candidate is not None else path)
         text = data.decode("utf-8")
+        cm.check_editorial(text)
         src = inputs["source"]
         if not text.strip() or "\ufffd" in text:
             raise UNTWError(EXIT_CONFLICT,"CHECK_TRANSLATION",str(path))

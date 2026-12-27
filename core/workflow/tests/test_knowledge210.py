@@ -196,6 +196,41 @@ class TestKnowledge210UNTW(unittest.TestCase):
 
     # --- A2: --proposal main.jsonl --proposal extra.jsonl, discard/merge, Q058/Q011, manual ok, audit remark block ---
 
+    def test_alias_transfer_both_orders_and_reactivation(self):
+        nd = _init_v2_novel(self.ws, "MoveBook")
+        def term(*args):
+            return gp._dispatch(["--workspace", str(self.ws), "term", "--novel", nd.name, *args, "--json"])[-2]
+        a,b = [term("--add","--source",x,"--target",y)["terms"][0]["canonical_id"]
+               for x,y in (("雾","Mist"),("霧","Fog"))]
+        ops = [dict(op="update",canonical_id=a,source_variants=["霧"]),
+               dict(op="update",canonical_id=b,decision_status="deprecated")]
+        p = nd/"move.jsonl"
+        for order in (ops,ops[::-1]):
+            _write_jsonl(p,order)
+            self.assertEqual(term("--patch-file",str(p),"--check-only")["changed_count"],2)
+        term("--patch-file",str(p))
+        _write_jsonl(p,[dict(op="update",canonical_id=b,decision_status="approved")])
+        with self.assertRaises(cm.UNTWError):
+            term("--patch-file",str(p))
+
+    def test_expired_scope_uses_raw_cast_and_per_chapter_alias(self):
+        term = dict(canonical_id="A",scope="arc",source="Alice",source_variants=["Ally"],
+                    uses=[dict(through_chapter=4),dict(from_chapter=7)])
+        cast = {"relations":[{"id":"R","from":{"ids":["A"]},"to":{},"from_ch":5,"through_ch":6}]}
+        hits = integrity._expired_scope_hits([term],cast,"e",{4:"Ally",5:"Ally",6:"Other",7:"Ally"})
+        self.assertEqual(hits[0]["chapters"],[5])
+        self.assertEqual(hits[0]["relation_ids"],["R"])
+        self.assertEqual(integrity._expired_scope_hits([term],cast,"e",{6:"Other"})[0]["chapter_count"],0)
+        self.assertFalse(integrity._expired_scope_hits([term],cast,"e",{7:"Ally"}))
+
+    def test_reading_provenance_retains_rules(self):
+        stamp = "Migrated from historical milestones: C001_100_EARLY: Mist -> C120_SCOPE: Mist"
+        self.assertEqual(tm.reading_note(stamp, target="Mist"),"")
+        self.assertIn("Mist", tm.reading_note(stamp, target="Fog"))
+        rule = "C521: title only"
+        self.assertIn(rule, tm._app_remark(stamp+"; "+rule, "雾", "Mist"))
+        self.assertIn(rule, tm.reading_note("Migrated from historical milestones: "+rule,target="Mist"))
+
     def test_patch_term_multi_proposal_verification_and_manual_ok(self):
         nd = _init_v2_novel(self.ws, "PropBook")
         _, manual_res, _ = gp._dispatch([
@@ -204,6 +239,11 @@ class TestKnowledge210UNTW(unittest.TestCase):
         ])
         self.assertTrue(manual_res["written"])
         existing_cid = manual_res["terms"][0]["canonical_id"]
+        for note,expected in (("Chờ người đọc xác nhận tại cổng W2.",True),
+                              ("Đã chốt tại cổng mẫu W3.",True), ("Fire sword (verified 2B).",True),("Unit 2B in class W2.",False)):
+            result = gp._dispatch(["--workspace",str(self.ws),"term","--novel","PropBook",
+                "--update","--source","旧城","--remark",note,"--check-only","--json"])[1]
+            self.assertEqual(any("workflow note" in x for x in result["warnings"]),expected)
         self.assertEqual(manual_res["terms"][0]["gender"], "not_applicable")
 
         _, generic_res, _ = gp._dispatch([
@@ -222,6 +262,15 @@ class TestKnowledge210UNTW(unittest.TestCase):
         self.assertEqual(exc_audit.exception.code, "AUDIT_LOG_IN_REMARK")
 
         staging = nd / "batches" / "C1_5" / "staging"
+        flagged = _write_jsonl(staging / "note.jsonl", [
+            dict(op="update", canonical_id=existing_cid, source="旧城", usage_note="Thành cũ (đã kiểm chứng 2B)"),
+            dict(op="add", source="新城", target="New City", uses=[
+                dict(target="New City", through_chapter=3, usage_note="Unit 2B in class W2."),
+                dict(target="New Town", from_chapter=4, usage_note="Verified by 2B")])])
+        preview = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "PropBook",
+                                "--patch-file", str(flagged), "--check-only", "--json"])[1]
+        self.assertTrue(any("workflow note in usage_note" in w for w in preview["warnings"]))
+        self.assertEqual([i for i in (0, 1) if any(f"uses[{i}].usage_note" in w for w in preview["warnings"])], [1])
         main_p = _write_jsonl(staging / "main.jsonl", [
             {"qa_id": "Q001", "op": "new_term", "source": "林青", "proposed_target": "Lin Qing", "category": "character.name"},
             {"qa_id": "Q011", "op": "new_term", "source": "星辰剑", "proposed_target": "Starlight Blade", "category": "object.item"},

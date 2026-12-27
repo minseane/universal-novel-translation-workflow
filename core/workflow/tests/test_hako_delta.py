@@ -665,6 +665,28 @@ class TestRealisticHttpMockCreateBatch(_HakoDeltaTestBase):
         ledger = self.read_ledger()
         self.assertEqual([ledger["chapters"][str(i)]["book_id"] for i in range(1, 5)], ["101", "101", "102", "102"])
 
+    def test_missing_id_get_only_and_no_partial_settle(self):
+        srv = _FakeHakoServer()
+        txt = self.write_hako_txt([("Chương 1: Slow", "Body.")], "delayed.txt")
+        srv.delay_commit_on_create = True
+        original = hako_pub._list
+        stale = []
+        def listing(*args, **kwargs):
+            result = original(*args, **kwargs)
+            if srv.delayed_chapters:
+                stale.append(True)
+                srv.flush_delayed()
+            return result
+        with mock.patch.object(hako_pub,"_list",side_effect=listing):
+            self.run_cmd(["push","--novel",self.novel_id,"--series",f"{SITE}/truyen/{SERIES_ID}-{SERIES_SLUG}","--book","101",
+                          "--chapters","1","--file",str(txt),"--apply"],srv)
+        self.assertEqual((len(stale),srv.post_count),(1,1))
+        ledger = dict(chapters={},pending_push=[dict(book="A",rows=[dict(title=t,chapter_num=i)])
+                                               for i,t in enumerate(("X","Y"),1)])
+        with self.assertRaises(hako_pub.HakoPublishError):
+            hako_pub._settle(dict(labels={"1":"X"},chapters={"A":["1"]},urls={"1":"url"}),ledger)
+        self.assertEqual(ledger["chapters"],{})
+
     def test_push_200_without_id_and_delayed_chapter_appearance(self):
         srv200 = _FakeHakoServer()
         srv200.return_200_no_id_on_create = True
@@ -835,6 +857,23 @@ class TestMapAndUrlSections(_HakoDeltaTestBase):
 
 
 class TestRateLimitAnd429(_HakoDeltaTestBase):
+    def test_missing_reset_uses_one_monotonic_window(self):
+        srv = _FakeHakoServer()
+        srv.rate_limit_headers = {"X-RateLimit-Limit":"60","X-RateLimit-Remaining":"59"}
+        sess = hako_pub.Session(srv,self.cfg,[])
+        url = f"{SITE}/action/series/{SERIES_ID}/manage"
+        with mock.patch.object(hako_pub.time,"monotonic",return_value=100) as clock, mock.patch.object(hako_pub.time,"sleep"):
+            sess.get(url)
+            for now,left in [(155,5),(158,2),(159,1),(160,0),(161,59)]:
+                clock.return_value=now
+                srv.rate_limit_headers["X-RateLimit-Remaining"]=str(left)
+                sess.get(url)
+                self.assertLessEqual(sess.next_at,now+2)
+            self.assertGreater(sess.window_end,220)
+            clock.return_value = 226  # Same remaining count after an idle window.
+            sess.get(url)
+            self.assertEqual(sess.window_end, 286.25)
+
     def test_adaptive_pacing_uses_ratelimit_headers_and_fixed_ignores(self):
         srv = _FakeHakoServer()
         srv.rate_limit_headers = {
@@ -1145,6 +1184,24 @@ class TestEditRenameNoteProtectionAndFourBugFixes(_HakoDeltaTestBase):
         with self.assertRaises(hako_pub.HakoPublishError) as ctx:
             hako_pub._edit(row2, {"5": "x"}, {"attach": "Từ khóa", "note_id": "999"})
         self.assertEqual(ctx.exception.code, "HAKO_NOTE_ID")
+
+    def test_preview_shows_real_spans_no_html_and_rejects_marker(self):
+        srv = _FakeHakoServer()
+        cid = srv.seed_chapter("101", "Chapter 1", "<p>cry Pom Pom Pom</p>")
+        self.write_ledger({"1": {"chapter_id":cid,"book_id":"101","sync_status":"mapped"}})
+        args = ["edit","--novel",self.novel_id,"--series",SERIES_ID,"--id",cid,"--left","cry ","--before","Pom Pom","--after"]
+        result,_ = self.run_cmd([*args,"Pom-Pom"],srv)
+        sample = str(result["samples"])
+        self.assertIn("cry Pom Pom Pom",sample)
+        job = dict(samples=[],edits=[dict(before="Alice",after="Lia",replace_all=True),
+                                    dict(before="Captain",after="Major")])
+        hako_pub._edit_with_count(dict(title="One",content="<p>Alice A Alice B Alice C Captain</p>"),{},job)
+        self.assertEqual({s["step"] for s in job["samples"]},{1,2})
+        self.assertIn("Lia C Captain",job["samples"][1]["before"])
+        self.assertNotIn("<p>",sample)
+        with self.assertRaises(hako_pub.HakoPublishError):
+            self.run_cmd([*args,"[UNCLEAR: x]","--apply"],srv)
+        self.assertEqual(srv.post_count,0)
 
     def test_edit_noop_zero_posts_and_context_disambiguation(self):
         srv = _FakeHakoServer()

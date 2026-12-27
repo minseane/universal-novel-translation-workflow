@@ -2485,6 +2485,36 @@ def read_parts(folder, data, *, direct=False, verify=False):
     return files
 
 
+# Only complete editorial labels. Literal game tags such as [OCR enabled] remain prose.
+_EDITORIAL = re.compile(
+    r"(?:unclear(?:\s*[:：].*)?|(?:missing|corrupt(?:ed)?|unreadable|damaged)\s+source"
+    r"|source\s+(?:missing|corrupt(?:ed)?|unreadable|damaged)"
+    r"|(?:đoạn này\s+)?(?:nguồn\s+(?:ocr\s+)?(?:hỏng(?: nặng)?|thiếu|lỗi|khuyết|không đọc được)"
+    r"|(?:thiếu|lỗi|khuyết|hỏng)\s+nguồn|ocr\s+(?:hỏng(?: nặng)?|lỗi|error|failed|unreadable))"
+    r"|原文(?:缺失|损坏|損壞|判読不能|欠落)|원문\s*(?:판독 불가|누락))(?:\s*[:：].*)?", re.I)
+_BRACKETED = re.compile(r"\[([^\[\]\r\n]+)\]|［([^［］\r\n]+)］|【([^【】\r\n]+)】")
+
+
+def find_editorial_placeholders(text):
+    """Line numbers in visible material, before removing bracket markup."""
+    if not any(opener in text for opener in "[［【"):
+        return []
+    return [i for i,line in enumerate(text.splitlines(),1)
+            if any(_EDITORIAL.fullmatch(m[m.lastindex].strip()) for m in _BRACKETED.finditer(line))]
+
+
+def check_editorial(text, *, manual=False, chapter=None):
+    lines = find_editorial_placeholders(text)
+    if not lines:
+        return []
+    issue = dict(check="EDITORIAL_PLACEHOLDER", count=len(lines), line_samples=lines[:10])
+    if chapter is not None:
+        issue["chapter"] = chapter
+    if manual:
+        return [dict(issue, action="Remove editorial labels in W4 before acceptance")]
+    raise UNTWError(EXIT_CONFLICT, issue["check"], f"EDITORIAL_PLACEHOLDER: {issue}", issue)
+
+
 def paragraph_spacing(profile, pairs):
     """Compare only aligned, nonempty lines inside each chapter. Never edit text."""
     from core.workflow.helpers.inline_notes import without_note_markup
@@ -2584,7 +2614,7 @@ def _release_owned(root, stage, owned):
         try:
             assert_no_junction_escape(src, root)
             first = src.lstat()
-            for attempt in range(2):
+            for attempt in range(3):
                 try:
                     if _wal_hash(root, src) != digest:
                         break
@@ -2595,13 +2625,22 @@ def _release_owned(root, stage, owned):
                         src.unlink()
                     break
                 except PermissionError:
-                    if attempt:
+                    if attempt == 2:
                         break
                     time.sleep(.05)
         except (OSError, UNTWError):
             continue
     with contextlib.suppress(OSError, UNTWError):
-        _rmdir_owned(root, stage)
+        original = stage.lstat()
+        for attempt in range(3):
+            try:
+                if os.path.samestat(original, stage.lstat()):
+                    _rmdir_owned(root, stage)
+                break
+            except PermissionError:
+                if attempt == 2:
+                    break
+                time.sleep(.05)
     if os.path.lexists(stage):
         print(f"WAL_STAGE_RETAINED: {stage.name}. Verify before cleanup.", file=sys.stderr)
 

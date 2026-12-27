@@ -107,6 +107,32 @@ class ReleaseChecks(unittest.TestCase):
             cm._rmdir_owned(root, stage)
             self.assertFalse(stage.exists())
 
+    def test_owned_stage_short_windows_lock_and_foreign_data(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            stage = root/"stage"
+            stage.mkdir()
+            src = stage/"payload"
+            src.write_bytes(b"abc")
+            digest = cm.sha256_file(src)
+            def locked(fn, victim, count):
+                def attempt(p):
+                    nonlocal count
+                    if p == victim and count:
+                        count -= 1
+                        raise PermissionError()
+                    return fn(p)
+                return attempt
+            with patch.object(Path,"unlink",locked(Path.unlink,src,2)), patch.object(
+                    Path,"rmdir",locked(Path.rmdir,stage,1)), patch.object(cm.time,"sleep"):
+                cm._release_owned(root,stage,[(src,digest)])
+            self.assertFalse(stage.exists())
+            stage.mkdir()
+            src.write_bytes(b"other")
+            cm._release_owned(root,stage,[(src,digest)])
+            self.assertEqual(src.read_bytes(),b"other")
+
     def test_windows_readonly_owned_stage(self):
         import os
         import stat

@@ -197,6 +197,8 @@ def scan_chapter_pair(
             }
         )
 
+    for line in c.find_editorial_placeholders(rdr_nfc):
+        _add("editorial_ocr_placeholder", "blocking", f"Editorial label on Reader line {line}")
     # 1. Dynamic Unicode density_factor length ratio (NFC normalized, with min_ratio_chars floor)
     src_body = "\n".join(src_nfc.splitlines()[1:])
     dst_body = without_note_markup("\n".join(rdr_nfc.splitlines()[1:]))

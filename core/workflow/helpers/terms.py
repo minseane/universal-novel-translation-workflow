@@ -7,6 +7,13 @@ import unicodedata
 DIMENSIONS = ("edition_id", "sense_id", "condition")
 
 
+def has_workflow_note(text):
+    """Flag review bookkeeping for the writer, never erase narrative context."""
+    return bool(re.search(
+        r"\b(?:(?:gate|cổng)\s+(?:mẫu\s+)?W[23]|W[23]\s+(?:sample\s+)?gate|(?:verified|checked|kiểm chứng)\s+(?:by\s+)?2B)\b",
+        str(text or ""), re.I))
+
+
 def has_unresolved_remark(text):
     """Flag possible open research, including legacy Vietnamese notes. Never decide approval."""
     return bool(re.search(
@@ -110,9 +117,9 @@ def project(terms, edition=None, chapters=None, *, include_deprecated=False, tex
             if labels and term["target"] not in labels:
                 t["target"] = " / ".join(sorted(labels))
         notes = [f"C{r.get('from_chapter',1)}–{r.get('through_chapter') or '∞'} "
-                 + " ".join(str(r[k]) for k in DIMENSIONS if r.get(k)) + " → " + r["target"] + (" · "+usage if (usage:=reading_note(r.get("usage_note"))) else "") for r in active]
+                 + " ".join(str(r[k]) for k in DIMENSIONS if r.get(k)) + " → " + r["target"] + (" · "+usage if (usage:=reading_note(r.get("usage_note"), target=r["target"])) else "") for r in active]
         if notes:
-            t["remark"] = " · ".join(filter(None,[term.get("remark"), *notes]))
+            t["remark"] = " · ".join(filter(None,[reading_note(term.get("remark"), target=t["target"]), *notes]))
         result.append(t)
     return result
 
@@ -287,33 +294,42 @@ def has_audit_log_remark(text: Any) -> bool:
     return False
 
 
-def reading_note(note):
-    """Keep uncertain or mixed prose. Strip only standalone audit/provenance fragments."""
-    pieces = []
-    for part in str(note or "").split("|"):
-        text = part.strip()
-        if not text:
-            continue
-        if _is_pure_audit_fragment(text):
-            continue
-        if ";" in part or "\n" in part:
-            sep = "\n" if "\n" in part else ";"
-            kept = [sub.strip() for sub in part.split(sep) if sub.strip() and not _is_pure_audit_fragment(sub)]
-            if kept:
-                pieces.append((sep + " ").join(kept) if sep == ";" else "\n".join(kept))
-            continue
-        pieces.append(part)
-    return "|".join(pieces).strip()
+def reading_note(note, *, target=None):
+    """Drop complete audit stamps and exact repetitions of the effective translation only."""
+    text = str(note or "")
+    if not text:
+        return ""
+    def redundant(part):
+        if _is_pure_audit_fragment(part) or re.fullmatch(
+                r"(?:Prior:\s*)?Migrated from historical milestones[.…]*", part, re.I):
+            return True
+        if not target or "historical milestones:" not in part.casefold() or has_unresolved_remark(part):
+            return False
+        stamp = re.fullmatch(r"(?:Prior:\s*)?Migrated from historical milestones:\s*(.+)", part, re.I)
+        if not stamp:
+            return False
+        return all((value := re.fullmatch(r"C\d[\w-]*:\s*(.+)", entry.strip()))
+                   and value[1] == target for entry in re.split(r"\s+->\s+", stamp[1]))
+    # Preserve the boundaries of mixed notes, even when projected usage follows a stamp.
+    out, sep = [], ""
+    for bit in re.split(r"(\s*\|\s*|\s*;\s*|\s*·\s*|\r?\n)", text):
+        if bit.strip() in ("|", ";", "·") or "\n" in bit:
+            sep = bit
+        elif bit.strip() and not redundant(bit.strip()):
+            if out:
+                out.append(sep)
+            out.append(bit)
+    return "".join(out).strip()
 
 
 def compact_term(term, *, linked=False):
     """Project current authority without copying migration/audit logs into the reading view."""
     row = term.copy()
-    note = reading_note(str(row.get("remark") or ""))
+    note = reading_note(row.get("remark"), target=row.get("target"))
     locked = term.get("locked") or term.get("target_lock")=="ceo_lock" or term.get("authority_tier")=="ceo_locked"
     if locked and "CEO_LOCK" not in note:
         note = ("CEO_LOCK " + note).strip()
-    usage = reading_note(row.get("usage_note"))
+    usage = reading_note(row.get("usage_note"), target=row.get("target"))
     if usage and usage != note:
         row["usage_note"] = usage
     else:
@@ -481,7 +497,7 @@ def watch_rows(projected):
     return [{"term_source":t["source"],"canonical_id":t["canonical_id"],
              "source_variants":t.get("source_variants",[]),"expected_target":t["target"],
              "branch":t["decision_status"][7].upper(),
-             "ordinary_senses_note":reading_note(t.get("usage_note")) or reading_note(t.get("remark"))}
+             "ordinary_senses_note":reading_note(t.get("usage_note"),target=t.get("target")) or reading_note(t.get("remark"),target=t.get("target"))}
             for t in projected if t.get("decision_status","").startswith("branch_")]
 
 
@@ -1009,8 +1025,7 @@ def _app_remark(text, source, target):
              r"(?:nhập|di chuyển) từ (?:bản cũ|v\d+(?:\.\d+)*))[.!]?")
     notes = []
     for fragment in text.split(" · "):
-        part = re.sub(r"(?i)(?:^|\s*\|\s*)(?:prior:\s*)?migrated from historical milestones\b[^|]*",
-                      "", fragment).strip(" |")
+        part = reading_note(fragment, target=target)
         if part and part not in redundant and not re.fullmatch(admin, part, re.I):
             notes.append(part)
     return " · ".join(notes)
