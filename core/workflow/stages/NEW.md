@@ -18,7 +18,7 @@ Verify actual host permissions and existing progress first:
 2. **`BARE_/NEW_STOP`:** Ask concisely for the **4 minimum facts** (`Novel title / ID`, `Source & Target languages`, `Primary genre (+ optional <= 2 mixins)`, `Source file path`) and invite optional inputs (witnesses, translations, glossaries, style samples, lore notes).
 3. **Existing-Project Check:** Run `python -B untw.py batch --json init-novel --novel <id> --check-only` (and `batch resume --json` if a batch exists). Preserve existing projects; route to the next batch, edition, or scoped repair — never overwrite or reset.
 4. **Optional Authorized Crawl (e.g., Hako):** Explicit request only; preview TOC (`--plan`), keep crawls separate from `SOURCE/ORIGINAL/`, verify IDs/coverage before adoption.
-5. **`NEW_NOVEL` / `TAKEOVER`:** Run the 2-pass research, single gate, and post-init QA below.
+5. **`NEW_NOVEL` / `TAKEOVER`:** Run both research passes, confirm once and follow the review order below.
 
 ---
 
@@ -53,18 +53,23 @@ Challenge consequential Pass-1 assumptions (edition, parser, genre/mixins, 3D pr
 
 ---
 
-## Initialization, Adoption & Post-Init QA
+## Initialization, Adoption & Review Before W1
+
+For hard-to-reverse imports keep the proposed merge unwritten until reviewed.
 
 1. **Initialize & Verify Structure:**
    - Run `python -B untw.py batch init-novel --novel ID --source-lang ja --target-lang fr-FR --primary-genre generic_prose` once. When authorized to store the original, `--pin-primary-source --primary-source-file FILE` copies exact bytes; check `ORIGINAL` against profile path and edition. Keep witnesses separate from `CORRECTED`; split only for real host limits at chapter boundaries and verify reconstruction.
    - Verify novel ID in Master v2 and `CAST_RELATIONS.json` v1 (initially empty lists); preserve existing books and custom settings.
    - Reconcile `NOVEL_PROFILE.json` source facts (encoding, EOL, blank lines, headings, ruby, notes) with probe and read resolved guides. Write approved narrative samples to `CANON_STYLE.md`, individual voice to Master, attested directional address to `CAST_RELATIONS.json` via `patch relation`, and traps/contrasting examples to `DOMAIN_ERRORS_AND_LORE.md`. Record register shifts without prescribing pronoun switches from tone alone. Confirmed names use `patch term` (see `W2`), separating confirmed spelling from inferred gender/kinship (leave gender unknown until supported); defer other terms to `W2`. Recheck inherited `KEEP` locations. `W1` builds a fresh map (preserve verified indices on adoption). Never fabricate a signed-off Reader or `RAW0` from fragments.
-2. **Takeover Adoption:** Compare overlapping episodes and latest accepted text; adopt only names, voice, and exceptions surviving the edition check; query a known alias and reopen the next scene. If parser/profile was just repaired before importing an old term table, diff against existing terms, preserve custom selections, and avoid duplicates. Keep unpublished drafts separate from posted chapters; never reset a project or infer permission to alter locked/posted entries from importing a table.
-3. **Parser check and Independent QA:**
+2. **Parser check:**
    - Run `python -B untw.py batch probe-source --novel ID --source FILE --chapters 1,3-5` before opening any batch (never create a dummy batch). Verify target range, ordering, headings, gaps, duplicates, and repeated-heading patterns across multiple chapters and opening paragraphs. State exact limits if excerpt-only *(415/2,737 global hits missing all 10 target chapters proves init != ready)*. Fix obvious config bugs within authority and re-run the affected check.
-   - Run exactly one independent review for creation, takeover or changed foundations after `init-novel` and parser verification with `probe-source`, before W1. Skip Q&A, cleaning only, readiness checks and unchanged resumes. For hard-to-reverse takeover imports move this same review before writing the merge. Main reads back afterward.
-   - Prefer a flagship reviewer such as Neon or Opus. Use `inherit` only if Main also runs a flagship model. Helium High is still mid-tier. If limited, use the best available independent model and disclose the limit. Never add a compensating round.
-   - Supply the [QA card](../subagents/independent-qa-reviewer.md), original agreed request, source paths and access, guides, probe results and proposed Profile, Canon, Domain, Master and CAST. Omit Main’s opinions. QA reads an independent scene first. Main fixes facts/parser errors and rechecks affected scope. Ask again only for a changed user choice.
-4. **Hand Off to `W1`:** Report setup, independent checks, remaining limits, and next [W1_SOURCE.md](W1_SOURCE.md) action (no second approval for unchanged choices).
+3. **Takeover:** For a hard-to-reverse import, run all of step 4 on the proposed merge before importing. In that case Main reads back the result and continues at step 5.
+   - Compare overlapping episodes and latest accepted text; adopt only names, voice, and exceptions surviving the edition check; query a known alias and reopen the next scene. If parser/profile was just repaired before importing an old term table, diff against existing terms, preserve custom selections, and avoid duplicates. Keep unpublished drafts separate from posted chapters; never reset a project or infer permission to alter locked/posted entries from importing a table.
+4. **Foundation review** for creation, takeover or changed foundations. Skip Q&A, cleaning only, readiness checks and unchanged resumes. Assign the appropriate task on the [QA card](../subagents/independent-qa-reviewer.md). Withhold opinions and edit history.
+   - **Blind read** separately only for book-specific choices when both tiers and enough calls for a flagship review are available. The reader uses only the packet, runs no commands and replies directly. Give the mid-tier High reader the range, edition, output, `AGENTS.md`, `NOVEL_PROFILE.json`, `CANON_STYLE.md` and `DOMAIN_ERRORS_AND_LORE.md` if present. Include `MASTER_GLOSSARY.json` and `CAST_RELATIONS.json` when compact. For large tables send only new or changed entries. Main verifies external references and fixes confirmed errors within scope before primary QA.
+   - **Primary QA** needs a fresh independent reviewer distinct from the blind reader. Prefer a flagship such as Neon or Opus. Use `inherit` only if Main is also a flagship. Helium High is mid-tier. Send the agreed request, guides, source paths and access, probe results and corrected files including Master and CAST. QA opens an independent source scene before reading Canon.
+   - **One pass** if only one tier or one call is available. Combine both tasks. The best available independent reviewer opens the scene first, then tries the profile. Disclose limits. Never add a compensating round. Empty defaults need only primary QA. Without independence keep a draft.
+   - Main fixes factual or parser errors and rechecks affected scope. Ask again only to change an agreed choice.
+5. **Hand Off to `W1`:** Report setup, independent checks, remaining limits, and next [W1_SOURCE.md](W1_SOURCE.md) action (no second approval for unchanged choices).
 
 Which chapters shall we prepare first?

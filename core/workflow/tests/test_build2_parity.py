@@ -287,7 +287,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.3")
+        self.assertEqual(pyp["project"]["version"], "2.1.4")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
@@ -319,6 +319,36 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
             self.assertEqual(ex_out.read_text(encoding="utf-8"), "KEEP\n")
 
 class TestReviewRoutes(unittest.TestCase):
+    def test_new_and_w6_review_scope(self):
+        workflow = Path(__file__).resolve().parents[1]
+        new = (workflow / "stages/NEW.md").read_text("utf8")
+        w6 = (workflow / "stages/W6_LEARNING.md").read_text("utf8")
+        card = (workflow / "subagents/independent-qa-reviewer.md").read_text("utf8")
+        tasks = (_REPO_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
+        takeover = new.split("3. **Takeover:**", 1)[1].split("4. **", 1)[0]
+        self.assertIn("before importing", takeover)
+        self.assertIn("proposed merge", takeover)
+        blind, primary = new.split("**Blind read**", 1)[1].split("**Primary QA**", 1)
+        for item in ("AGENTS.md", "mid-tier High", "flagship", "large tables"):
+            self.assertIn(item, blind)
+        self.assertIn("one tier or one call", primary)
+        self.assertIn("before reading Canon", primary)
+        cross = w6.split("**Profile changes:**", 1)[1].split("**Master, CAST, KEEP:", 1)[0]
+        for name in ("NOVEL_PROFILE.json", "CANON_STYLE.md", "DOMAIN_ERRORS_AND_LORE.md"):
+            self.assertIn(name, blind)
+            self.assertIn(name, cross)
+        self.assertIn("all three current files plus the diff", cross)
+        onboarding = card.split("## Section `NEW / W1`", 1)[1].split("## ", 1)[0]
+        reader, reviewer = onboarding.split("**Primary NEW QA**", 1)
+        self.assertIn("unverified", reader)
+        self.assertIn("flagship", reviewer)
+        learning = card.split("## Section `W6 & Knowledge`", 1)[1].split("## ", 1)[0]
+        self.assertIn("all three current files", learning)
+        self.assertIn("one scene that must change and one that must stay", learning)
+        route = tasks.split("Follow NEW.md", 1)[1].split("W4", 1)[0]
+        for item in ("mid-tier High blind read", "fresh flagship QA", "one tier or call", "all three current files"):
+            self.assertIn(item, route)
+
     def test_each_stage_has_real_module(self):
         workflow = Path(__file__).resolve().parents[1]
         root = workflow.parents[1]

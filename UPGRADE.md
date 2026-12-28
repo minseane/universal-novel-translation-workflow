@@ -2,7 +2,7 @@
 
 Ask your assistant to update UNTW.
 
-> “Upgrade UNTW to 2.1.3, back up and remove only the superseded workflow files I haven’t edited.”
+> “Upgrade UNTW to 2.1.4, back up and remove only the superseded workflow files I haven’t edited.”
 
 ## From 1.5.13 to 2.0.0
 
@@ -13,7 +13,7 @@ Before replacing Core, read this transition in the verified new release. Start w
 3. With authority, use `python -B untw.py upgrade --zip "<ZIP>" --allow-retire --json` on that exact archive. The updater checks again under lock, backs up before swap and journals recovery. Do not delete folders by hand. Under `novels/` only `novels/_template/` changes. Preserve all user novels, private preferences, local customizations and the merged workspace marker.
 4. Check the running version, manifest, `core_hydration_zip_refresh` and `saved_skill_changed`. When `post_check` is missing, run `python -B untw.py --version` and `python -B untw.py diagnose --json` once in the upgraded workspace. Keep warnings explicit. On Hybrid verify the PC cache and wait for Drive convergence. Check the current account’s saved Skill after any update. Do not run developer suites or load manuscripts to verify Core.
 
-## Updates initiated from v2 (including v2.1.3)
+## Updates initiated from v2 (including v2.1.4)
 
 For a requested update, `upgrade --latest` can retire a formerly managed file only when the verified release no longer contains it and its bytes match the previous manifest. Backups, lock, journal and conflict checks still apply. Leave untracked files alone. A manually supplied ZIP still needs explicit authority and the pinned path when retiring files (`--allow-retire`). Use `--check-only` for previews.
 

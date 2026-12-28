@@ -181,8 +181,10 @@ You can take the reading copy right after W4. Use W5 for feedback or additional 
 
 Choose the model and Effort (reasoning level) for the Main Agent. Where supported, it assigns work to Subagents and selects their settings.
 
-- **Mid-tier · Balanced** · Helium, Sonnet. Use High for everyday work and **by default for Independent QA (1–3 equal peers)**.
-- **High-tier · Premium** · Neon, Opus. Prefer this tier for the independent NEW reviewer. In W2/W4/W6, reserve it for exceptionally hard scenes or explicit requests.
+- **Mid-tier · Balanced** · Helium, Sonnet. Use High for everyday work and **by default for W2/W4/W6 Independent QA (1–3 equal peers)**.
+- **High-tier · Premium** · Neon, Opus. Prefer this tier for primary NEW QA. In W2/W4/W6, reserve it for exceptionally hard scenes or explicit requests.
+
+For book-specific choices at NEW, a mid-tier reader tries the setup without seeing Main’s conclusions when both tiers and enough calls are available. Main fixes confirmed issues before a fresh reviewer checks the source. With one tier or call, one independent reviewer does both. At W6, changes to Profile, Canon or Domain prompt the same reviewer to check all three in one pass.
 
 | Stage | Model | Effort and task |
 |---|---|---|

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.4 (2026-12-29)
+
+- NEW tries book-specific settings before independent source review. One reviewer combines both tasks when only one model tier or one call is available.
+- W6 checks Profile, Canon and Domain together in the existing review when any of the three changes.
+
 ## 2.1.3 (2026-12-28)
 
 - NEW uses independent scene checks and one foundation review. Source probes flag repeated blocks and locate short chapters.
