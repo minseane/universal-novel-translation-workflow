@@ -25,7 +25,7 @@
   1. **`du`** (lowercase in narration & dialogue): peers, friends, family, juniors, enemies, inner voice.
   2. **`Sie`** (ALWAYS capitalized, 3rd-person plural verb: `Sie wissen`, `Ihr Schwert`): modern formal distance, strangers, workplace/police superiors.
   3. **`Ihr`** (ALWAYS capitalized, 2nd-person plural verb: **`Ihr wisst`, `Euer Schwert`, `Euch`**): **`[STYLE_OPTION]` Standard German register for historical, medieval fantasy, xianxia, and court nobility!** (Using modern corporate `Sie` in an ancient martial sect sounds hilariously jarring to German readers!)
-- **4-Case Inflection & Grammatical Gender (`inflected: true`):** Nominative, Genitive, Dative, Accusative inflect articles, adjectives, and masculine weak nouns (`der Meister / des Meisters / dem Meister / den Meister`). Lock character gender early in `Cast Gender Block` (`der Schüler` vs `die Schülerin`).
+- **4-Case Inflection & Grammatical Gender (`inflected: true`):** Nominative, Genitive, Dative, Accusative inflect articles, adjectives, and masculine weak nouns (`der Meister / des Meisters / dem Meister / den Meister`). Check agreement early. Record gender only when supported. Preserve intended ambiguity (`der Schüler` vs `die Schülerin`).
 - **Narrative Tense Lock:** Standard German novel narration uses **`Präteritum`** (`Er öffnete die Tür und sah hinab.`), while **spoken dialogue uses `Perfekt`** (`„Ich habe ihn gestern gesehen!“`, reserving `Präteritum` in speech for `war`, `hatte`, modal verbs `konnte/wollte/musste`).
 
 ---

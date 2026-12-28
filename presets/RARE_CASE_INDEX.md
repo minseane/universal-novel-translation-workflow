@@ -24,8 +24,8 @@
 ### `RC-03` — Cross-Batch Polysemy Drift & Late Proper-Noun Collision
 - **Trigger:** An established term in `MASTER_GLOSSARY.json` or an approved prior `Reader` acquires a distinct contextual meaning, homograph collision, or faction-specific alias in a new batch.
 - **Evidence Required:** Matching context excerpts from prior canon (`Reader` / `MASTER_GLOSSARY.json`) alongside the colliding passage in `SOURCE_CLEAN.txt`.
-- **Handling Protocol:** Apply **3-Branch Polysemy Routing** in `W2`: unambiguous entity rename (`adjust_master` preserving `canonical_id`), context-scoped `Branch B` (`Master usage_note` + ordinary-sense note), or high-collision `Branch C` (omitted from flat auto-replace while delivered with full scene conditions to Lane B Direct and `W4`). Use longest-match to locate overlapping entries, never to adjudicate sense blindly; escalate genuinely competing evidence-backed readings at the `W2` gate.
-- **Negative Example:** Running blind `Replace All` in `W4`/`W5` across all occurrences of an ambiguous root word, or forcing a poem title (`Thơ Hoàn Hồn`) and an ordinary verb phrase (`hoàn hồn`) to share one rigid string.
+- **Handling Protocol:** Compare prior and new scenes separately and resolve under `core/workflow/stages/W2_TERMINOLOGY.md`: keep unambiguous entity renames (`adjust_master` preserving `canonical_id`) distinct from genuine multi-sense entries (`senses[]` plus distinguishing cues in `usage_note`, verified in emitted `W3`/`W4` packets). If meaning remains unclear, escalate as an open question at the `W2` gate instead of defaulting to `Branch C`; use longest-match to locate overlapping entries, never to adjudicate sense blindly.
+- **Negative Example:** Running blind `Replace All` in `W4`/`W5` across all occurrences of an ambiguous root word, or forcing a work title and an ordinary verb sharing the same root to share one rigid string.
 - **Active Consumer:** `core/workflow/stages/W2_TERMINOLOGY.md`, `core/workflow/stages/W3_DIRECT_TRANSLATION.md`, `core/workflow/stages/W4_READER_QA.md`
 
 ### `RC-04` — Mega-Chapter Sub-Chunk Seam & Continuation Drift

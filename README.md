@@ -181,14 +181,14 @@ You can take the reading copy right after W4. Use W5 for feedback or additional 
 
 Choose the model and Effort (reasoning level) for the Main Agent. Where supported, it assigns work to Subagents and selects their settings.
 
-- **Mid-tier · Balanced** · Helium, Sonnet. Use High for everyday work and **by default for W2/W4/W6 Independent QA (1–3 equal peers)**.
-- **High-tier · Premium** · Neon, Opus. Prefer this tier for primary NEW QA. In W2/W4/W6, reserve it for exceptionally hard scenes or explicit requests.
+- **Mid-tier · Balanced** · Helium, Sonnet. Use High for **W1–W6**, NEW/Upgrade `v2` blind reads, and **by default for W2/W4/W6 Independent QA (1–3 equal peers)**.
+- **High-tier · Premium** · Neon, Opus. **Prefer for Main and primary QA at NEW** (and primary QA for older `v2` foundation profile refreshes in Upgrade). In W2/W4/W6, reserve it for exceptionally hard scenes or explicit requests.
 
-For book-specific choices at NEW, a mid-tier reader tries the setup without seeing Main’s conclusions when both tiers and enough calls are available. Main fixes confirmed issues before a fresh reviewer checks the source. With one tier or call, one independent reviewer does both. At W6, changes to Profile, Canon or Domain prompt the same reviewer to check all three in one pass.
+For book-specific choices at NEW and older `v2` profile refreshes in Upgrade, a mid-tier reader tries the setup without seeing Main’s conclusions when both tiers and enough calls are available. Main fixes confirmed issues before a fresh reviewer checks the source. With one tier or call, one independent reviewer does both. At W6, changes to Profile, Canon or Domain prompt the same reviewer to check all three in one pass.
 
 | Stage | Model | Effort and task |
 |---|---|---|
-| NEW | Mid-tier | High. Main prioritizes names, relationships and narrative voice. Upgrade Main only for exceptionally complex takeovers or explicit requests. |
+| NEW | High-tier | High. Prioritize foundation setup, names, relationships, narrative voice and primary QA (Mid-tier High blind read; Mid-tier Main works when saving quota). |
 | W1–W2 · Source and terms | Mid-tier | High. Clean the source and agree on names and terms. |
 | W3 · Translate | Mid-tier | High. Follow the approved terms and narrative voice. |
 | W4 · Review | Mid-tier | High. Check against source and fix errors; Independent QA defaults to 1–3 equal mid-tier High peers. |
@@ -279,7 +279,7 @@ See [presets/README.md](presets/README.md) for the full preset library. Presets 
 - **Will my private manuscripts or drafts ever be uploaded or pushed to GitHub?**  
   No. Every novel lives in git-ignored `novels/<your_novel>/`. Optional AI hosts or Google Drive follow their own data policies when you choose to use them.
 - **Can I customize translation rules without losing them when UNTW updates?**  
-  Yes. [Upgrading](UPGRADE.md) updates Core and the templates used for new novels. Then choose which older novels to back up, organize and review independently, or wait until you resume translating. Minor edits and re-exports remain available immediately.
+  Yes. [Upgrading](UPGRADE.md) updates Core and the templates used for new novels while leaving existing books untouched. Afterward, the AI reopens the updated guide and asks once for any older `v1` novels to migrate (backed up and verified) or older `v2` profiles to refresh (two-tier pre-write independent QA, deferring open `W2–W5` batches). Minor edits and re-exports remain available immediately.
 - **How ready are the built-in language and genre presets?**  
   The built-in language and genre presets (see [presets/README.md](presets/README.md)) provide ready-to-use starting points that you can tailor to each book as you translate.
 - **Does the `AGPL-3.0-only` software license apply to my translated novel?**  

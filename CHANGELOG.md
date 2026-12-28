@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.5 (2026-12-29)
+
+- Restructured `UPGRADE.md` into two parts: a release-specific Project Delta (`v2.1.2 → v2.1.3–2.1.5`) and a Permanent General Guide covering `v1 → v2` migration (post-`REVIEW` independent verification + `--patch-file` full-replacement `NO-LOSS` contract in `CLI_INTERFACE.md`) and older `v2` foundation profile refreshes (**pre-write** independent review, bundled `presets/` method reference keeping `user_config/` untouched, two-scene contrast checks in the target book, sources and Readers strictly read-only).
+- After a real Core upgrade succeeds, reopen the updated `UPGRADE.md` (`## After the upgrade`; from the verified hydrated sandbox on Drive B) to ask once for undecided books.
+- Distilled and aligned craft/preset guidance (`W2`–`W4`, `RARE_CASE_INDEX.md`, `zh`/`ja` source guides, `vi`/`ar`/`de`/`hi`/`ru` target guides, `generic_prose`/`light_novel_isekai_litrpg`): added source-error vs. character-intent arbitration, unified the `senses[]` + `usage_note` polysemy contract, replaced premature gender-locking imperatives with evidence-based agreement checks, adopted function-first punctuation/bracket reading, and scrubbed identifiable examples into synthetic cases.
+
 ## 2.1.4 (2026-12-29)
 
 - NEW tries book-specific settings before independent source review. One reviewer combines both tasks when only one model tier or one call is available.

@@ -287,7 +287,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.4")
+        self.assertEqual(pyp["project"]["version"], "2.1.5")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
@@ -348,6 +348,81 @@ class TestReviewRoutes(unittest.TestCase):
         route = tasks.split("Follow NEW.md", 1)[1].split("W4", 1)[0]
         for item in ("mid-tier High blind read", "fresh flagship QA", "one tier or call", "all three current files"):
             self.assertIn(item, route)
+
+    def test_upgrade_two_part_guide(self):
+        upgrade = (_REPO_ROOT / "UPGRADE.md").read_text("utf8")
+        changelog = (_REPO_ROOT / "CHANGELOG.md").read_text("utf8")
+        comm = (_REPO_ROOT / "core/workflow/COMMUNICATION_PROTOCOL.md").read_text("utf8")
+        cli = (_REPO_ROOT / "core/workflow/helpers/CLI_INTERFACE.md").read_text("utf8")
+        tasks = (_REPO_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
+
+        latest_cl = changelog.split("## ", 2)[1]
+        self.assertTrue(latest_cl.startswith("2.1.5"))
+        self.assertIn("reopen the updated `UPGRADE.md`", latest_cl)
+        self.assertIn("post-`REVIEW`", latest_cl)
+        self.assertIn("**pre-write**", latest_cl)
+
+        comm_up = comm.split("## During upgrades", 1)[1]
+        self.assertIn("`UPGRADE.md` (`## After the upgrade`)", comm_up)
+        self.assertNotIn("no v1 books", comm_up)
+        self.assertIn("W1–W4", comm_up)
+
+        mig_row = next(line for line in cli.splitlines() if line.startswith("| `migrate-novel` |"))
+        for key in ("terms", "relations", "canon_style", "domain_errors", "profile_notes", "replace the entire", "canonical_id", "`uses`", "`senses`", "full revised", "`[]` clears it"):
+            self.assertIn(key, mig_row)
+
+        self.assertIn("reopen the updated `UPGRADE.md`", upgrade)
+        self.assertIn("reopen the updated `UPGRADE.md`", tasks)
+        self.assertIn("hydrated verified sandbox", tasks)
+        self.assertNotIn("only for v1 books", upgrade)
+        self.assertNotIn("only for v1 books", tasks)
+        self.assertNotIn("or `--clean-config`", tasks)
+        for token in ("Part 2A", "Part 2B", "`--clean-config` separately"):
+            self.assertIn(token, tasks)
+
+        after = upgrade.split("## After the upgrade", 1)[1]
+        intro = after.split("### Part 1", 1)[0] if "### Part 1" in after else after.split("### Part 2", 1)[0]
+        for req in ("Single combined question for undecided books", "BATCH_STATE.json", "open `W2–W5` batch", "report as deferred", "never auto-close batches", "Ask **once in plain language**", "Keep Drive write consent separate"):
+            self.assertIn(req, intro)
+        if "### Part 1 — Latest-Release Project Delta" in after:
+            delta = after.split("### Part 1 — Latest-Release Project Delta", 1)[1].split("### Part 2 — Permanent General Guide", 1)[0]
+            self.assertIn("Delete this block cleanly on the next Core-only release", delta)
+            self.assertIn("Do not equate the installed Core version", delta)
+            self.assertIn("unclosed `W2–W5` batch", delta)
+        general = after.split("### Part 2 — Permanent General Guide", 1)[1]
+        v1_part, v2_part = general.split("#### B. Older `v2` Foundation Profile Refresh", 1)
+        for req in ("batch migrate-novel", "--patch-file FILE", "CLI_INTERFACE.md", "after `REVIEW`", "never a Master migration"):
+            self.assertIn(req, v1_part)
+        for req in (
+            "Never open `user_config/`, Hako config, or any other novel's files",
+            "discovering a defect outside these 3 files never grants write permission",
+            "unclosed `W2–W5` batch",
+            "neither Main nor QA opens `user_config/` guides via Part 2B",
+            "receives bundled `presets/` craft guides",
+            "compare a scene where it applies with one where it might fail in this book",
+            "explicit separate user request",
+            "only when explicitly requested by the user",
+            "probe-source --novel ID` stops if `primary_genre` is missing",
+            "Never add `legacy_source_inventory_ref`",
+            "effective_config.preset_snapshot_sha256",
+            "diagnose --novel ID --json",
+            "never hand the full `Upgrade` card",
+            "marks external targets `unverified`",
+            "inherit` only when Main is also `flagship`",
+            "Combine both tasks into **1 single independent review pass**",
+            "Keep changes unwritten as a draft when independence is missing",
+            "If primary QA returns `NEEDS_FIX`",
+            "obtain one confirmation for the corrected drafts before writing",
+            "do not add a third pass",
+            "never self-approve",
+            "exact version cleared by QA or explicitly approved by the user after correction",
+            "structural verification only",
+        ):
+            self.assertIn(req, v2_part)
+        i_blind = v2_part.index("mid-tier High` blind read")
+        i_main = v2_part.index("Main verifies external targets and fixes confirmed errors")
+        i_flagship = v2_part.index("fresh `flagship` primary QA")
+        self.assertTrue(i_blind < i_main < i_flagship)
 
     def test_each_stage_has_real_module(self):
         workflow = Path(__file__).resolve().parents[1]

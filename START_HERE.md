@@ -103,7 +103,7 @@ You can ask for shorter replies, a different review preference, or scoped conven
 
 > “Upgrade UNTW to the latest release, back up and remove only the superseded workflow files I haven’t edited.”
 
-When upgrading, the AI backs up and retires superseded workflow files and refreshes new-novel templates while leaving your novels untouched. Minor edits and re-exports remain available immediately. After upgrading, you can choose which older novels to organize or clean up retired settings (`--clean-config`) now or wait until you resume translation. See [Upgrading](UPGRADE.md).
+When upgrading, the AI backs up and retires superseded workflow files and refreshes new-novel templates while leaving your novels untouched. Minor edits and re-exports remain available immediately. After a Core upgrade, the AI reopens the updated guide and asks once for any older `v1` novels to migrate, older `v2` foundation profiles to refresh (two-tier pre-write independent QA, keeping sources and Readers read-only and deferring open `W2–W5` batches), or retired settings (`--clean-config`) to clean now or later. See [Upgrading](UPGRADE.md).
 
 ## Output Ownership
 

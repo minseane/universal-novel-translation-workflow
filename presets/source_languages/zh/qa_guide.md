@@ -16,7 +16,7 @@
      - **Glued headings** lacking a preceding newline (`...结束了。第142章 暗潮`), **duplicate consecutive chapters** with identical or slightly OCR-corrupted bodies, and **mid-paragraph watermark ads** (`请记住本书首发域名`, `天才一秒记住本站地址`, `手机用户请浏览`, `本章未完，请点击下一页继续阅读`).
 2. **Censorship Euphemisms & Self-Censored Glyphs (`河蟹` / `和谐` — `[HARD]`):**
    - Raw Chinese webnovels frequently mask sensitive words (violence, anatomy, politics, profanity) via `**`, `口口`, `和谐`, pinyin initials (`tmd`, `cnm`, `nmsl`, `sh`), homophones (`河蟹` for 和谐, `卧槽/我擦` for profanity, `草` for 操, `死了` replaced by `嘎了`/`领盒饭`), or split radicals (`木仓` for `枪`, `死` -> `夕匕`).
-   - `[DEFAULT]` Decode the author's intended meaning in context without adding gratuitous explicitness or translator footnotes; `[EXCEPTION]` if `**` / `[已屏蔽]` is an **in-universe system/forum censor joke**, preserve the censorship marker deliberately!
+   - `[DEFAULT]` Decode the author's intended meaning in context without adding gratuitous explicitness or translator footnotes — never decode a single-char/homophone substitute when it is a literal noun or part of a surname/place name; `[EXCEPTION]` if `**` / `[已屏蔽]` is an **in-universe system/forum censor joke**, preserve the censorship marker deliberately!
 
 ---
 
@@ -50,7 +50,7 @@
 - **Flat Spoken `tā` vs Written `他 / 她 / 它 / 祂` (`[HARD]`):**
   - The written distinction `他` (he) vs `她` (she) is modern (1920s) and inconsistently applied in fast-serialized webnovels; `他` often appears as gender-neutral or as an author typo for female characters, while `祂` specifically marks **deities / cosmic entities / revered divine beings**!
   - `[HARD]` Maintain `Cast Gender Block` in `MASTER_GLOSSARY.json`; **never let AI infer gender by stereotype** (aggressive = he, gentle = she — empirically documented failure mode in danmei/webnovel AI studies).
-  - `[HARD]` Preserve **`祂`** as an elevated divine pronoun/honorific in target languages that support it (e.g., `Ngài` in `vi`, capitalized `He/It/They` or elevated register in `en`/`ru`/`ar`/`es`), unless the speaker is deliberately blaspheming (`[EXCEPTION]`).
+  - `[HARD]` Preserve **`祂`** as an elevated divine pronoun/honorific in target languages that support it (e.g., `Ngài` in `vi`, capitalized `He/It/They` or elevated register in `en`/`ru`/`ar`/`es`), unless the speaker is deliberately blaspheming (`[EXCEPTION]`). Compare narration against direct address and status before/after a role shift: respectful address for rank does not establish divinity, later titles must not be pulled backward, and ironic or locked choices stand.
 - **Flat `我 / 你 / 您` into High-Pronoun Targets (`vi`, `ja`, `ko`, `th`, `id`, `ru`, `fr`, `de`, `es`, `ar`, `hi`):**
   - Chinese `你` hides massive social distance, kinship, sect seniority, and court rank; the shift from `您` to `你` (or vice versa) is a major plot/relationship milestone. Track directed pairs (`A -> B` ≠ `B -> A`) and shift triggers in `CAST_RELATIONS.json`.
 - **Relational Titles & Kinship Traps:**
@@ -66,10 +66,10 @@
 - **Never Guess Readings From Pinyin Alone:** Multi-reading surnames and characters (`单 Shàn`, `解 Xiè`, `查 Zhā`, `区 Ōu`, `曾 Zēng`, `乐 Yuè`, `仇 Qiú`, `朴 Piáo`, `重 Zhòng/Chóng`, `长 Cháng/Zhǎng`, `朝 Cháo/Zhāo`) affect Pinyin, Sino-Vietnamese, Sino-Korean, and Palladius transliteration alike. Verify by Hanzi + surname usage!
 - **Foreign Names in Hanzi Transcription:** Distinguish native Chinese names from phonetic transcriptions of Western/Japanese/Korean/IP names (`亚瑟`, `艾尔`, `克苏鲁`, `莎士比亚`). Apply `proper_noun_strategy_by_source.zh` in the target preset (`pinyin`, `sino_vietnamese`, `palladius`, `teochew/pinyin-thai`, `revised_romanization`/`hanja`, etc.) without forcing Chinese-style romanization onto clearly Western/IP names! For a familiar `小X / 阿X / 老X` referring to a known foreign name, keep the nickname tied to its locked stem and tone instead of retranscribing the isolated syllable.
 - Check what `者 / 人 / 组` denotes. An agent may be nonhuman. A sentient `骨人` differs from inert bones. `列车组` can mean the crew rather than the train, while `电池组` is a battery pack.
-- **3-Branch Polysemy Discipline (`[HARD]`):**
-  - `Branch A` (unambiguous locked terms): apply **longest-match first** so short components (`农场主`, `清风`) never fracture longer compounds (`六道之千手农场主`, `清风明月剑`).
-  - `Branch B` (proper noun + ordinary word: `深渊`, `虚空`, `道`, `灵气`): list in `Master usage_note` with ordinary-sense notes so literal uses stay lowercase/ordinary.
-  - `Branch C` (1–2 char traps: `影`, `公子`, `有毒`, `高达`, player usernames that are common nouns): NEVER globally lock — track in `Master usage_note` only.
+- **3-Branch Polysemy Discipline & Short-Name Boundary Check (`[HARD]`):**
+  - Before accepting a short span as a proper noun, test reading `name + next character` and the whole phrase as an ordinary expression; check grammatical role and who is addressed before looking up the root. If only one sense occurs, do not invent a second; never turn this reading check into regex.
+  - `Branch A` (unambiguous locked terms in scope): apply **longest-match first** so short components (`书院`, `清风`) never fracture longer compounds (`青松书院`, `清风明月剑`); verify context rather than overriding clear ordinary uses.
+  - `Branch B` & `Branch C` (attested competing senses — classified and stored per `W2_TERMINOLOGY.md`): do not default to `Branch C` solely because a form is short, slang, or a nickname. Record each attested sense in `senses[]` and distinguishing cues in `usage_note` (e.g., `深渊`, `虚空`, `影`, `公子`, or a player handle colliding with an ordinary noun) so literal uses stay ordinary and names apply only when referring to the entity.
 - **Traditional vs Simplified Conversion Traps:** Never run blind `zh-Hant <-> zh-Hans` character conversion on raw text — one-to-many merges (`发 -> 發/髮`, `后 -> 後/后`, `干 -> 乾/幹/干`, `面 -> 麵/面`, `里 -> 裡/里`, `钟 -> 鐘/鍾`) corrupt proper names and historical titles!
 
 ---
@@ -93,7 +93,7 @@
 ## 7. Onomatopoeia, Dialogue Rhythm & Punctuation
 
 - **Chinese Sound Words (`拟声词`):** `咚咚`, `哗啦`, `咔嚓`, `啪`, `嗡`, `嗖`, `噗嗤` — render with natural target-language sound verbs or idiomatic SFX rather than raw Pinyin or awkward repetition.
-- **Dialogue & Nested Quotes:** Mainland uses `“...”` with nested `‘...’`; Taiwan/HK uses `「...」` with nested `『...』`. System windows/scripture/forum banners use `【...】` and `《...》` (book/skill/document titles). Convert to target typography per target preset while keeping UI/in-story document boundaries crisp. Preserve the effect of deliberately open asides such as `（笑` and `（悲` without leaving empty brackets.
+- **Dialogue & Function-First Delimiters:** Mainland uses `“...”` with nested `‘...’`; Taiwan/HK uses `「...」` with nested `『...』`. Before normalizing quotes, `【...】`, or `《...》`, check who can read the line, who replies, and whether the scene continues: normalize only genuine spoken dialogue per the novel's lock, keep channel/emphasis/scene boundaries intact, and do not turn non-system `【...】` (notebooks, inscriptions, forum titles, ironic emphasis, or author notes) into game UI. Punctuation alerts locate passages to inspect, never permission to delete. Preserve deliberately open asides such as `（笑` and `（悲` without leaving empty brackets.
 - **Sentence-Final Modal Particles (`啊 / 呢 / 吧 / 嘛 / 呀 / 哟 / 呗 / 呵`):** Carry crucial emotional nuance (coaxing, exasperation, resignation, sarcasm, mild threat). Never drop them wholesale into robotic flat statements, and never render them with the same mechanical tag every time.
 
 ---
@@ -107,7 +107,7 @@
 | 3 | **`亿 / W` 10× Error** | `三亿金币` / `5W人` | *"3 billion gold"* / *"5,000 people"* | **`300 million gold`** / **`50,000 people`**. |
 | 4 | **Hedge / Uncertainty Erasure** | `据传 / 或许 / 未必 / 似乎 / 差点` | Turns speculation into narrator fact (documented Danmei-EPV & detective hazard) | Preserve exact epistemic degree (`reportedly`, `perhaps`, `not necessarily`, `seemed`). |
 | 5 | **Gender Stereotyping on `他`** | Early chapter with ambiguous/neutral `他` | Assigns `he` to assertive characters, `she` to gentle ones | Consult `Cast Gender Block`; keep deliberately ambiguous phrasing until canon reveals. |
-| 6 | **Literal Idiom / Meme Calque** | `画蛇添足`, `破防`, `吃独食`, `楼主`, `卧槽`, `草` | Translates `草` as *"grass"*, `楼主` as *"building owner"*, `破防` as *"broke defense"* in chat | Translate pragmatic meaning per scene register (`[EXCEPTION]`: keep combat meaning of `破防` in battle logs!). |
+| 6 | **Literal Idiom / Meme Calque** | `画蛇添足`, `破防`, `吃独食`, `楼主`, `卧槽`, `草` | Translates `草` as *"grass"*, `楼主` as *"building owner"*, `破防` as *"broke defense"* in chat | Translate pragmatic meaning per scene register (`[EXCEPTION]`: keep combat meaning of `破防` in battle logs, and never blindly decode single-char/homophone censor substitutes like `草` when they appear as literal nouns or inside surnames/place names!). |
 | 7 | **Ordinal Scope Mismatch** | `第一百颗宝石的献祭仪式` | *"The 100th sacrifice ceremony of gems"* | *"The sacrifice ceremony for the 100th gem"*. |
 | 8 | **Degradation / Repetition Loop** | Long 6k–12k CJK chapters (`二合一`) | Truncates tail or enters `>= 3×` sentence loop | Split mega-chapters (`> 7,500` CJK) at scene/paragraph boundaries; run source-aware repetition & ratio gates. |
 
@@ -120,7 +120,7 @@
 
 - **3D Interactions (`zh × Target × Genre`):**
   - *Sino-sphere targets (`vi`, `ko`, `ja`):* High lexical overlap creates **false-friend traps** (`方便`, `对象`, `手紙`, `勉強`, `娘`, `便宜`), while historical/xianxia genres leverage Sino-Vietnamese / Sino-Korean (`음독`) registers that Western targets must localize or hybridize with Pinyin.
-  - *Inflected & gendered targets (`ru`, `es`, `pt`, `fr`, `de`, `ar`, `it`, `hi`, `tr`):* Chinese tenseless/genderless verbs force early `Cast Gender Block` locking and target-language verb/case agreement (`Palladius` + declension in `ru`, gendered 2nd/3rd person in `ar`/`hi`).
+  - *Inflected / gendered targets (`ru`, `es`, `pt`, `fr`, `de`, `ar`, `it`, `hi`; inflected-only `tr`):* Check agreement early. Record gender only when supported. Preserve intended ambiguity. Maintain target-language verb/case agreement (`Palladius` + declension in `ru`, gendered 2nd/3rd person in `ar`/`hi`).
 - **W2–W4 Shift-Left Checklist:**
   - [ ] `0` undecoded PUA glyphs (`U+E000..U+F8FF`), `0` `U+FFFD`, `0` `防盗章` placeholder chapters, `0` leaked scraper watermarks.
   - [ ] All `二合一` chapters verified; mega-chapters split cleanly at scene/paragraph boundaries.

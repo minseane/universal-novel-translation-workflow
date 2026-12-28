@@ -344,7 +344,7 @@ class TestUpgrade210UNTW(unittest.TestCase):
             self.assertIn("agent_direct", upd_doc["w3_lanes"])
             self.assertNotIn("external_adapter", upd_doc["w3_lanes"])
 
-    def test_migrate_novel_busy_checks_like_nguoi_choi(self) -> None:
+    def test_migrate_novel_busy_checks_for_open_and_closed_batches(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = _copy_ws(Path(tmp))
             batch._dispatch([
@@ -382,6 +382,165 @@ class TestUpgrade210UNTW(unittest.TestCase):
             (bd_open / "BATCH_STATE.json").write_text(json.dumps(st), encoding="utf-8")
             with self.assertRaises(c.UNTWError):
                 batch.cmd_migrate_novel(ws, Namespace(novel="nc_like", patch_file=None, clean_config=False, dry_run=True, apply=False))
+
+    def test_migrate_novel_terms_list_replacement_and_locks(self) -> None:
+        base_senses = [
+            {"sense_id": "s_proper", "meaning": "Silver Bell", "usage_type": "proper_noun"},
+            {"sense_id": "s_ord", "meaning": "silver bell", "usage_type": "ordinary_word"},
+        ]
+
+        def _seed_v1(tmp_root: Path, *, with_sense_id_in_uses: bool = True):
+            ws = _copy_ws(tmp_root)
+            batch._dispatch([
+                "--workspace", str(ws), "init-novel", "--novel", "mig_terms",
+                "--source-lang", "zh", "--target-lang", "en",
+            ])
+            nd = ws / "novels" / "mig_terms"
+            (nd / "staging").mkdir(parents=True, exist_ok=True)
+            prof = json.loads((nd / "NOVEL_PROFILE.json").read_text("utf-8"))
+            eid = prof["primary_edition_id"]
+            if (nd / "CAST_RELATIONS.json").exists():
+                (nd / "CAST_RELATIONS.json").unlink()
+            uses_init = (
+                [
+                    {"edition_id": eid, "from_chapter": 1, "through_chapter": 4, "sense_id": "s_proper", "target": "Silver Bell"},
+                    {"edition_id": eid, "from_chapter": 5, "through_chapter": 9, "sense_id": "s_ord", "target": "silver bell"},
+                ]
+                if with_sense_id_in_uses
+                else [
+                    {"edition_id": eid, "from_chapter": 1, "through_chapter": 4, "condition": "proper artifact", "target": "Silver Bell"},
+                    {"edition_id": eid, "from_chapter": 5, "through_chapter": 9, "condition": "ordinary object", "target": "silver bell"},
+                ]
+            )
+            master_v1 = {
+                "schema_version": 1,
+                "novel_id": "mig_terms",
+                "terms": [
+                    {
+                        "canonical_id": "T_OPEN",
+                        "source": "银铃",
+                        "target": "Silver Bell",
+                        "category": "object.artifact",
+                        "decision_status": "branch_b_watchlist",
+                        "scope": "contextual",
+                        "usage_note": "Capitalized for the artifact, lowercase for an ordinary bell.",
+                        "senses": list(base_senses),
+                        "uses": list(uses_init),
+                    },
+                    {
+                        "canonical_id": "T_TIER_LOCK",
+                        "source": "青铃",
+                        "target": "Azure Bell",
+                        "category": "object.artifact",
+                        "decision_status": "branch_b_watchlist",
+                        "scope": "contextual",
+                        "authority_tier": "ceo_locked",
+                        "usage_note": "Locked via authority_tier.",
+                        "senses": list(base_senses),
+                        "uses": list(uses_init),
+                    },
+                    {
+                        "canonical_id": "T_TARGET_LOCK",
+                        "source": "金铃",
+                        "target": "Gold Bell",
+                        "category": "object.artifact",
+                        "decision_status": "branch_b_watchlist",
+                        "scope": "contextual",
+                        "target_lock": "ceo_lock",
+                        "usage_note": "Locked via target_lock.",
+                        "senses": list(base_senses),
+                        "uses": list(uses_init),
+                    },
+                ],
+            }
+            (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(master_v1, ensure_ascii=False), encoding="utf-8")
+            (nd / "CANON_STYLE.md").write_text("# Style\n", encoding="utf-8")
+            (nd / "DOMAIN_ERRORS_AND_LORE.md").write_text("# Lore\n", encoding="utf-8")
+            self.assertFalse((nd / "CAST_RELATIONS.json").exists())
+            return ws, nd, eid, uses_init
+
+        case_specs = [
+            ("omit_unchanged", True, lambda eid, u: {"terms": [{"canonical_id": "T_OPEN", "voice": "formal"}]}),
+            (
+                "full_revised",
+                True,
+                lambda eid, u: {
+                    "terms": [{
+                        "canonical_id": "T_OPEN",
+                        "senses": [
+                            {"sense_id": "s_proper", "meaning": "Silver Bell relic", "usage_type": "proper_noun"},
+                            {"sense_id": "s_ord", "meaning": "small silver bell", "usage_type": "ordinary_word"},
+                        ],
+                        "uses": [
+                            {"edition_id": eid, "from_chapter": 1, "through_chapter": 6, "sense_id": "s_proper", "target": "Silver Bell"},
+                            {"edition_id": eid, "from_chapter": 7, "through_chapter": 12, "sense_id": "s_ord", "target": "silver bell"},
+                        ],
+                    }]
+                },
+            ),
+            ("partial_uses", True, lambda eid, u: {"terms": [{"canonical_id": "T_OPEN", "uses": [u[0]]}]}),
+            ("partial_senses", False, lambda eid, u: {"terms": [{"canonical_id": "T_OPEN", "senses": [base_senses[0]]}]}),
+            ("clear_uses", True, lambda eid, u: {"terms": [{"canonical_id": "T_OPEN", "uses": []}]}),
+            ("clear_senses", False, lambda eid, u: {"terms": [{"canonical_id": "T_OPEN", "senses": []}]}),
+            ("clear_both", True, lambda eid, u: {"terms": [{"canonical_id": "T_OPEN", "uses": [], "senses": []}]}),
+        ]
+        for label, with_sid, mk_patch in case_specs:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                ws, nd, eid, uses_init = _seed_v1(Path(tmp), with_sense_id_in_uses=with_sid)
+                mp = nd / "MASTER_GLOSSARY.json"
+                before_bytes = mp.read_bytes()
+                v1_open = next(
+                    t for t in json.loads(before_bytes.decode("utf-8"))["terms"]
+                    if t["canonical_id"] == "T_OPEN"
+                )
+                patch_obj = mk_patch(eid, uses_init)
+                patch_row = patch_obj["terms"][0]
+                expected_uses = patch_row["uses"] if "uses" in patch_row else v1_open["uses"]
+                expected_senses = patch_row["senses"] if "senses" in patch_row else v1_open["senses"]
+                pf = nd / "staging" / "patch.json"
+                pf.write_text(json.dumps(patch_obj, ensure_ascii=False), encoding="utf-8")
+
+                prev = batch.cmd_migrate_novel(ws, Namespace(novel="mig_terms", patch_file=str(pf), clean_config=False, dry_run=True, apply=False))
+                self.assertEqual(prev["status"], "PREVIEW")
+                self.assertEqual(prev["issues"], [])
+                self.assertFalse(prev["written"])
+                self.assertEqual(mp.read_bytes(), before_bytes)
+                self.assertFalse((nd / "CAST_RELATIONS.json").exists())
+
+                applied = batch.cmd_migrate_novel(ws, Namespace(novel="mig_terms", patch_file=str(pf), clean_config=False, dry_run=False, apply=True))
+                self.assertEqual(applied["status"], "REVIEW")
+                self.assertTrue(applied["written"])
+                self.assertTrue((nd / "CAST_RELATIONS.json").is_file())
+                saved = json.loads(mp.read_text(encoding="utf-8"))
+                self.assertEqual(saved["schema_version"], 2)
+                by_id = {t["canonical_id"]: t for t in saved["terms"]}
+                t_open = by_id["T_OPEN"]
+                self.assertEqual(t_open.get("uses", []), expected_uses)
+                self.assertEqual(t_open.get("senses", []), expected_senses)
+                if label == "omit_unchanged":
+                    self.assertEqual(t_open.get("voice"), "formal")
+                if not expected_uses:
+                    self.assertNotIn("uses", t_open)
+                if not expected_senses:
+                    self.assertNotIn("senses", t_open)
+                self.assertTrue(by_id["T_TIER_LOCK"].get("locked"))
+                self.assertTrue(by_id["T_TARGET_LOCK"].get("locked"))
+
+        for cid in ("T_TIER_LOCK", "T_TARGET_LOCK"):
+            for field, empty in (("uses", False), ("uses", True), ("senses", False), ("senses", True)):
+                with self.subTest(locked_id=cid, field=field, empty=empty), tempfile.TemporaryDirectory() as tmp:
+                    ws, nd, _eid, uses_init = _seed_v1(Path(tmp), with_sense_id_in_uses=True)
+                    mp = nd / "MASTER_GLOSSARY.json"
+                    before_bytes = mp.read_bytes()
+                    val = [] if empty else (uses_init if field == "uses" else base_senses)
+                    pf = nd / "staging" / "locked_patch.json"
+                    pf.write_text(json.dumps({"terms": [{"canonical_id": cid, field: val}]}, ensure_ascii=False), encoding="utf-8")
+                    with self.assertRaises(c.UNTWError) as ctx:
+                        batch.cmd_migrate_novel(ws, Namespace(novel="mig_terms", patch_file=str(pf), clean_config=False, dry_run=False, apply=True))
+                    self.assertIn("Locked", str(ctx.exception))
+                    self.assertEqual(mp.read_bytes(), before_bytes)
+                    self.assertFalse((nd / "CAST_RELATIONS.json").exists())
+                    self.assertEqual(list((nd / "history").glob("migration_v1_*.zip")), [])
 
     def test_close_staging_cleanup_safety(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

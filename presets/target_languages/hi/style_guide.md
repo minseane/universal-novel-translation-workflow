@@ -29,7 +29,7 @@ Hindi has a strict **3-tier social pronoun ladder** AND **split-ergative (`न�
 | **3. Respectful / Formal** | **`आप`** (`आपका`, `आपको`) | 3rd plural-form (`आप जाइए`, `आप कहते हैं`) | Elders, masters (`गुरुजी`), strangers, superiors, nobles, formal distance (`वरिष्ठ भाई`, `स्वामी`). |
 
 - **`[HARD]` Gendered Verbs & Split-Ergative `ने` Agreement (`inflected: true`):**
-  - Hindi verbs inflect for **gender AND number** (`वह गया / वह गई`, `वह कहता था / वह कहती थी`) -> lock `Cast Gender Block` immediately!
+  - Hindi verbs inflect for **gender AND number** (`वह गया / वह गई`, `वह कहता था / वह कहती थी`). Check agreement early. Record gender only when supported. Preserve intended ambiguity.
   - **CRITICAL Ergative `ने` Trap (`[HARD]`):** In perfective transitive sentences with postposition **`ने`**, the verb agrees with the **DIRECT OBJECT's gender/number**, NOT the subject's!
     - `लड़के ने किताब पढ़ी।` (Boy read the book -> `पढ़ी` is **feminine** because `किताब` [book] is feminine, even though the boy is male!)
     - `लड़की ने पत्र लिखा।` (Girl wrote the letter -> `लिखा` is **masculine** because `पत्र` [letter] is masculine!)

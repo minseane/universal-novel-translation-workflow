@@ -17,7 +17,7 @@
      - **Dual-Meaning Ruby / Furigana (`義訓 / 当て字` — `[HARD]` CRITICAL TRAP!):**
        - Formats: Syosetu/Kakuyomu `｜漢字《ルビ》` or `漢字《ルビ》`, HTML `<ruby><rb>怪物</rb><rt>ともだち</rt></ruby>`.
        - **Two totally distinct functions:** (a) *Reading aid* (`｜薔薇《ばら》`, `｜剣聖《けんせい》`) -> use normal reading; (b) **Semantic Twist / Gikun (`｜怪物《ともだち》` = kanji "monster", furigana "friend"; `｜本気《マジ》`; `｜殺す《すくう》` = kanji "kill", furigana "save"; spell names where kanji = meaning and katakana = chanted name!)** -> `[HARD]` NEVER let regex blindly strip ruby before W1/W2 checks! Honor `ruby_policy` (`preserve_dual_warning` / `keep_paren` / `strip_reading_only`) so the hidden second layer is NOT erased!
-   - **Scene Breaks & Typography:** `＊　＊　＊`, `◇`, `―――`, or 2–3 blank lines mark scene/POV cuts; preserve scene breaks reliably so POV jumps do not merge into a single paragraph.
+   - **Scene Breaks & Typography:** `＊　＊　＊`, `◇`, `―――`, or 2–3 blank lines mark scene/POV cuts or preface/afterword boundaries; preserve scene breaks reliably so POV jumps do not merge into a single paragraph, and never let a divider near an afterword (`あとがき`) or preface (`前書き`) automatically strip following story prose or plot-bearing notes without checking function.
 
 ---
 
@@ -74,7 +74,7 @@ Japanese encodes character age, gender, status, archetype, and relationship dist
 
 ## 6. Numbers, Traditional Units, School System & Cultural Shorthand
 
-- **`[HARD]` CJK Magnitudes:** `一万` = **10,000**; `一億` = **100,000,000** (NEVER `1 billion`! `十億` = `1 billion`).
+- **`[HARD]` CJK Magnitudes:** `一万` = **10,000**; `一億` = **100,000,000** (NEVER `1 billion`! `十億` = `1 billion`; watch false-positive compounds like `億劫` = troublesome/bothersome, not a number).
 - **Japanese Units & Calendar:** `畳` (*tatami mat* area ≈ 1.62 m² — `六畳一間` = small 6-tatami studio), `坪` (*tsubo* ≈ 3.3 m²), `尺` (~30.3 cm), `寸` (~3.03 cm), `里` (~3.93 km — **NOTE:** Japanese *ri* ≈ 3.93 km is nearly **8× longer** than Chinese *li* ≈ 0.5 km!!), `両` (Edo gold coin), `円` (Yen).
 - **School Year Mapping:** `中1–中3` (7th–9th grade / junior high), `高1–高3` (10th–12th grade / high school; `高校一年` = 1st-year high school = 10th grade, NOT "freshman" unless localized to US style!), `先輩 / 後輩` (*senpai / kōhai*), `部活` (school club activities), `文化祭` (school cultural festival), `修学旅行` (school trip).
 - **Seasonal & Cultural Shorthand:** Cherry blossoms = April school start/farewells; cicadas/fireworks/yukata = peak August summer; `お盆` (Obon); `初詣` (New Year shrine visit). Preserve seasonal mood rather than flattening to bare dates.
@@ -85,7 +85,7 @@ Japanese encodes character age, gender, status, archetype, and relationship dist
 
 - **Rich Sound & State Ideophones:** Japanese relies heavily on **mimetic words (`擬態語`)** that have NO literal sound — `シーン` (dead silence), `ドキドキ` (pounding heart), `ワクワク` (thrilled anticipation), `ニヤニヤ` (smug grin), `ボロボロ` (battered/ragged), `キラキラ` (sparkling), `ジト目` (deadpan half-lidded stare), `ドン引き` (visibly put off / recoiling in awkwardness).
   - `[DEFAULT]` Render mimetics into vivid target-language verbs, adjectives, and sensory beats — NEVER leave untranslated romaji (`*dokidoki*`, `*shiin*`) unless stylized manga/LN SFX are explicitly locked (`[STYLE_OPTION]`).
-- **Bracket Conventions:** `「...」` = spoken dialogue; `『...』` = nested quotes, telepathy, radio/phone voice, book/skill titles, or system messages; `（...）` = unspoken internal thought or comedic aside (`ツッコミ`). Keep these channels visually distinct!
+- **Function-First Bracket & Pre-Dialogue Conventions:** `「...」` often marks spoken dialogue, `『...』` nested quotes/telepathy/broadcasts/titles/system lines, and `（...）` inner thoughts or `ツッコミ` asides — always check who reads the line, who replies, and whether the scene continues before normalizing quotes or stripping text after a divider (`―――` / `＊`). When a Japanese lead-in clause ends with a trailing comma directly before dialogue (`...で、「……」`), adapt the boundary to natural target-language syntax (e.g., `.`, `:`, or `...` where warranted — do not leave a dangling comma and do not mechanically turn every `で、` into an ellipsis).
 - **Comedic `ボケ / ツッコミ` (Straight-Man Timing):** Preserve crisp short paragraph beats and punchline rhythm — do NOT merge rapid-fire 1-line exchanges into bloated literary paragraphs.
 
 ---

@@ -63,7 +63,7 @@ Arabic is one of the most grammatically sensitive languages for character identi
 
 ## 5. Source-Specific Pitfalls (`Source × ar × Genre`)
 
-- **From `zh`:** Guard `1亿 -> مئة مليون` (NEVER `مليار`); lock `Cast Gender Block` immediately because Arabic inflects BOTH 2nd and 3rd person; convert stacked `的` chains into clean Arabic `إضافة` / relative `الذي/التي` structures; render `祂` cleanly (`الكيان / السيد / هو` with elevated respect).
+- **From `zh`:** Guard `1亿 -> مئة مليون` (NEVER `مليار`). Check agreement early. Record gender only when supported. Preserve intended ambiguity (Arabic inflects BOTH 2nd and 3rd person); convert stacked `的` chains into clean Arabic `إضافة` / relative `الذي/التي` structures; render `祂` cleanly (`الكيان / السيد / هو` with elevated respect).
 - **From `ja`:** Convey `役割語` and `敬語` via Arabic elevated vs direct registers (`سيدي / يا معلمي / يا فتى / أيها الأحمق`); preserve dual-meaning ruby twists; decode *wasei-eigo* (`マンション` = شقة / مبنى سكني, NOT قصر!).
 - **From `ko`:** Separate `'...'` thoughts from `«...»` speech; guard `1억 -> مئة مليون`; render `반말/존댓말/하오체` shifts cleanly through Arabic formality and vocatives; keep Murim terms consistent.
 - **From `en`:** Break English SVO monotony with natural Arabic VSO narrative clauses; kill `تم + مصدر` journalistic passives in prose; enforce dual (`المثنى`) and non-human feminine-singular agreement; translate `1 billion -> مليار`; watch English idioms & phrasal verbs.

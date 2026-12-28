@@ -8,9 +8,9 @@
 ## 1. Core Principle: Observed Text Beats Genre Labels (`[HARD]`)
 
 When a novel spans literary fiction, satire, or deliberately hybridizes opposing genres, applying a generic "average smooth voice" is the worst possible failure:
-- **`[HARD]` Expanded Stratified Sampling at `NEW` (`R2–R3`):** Sample across beginning (`~5–10%`), early-mid (`~30%`), mid (`~60%`), and late (`~85–90%`) sections to detect whether tone/genre shifts happen **scene-by-scene** or **arc-by-arc**!
-- **`[HARD]` Register Partitioning in `CANON_STYLE.md`:** For multi-world or hybrid works, explicitly define a **per-layer / per-arc voice table** (e.g., *Layer A: Archaic World* vs *Layer B: Modern Reality/System/Forum*), specifying which contrasts are **deliberate comedic/ironic bleed-through** and which cross-layer leaks are **forbidden**!
-- **`[DEFAULT]` Long-Arc Cold-Shelf Consultation (`W2`):** Never bloat `CANON_STYLE.md` at Chapter 1 with rules for future arcs that have not occurred yet. When a later batch (e.g., Ch. 400+) enters a new genre world (forensics, court intrigue, cosmic horror), consult the corresponding genre preset in `presets/genres/` **read-only on demand at `W2`** and commit a scoped Tier-2 update!
+- **`[HARD]` Transition-Point Sampling at `NEW`:** Open real scenes at the beginning, middle, voice/arc transition points, and ending (reading short sources in full per `NEW.md`) to distinguish **scene-by-scene** voice shifts from **arc-by-arc** world switches.
+- **`[HARD]` Register Partitioning Across Authority Files:** Record **register-shift cues** and permitted vs. forbidden bleed-through boundaries in `CANON_STYLE.md`, keep names and scope in `MASTER_GLOSSARY.json`, directed pronouns in `CAST_RELATIONS.json`, and traps/counterexamples in `DOMAIN_ERRORS_AND_LORE.md` (do not force rigid tables into Canon or spawn separate per-world files).
+- **`[DEFAULT]` Long-Arc Cold-Shelf Consultation (`W2`):** Never bloat `CANON_STYLE.md` at Chapter 1 with rules for future arcs that have not occurred yet. When a later batch enters a new genre world (forensics, court intrigue, cosmic horror), consult the corresponding genre preset in `presets/genres/` **read-only on demand at `W2`** and commit a scoped update.
 
 ---
 

@@ -36,7 +36,7 @@ Russian webnovel & light novel communities (`RanobeLib`, `Rulate`, print publish
 ## 3. Pronouns (`ты / вы`), Grammatical Gender & 6-Case Inflection (`[HARD]`)
 
 - **T–V Matrix (`ты` vs `вы`):** Lock directed pairs (`A -> B` ≠ `B -> A`) in `CAST_RELATIONS.json`. Note Russian distinction between lowercase `вы` (polite plural OR standard polite singular in fiction) and capitalized **`Вы`** (ONLY in formal letters or extreme ceremonial reverence — do NOT spam capitalized `Вы` in dialogue!).
-- **Mandatory Past-Tense Gender Inflection (`[HARD]`):** Russian past-tense verbs (`сказал / сказала / сказало`), adjectives (`раненый / раненая`), and pronouns inflect for grammatical gender on EVERY sentence! `Cast Gender Block` MUST be locked early — missing character gender breaks Russian grammar immediately!
+- **Mandatory Past-Tense Gender Inflection (`[HARD]`):** Russian past-tense verbs (`сказал / сказала / сказало`), adjectives (`раненый / раненая`), and pronouns inflect for grammatical gender on EVERY sentence! Check agreement early. Record gender only when supported. Preserve intended ambiguity.
 - **6-Case Inflection & Indeclinable Proper Names (`inflected: true`):**
   - Male names ending in consonants decline normally (`Линь Цин -> Линь Цину / с Линь Цином`), whereas **female names ending in consonants NEVER decline** (`Линь Чэнь` [female] -> `у Линь Чэнь`, `с Линь Чэнь`, NOT `с Линь Чэнью`!) and names ending in `-о / -е / -и / -у / -ю` (`Наруто`, `Кэндзи`, `Сяо`) NEVER decline!
   - Because glossary terms inflect across 6 cases (`Золотое Ядро / Золотого Ядра / Золотому Ядру`), deterministic radar term checks are advisory (`target_inflected: true`) — audit stem consistency in `W4`!

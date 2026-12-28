@@ -2,7 +2,7 @@
 
 Before the first proposal, Main reads current Canon and resolved guides on names, ambiguity, equivalents, register and exceptions. Before classifying, 2A reads guide sections on names, ambiguity and address. Pure lookup needs no guide. A 2B worker suggesting a translation reads relevant craft sections and applicable rules from Main.
 
-Set `needs_research=true` only when public evidence could change the translation. State the uncertainty about external IP (Diablo, WoW), allusions, real-world names, memes or wordplay. Resolve invented names from scenes. Use `usage_note` for B/C selection conditions. Use `senses[]` for distinct meanings and their cues. Do not duplicate them in `remark`.
+Set `needs_research=true` only when public evidence could change the translation. State the uncertainty about external IP (Diablo, WoW), allusions, real-world names, memes or wordplay. Resolve invented names from scenes. Record each meaning in `senses[]`. Put B/C selection conditions and cues in `usage_note`. Do not duplicate them in `remark`.
 
 Independent QA · `core/workflow/subagents/independent-qa-reviewer.md` (Section `W2`). Default **mid-tier High**, one risk-based round (**1–2 peer reviewers** split by load). Exempt unchanged debt-free batches and verified unambiguous new Branch A items with zero collisions and no edits to old Master/CAST. Review B/C, old edits, all new/changed edges, uncertain names, `risky_old_hits`, and secondary packets. No default Delta. Machine checks catch ID mismatches; disputed meaning decisions are adjudicated before W2 lock. Store only neutral usage facts in remarks (block writing new audit logs into remarks).
 
