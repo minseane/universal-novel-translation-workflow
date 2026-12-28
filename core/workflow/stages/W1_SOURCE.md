@@ -1,5 +1,7 @@
 # Stage `W1` — Source Integrity, Hygiene, Chapter Map & Batch Lock (`JOB1_SOURCE`)
 
+Mechanical scans need no craft reading. Before judging author notes, ruby, damaged glyphs or exclusions, read relevant guides and applicable source exceptions in Canon. Check `internal_chapter_duplication` against source. Never auto-cut or block W1 on that signal.
+
 `W1` locks an uncorrupted, mapped source slice (`SOURCE_CLEAN.txt` + `CHAPTER_MAP.csv`) for the active batch. Configured novels enter `W1` directly; if `novels/<id>/NOVEL_PROFILE.json` is missing, route to [NEW.md](NEW.md).
 
 - **QA & Continue Policy:** Clean `W1` needs no QA (`w1-source-auditor` on hard sources does not replace sign-off). **If source is clean, matches range, drops nothing, and both `W1+W2` were assigned, report concisely and proceed straight into [W2_TERMINOLOGY.md](W2_TERMINOLOGY.md); if only `W1` was assigned, stop there.**

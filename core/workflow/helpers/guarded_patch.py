@@ -743,7 +743,20 @@ def cmd_term(workspace, args):
                 row["source_variants"] = list(dict.fromkeys([*term.get("source_variants",[]),*variants]))
             if "source_variants" in row:
                 row["source_variants"] = list(dict.fromkeys(v for v in row["source_variants"] if v != term["source"]))
+            old_note = str(term.get("remark") or "").strip()
+            if v2 and op=="update" and old_note and old_note==str(term.get("usage_note") or "").strip():
+                for edited_key,other in (("usage_note","remark"),("remark","usage_note")):
+                    if edited_key in row and other not in row and str(row[edited_key] or "").strip()!=old_note:
+                        warnings.append(f"{cid}: {edited_key} changed. Check {other}, which still holds the previous text.")
             term.update(row)
+            if v2 and op=="add" and term.get("decision_status") in ("branch_b_watchlist","branch_c_watchlist"):
+                note = str(term.get("remark") or "").strip()
+                if (note and note==str(term.get("usage_note") or "").strip() and not has_unresolved_remark(note)
+                        and not any(flags) and not workflow_notes and not term.get("negative_guards")
+                        and not term.get("uses") and not term.get("locked") and term.get("target_lock")!="ceo_lock"
+                        and term.get("authority_tier")!="ceo_locked" and term.get("scope","global") in ("global","contextual")):
+                    term.pop("remark")
+                    notes = [(key,value) for key,value in notes if key!="remark"]
             for field, value in notes:
                 if isinstance(value,str) and len(value) > 300:
                     warnings.append(f"{cid}: long {field} ({len(value)} characters, >300)")

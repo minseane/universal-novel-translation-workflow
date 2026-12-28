@@ -1031,6 +1031,11 @@ def _app_remark(text, source, target):
     return " · ".join(notes)
 
 
+def display_note(row):
+    return " · ".join(dict.fromkeys(str(row[key]).strip() for key in ("remark","usage_note")
+                                    if row.get(key) and str(row[key]).strip()))
+
+
 def window_term(term):
     """Render only. Leave authority, conflicts and contextual uses intact."""
     row = compact_term(term)
@@ -1070,13 +1075,16 @@ def contextual_notes(terms):
             )
         elif scope != "global" or status == "branch_b_watchlist":
             details.insert(0, f"Check the intended sense ({scope}) before using this translation.")
+        usage = reading_note(term.get("usage_note"),target=term.get("target"))
+        if usage:
+            details.append("Usage: " + usage)
         if not details and not term.get("uses"):
             continue
         variants = aliases[1:]
         if variants:
             details.append("Aliases: " + ", ".join(variants))
         remark = _app_remark(_format_extra_value(term.get("remark")), src, dst)
-        if remark:
+        if remark and remark != usage:
             details.append("Reference (may be outdated): " + " ".join(remark.split()))
         if details:
             yield f"- {src} → {dst} · " + " · ".join(details)

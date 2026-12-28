@@ -1,10 +1,12 @@
 ---
 name: "w1-source-auditor"
-description: "You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting."
+description: "Mechanical scans need no craft reading. Before judging author notes, ruby, damaged glyphs or exclusions, read relevant guides and applicable source exceptions in Canon. Check `inte"
 ---
-<!-- GENERATED FROM core/workflow/subagents/w1-source-auditor.md sha256=d416e36fa77397bf6ddab443c1a82f4c19255894580bba590f26808703d701c3 -->
+<!-- GENERATED FROM core/workflow/subagents/w1-source-auditor.md sha256=d695de3e86e011ceb7e962c292cde88612047007fe5eec2ce10971cd5fa9ab9d -->
 
 # Role Brief: `w1-source-auditor` (`JOB1_SOURCE`)
+
+Mechanical scans need no craft reading. Before judging author notes, ruby, damaged glyphs or exclusions, read relevant guides and applicable source exceptions in Canon. Check `internal_chapter_duplication` against source. Never auto-cut or block W1 on that signal.
 
 You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting.
 

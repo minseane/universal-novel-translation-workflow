@@ -1922,7 +1922,7 @@ def _expired_scope_hits(terms, cast, edition, texts):
 def _w2_master(workspace, nd, state, profile, source, args):
     """Validate before projection. Scope terms by actual chapter before source matching."""
     from core.workflow.helpers import _common as cm
-    from core.workflow.helpers.terms import validate_master, relations_for, has_unresolved_remark
+    from core.workflow.helpers.terms import validate_master, relations_for, has_unresolved_remark, display_note
     from core.workflow.helpers.terms import active_projected_terms
     path = assert_no_junction_escape(nd/"MASTER_GLOSSARY.json", nd)
     doc = read_json_file(path)
@@ -1942,7 +1942,7 @@ def _w2_master(workspace, nd, state, profile, source, args):
     texts = {n: part.raw_bytes.decode("utf-8-sig") for n, part in parts.items()}
     current = project(doc["terms"], edition, chapters, texts=texts)
     terms = active_projected_terms(current, source_text=source.decode("utf-8-sig"), include_branch_c=True)
-    pending = [t["canonical_id"] for t in terms if t.get("needs_research") or has_unresolved_remark(t.get("remark"))]
+    pending = [t["canonical_id"] for t in terms if t.get("needs_research") or has_unresolved_remark(display_note(t))]
     cast_path = assert_no_junction_escape(nd/"CAST_RELATIONS.json", nd)
     edges = {}
     for n, text in texts.items():

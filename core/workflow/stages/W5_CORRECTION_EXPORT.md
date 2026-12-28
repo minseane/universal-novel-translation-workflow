@@ -1,5 +1,7 @@
 # Stage `W5` — Multi-Turn Corrections, Scoped Export & Fast Hako
 
+Pure export or posting needs no craft reading. Before changing meaning, wording, voice or address, Main and QA read relevant guide sections and current Canon.
+
 Independent QA · `core/workflow/subagents/independent-qa-reviewer.md` (mid-tier High, W5/W6 as needed). Send consequential reusable knowledge diffs to W6 QA before writing. After W4 sign-off deliver requested Reader and exports (delivery alone never closes a batch; skip W5 if no edits/exports remain, always review W6 before closing).
 
 ```text
@@ -24,7 +26,7 @@ For a full terminology audit, start from glossary entries present in the source 
    - `patch bulk-replace` only for unambiguous authorized transforms after full preview and exception review (honoring protected fixes and occurrence-scoped `NEGATIVE_KEEP`).
    - `radar sweep-family` (inline patterns or pattern file; concise screen output, save to staging as needed) and `batch glossary-query` (real-parser loci, neighbors, occurrence vs line counts, continuation cues on pagination).
    - **Order:** Patch -> reopen and recheck edited text, neighbors, counterexamples, scope, and effect **before** reporting counts/chapters. For canon revisions, show downstream impact and preserve prior editions/deliveries; do not force re-export on correction-only tasks.
-6. **W5 Preview QA:** Pure exports, narrow literal fixes, and unambiguous bulk replaces (with context radar, post-patch check, positive/exception samples) skip QA. Meaning, polarity, negation, or role changes not literally pre-approved need preview QA on affected spots (even 1 word can invert meaning; never exempt by 15/20-line counts). Re-export changed Readers. Ask for `--full-output` up front for complete JSON.
+6. **W5 Preview QA:** Pure export or posting, narrow literal fixes, and unambiguous bulk replaces (with context radar, post-patch check, positive/exception samples) skip QA. Meaning, polarity, negation, or role changes not literally pre-approved need preview QA on affected spots (even 1 word can invert meaning; never exempt by 15/20-line counts). Re-export changed Readers. Ask for `--full-output` up front for complete JSON.
 
 ## Scoped & Cross-Batch Re-Export (`export.py w5-export`)
 
@@ -47,15 +49,14 @@ Optional for Vietnamese-target publishing only (never changes defaults for other
 
 Uses **4 commands** (`publish map`, `publish push`, `publish edit`, `publish admin`) and **1 ledger** (`novels/<ID>/publish/hako_ledger.json`, soft-reading v1/unknown/pending/deleted; no writes to `last_remote_edits`, `admin_runs`, `remote_deltas`). Legacy `manage`, `sync`, `inspect`, `plan-delete`, `undo`, `export-bundle`, `verify-bundle` are retired.
 
-| Command | Standard syntax | Behavior |
-|---|---|---|
-| **`publish map`** | `python -B untw.py publish map --novel N --series URL [--chapters EXPR] [--apply]` | Read volume/chapter list (host, public section vs admin category), match ledger by site/series/category/book/ID/publish index/NFC title/order. Preview default; `--apply` writes mappings (`--chapters` binds). Isolate duplicates, resets, extras, ID conflicts. |
-| **`publish push`** | `python -B untw.py publish push --novel N --series URL --chapters 150-169 --book ID --file PATH [--apply]` | Accept Reader/PUBLISH or Hako TXT (`*** `). Batch **1–20 plain-text chapters** (`<=5,000,000` B incl. headers/separators/LF) per volume (`--books '{"151":"82"}'` for overrides). Close batch before HTML, image, note, or `***`-leading body lines, create singly at `/action/chapter/store`, then resume. Auto-resolve images below; never auto-create volumes or alter prose to force batching. |
-| **`publish edit`** | `python -B untw.py publish edit --novel N --series URL (--id ID --before TEXT --after TEXT [--replace-all] \| --edits-file JSON) [--apply]` | Read editor once per chapter, patch in place on **live remote baseline**, keeping untouched bytes intact; NOOP skips POST. Use `--replace-all` for multiple matches in one chapter or `--edits-file` (JSON list across chapters in 1 session, `1 GET + 1 POST`/chapter) for bulk sync. Locks `<img>` and note-anchor sequences by default; image changes need `--allow-image-change`. Never dump full local Reader to web. Preview samples real protected spans across chained edits, showing context, repetition and omitted hits without extra HTTP. |
-| **`publish admin`** | `python -B untw.py publish admin doctor` · `python -B untw.py publish admin delete --novel N --series URL --id ID [--apply]` *(plus book create/rename/empty delete, move, order, notes ≤500 chars)* | `doctor` checks local config (`"imgbb_configured": true/false`, no network). Check exact IDs/permutations on reorder; preserve non-empty `download` on rename; notes need `chapter_id` and `note_id` (detach anchor before delete). Distinguish pending moderator deletion from confirmed removal. |
+Check settings with `publish admin doctor --json`. Compare `browser_profile_id` across workspaces. Never open, print or give `user_config/hako_config.json` to workers.
+
+Post current Reader with `publish push --batch BID`. Use `--file` only on explicit request. Flag stale exports. Verify IDs and volumes on `/action/series/{id}/manage`. Check editor `<textarea>` with exactly one `html.unescape`. Public pages may hide or cache content.
+- See [CLI_INTERFACE.md](../helpers/CLI_INTERFACE.md) for commands, bulk moves and pending groups. Never replay an uncertain POST. Use `publish map --release-missing` only for confirmed lost and wholly absent groups.
+- Edit the current remote text in place. Preserve everything outside scope including images and notes. Review preview samples, repeats and omitted hits. Rename via `--edits-file` with `[{"id":"123","title":"Corrected chapter title"}]`.
 
 ### HTTP Pacing, Reconciliation & Correctness
-- **Budget & post-check:** Push uses `2(B+C)+2` requests (edited known-ID chapters: `2n`). Post-verification reads manage immediately, waiting 2/3/5s only if newly pushed chapters are missing (`<=1` TOC read/step); reconciles full group against `pending` + `prior_ids` before commit, halts on conflict, keeps missing `pending` for `publish map`, never replays POST.
+- **Budget & post-check:** Synchronous push uses `2(B+C)+2` requests. Text edits on `n` mapped chapters use `2n` requests if all change. With `--images-file`, add one editor GET after POST. Post-verification reads manage immediately, waiting 2/3/5s only if newly pushed chapters are missing (`<=1` TOC read/step); reconciles full group against `pending` + `prior_ids` before commit, halts on conflict, keeps missing `pending` for `publish map`, never replays POST. For `batch_queue` reconcile before sending another group.
 - **Pacing & `Retry-After`:** `pacing: adaptive` default (monotonic, re-anchor on expiry, `remaining` rise or `limit` change, prefers real `reset`, preserves `fixed`). Retries `GET 429` at most once on valid `Retry-After <=120`s (`>120`s reports resume time; never truncate to 120s or hold write lock while waiting).
 - **No blind POST retry & safety:** Mark pending intent atomically before POST; on disconnect/timeout reconcile via `publish map`/target read before resuming. Distinguish submitted, action confirmed, ID mapped, content verified; repost only after verified deletion and explicit request. Detect same-site login redirects (`HAKO_AUTH`) before HTTP 200; escape new prose once (preserving entities/tags); verify note-anchor and `<img>` sequences on every edit branch.
 - **Single-chapter manual paste:** Only when requested for Hako's body field, omit the title and use one line break between prose paragraphs (no extra blank lines); keep deliberate layouts and batch exports unchanged.
@@ -64,19 +65,17 @@ Uses **4 commands** (`publish map`, `publish push`, `publish edit`, `publish adm
 
 On explicit image publish requests, `publish push` resolves URLs automatically (no per-image re-prompts; image-only or preview requests never upload or touch ledger):
 
-1. **Reuse existing URLs first:**
-   - (a) Direct HTTPS URLs already pasted, in HTML, or supplied files (incl. `LINK_ANH_IMGBB*.txt`, R2, other hosts) — reuse exact URL, no re-upload, no key.
-   - (b) `"image_urls"` in `novels/<ID>/publish/hako_ledger.json` by **SHA-256** of exact bytes (`{ "<sha256>": { "url": "https://i.ibb.co/...", "file": "assets/...", "uploaded_at": "..." } }`): same bytes under new name reuse URL; changed bytes re-check.
-   - (c) Uncached local files in `novels/<ID>/assets/` upload via `urllib.request` + `base64` (`POST https://api.imgbb.com/1/upload`, separate from Hako cookies/session; `key` and `image` in **POST body only**, never in URL, CLI, stdout/stderr, tracebacks, logs, ledger, releases). Persist each valid URL atomically under lock.
-2. **Key lookup & 2-step setup:** Check `IMGBB_API_KEY`, then `user_config/hako_config.json["imgbb_api_key"]`; keep `_FORBIDDEN_SECRET_KEYS` for Hako credentials. Text-only books, direct links, cached URLs, previews, and text-only edits never ask for a key.
+Prefer supplied links, then the SHA-256 ledger cache. Upload only authorized uncached assets. See [CLI_INTERFACE.md](../helpers/CLI_INTERFACE.md) for resolution, privacy and key storage.
+
    - On `IMGBB_KEY_MISSING`, show:
      > “1. Sign in to [ImgBB](https://imgbb.com). 2. Open the [API page](https://api.imgbb.com) and click **Get API key**. You can paste the key in this private chat so I can save it and continue posting, or upload the images yourself and send the direct links.”
-   - Prefer host secret-input field if available; never force manual JSON editing or re-sending an existing key. To save, merge only `imgbb_api_key` into original JSON via `_common.atomic_write_json` and verify privately (preserve file on error). Reply only **“ImgBB key saved”** — never echo key or config.
-3. **Image anchors (incl. first/last insertion) & upload errors:**
+   - Prefer secret input. Confirm storage without echoing the key.
+**Image anchors and upload errors**
    - `push --images`: `{"150":[{"source":"assets/page.jpg","after":"Last line.","before":"Next line"}]}`. `edit` insert: `--allow-image-change --image SOURCE --left "Last line." --right "Next line"` (replace: `--replace-url OLD_URL`).
+   - Insert multiple images with `edit --id ID --images-file JSON --allow-image-change`. Use the chapter number as the JSON key, as for `push --images`. The web ID goes only in `--id`. Verify the editor before claiming success.
    - **Between paragraphs:** `after`/`--left` matches end of previous paragraph and `before`/`--right` matches start of next paragraph. **Start of chapter (before first paragraph):** empty `after` (`""` / `--left=""`) with `before`/`--right` matching the exact first-paragraph boundary. **End of chapter (after last paragraph):** `after`/`--left` matching the exact last-paragraph boundary with empty `before` (`""` / `--right=""`). Never both empty; verify count, order, and anchors before posting, asking only about missing/ambiguous anchors.
    - On `IMGBB_UPLOAD_FAILED`, name missing chapter and image and offer manual link upload — never confuse network errors with missing key or publish missing images. Internal `/action/chapter/batch-store` rejects `<img>` (not a CLI command); illustrated chapters create singly at `/action/chapter/store` with `<img src="...">` escaped once.
-4. **W5 boundary & fallbacks:** Only publisher inserts `<img>`; `export.py`, `Reader_CURRENT.txt`, and `w5-export` (EPUB, TXT, Hako TXT 20-ch split) stay image-free. Use [untw-asset-localization](../../../.agents/skills/untw-asset-localization/SKILL.md) or [untw-scene-illustrator](../../../.agents/skills/untw-scene-illustrator/SKILL.md) for artwork. Keep manual ImgBB upload and web edits as fallbacks. Distinguish user-reported fixes from placement verified by reading Hako back.
+**W5 boundary & fallbacks:** Only publisher inserts `<img>`; `export.py`, `Reader_CURRENT.txt`, and `w5-export` (EPUB, TXT, Hako TXT 20-ch split) stay image-free. Use [untw-asset-localization](../../../.agents/skills/untw-asset-localization/SKILL.md) or [untw-scene-illustrator](../../../.agents/skills/untw-scene-illustrator/SKILL.md) for artwork. Keep manual ImgBB upload and web edits as fallbacks. Distinguish user-reported fixes from placement verified by reading Hako back.
 
 ## Finish & Continuity
 

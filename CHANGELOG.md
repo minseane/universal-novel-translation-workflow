@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.3 (2026-12-28)
+
+- NEW uses independent scene checks and one foundation review. Source probes flag repeated blocks and locate short chapters.
+- W2 separates lookup needs from missing translations. W4 preserves usage notes. Export keeps the original chapter if filtering could erase the entire body.
+- Fast Hako reconciles queued groups, moves multiple chapters and inserts multiple images into one chapter. Check settings with `publish admin doctor --json`.
+
 ## 2.1.2 (2026-12-27)
 
 - **Batch translation.** After source and terminology review, translate the agreed chapters in parallel using each scene and the novel’s voice. Existing batches remain resumable.

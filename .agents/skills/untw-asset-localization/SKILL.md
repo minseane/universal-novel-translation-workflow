@@ -84,3 +84,6 @@ For older projects create only the folder needed. Separate source/ and localized
 On resume, verify existing results and continue only the missing or defective items.
 Link the finished copies by meaningful names. Mention only consequential choices or unfinished work.
 Preparing images does not authorize uploading, posting or changing a published page. When the same request also authorizes publishing to Hako, hand the saved files under `novels/<id>/assets/` to W5 (`core/workflow/stages/W5_CORRECTION_EXPORT.md`) to resolve URLs and place them; this image-step boundary does not block authorized W5 uploads.
+
+- Inspect bottom edges, lettering, watermarks and credits.
+- Account for all N/N approved versions before handoff.

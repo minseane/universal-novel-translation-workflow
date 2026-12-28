@@ -302,6 +302,16 @@ def _run_export_cli(argv: list[str]) -> tuple[int, dict[str, Any]]:
 
 
 class TestAuthorNotesProcessing(unittest.TestCase):
+    def test_field213_never_strip_whole_chapter(self):
+        for text in ("Chapter 1\r\nAuthor's Note: hi\r\n","Chapter 1\n\nAuthor's Note: hi\n","Chapter 1\nAuthor's Note: hi\n***\n"):
+            result,removed,warnings = export.process_author_notes(text,{},chapter_num=111,strip_override=True)
+            self.assertEqual(result,text)
+            self.assertFalse(removed)
+            self.assertTrue(warnings)
+            issue = next(w for w in warnings if w["reason"]=="ambiguous_whole_chapter_kept")
+            self.assertTrue(issue["preview"])
+            self.assertEqual(text.splitlines()[issue["line"]-1],issue["preview"])
+
     def test_default_keeps_author_notes(self) -> None:
         ch = "Chương 1: Khởi đầu\n\nĐoạn chính văn.\n\n---\nLời tác giả: Cảm ơn đã đọc.\n"
         cleaned, stripped, warnings = export.process_author_notes(ch, {})
@@ -713,6 +723,28 @@ class TestW5Export(unittest.TestCase):
             self.assertIn("[1]", end_txt)
             self.assertIn("Notes:", end_txt)
             self.assertNotIn("[[note:", end_txt)
+
+    def test_hako_custom_prose(self):
+        with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():
+            ws, nd = _build_workspace(Path(td).resolve())
+            bd = nd/"batches/C1_1"
+            (bd/"history").mkdir(parents=True)
+            (bd/"BATCH_STATE.json").write_text(json.dumps(_make_batch_state("SynNovel","C1_1",1,1)),encoding="utf8")
+            source = "Chương 1: Arrival\nA\n~~~\n“‘Body’”\n***\n“‘Xem tại https://example.com’”\n~~~\nText\n"
+            (bd/"Reader_CURRENT.txt").write_bytes(source.encode())
+            tpl = nd/"template.json"
+            for label,header in (("plain","A"),("hako","***")):
+                tpl.write_text(json.dumps(dict(chapter_header_template=header+" {chapter} {title}",
+                    chapter_header_no_title_template=header+" {chapter}",scene_break_replacement="SPLIT")),encoding="utf8")
+                rc,res = _run_export_cli(["--workspace",str(ws),"--json","w5-export","--novel","SynNovel",
+                    "--chapters","1","--publish-only","--publish-format","custom","--custom-template",str(tpl),"--out-dir",label])
+                self.assertEqual(rc,c.EXIT_OK,res)
+                text = Path(next(iter(res["exported_files"].values()))["path"]).read_text(encoding="utf8")
+                self.assertIn("SPLIT",text)
+                self.assertIn("“ ‘Body’ ”" if header=="***" else "“‘Body’”",text)
+                self.assertIn("“ ‘Xem tại https://example.com’ ”" if header=="***"
+                              else "“‘Xem tại https://example.com’”",text)
+                self.assertEqual((bd/"Reader_CURRENT.txt").read_bytes(),source.encode())
 
     def test_reserved_prefix_after_custom_render(self):
         with tempfile.TemporaryDirectory() as td, _ensure_common_reader_api():

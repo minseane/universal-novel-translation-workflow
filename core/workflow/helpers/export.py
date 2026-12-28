@@ -415,6 +415,14 @@ def process_author_notes(
     if not stripped_blocks:
         return text, [], warnings
 
+    def first_prose(rows):
+        return next((i for i,line in enumerate(rows) if i and not _is_divider(line)
+                     and (_line_outside_inline_notes(line) or "").strip()),None)
+    first = first_prose(lines)
+    if first is not None and first_prose(kept) is None:
+        warnings.append(dict(chapter=chapter_num,line=first+1,reason="ambiguous_whole_chapter_kept",
+                             separator="",preview=lines[first][:80]))
+        return text, [], warnings
     cleaned_lines = kept
     return "\n".join(cleaned_lines).rstrip() + "\n", stripped_blocks, warnings
 
@@ -1386,7 +1394,10 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                         header_line = _safe_format_template(hdr_tpl, {"chapter": ch, "title": title_part}, frozenset({"chapter", "title"}), label="chapter_header_template")
                     else:
                         header_line = _safe_format_template(hdr_no_title_tpl, {"chapter": ch, "title": ""}, frozenset({"chapter", "title"}), label="chapter_header_no_title_template")
-                    body_lines = [sb_repl if SCENE_BREAK_RE.match(ln) else ln.strip() for ln in body.splitlines()[1:] if ln.strip()]
+                    prose = "\n".join(body.splitlines()[1:])
+                    if header_line.lstrip().startswith("***"):
+                        prose = c.format_hako_body(prose)
+                    body_lines = [sb_repl if SCENE_BREAK_RE.match(ln) else ln.strip() for ln in prose.splitlines() if ln.strip()]
                     rendered = header_line + p_sep + p_sep.join(body_lines) + "\n"
                     rendered_list.append((ch, header_line, rendered, pub_note_counts[ch]))
 

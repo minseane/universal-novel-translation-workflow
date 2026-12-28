@@ -104,7 +104,7 @@ def _print_help() -> None:
     try:
         from core import __version__ as _ver
     except Exception:
-        _ver = "2.1.2"
+        _ver = "2.1.3"
     sys.stdout.write(
         f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
@@ -443,7 +443,7 @@ def _novel_issues(nd):
         style = nd / "CANON_STYLE.md"
         if style.is_file() and not style.is_symlink() and not junction(style):
             size = style.stat().st_size
-            if size > 6144:
+            if size > 8192:
                 yield f"CANON_STYLE_LARGE:{nd.name}:{size}"
         yield from drive_issues(nd)
         batches = nd/"batches"

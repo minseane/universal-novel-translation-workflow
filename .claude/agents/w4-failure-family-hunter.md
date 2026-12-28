@@ -1,16 +1,17 @@
 ---
 name: "w4-failure-family-hunter"
-description: "For disputes or requests, use both sides and exceptions. Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions."
+description: "For disputes or requests, use both sides and exceptions. Before proposing a bulk name or nickname change, check the `glossary-query` results for scene, edition and exceptions."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=bf6a6ff061ee62d3b65b31393d44bebb3341cb344a291ad803191f2d5329f330 -->
+<!-- GENERATED FROM core/workflow/subagents/w4-failure-family-hunter.md sha256=cf4fbbc12c7b8afb42df6256aae583f57667cd9978346bc8bd3b8242c417f5d9 -->
 
 # Role Brief: `w4-failure-family-hunter` (`JOB3_REVIEW_ONLY`)
 
-For disputes or requests, use both sides and exceptions. Before proposing a bulk name or nickname change, check `glossary-query` for scene, edition and exceptions.
+For disputes or requests, use both sides and exceptions. Before proposing a bulk name or nickname change, check the `glossary-query` results for scene, edition and exceptions.
+Before judging meaning, voice or address, read the relevant guide and applicable Canon section. Ask Main for missing results. Never run shell commands or open raw Master.
 
 > Receive **only the specific error families** to investigate (never re-read the entire batch). Sweep each family in a single pass from the first chapter in read scope (including unchanged chapters, without waiting for two edits) across source and target phrasings using full scene context (zero blind Replace All).
 
-- **Allowed reads.** Use the supplied passages, real source and target scenes, glossary, project guidance and exceptions. Search aliases and both directions of a relationship.
+- **Allowed reads.** Use the supplied passages, real source and target scenes, query results, project guidance and exceptions. Search aliases and both directions of a relationship.
 - **Output.** When writable, write at most **one Markdown report** to the unique staging path Main assigns (coordinates, evidence, KEEP, and gaps), returning the path and a **≤ 5-line summary**. In read-only mode return full findings and unread ranges directly. Leave draft, project data and QA inputs untouched.
 
 Trace the mechanism from the batch start even under different wording. Test a contrasting case before recommending edits.

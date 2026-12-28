@@ -1812,7 +1812,8 @@ def emit_result(payload: dict[str, Any], *, as_json: bool) -> None:
             print("Matches:",payload.get("total_matches",len(entries)))
             for entry in entries:
                 term = entry.get("term",entry)
-                print(f"{term['source']} → {term['target']} · {term.get('remark','')}")
+                from core.workflow.helpers.terms import display_note
+                print(f"{term['source']} → {term['target']} · {display_note(term)}")
             if payload.get("next_cursor"):
                 print("--cursor "+payload["next_cursor"])
             return
@@ -2669,3 +2670,18 @@ def _link_detail(path, started):
 def pinned_delivery(state):
     """Earlier Direct builds could assign a label without issuing any files."""
     return bool(state.get("delivery_files") or (state.get("delivery_id") and not state.get("w2_verified")))
+
+
+def format_hako_body(text: str) -> str:
+    """Format prose only. Preserve protected spans and original line endings."""
+    pattern = re.compile(
+        # A bare tilde line separates scenes. Only a labeled tilde fence opens code.
+        r"(?ims)^[ \t]*(~{3,}(?=[ \t]*[^\s~])|\x60{3,})[^\r\n]*\r?\n.*?^[ \t]*\1[ \t]*(?=\r?$)"
+        r"|\[\[note:.*?\]\]|\[note\d+\]|<!--.*?-->|<(?:/|!|\?)?[a-z][^<>\r\n]*>"
+        r"|https?://[^\s‘’“”]+|\x60[^\n\x60]*\x60"
+        r"|(?P<stars>^[ \t]*\*{3,}[ \t]*(?=\r?$))|“‘|’”")
+    def render(match):
+        if match["stars"]:
+            return "* * *"
+        return {"“‘":"“ ‘","’”":"’ ”"}.get(match[0],match[0])
+    return pattern.sub(render,text)

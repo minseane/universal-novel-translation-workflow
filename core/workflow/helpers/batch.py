@@ -27,7 +27,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from core.workflow.helpers.terms import forms, term_matches_in_text as matches, compact_term, window_term, has_unresolved_remark, normalize_watch, review_terms, old_names, target_context
+from core.workflow.helpers.terms import forms, term_matches_in_text as matches, compact_term, display_note, window_term, has_unresolved_remark, normalize_watch, review_terms, old_names, target_context
 from core.workflow.helpers.terms import (  # noqa: E402
     active_projected_terms,
     build_target_language_guidance,
@@ -106,10 +106,46 @@ def _compact_master_term(term: dict[str, Any]) -> dict[str, Any]:
 _HAN_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 
 
+def _repeated_body(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines)<12:
+        return False
+    mid = len(lines)//2
+    first,last = lines[:mid],lines[mid:]
+    long = {x for x in first if len(x)>=10}
+    if len(long)<6 or len(long.intersection(last)) * 100 < 45 * len(long):
+        return False
+    triples = set(zip(first,first[1:],first[2:]))
+    return any(block in triples for block in zip(last,last[1:],last[2:]))
+
+
+def _sample_coords(parts,transitions):
+    if not parts:
+        return []
+    size = len(parts)
+    chosen = {i:"opening" for i in range(min(3,size))}
+    for pct in (4,30,60,90):
+        chosen[round((size-1)*pct/100)] = f"position_{pct}pct"
+    chosen[size-1] = "last_chapter"
+    lengths = [len(p.body_text.strip()) for p in parts]
+    for i in sorted((i for i,n in enumerate(lengths) if n),key=lengths.__getitem__)[:5]:
+        chosen[i] = "shortest_chapter"
+    result, counts = [], {}
+    for i,part in enumerate(parts):
+        num = part.chapter_num
+        counts[num] = counts.get(num,0)+1
+        if transitions and part.start_line==transitions[0]["line"]:
+            chosen.setdefault(i,"first_format_transition")
+        if i in chosen:
+            result.append(dict(chapter_num=num,occurrence_index=counts[num],start_line=part.start_line,
+                               end_line=part.end_line,body_chars=lengths[i],reason=chosen[i]))
+    return result
+
+
 def _compute_source_volume_stats(
     spans: list[Any],
     raw_bytes: bytes,
-    source_lang: str = "zh",
+    source_lang: str = "zh", *, full: bool = False,
 ) -> dict[str, Any]:
     """Compute language-appropriate volume statistics (pure stdlib; never conflates Han chars with words/tokens)."""
     per_ch_chars: list[tuple[int, int]] = []
@@ -152,7 +188,15 @@ def _compute_source_volume_stats(
         primary_unit, primary_count = "nonspace_chars", nonspace_chars
     else:
         primary_unit, primary_count = "words", word_count_spaced
+    repeated, counts = [], {}
+    for part in spans:
+        num = part.chapter_num
+        counts[num] = counts.get(num,0)+1
+        if _repeated_body(part.body_text):
+            repeated.append(dict(chapter_num=num,occurrence_index=counts[num],start_line=part.start_line))
+    samples = repeated if full else repeated[:25]
     return {
+        "internal_chapter_duplication": dict(count=len(repeated),chapters=[m["chapter_num"] for m in samples],samples=samples),
         "source_lang": slang,
         "total_bytes": len(raw_bytes),
         "chapter_count": len(spans),
@@ -1527,7 +1571,7 @@ def cmd_probe_source(args: Any, workspace: Path) -> dict[str, Any]:
         sample_indices = sorted({unique_nums[0], unique_nums[len(unique_nums) // 2], unique_nums[-1]})
 
     src_lang_pr = str(getattr(args, "source_lang", None) or (profile.get("source_language") if isinstance(profile, dict) else None) or "zh")
-    vol_stats_pr = _compute_source_volume_stats(spans, raw, source_lang=src_lang_pr)
+    vol_stats_pr = _compute_source_volume_stats(spans, raw, source_lang=src_lang_pr,full=getattr(args,"full",False))
     result = {
         "status": "OK",
         "source_path": str(src_path),
@@ -1582,6 +1626,7 @@ def cmd_probe_source(args: Any, workspace: Path) -> dict[str, Any]:
             transitions.append({"chapter": sp.chapter_num, "line": sp.start_line, "from": prev_style, "to": style})
         prev_style = style
     result["format_transitions"] = transitions if full else transitions[:5]
+    result["sample_coords"] = _sample_coords(spans,transitions)
     result["boundary_samples"] = [dict(line=n, before=lines[max(0,n-6):n-1], after=lines[n-1:n+3])
                                   for n in (result["boundary_lines"] if full else result["boundary_lines"][:5])]
     if not full:
@@ -2842,13 +2887,15 @@ def cmd_check_source(args: Any, workspace: Path) -> dict[str, Any]:
                 raise c.UNTWError(c.EXIT_CONFLICT,"CHECK_PREAMBLE","Inspect text before first heading")
             normalized = "".join(by_num[k].normalized_text for k in active_chapters)
         utf8_bytes = _source_layout(normalized,profile).encode()
-        if list(c.indexed_chapters(utf8_bytes,profile,"source"))!=active_chapters:
+        indexed = c.indexed_chapters(utf8_bytes,profile,"source")
+        if list(indexed)!=active_chapters:
             raise c.UNTWError(c.EXIT_CONFLICT,"CHECK_RANGE","Check converted headings")
+        vol_stats_cs = _compute_source_volume_stats(list(indexed.values()), utf8_bytes, source_lang=str(profile.get("source_language") or "zh"))
         sc_sha=c.sha256_bytes(utf8_bytes)
         if bstate.get("w3_chunks") or bstate.get("delivery_id") or (bd/"RAW0.txt").exists() or (bd/"Reader_CURRENT.txt").exists() or (bd/"staging/W4.txt").exists():
             if before[sc]!=sc_sha or bstate.get("active_chapters")!=active_chapters:
                 raise c.UNTWError(c.EXIT_CONFLICT,"SOURCE_LOCKED","Review existing work before changing source")
-            return dict(status="NOOP",active_chapters=active_chapters,source_clean_sha=sc_sha)
+            return dict(status="NOOP",active_chapters=active_chapters,source_clean_sha=sc_sha,volume_stats=vol_stats_cs)
         changes = dict(active_chapters=active_chapters,source_clean_sha=sc_sha,stage="W1",excluded_chapters=sorted(excluded),exclude_reason=args.reason)
         if bstate | changes != bstate:
             bstate.update(changes,updated_at=c.utc_now_iso())
@@ -2867,12 +2914,11 @@ def cmd_check_source(args: Any, workspace: Path) -> dict[str, Any]:
             targets.append(c.updated_map(nd,[item["row"] for item in staged_rows]))
             before[targets[-1][0]]=c.sha256_file(targets[-1][0])
             c.commit_files(nd,bd/"history",operation="check_source",targets=targets,expected_before=before)
-    vol_stats_cs = _compute_source_volume_stats(list(c.indexed_chapters(utf8_bytes,profile,"source").values()), utf8_bytes, source_lang=str(profile.get("source_language") or "zh"))
     return {
         "status": "OK",
         "detected_encoding": det_enc,
         "map_updated": bool(args.build_map),
-        "next": "Report W1 and wait for user decision" if args.build_map else "Preview only",
+        "next": "Report W1. Continue only if W2 was assigned and the range is clean, confirmed and has no drops." if args.build_map else "Preview only",
         "source_clean_sha": sc_sha,
         "active_chapters": active_chapters,
         "title_only": title_only,
@@ -3079,7 +3125,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,l
         cid = term.get("canonical_id")
         if risky is not None and cid and (
                 term.get("decision_status","approved") != "approved" or term.get("needs_research")
-                or has_unresolved_remark(term.get("remark")) or term.get("uses")
+                or has_unresolved_remark(display_note(term)) or term.get("uses")
                 or term.get("scope", "global") != "global" or term.get("deprecated_targets")
                 or term.get("ordinary_senses_note") or term.get("condition") or term.get("context_condition")
                 or len(term.get("senses") or []) > 1 or term.get("negative_guards")
@@ -3099,13 +3145,13 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,l
             meta.extend(str(item[k]) for k in ("branch","remark","ordinary_senses_note","condition","context_condition","witness","source_context_short") if item.get(k))
         conditional = linked or mode.startswith("branch_") or term.get("scope")=="contextual" or any(
             term.get(k) for k in ("condition","context_condition","uses"))
-        if mode=="approved" and debt is not None and term.get("canonical_id") and has_unresolved_remark(term.get("remark")):
+        if debt is not None and term.get("canonical_id") and has_unresolved_remark(display_note(term)):
             debt.add(term["canonical_id"])
         if not conditional and mode=="approved":
             hidden = ("global","unknown")
             meta = [str(term[k]) for k in ("gender","scope","remark","nicknames","ordinary_senses_note","source_context_short","pronouns","address_notes","voice","usage_note")
                     if term.get(k) and (k not in ("gender","scope") or term[k] not in hidden)]
-            if term.get("canonical_id") and has_unresolved_remark(term.get("remark")):
+            if term.get("canonical_id") and has_unresolved_remark(display_note(term)):
                 meta.insert(0, term["canonical_id"])
             mode = ""
         if term.get("locked"):
@@ -3230,10 +3276,10 @@ def cmd_slice_window(workspace,args):
             names = target_context(context, row["target"], profile)
             for term in context:
                 for old in old_names(term, row["target"], names):
-                    row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {window_term(term).get('remark','')}")
+                    row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {display_note(window_term(term))}")
                 labels = [term["target"], *(u["target"] for u in term.get("uses",[]))]
                 if any(matches(v,row["target"]) for v in labels if v) and not any(matches(v,row["source"]) for v in forms(term)):
-                    hint = "Compare target in context · "+term["source"]+" → "+term["target"]+" "+str(window_term(term).get("remark") or "")
+                    hint = "Compare target in context · "+term["source"]+" → "+term["target"]+" "+display_note(window_term(term))
                     if hint not in row["terms"]:
                         row["terms"].append(hint)
             row["exceptions"] = scoped_notes(records,state,[n])

@@ -55,7 +55,7 @@
 
 Keep these protections active even when no rare case applies:
 1. Immutable `SOURCE/ORIGINAL/`, `SOURCE/WITNESSES/`, and post-`RAW0` bound batch inputs (lane lock once `RAW0` is locked).
-2. Strict novel isolation (zero cross-novel or novel-to-Core leakage).
+2. Strict novel isolation. Only Main at NEW may consult general methods under NEW.md. Never transfer story data or open another novel’s Master, CAST, SOURCE or batches.
 3. Zero blind `Replace All` (read context; honor `NEGATIVE_KEEP.jsonl`, `Protected Choices`, and deliberate user edits).
 4. No fake passing states (`FORMAT_PASS != SEMANTIC_PASS`, `SELF_REVIEW != INDEPENDENT`, `BLIND_READER != INDEPENDENT`; never self-grade a translation in the same session/context).
 5. Preserve earlier deliveries, historical `POSTED` evidence (`posted_reader_relpath`), and settled choices; verify any live remote destination independently before writing.

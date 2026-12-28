@@ -82,7 +82,6 @@ Lock ONE Chinese script + regional lexical register at `NEW` — **NEVER run nai
 
 ## Pair-specific examples for setup, terminology and translation
 
-  - **`zh -> vi`:** Check `他/她/它/祂` (`祂 -> Ngài`), directed pair-wise pronoun dynamics (`CAST_RELATIONS.json`), Sino-Vietnamese vs contemporary native Vietnamese balance by genre, `亿 -> trăm triệu` (never `tỷ`), and platform traps (Fanqie PUA `U+E000..U+F8FF`, JJWXC `作话`, Qidian `二合一`, 69shuba heading quirks).
-   - **`ko -> zh`:** Verify exact Hanja roots before locking Murim names/sects/skills (`화산파 -> 华山派`, `검기 -> 剑气`, `마교 -> 魔教`), transliterate RoFan Western names consistently (`클로드 -> 克劳德`), and capture `존댓말 -> 반말` or `하오체` shifts.
-  - **`ko -> zh`:** Read clause-final negation/modality (`~지 않았다`, `~할 뻔했다`) before rendering, separate `'...'` thoughts from `"..."` dialogue, and keep `翻译腔` out of Chinese prose.
-   - **`ko -> zh`:** Read clause-final negation and modality (`~지 않았다`, `~할 뻔했다`) before translating long pre-nominal modifiers; avoid stiff `翻译腔` (`的` chains, redundant `他的/一个`, unnatural `被` passives).
+- **`ko -> zh`** Confirm exact Hanja for Hangul-only Murim names, sects and skills (`화산파 -> 华山派`, `검기 -> 剑气`, `마교 -> 魔教`). Transliterate RoFan names consistently (`클로드 -> 克劳德`).
+- Distinguish inner thoughts `'...'` from speech `"..."`. Map shifts between `존댓말`, `반말` and `하오체`. Follow the chosen script and punctuation, `zh-Hans` (`“...”`) or `zh-Hant` (`「...」`).
+- Read clause-final negation and modality (`~지 않았다`, `~할 뻔했다`) before translating long pre-nominal modifiers. Apply the `翻译腔` checks above.

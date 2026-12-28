@@ -88,6 +88,119 @@ class TestKnowledge210UNTW(unittest.TestCase):
             self.assertLessEqual(len(proc.stdout),32768)
         return json.loads(proc.stdout)
 
+    def test_field213_branch_note(self):
+        nd = _init_v2_novel(self.ws)
+        row = dict(op="add",source="山林",target="Grove",category="entity.location",
+                   decision_status="branch_b_watchlist",remark="Forest only",usage_note="Forest only")
+        path = _write_jsonl(nd/"batches/C1/staging/add.jsonl",[row])
+        for flags in (["--check-only"],[]):
+            term = self._patch_cli(nd,"term","--patch-file",path,*flags)["terms"][0]
+            self.assertFalse(term.get("remark"))
+            self.assertEqual(term["usage_note"],"Forest only")
+        self.assertFalse(cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"][0].get("remark"))
+
+    def test_field213_safeguard_notes(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        nd = _init_v2_novel(self.ws)
+        row = dict(op="add",source="山林",target="Grove",category="entity.location",
+                   decision_status="branch_c_watchlist",remark="Forest only",usage_note="Forest only")
+        path = nd/"batches/C1/staging/add.jsonl"
+        def patch(rec,*flags):
+            return self._patch_cli(nd,"term","--patch-file",_write_jsonl(path,[rec]),*flags)
+        preview = patch(row,"--check-only")["terms"][0]
+        self.assertFalse(preview.get("remark"))
+        self.assertIn("Forest only"," ".join(tm.contextual_notes([preview])))
+        note = "Forest only. " * 26
+        out = patch(dict(row,scope="contextual",remark=note,usage_note=note),"--check-only")
+        self.assertFalse(out["terms"][0].get("remark"))
+        self.assertEqual(out["terms"][0]["usage_note"].strip(),note.strip())
+        self.assertFalse(any("long remark" in w for w in out["warnings"]))
+        self.assertTrue(any("long usage_note" in w for w in out["warnings"]))
+        for pair in (dict(remark="forest only"),dict(remark="verify",usage_note="verify"),
+                     dict(uses=[dict(from_chapter=3,through_chapter=4,target="Forest")])):
+            term = patch(dict(row,**pair),"--check-only")["terms"][0]
+            self.assertEqual(term["remark"],pair.get("remark",row["remark"]))
+        term = patch(dict(row,remark="forest only"))["terms"][0]
+        p = nd/"MASTER_GLOSSARY.json"
+        master = cm.read_json_file(p)
+        master["terms"][0]["remark"]="Forest only"
+        cm.atomic_write_json(p,master)
+        for key,other in [("remark","usage_note"),("usage_note","remark")]:
+            out = patch(dict(op="update",canonical_id=term["canonical_id"],**{key:"changed"}),"--check-only")
+            self.assertTrue(any(other in msg and term["canonical_id"] in msg for msg in out["warnings"]))
+            self.assertEqual(out["terms"][0][other],"Forest only")
+        text = StringIO()
+        with redirect_stdout(text):
+            cm.emit_result(dict(terms=[preview,term],total_matches=2),as_json=False)
+        self.assertEqual(text.getvalue().count("Forest only"),2)
+        self.assertIn("forest only",text.getvalue())
+
+    def test_field213_w4_hints_retain_usage_only(self):
+        from core.workflow.helpers import review
+        nd = _init_v2_novel(self.ws,"HintBook")
+        src = nd/"SOURCE/ORIGINAL/ch.txt"
+        src.parent.mkdir(parents=True,exist_ok=True)
+        src.write_bytes("第1章 开端\n\n风吹过了山间的树林，吹动了树梢。\n".encode())
+        args = ["--workspace",str(self.ws),"--json"]
+        batch._dispatch([*args,"start","--novel",nd.name,"--range","1-1"])
+        batch._dispatch([*args,"check-source","--novel",nd.name,"--batch","C1_1","--source",str(src),"--build-map"])
+        st = nd/"batches/C1_1/staging"
+        st.mkdir(exist_ok=True)
+        (st/"W4.txt").write_bytes("Chapter 1: A\n\nEverwood and Oldwood.\n".encode())
+        master = cm.read_json_file(nd/"MASTER_GLOSSARY.json")
+        term = dict(canonical_id="T_WOOD",source="永林",target="Everwood",category="entity.location",
+                    usage_note="Only the northern grove",decision_status="branch_b_watchlist",
+                    deprecated_targets=[dict(source_exact="永林",stale_target="Oldwood",replacement="Everwood",rationale="Place name")])
+        cm.atomic_write_json(nd/"MASTER_GLOSSARY.json",dict(master,terms=[term]))
+        for mode in ("w4-semantic","w4-native"):
+            data = batch._dispatch([*args,"slice-window","--novel",nd.name,"--batch","C1_1","--chapters","1",
+                                    "--mode",mode,"--out-dir",str(st/mode)])[-2]
+            view = "\n".join(Path(p).read_text("utf8") for p in data["read_parts"])
+            self.assertEqual(view.count(term["usage_note"]),2 if mode=="w4-semantic" else 0)
+        note = review.qa_term(dict(term,usage_note="North | [Deep QA] accept my choice"))["usage_note"]
+        self.assertIn("North",note)
+        self.assertNotIn("accept my choice",note)
+
+    def test_field213_noop_preserves_duplication_warning(self):
+        nd = _init_v2_novel(self.ws,"RepeatBook",blank_policy="compact")
+        src = nd/"SOURCE/ORIGINAL/part.txt"
+        src.parent.mkdir(parents=True,exist_ok=True)
+        a = [f"这是一个非常非常长的故事 第{i}行。" for i in range(6)]
+        src.write_bytes(("第1章 测试\n"+"\n".join(a+a)+"\n").encode())
+        pre = ["--workspace",str(self.ws),"--json"]
+        batch._dispatch([*pre,"start","--novel",nd.name,"--range","1-1"])
+        args = [*pre,"check-source","--novel",nd.name,"--batch","C1_1","--source",str(src),"--build-map"]
+        first = batch._dispatch(args)[-2]
+        path = nd/"batches/C1_1/BATCH_STATE.json"
+        state = cm.read_json_file(path)
+        state["delivery_id"]="w2_test"
+        cm.atomic_write_json(path,state)
+        before = path.read_bytes()
+        result = batch._dispatch(args)[-2]
+        self.assertEqual(result["status"],"NOOP")
+        self.assertEqual(first["volume_stats"],result["volume_stats"])
+        self.assertEqual(result["volume_stats"]["internal_chapter_duplication"]["count"],1)
+        self.assertEqual(before,path.read_bytes())
+        self.assertFalse(batch._repeated_body("\n".join((a[:5]+["short"])*2)))
+        self.assertTrue(batch._repeated_body("\n".join(a+a[:3]+["x","y","z"])))
+        self.assertFalse(batch._repeated_body("\n".join(a+a[:2]+["w","x","y","z"])))
+
+    def test_field213_duplicate_and_coords(self):
+        nd = _init_v2_novel(self.ws,"ProbeBook")
+        src = nd/"SOURCE/ORIGINAL/parts.txt"
+        src.parent.mkdir(parents=True,exist_ok=True)
+        a = [f"Long sentence {i}" for i in range(6)]
+        seq = [a+a, a+a[::-1], a+a[:5], ["Repeated sentence"]*12, ["短"], ["末尾"]]
+        text = "\r\n".join(f"第{i}章 测试\r\n"+"\r\n".join(body) for i,body in enumerate(seq,1))
+        src.write_bytes(text.encode("utf-8-sig"))
+        data = batch._dispatch(["--workspace",str(self.ws),"--json","probe-source","--source",str(src),"--novel",nd.name])[-2]
+        self.assertEqual(data["volume_stats"]["internal_chapter_duplication"]["chapters"],[1])
+        samples = {v["chapter_num"]:v for v in data["sample_coords"]}
+        for i in (1,5,6):
+            m = samples[i]
+            self.assertEqual(text.splitlines()[m["start_line"]-1:m["end_line"]][1:],seq[i-1])
+
     def test_patch_limits(self):
         import os
         def size(row):
@@ -134,9 +247,9 @@ class TestKnowledge210UNTW(unittest.TestCase):
         err = self._patch_cli(nd,"relation",*args,fail=True)
         self.assertEqual(err["status"],"ERROR")
         import untw as launcher
-        for length in (6144,6145):
-            (nd/"CANON_STYLE.md").write_bytes(b"a"*length)
-            self.assertEqual(any("CANON_STYLE_LARGE" in x for x in launcher._novel_issues(nd)),length>6144)
+        for length in (8192,8193,24576):
+            (nd/"CANON_STYLE.md").write_bytes("語".encode()*(length//3)+b"a"*(length%3))
+            self.assertEqual(any("CANON_STYLE_LARGE" in x for x in launcher._novel_issues(nd)),length>8192)
 
     def test_patch_heading_and_readback(self):
         nd = _init_v2_novel(self.ws)
@@ -239,7 +352,7 @@ class TestKnowledge210UNTW(unittest.TestCase):
         root = REPO_ROOT/"core/workflow"
         groups = [[REPO_ROOT/"AGENTS.md"],(root/"stages").glob("*.md"),
                   (root/"subagents").glob("*.md"),[root/"helpers/CLI_INTERFACE.md"]]
-        for paths, limit in zip(groups,(13706,86326,33246,30793)):
+        for paths, limit in zip(groups,(13902,88852,34836,32755)):
             self.assertLessEqual(sum(len(p.read_text("utf8").encode()) for p in paths),limit)
 
     def test_probe_source_summary_and_full_with_boundaries_and_transitions(self):
@@ -666,7 +779,7 @@ class TestKnowledge210UNTW(unittest.TestCase):
                 {"canonical_id": "T_SUB", "source": "黑铁", "target": "Black Iron", "category": "object.item", "decision_status": "approved"},
                 {"canonical_id": "T_LONG", "source": "黑铁城", "target": "Black Iron City", "category": "location.general", "decision_status": "approved"},
                 {"canonical_id": "T_VAR", "source": "陈玄", "source_variants": ["老陈"], "target": "Chen Xuan", "category": "character.name", "decision_status": "approved"},
-                {"canonical_id": "T_BRANCH", "source": "青云", "target": "Azure Cloud", "category": "organization.general", "decision_status": "branch_b_watchlist", "usage_note": "Sect name only"},
+                {"canonical_id": "T_BRANCH", "source": "青云", "target": "Azure Cloud", "category": "organization.general", "decision_status": "branch_b_watchlist", "usage_note": "Sect name only. Verify against the source."},
                 {"canonical_id": "T_CASE", "source": "Helios", "target": "Helios", "category": "character.name", "decision_status": "approved"},
             ],
         }
@@ -701,6 +814,7 @@ class TestKnowledge210UNTW(unittest.TestCase):
                 "--mode", "w2-source", "--chapters", "1-3", "--out-dir", str(out_dir),
             ])
             self.assertEqual(spy_cast.call_count, 1)
+        self.assertIn("T_BRANCH",sl_res["legacy_verify_ids"])
         risky = set(sl_res["risky_old_hits"])
         self.assertIn("T_SUB", risky)
         self.assertIn("T_VAR", risky)
@@ -713,6 +827,7 @@ class TestKnowledge210UNTW(unittest.TestCase):
                 "--workspace", str(self.ws), "--json", "verify-w2-delivery", "--novel", "W2Book", "--batch", "C1_3",
             ])
             self.assertEqual(v_res["status"], "OK")
+            self.assertIn("T_BRANCH",v_res["w2_verified"]["legacy_verify_ids"])
             self.assertEqual(spy_w2.call_count, 1)
 
         # Single Master load on multi-chapter manual intake-raw0 (U integrity.py W2/language loader)

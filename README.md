@@ -182,11 +182,11 @@ You can take the reading copy right after W4. Use W5 for feedback or additional 
 Choose the model and Effort (reasoning level) for the Main Agent. Where supported, it assigns work to Subagents and selects their settings.
 
 - **Mid-tier · Balanced** · Helium, Sonnet. Use High for everyday work and **by default for Independent QA (1–3 equal peers)**.
-- **High-tier · Premium** · Neon, Opus. Reserve for exceptionally hard scenes or explicit user requests.
+- **High-tier · Premium** · Neon, Opus. Prefer this tier for the independent NEW reviewer. In W2/W4/W6, reserve it for exceptionally hard scenes or explicit requests.
 
 | Stage | Model | Effort and task |
 |---|---|---|
-| NEW | Mid-tier | High. Prioritize names, relationships and narrative voice (reserve High-tier for exceptionally complex takeovers or explicit requests). |
+| NEW | Mid-tier | High. Main prioritizes names, relationships and narrative voice. Upgrade Main only for exceptionally complex takeovers or explicit requests. |
 | W1–W2 · Source and terms | Mid-tier | High. Clean the source and agree on names and terms. |
 | W3 · Translate | Mid-tier | High. Follow the approved terms and narrative voice. |
 | W4 · Review | Mid-tier | High. Check against source and fix errors; Independent QA defaults to 1–3 equal mid-tier High peers. |

@@ -232,9 +232,10 @@ def qa_term(term):
             "condition","context_condition","source_context_short","nicknames","voice","usage_note","locked")
     result = {k:term[k] for k in keys if term.get(k)}
     # Keep unrelated clauses and flag mixed evidence for a clean source check.
-    remark = result.get("remark")
-    if isinstance(remark, str) and "[deep qa]" in remark.casefold():
-        result["remark"] = re.sub(r"\[Deep QA\][^|\r\n]*", "[check neutral source] ", remark, flags=re.I).rstrip()
+    for key in ("remark","usage_note"):
+        note = result.get(key)
+        if isinstance(note, str) and "[deep qa]" in note.casefold():
+            result[key] = re.sub(r"\[Deep QA\][^|\r\n]*", "[check neutral source] ", note, flags=re.I).rstrip()
     if result.get("gender") in ("unknown","not_applicable"):
         result.pop("gender")
     if result.get("decision_status")=="approved":
@@ -822,7 +823,7 @@ def process(workspace, args, nd, bd):
                 "keep":sum("keep" in x for x in items), "required_chapters":required,
                 "sliced_chapters":_sliced_chapters(scenes),
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),
-                "candidate_sha":digest,"qa_input_rule":"Review every read_part. Delta: latest complete non-debug candidate SHA. Omit carried KEEP unless reopening it. A package is not proof of reading.",
+                "candidate_sha":digest,"qa_input_rule":"Give each peer neutral paths to the role card, craft guide and CANON_STYLE.md. Review every read_part. Delta: latest complete non-debug candidate SHA. Omit carried KEEP unless reopening it. A package is not proof of reading.",
                 "review_groups":groups,"independent_work_needed":bool(required)}
     cm.check_editorial(candidate.decode("utf8"))
     require(args.accept == digest, "Draft changed since presentation. Review affected text and ask about the new result.")

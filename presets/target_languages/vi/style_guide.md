@@ -79,8 +79,9 @@ Vietnamese has one of the richest **asymmetric social pronoun systems** in the w
 
 ## Pair-specific examples for setup, terminology and translation
 
-  - **`ja -> en`:** Check dual-meaning ruby (`｜怪物《ともだち》` = kanji *monster* / furigana *friend*), tagless `「...」` dialogue chains, *wasei-eigo* (`マンション` = apartment, `テンション` = hype), honorific policy (`retain_suffix` vs `localize` vs `adaptive_hybrid`), name order, and `en-US` vs `en-GB` spelling/quote lock.
-   - **`zh -> vi`:** Apply 3-Branch Polysemy (`Branch A` established proper names in scope; `Branch B` context-sensitive terms like `深渊` or a banquet pun vs literal sense -> Master `usage_note`; `Branch C` high-collision 1–2 char forms like `影`, `高达`, or surname/common-word overlaps -> no unconditional auto-replace, keep distinction for Direct & W4). Verify multi-reading surnames by Hanzi (`单 -> Thiện`, `解 -> Giải`, `区 -> Âu`), `祂 -> Ngài`, and `profanity_policy` (never freeze raw slang/censored homophones like `J8`/`草`/`你M` blindly in `NEGATIVE_KEEP.jsonl`).
-  - **`zh -> vi`:** Preserve open attribution in `未必是他让她走的` and intact footing in `他差点没摔倒，幸好扶住了门框`; hold directed pair-wise pronouns (`CAST_RELATIONS.json`) and `profanity_policy` register.
-   - **`zh -> vi`:** In `未必是他让她走的`, keep open who asked her to leave; in `他差点没摔倒，幸好扶住了门框`, the doorframe confirms he stayed upright.
+- **`zh -> vi`** Check `他/她/它/祂` (`祂 -> Ngài`) and directed pronouns in `CAST_RELATIONS.json`. Balance Sino-Vietnamese and modern Vietnamese by genre. Render `亿` as `trăm triệu`, never `tỷ`.
+- Apply Branch A to established names in scope. For B, record what distinguishes a name or pun from its literal sense (e.g. `深渊`, a banquet pun) in Master `usage_note`. For C, preserve scene cues for short forms like `影`, `高达` and surname/common-word collisions through Direct and W4. Never replace them unconditionally.
+- Verify surname readings by Hanzi (`单 -> Thiện`, `解 -> Giải`, `区 -> Âu`). Respect `profanity_policy` and register. Do not blindly freeze slang or censored homophones (`J8`, `草`, `你M`) in `NEGATIVE_KEEP.jsonl`.
+- In `未必是他让她走的`, keep open who asked her to leave. In `他差点没摔倒，幸好扶住了门框`, the doorframe confirms he stayed upright.
+- Check platform traps such as Fanqie PUA `U+E000..U+F8FF`, JJWXC `作话`, Qidian `二合一` and 69shuba headings.
 - For a sect elder try `bản tọa / lão phu / tiền bối` as the actual speaker permits. Court roles distinguish `Trẫm / Thần / Hạ quan / Mạt tướng / Bản cung / Thần thiếp`. Resolve explicit source identity before choosing a classical or modern reading.

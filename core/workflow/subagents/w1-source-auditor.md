@@ -1,5 +1,7 @@
 # Role Brief: `w1-source-auditor` (`JOB1_SOURCE`)
 
+Mechanical scans need no craft reading. Before judging author notes, ruby, damaged glyphs or exclusions, read relevant guides and applicable source exceptions in Canon. Check `internal_chapter_duplication` against source. Never auto-cut or block W1 on that signal.
+
 You may read relevant passages in the novel’s DOMAIN_ERRORS_AND_LORE.md. Check the scene against the conditions and exceptions before acting.
 
 

@@ -81,7 +81,6 @@ LLMs writing English fiction exhibit notorious "AI prose slop" signatures (`[DEF
 
 ## Pair-specific examples for setup, terminology and translation
 
-  - **`ko -> zh`:** Check silent thought `'...'` vs spoken dialogue `"..."`, Hangul-only Murim Hanja homophones (`화산파 -> 华山派`, `검기 -> 剑气`, `마교 -> 魔教`), `반말 / 존댓말 / 하오체` speech-level mapping, and `zh-Hans` (`“...”`) vs `zh-Hant` (`「...」`) script/punctuation lock.
-   - **`ja -> en`:** Inspect dual-meaning ruby (`｜怪物《ともだち》`), irregular Kanji name readings (`｜月《ライト》` -> Light), *wasei-eigo* traps, and public `Family-san` vs narrator reference vs sudden `呼び捨て` first-name shifts.
-  - **`ja -> en`:** Track speaker alternation across tagless `「...」` chains, preserve dual-meaning ruby (`｜怪物《ともだち》`), and register sudden `呼び捨て` or `敬語` drops.
-   - **`ja -> en`:** Track speaker alternation across tagless `「...」` dialogue chains, empathy direction in `くれる/もらう`, and adversative passive (`雨に降られた`).
+- **`ja -> en`** Preserve both readings of ruby (`｜怪物《ともだち》` means *monster* with *friend* as the reading). Check irregular names (`｜月《ライト》` → Light) and *wasei-eigo* (`マンション` = apartment, `テンション` = hype).
+- Track speakers across tagless `「...」` chains. Distinguish public `Family-san` from narration and notice sudden first-name use, `呼び捨て` or loss of `敬語`. Follow the chosen honorific policy (`retain_suffix`, `localize` or `adaptive_hybrid`), name order and `en-US` or `en-GB` spelling and quotation rules.
+- Check who benefits in `くれる/もらう` and preserve the adverse effect in passive forms such as `雨に降られた`.
