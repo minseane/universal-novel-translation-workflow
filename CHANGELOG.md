@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.7 (2026-12-29)
+
+- Attach reasons to the reader report after blind review with `batch render-report`. Group recurring hits without losing locations.
+- All four `patch` commands return compact JSON even without `--json`. Use `--full-output` for complete data. `verify-w2-delivery` can return `OK_WITH_WARNINGS` with exit code 0.
+- Verify empty Hako inventories, pace chapter downloads adaptively and drop orphan end separators in Hako and EPUB. Improve source probes, EPUB imports and Vietnamese quantity checks.
+- Clarify research, dialogue, session recovery and parallel review. Core only. Keep frozen presets.
+- After a real Core upgrade, reopen the updated `UPGRADE.md`. For approved novel changes, keep post-`REVIEW` QA for interpretive v1 migration and **pre-write** QA for v2 profile refreshes.
+
 ## 2.1.6 (2026-12-29)
 
 - Refine Japanese, Korean, English and Chinese translation into Vietnamese. Resolve reading guides separately from W3 input hashes and keep Native source-blind.

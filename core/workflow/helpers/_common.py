@@ -2674,6 +2674,19 @@ def pinned_delivery(state):
     return bool(state.get("delivery_files") or (state.get("delivery_id") and not state.get("w2_verified")))
 
 
+def trim_orphan_scene(body: str) -> str:
+    """Only at a whole chapter boundary, before any scene normalization."""
+    lines = body.splitlines(keepends=True)
+    used = [i for i,line in enumerate(lines) if line.strip()]
+    if len(used) < 2 or not re.fullmatch(r"(?:[*＊]\s*){3}|-{3,}|─{3,}|={3,}", lines[used[-1]].strip()):
+        return body
+    prev = lines[used[-2]].strip()
+    if ("[[note:" in prev.lower() or not any(c.isalnum() for c in prev) or re.search(r"(?im)^\s*(?:```|~~~|>|!\[|\[.*?\]:)|<img\b", body)
+            or body.count("“") != body.count("”") or body.count('"') % 2):
+        return body
+    return "".join(lines[:used[-1]])
+
+
 def format_hako_body(text: str) -> str:
     """Format prose only. Preserve protected spans and original line endings."""
     pattern = re.compile(

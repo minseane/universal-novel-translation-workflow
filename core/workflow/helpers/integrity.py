@@ -1919,6 +1919,51 @@ def _expired_scope_hits(terms, cast, edition, texts):
     return hits
 
 
+def _english_note(note):
+    plain = re.sub(r'https?://\S+|`[^`]*`|"[^"]*"|“[^”]*”', " ", note)
+    words = re.findall(r"[A-Za-z]+", plain)
+    return plain.isascii() and len(words)>=12 and len(set(words) & {
+        "the","of","and","for","with","is","when","should"})>=3
+
+
+def _w2_warnings(raw, active, edges, texts, edition, vi):
+    from unicodedata import normalize
+    from core.workflow.helpers.guarded_patch import _CHARACTER_REL_CAT_PREFIXES
+    from core.workflow.helpers.terms import term_matches_in_text as present, forms, project
+    by_id = {t["canonical_id"]: t for t in raw}
+    issues = set()
+    groups = {}
+    for view in active:
+        cid = view["canonical_id"]
+        t = by_id[cid]
+        remark, usage = (str(t.get(k) or "").strip() for k in ("remark","usage_note"))
+        if remark and remark == usage:
+            issues.add(("duplicate_note",cid))
+        if vi and any(_english_note(note) for note in (remark,usage)):
+            issues.add(("english_note",cid))
+        target = normalize("NFC",view["target"])
+        meaning = tuple(normalize("NFC",s.get("meaning") or "").casefold() for s in t.get("senses") or [])
+        key = (t["source"],meaning,target.casefold())
+        groups.setdefault(key,[]).append((cid,target))
+    for group in groups.values():
+        if len({target for _,target in group})<2:
+            continue
+        for n, text in texts.items():
+            matches = project([by_id[cid] for cid,_ in group],edition,[n],texts={n:text})
+            hits = [(t["canonical_id"],normalize("NFC",t["target"])) for t in matches
+                    if any(present(form,text) for form in forms(t))]
+            if len({v for _,v in hits})>1 and len({v.casefold() for _,v in hits})==1:
+                issues.update(("target_case",cid) for cid,_ in hits)
+    for edge in edges:
+        for side in ("from","to"):
+            for cid in edge[side].get("ids",[]):
+                category = str(by_id.get(cid,{}).get("category") or "")
+                prefix = category.strip().lower().removeprefix("entity.").split(".",1)[0]
+                if prefix and prefix not in _CHARACTER_REL_CAT_PREFIXES:
+                    issues.add(("check_cast_endpoint",cid))
+    return issues
+
+
 def _w2_master(workspace, nd, state, profile, source, args):
     """Validate before projection. Scope terms by actual chapter before source matching."""
     from core.workflow.helpers import _common as cm
@@ -1953,7 +1998,8 @@ def _w2_master(workspace, nd, state, profile, source, args):
         [t for t in doc["terms"] if t["canonical_id"] in participants], edition, chapters)}
     evidence = dict(master_sha256=sha256_file(path), cast_sha256=sha256_file(cast_path),
                     source_clean_sha=sha256_bytes(source), legacy_verify_ids=pending)
-    return dict(doc, terms=terms, relations=list(edges.values()), relation_names=names,
+    issues = _w2_warnings(doc["terms"], terms, edges.values(), texts, edition, str(profile.get("target_language","")).lower().split("-")[0]=="vi")
+    return dict(doc, terms=terms, relations=list(edges.values()), relation_names=names, delivery_issues=issues,
                 expired_scope_hits=_expired_scope_hits(doc["terms"],cast,edition,texts)), evidence
 
 
@@ -1988,10 +2034,17 @@ def _verify_locked(workspace, args, nd, bd):
     if not read_utf8_strict(canon).strip():
         raise UNTWError(EXIT_CONFLICT, "EMPTY_CANON_STYLE", str(canon))
     now = cm.utc_now_iso()
+    names = mismatches(master["terms"])
+    issues = master["delivery_issues"]
+    issues.update(("legacy_verify",cid) for cid in evidence["legacy_verify_ids"])
+    issues.update(("expired_scope",hit["canonical_id"]) for hit in master["expired_scope_hits"])
+    issues.update(("check_name_meanings",cid) for cid in names)
+    warnings = [dict(code=code,canonical_id=cid) for code,cid in sorted(issues)]
     state.update(stage="W3", w2_verified=dict(evidence, verified_at=now), updated_at=now)
     atomic_write_json(bd/"BATCH_STATE.json", state)
-    return dict(status="OK", stage="W3", w2_verified=state["w2_verified"],
-                expired_scope_hits=master["expired_scope_hits"], check_name_meanings=mismatches(master["terms"]))
+    return dict(status="OK_WITH_WARNINGS" if warnings else "OK", stage="W3", w2_verified=state["w2_verified"],
+                warning_count=len(warnings), warnings=warnings,
+                expired_scope_hits=master["expired_scope_hits"], check_name_meanings=names)
 
 
 def _check_intake(state, origin, digest):

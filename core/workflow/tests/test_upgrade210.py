@@ -694,5 +694,16 @@ class TestUpgrade210UNTW(unittest.TestCase):
             self.assertTrue(man_chunk.is_file())
 
 
+class TestCompatibility217(unittest.TestCase):
+    def test_no_notes_needed(self):
+        from core.workflow.helpers import review
+        from pathlib import Path
+        w=Path(__file__).resolve().parents[1]
+        d=w.parent if w.parent.name!="core" else w.parent.parent
+        self.assertIn("2.1.7",(d/"UPGRADE.md").read_text("utf8"))
+        text=review.diff_report([dict(chapter_id=2,before_line=2,after_line=2,before="Old",after="New")],[1,2])
+        for word in ("C1","C2","Old","New"):
+            self.assertIn(word,text)
+
 if __name__ == "__main__":
     unittest.main()

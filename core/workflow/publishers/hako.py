@@ -700,7 +700,7 @@ def _key(value):
     return " ".join(_nfc(value).split()).casefold()
 
 
-def inventory(page, site, sid, section=None):
+def inventory(page, site, sid, section=None, *, allow_empty=False):
     """Join chapter edit controls to their public URLs by id, never by position."""
     _require(not re.search(r'(?i)(?:rel=["\x27]next|[?&]page=\d+)', page), "HAKO_PAGINATION")
     by_book, names, urls, titles, sections = {}, {}, {}, {}, set()
@@ -718,10 +718,30 @@ def inventory(page, site, sid, section=None):
             if ident not in names:
                 by_book[book].append(ident)
                 names[ident] = book
-    _require(by_book, "HAKO_NO_BOOK")
+    create_link = False
+    chapter_probe = page
+    site_u = urllib.parse.urlsplit(site)
+    site_key = (site_u.scheme.lower(), (site_u.hostname or "").lower(), site_u.port or (443 if site_u.scheme.lower() == "https" else 80))
     for link in re.finditer(r"""(?is)<a\b[^>]*?\bhref=["']([^"']+)["'][^>]*>(.*?)</a>""", page):
         uri = urllib.parse.urlsplit(urllib.parse.urljoin(site,html.unescape(link[1])))
-        if uri.netloc not in ALLOWED_HAKO_HOSTS:
+        u_host = (uri.hostname or "").lower()
+        try:
+            u_port = uri.port
+        except ValueError:
+            u_port = -1
+        same_site = (uri.scheme.lower(), u_host, u_port or (443 if uri.scheme.lower() == "https" else 80)) == site_key
+        if same_site:
+            if uri.path.rstrip("/") == f"/action/book/create/series={sid}" and not uri.query:
+                create_link = True
+            series = re.fullmatch(r"/(ai-dich|truyen|sang-tac)/"+sid+r"(?:-[^/]*)?/?", uri.path)
+            if series:
+                sections.add(series[1])
+        if allow_empty and not by_book:
+            # A link to another series is not evidence of a chapter in this inventory.
+            target = re.fullmatch(r"/(?:ai-dich|truyen|sang-tac)/([1-9]\d*)(?:-[^/]*)?/c[1-9]\d*(?:-[^/]*)?/?", uri.path)
+            if target and (target[1] != sid or u_host not in ALLOWED_HAKO_HOSTS):
+                chapter_probe = chapter_probe.replace(link[0],link[0].replace(uri.path,"",1))
+        if u_host not in ALLOWED_HAKO_HOSTS:
             continue
         match = re.fullmatch(r"/(ai-dich|truyen|sang-tac)/"+sid+r"(?:-[^/]*)?/c([1-9]\d*)(?:-[^/]*)?/?", uri.path)
         if not match or match[2] not in names:
@@ -733,10 +753,15 @@ def inventory(page, site, sid, section=None):
         title = _nfc(html.unescape(re.sub(r"<[^>]+>", "",link[2])).strip())
         unique = cid not in urls or (link_counts[cid] and urls[cid]==url and
                                      (not title or titles.get(cid,title)==title))
-        link_counts[cid] = int(unique and uri.scheme+"://"+uri.netloc==site)
+        link_counts[cid] = int(unique and same_site)
         urls[cid] = url
         if title:
             titles[cid] = title
+    if not by_book:
+        _require(allow_empty and create_link and not re.search(
+            r"(?i)/action/(?:book|chapter)/(?!create/series="+sid+r"""/?["'])|/login\b|cf-chl-|captcha|<h3\b""", page)
+            and not re.search(r"(?i)/c\d+", chapter_probe),
+            "HAKO_NO_BOOK")
     _require(len(sections) <= 1 and (not section or not sections or section in sections), "HAKO_SECTION_DRIFT")
     section = next(iter(sections),section)
     book_names = re.findall(r"<h3\b[^>]*>([^<]+)</h3>",page,re.I)
@@ -899,6 +924,8 @@ def _render(body,images,resolve):
         positions.append((_anchor(lines,item["after"],item["before"]),item["source"]))
     _require(positions==sorted(positions,key=lambda x:x[0]),"HAKO_IMAGE_ORDER")
     if images:
+        if all(i < len(lines)-1 for i,_ in positions):
+            body = cm.trim_orphan_scene(body)
         lines = [line for line in cm.format_hako_body(body).splitlines() if line.strip()]
     out = ["<p>"+html.escape(x,quote=False)+"</p>" for x in lines]
     for offset,(i,src) in enumerate(positions):
@@ -1332,9 +1359,9 @@ def _submit_admin(request, job, plan, token, upload):
 
 
 
-def _list(request, site, sid, section, need_titles):
+def _list(request, site, sid, section, need_titles, *, allow_empty=False):
     page = _get(request,site,f"/action/series/{sid}/manage")
-    state = inventory(page,site,sid,section)
+    state = inventory(page,site,sid,section,allow_empty=allow_empty)
     if need_titles and set(state["labels"]) != set(state["parents"]):
         _require(state["section"], "HAKO_SECTION_UNKNOWN")
         # Management links can consist solely of an eye icon.
@@ -1476,9 +1503,9 @@ def _recheck_admin(request,site,state,ledger):
         order = state["books"] if op=="order-books" else state["chapters"].get(book)
         _require(order and _fingerprint(order)==pending.get("expected"),"HAKO_PENDING")
     elif op=="delete-book":
-        _require(book not in state["books"],"HAKO_PENDING")
+        _require(book not in state["books"] and (state["books"] or pending.get("prior")==[book]),"HAKO_PENDING")
     elif op=="create-book":
-        _require(len(set(state["books"])-set(pending["prior"]))==1,"HAKO_PENDING")
+        _require(set(pending["prior"]) < set(state["books"]) and len(state["books"])==len(pending["prior"])+1,"HAKO_PENDING")
     else:
         _require(op=="rename-book" and state["titles"].get(book)==pending.get("title") and pending.get("title"),"HAKO_PENDING")
     for e in ledger["chapters"].values():
@@ -1532,6 +1559,9 @@ def _preflight(ws,args):
     _require(ledger.get("novel_id")==args.novel and not ledger.get("series_id") or
              (ledger.get("novel_id")==args.novel and str(ledger["series_id"])==sid
               and ledger["base_url"]==site),"HAKO_LEDGER_SCOPE")
+    saved = ledger.get("section") if ledger.get("series_id") else None
+    _require(not saved or not section or saved==section,"HAKO_SECTION_DRIFT")
+    section = section or saved
     action = args.subcommand
     chapters = selected(args.chapters) if args.chapters is not None else []
     books, illustrations, move_ids = {}, {}, []
@@ -1637,9 +1667,14 @@ def execute(ws,args,request,events,prepared=None):
             page = ""
         else:
             need_titles = action in ("push","map") or bool(move_ids and args.chapters)
-            state,page = _list(request,site,sid,section,need_titles)
-    section = state["section"] or (ledger.get("section") if ledger.get("series_id") else None)
-    _require(section,"HAKO_SECTION_UNKNOWN")
+            state,page = _list(request,site,sid,section,need_titles,
+                               allow_empty=action=="map" or (action=="admin" and args.op=="create-book"))
+    section = state["section"] or section
+    if state.get("books")==[]:
+        _require(not (ledger.get("pending_push") or args.release_missing or
+                      any(e.get("sync_status")=="pending_delete" for e in ledger["chapters"].values())) and
+                 (not ledger.get("pending_admin") or ledger["pending_admin"]["op"]=="delete-book"), "HAKO_PENDING")
+    _require(section or action=="map" or (action=="admin" and args.op=="create-book"),"HAKO_SECTION_UNKNOWN")
     ledger.update(series_id=sid,base_url=site,section=section)
     if args.category:
         _require(not ledger.get("category") or args.category==ledger["category"],"HAKO_CATEGORY")
@@ -1701,7 +1736,7 @@ def execute(ws,args,request,events,prepared=None):
             if row["images"]:
                 _render(row["text"],row["images"],lambda src:"preview")
             else:
-                row["text"] = cm.format_hako_body(row["text"])
+                row["text"] = cm.format_hako_body(cm.trim_orphan_scene(row["text"]))
         summary = []
         chunks = list(groups(rows))
         for ix,(op,chunk) in enumerate(chunks):
@@ -1878,7 +1913,7 @@ def execute(ws,args,request,events,prepared=None):
         pending["expected"]=_fingerprint(job["order"])
     elif op=="move":
         pending.update(destination=args.destination,ids=move_ids)
-    elif op=="create-book":
+    elif op in ("create-book","delete-book"):
         pending["prior"]=state["books"]
     elif op=="rename-book":
         pending["title"]=args.title
@@ -1893,7 +1928,8 @@ def execute(ws,args,request,events,prepared=None):
         save()
         return dict(result,state="verified",ids=move_ids) if move_ids else dict(result,state="verified")
     if op in ("delete","delete-book","order-books","order-chapters","create-book","rename-book"):
-        end,_ = _list(request,site,sid,section,False)
+        end,_ = _list(request,site,sid,section,False,
+                      allow_empty=op=="delete-book" and state["books"]==[book])
         if op=="delete":
             result["state"] = "pending_delete" if cid in end["parents"] else "deleted"
         elif op.startswith("order-"):
@@ -1903,7 +1939,7 @@ def execute(ws,args,request,events,prepared=None):
         elif op=="rename-book":
             _require(end["titles"].get(book)==args.title,"HAKO_PENDING")
         else:
-            _require(len(set(end["books"])-set(state["books"]))==1,"HAKO_PENDING")
+            _require(set(state["books"]) < set(end["books"]) and len(end["books"])==len(state["books"])+1,"HAKO_PENDING")
     elif op.startswith("note-"):
         current,_ = _admin_editor(request,site,cid)
         if op=="note-create":

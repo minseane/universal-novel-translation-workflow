@@ -2,7 +2,7 @@
 
 Pure export or posting needs no craft reading. Before changing meaning, wording, voice or address, Main and QA read relevant guide sections and current Canon.
 
-Independent QA · `core/workflow/subagents/independent-qa-reviewer.md` (mid-tier High, W5/W6 as needed). Send consequential reusable knowledge diffs to W6 QA before writing. After W4 sign-off deliver requested Reader and exports (delivery alone never closes a batch; skip W5 if no edits/exports remain, always review W6 before closing).
+Independent QA · `core/workflow/subagents/independent-qa-reviewer.md` (mid-tier High, W5/W6 as needed). Send consequential reusable knowledge diffs to W6 QA before writing. After W4 sign-off deliver requested Reader and exports (delivery alone never closes a batch; skip W5 if no edits/exports remain, always review W6 before closing). Read `must_read` and relevant `W3_HANDOFF.md` entries. Verify new readings at source before editing. Run `radar sweep-family` and check exceptions, unchanged chapters and actual exports. A sample cannot establish coverage.
 
 ```text
 python -B untw.py patch apply-reader --novel demo --chapter 1 --before "He nodded." --after "He shook his head."

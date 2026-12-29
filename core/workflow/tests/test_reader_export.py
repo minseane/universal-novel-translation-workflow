@@ -928,6 +928,25 @@ class TestPlainText(unittest.TestCase):
         for s in ["(*/ω＼*) c*t c*t *boong*", "> line", "***", "2 ** 3", r"\**keep**", "`a+b`", "**unclosed", "***bold***", "```\n**unchanged**\n```"]:
             self.assertEqual(clean(title+s),title+s)
 
+class TestChapterEnd(unittest.TestCase):
+    def test_epub_readback_after_terminal_divider(self):
+        for end in ("===","───","***","==="+"\nNext.","───\n==="):
+            chapters=[(1,"Chương 1","Chương 1\nBody.\n\n"+end+"\n")]
+            for mode in ("keep","strip"):
+                with self.subTest(end=end,mode=mode):
+                    data=export._build_epub3_bytes(title="Test",lang="vi",chapters=chapters,rtl=False,
+                        book_uuid="urn:uuid:00000000-0000-0000-0000-000000000001",note_mode=mode)
+                    export.verify_epub3_export_gate(data,"vi",1,chapters,expected_note_mode=mode)
+                    altered=[(1,"Chương 1",chapters[0][2].replace("Body.","Other."))]
+                    with self.assertRaises(c.UNTWError):
+                        export.verify_epub3_export_gate(data,"vi",1,altered,expected_note_mode=mode)
+
+    def test_orphan_only(self):
+        from core.workflow.helpers import _common as cm
+        for marker in ("***","* * *","---","＊＊＊"):
+            self.assertEqual(cm.trim_orphan_scene("Body.\r\n"+marker+"\r\n"),"Body.\r\n")
+        for body in ("***","A\n***\nB","A\n****\n***","A\n> ***","A\n```\n***","“A\n***","A\n……","A\n——","A\n[[note: x]]\n***"):
+            self.assertEqual(cm.trim_orphan_scene(body),body)
 
 if __name__ == "__main__":
     unittest.main()

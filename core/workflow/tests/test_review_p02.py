@@ -181,11 +181,43 @@ class TestP02ReviewRadarExportUNTW(unittest.TestCase):
             self.assertEqual(build("nochange",third["candidate_sha"])["changes"],0)
             # A user edit after the last QA must not leave a stale report.
             draft.write_bytes(text.replace("Major","General",1).encode())
+            frozen = {f:f.read_bytes() for f in (draft,meta,bd/"Reader_CURRENT.txt",bd/"BATCH_STATE.json") if f.exists()}
+            def render(notes=None,out=None):
+                return review.run(ws,_ns(**args,subcommand="render-report",report_notes=notes,out_dir=out))
+            data=render()
+            note=d/"reason.json"
+            key=data.pop("keys")[0]
+            key.update(group="Editing",reason="PRIVATE217")
+            for bad in [dict(data,basis_sha="f"*64),dict(data,candidate_sha="f"*64),
+                        dict(data,notes=[key,key]),dict(data,notes=[dict(key,chapter_id=99)])]:
+                note.write_text(json.dumps(bad),encoding="utf8")
+                with self.assertRaises(cm.UNTWError):
+                    render(str(note),str(d/"bad"))
+                self.assertFalse((d/"bad").exists())
+            note.write_text(json.dumps(data),encoding="utf8")
+            self.assertEqual(len(render(str(note),str(d/"partial"))["missing_keys"]),1)
+            note.write_text(json.dumps(dict(data,notes=[key])),encoding="utf8")
+            for folder in [d/"full"/"out",bd/"outside",d/"partial"]:
+                with self.assertRaises(cm.UNTWError):
+                    render(str(note),str(folder))
+            out=render(str(note),str(d/"human"))
+            self.assertFalse(out["missing_keys"])
+            self.assertIn("PRIVATE217",Path(out["diff_report"]).read_text("utf8"))
+            self.assertEqual(frozen,{f:f.read_bytes() for f in frozen})
+            # Exercise a later blind package without advancing the last reviewed mark.
+            review.run(ws,_ns(**args,subcommand="build-review-pkg",delta_from=None,
+                       keep=None,debug_json=True,full_scenes=False,out_dir=str(d/"later"),chapters=None,json=True))
+            self.assertEqual(meta.read_bytes(), frozen[meta])
+            self.assertNotIn(b"PRIVATE217",meta.read_bytes())
+            for name in ("full","d1","later"):
+                for file in (d/name).rglob("*"):
+                    if file.is_file():
+                        self.assertNotIn(b"PRIVATE217",file.read_bytes())
             result=review.run(ws,_ns(**args,subcommand="accept-w4",accept=cm.sha256_file(draft)))
             report=Path(result["diff_report"]).read_text("utf8")
-            self.assertIn("General here.",report)
-            self.assertIn("KEEP C1 L4",report)
-            self.assertNotIn("General here.",Path(third["diff_report"]).read_text("utf8"))
+            self.assertIn("**General** here.",report)
+            self.assertIn("KEEP C1 · Major here.",report)
+            self.assertNotIn("General",Path(third["diff_report"]).read_text("utf8"))
             self.assertEqual((bd/"Reader_CURRENT.txt").read_bytes(),text.replace("Major","General",1).encode())
 
     def test_family_owner_keeps_outside_hits_and_flat_context(self):
@@ -313,7 +345,7 @@ class TestP02ReviewRadarExportUNTW(unittest.TestCase):
             rep_txt = Path(pkg2["diff_report"]).read_text(encoding="utf-8")
             self.assertIn("C3", rep_txt)
             self.assertIn("C2", rep_txt)
-            self.assertIn("Changed blocks · 2 · Distinct edits · 2", rep_txt)
+            self.assertIn("Net edits · 2 · Chapters · 2", rep_txt)
 
             # Wrong delta-from SHA fails
             with self.assertRaises(cm.UNTWError):
@@ -489,6 +521,69 @@ class TestP02ReviewRadarExportUNTW(unittest.TestCase):
             self.assertIn("* * *", p1)
             self.assertNotIn("\n***\n", p1)
 
+class TestUserReport(unittest.TestCase):
+    def test_report_counts_text_only(self):
+        from types import SimpleNamespace
+        for ending in ("\n","\r\n"):
+            for width in (119,120):
+                def part(char):
+                    return SimpleNamespace(raw_bytes=(char*width+ending).encode(),chapter_num=1,start_line=1)
+                before,after=part("a"),part("b")
+                report=review.diff_report(review.changes(before,after),[1])
+                self.assertEqual("|---|" in report,width<120)
+            for text in ("a"*59+ending+"a"*59,ending+"a"*119):
+                entry=dict(chapter_id=1,before_line=2,after_line=2,before=text+ending,after="b"*119+ending)
+                self.assertIn("|---|",review.diff_report([entry],[1]))
+
+    def test_boundaries(self):
+        rows={(n,2,2):dict(chapter_id=n,before_line=2,after_line=2,before="a|b",after="a|c") for n in range(1,27)}
+        for size,width,short in [(25,119,True),(26,1,False),(1,120,False)]:
+            report=review.diff_report([dict(row,before="q"*width) for row in list(rows.values())[:size]],range(1,27))
+            self.assertEqual("|---|" in report,short)
+            self.assertIn(r"\|",report)
+        note=dict(group_notes=[dict(before="a|b",after="a|c",group="Case",reason="Standardize")])
+        with self.assertRaises(cm.UNTWError):
+            review._reason_index(dict(list(rows.items())[:4]),note)
+        five=dict(list(rows.items())[:5])
+        idx=review._reason_index(five,note)
+        self.assertIn("× 5",review.diff_report(five.values(),range(1,6),idx))
+        for n in [180,181]:
+            a="x "+"a " * ((n-2)//2)+(" " if n%2 else "")
+            old,new=review._display_pair(a,"z"+a[1:])
+            self.assertEqual("..." in old,n>180)
+        a="First "+"あ "*101+"｜森《もり》 a\u0301 "+"あ "*101+"last"
+        old,new=review._display_pair(a,a.replace("First","Start").replace("last","end").replace("a\u0301","e"))
+        for value in ("First","last","森《もり》","a\u0301"):
+            self.assertIn(value,old)
+        self.assertIn("<br>",review._display_pair("","a\nb")[1])
+
+    def test_group_before_sampling(self):
+        def family(word,target,n):
+            return dict(first_chapter=1,before=word,after=target,lines=[[1,i] for i in range(n)])
+        rows=[family("old","A",51),family("old","B",51),family("雪","Y",51),family("word","X",50),
+              family("old","C",51),family("old","D",51)]
+        rows[-1]["lines"][6]=[1,100]
+        rows[-2]["first_chapter"]=2
+        rows.extend([family("như","B",51), family("Nơi","C",51),family("nhu\u031b","E",51),family("một nơi","D",51)])
+        packet=dict(items=[],chapters={},remaining_in_batch=rows)
+        out=review.review_text(packet)
+        self.assertIn('["A","B"]',out)
+        self.assertEqual(out.count('"before":"old"'),3)
+        self.assertLess(out.index("雪"),out.index("old"))
+        self.assertLess(out.index("word"),out.index("old"))
+        for word in ("như","Nơi","nhu\u031b"):
+            self.assertLess(out.index("một nơi"),out.index(word))
+        self.assertEqual(len(rows[0]["lines"]),51)
+        for size in (26,51):
+            sliced=rows[:2]
+            sliced[0]=family("old","A",size)
+            sliced[1]=family("old","B",size)
+            sliced[1]["lines"][6]=[1,201]
+            self.assertEqual(review.review_text(dict(packet,remaining_in_batch=sliced)).count('"before":"old"'),2)
+        for size,width in [(251,5),(3,110000)]:
+            packet=dict(items=[dict(chapter_id=i,line=1,keep="x"*width) for i in range(size)],
+                        chapters={i:{} for i in range(size)})
+            self.assertGreater(len(review._review_groups(packet,None)),1)
 
 if __name__ == "__main__":
     unittest.main()

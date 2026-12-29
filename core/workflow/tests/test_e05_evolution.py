@@ -339,3 +339,25 @@ class TestRevision13(unittest.TestCase):
         self.assertFalse(th.watch_matches_term(dict(term_source="Other",branch="B",expected_target="New"), item))
         self.assertEqual([r["canonical_id"] for r in th.watch_rows([item])], ["R"])
 
+
+class TestSeam217(unittest.TestCase):
+    def test_contiguous_same_brief_only(self):
+        from core.workflow.helpers import batch
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import hashlib
+        style="Pinned"
+        prior=dict(chunk_id="previous",chapters=[2],status="assigned",
+                   prefix="w3/brief_"+hashlib.sha256(style.encode()).hexdigest()[:16]+".md")
+        state=dict(w3_chunks=[prior])
+        def issue(worker="previous",brief=style):
+            chunk=dict(chapters=[3],chunk_id="next")
+            t=batch._context({2:SimpleNamespace(raw_bytes=b"Body")},None,None,{},state,chunk,worker,brief)
+            return chunk,t
+        self.assertIn("previous",issue()[1])
+        self.assertTrue(issue(None)[0]["check_seam"])
+        self.assertTrue(issue(brief="new")[0]["check_seam"])
+        prior["status"]="validated"
+        with patch.object(batch,"_read_output",return_value="Real tail"):
+            self.assertEqual(issue()[1],"Real tail")
+

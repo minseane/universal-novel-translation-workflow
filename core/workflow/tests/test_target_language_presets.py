@@ -184,6 +184,8 @@ class TestTargetLanguagePresets(unittest.TestCase):
             ("zh","三万和三千","30.000 và ba nghìn.",False),
             ("zh","三万和三千","Ba vạn và ba nghìn.",False),
             ("zh","二十万和三万","200.000 và ba nghìn.",True),
+            ("zh","二十万和三万","Hai chục vạn và ba nghìn.",True),
+            ("zh","两万和五千","Hai chục nghìn và năm nghìn.",False),
             ("ko","이십만 원과 삼만 원","200 nghìn và ba nghìn.",True),
             ("zh","二十万和三万","200000 và ba nghìn.",True),
             ("zh","十万和三万","Một trăm nghìn và ba nghìn.",True),
@@ -716,6 +718,15 @@ class TestTargetLanguagePresets(unittest.TestCase):
                 non_info = [r for r in rad_rows if r.get("severity") != "info"]
                 self.assertEqual(non_info, [], f"[{slang}->{tlang}] Unexpected real-consumer radar findings: {non_info}")
 
+class TestRaw217(unittest.TestCase):
+    def test_boundaries(self):
+        from core.workflow.helpers import batch,radar
+        for s in ("... yes","So... yes","… yes","Dr. smith"):
+            self.assertIsNone(radar._find_lowercase_sentence_start(s))
+        self.assertTrue(radar._find_lowercase_sentence_start("End... yes. bad"))
+        reader=batch._EpubHtmlToText("base")
+        reader.feed("<blockquote>One<b>!</b></blockquote><h5>Two</h5><h6>Three</h6>")
+        self.assertEqual(reader.finalize().splitlines(),["One!","Two","Three"])
 
 if __name__ == "__main__":
     unittest.main()

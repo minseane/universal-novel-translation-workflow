@@ -319,5 +319,15 @@ class TestPresetsAndBridges(unittest.TestCase):
                 self.assertTrue(any(expected_code in e for e in errs), (expected_code, errs))
 
 
+class TestRouting217(unittest.TestCase):
+    def test_source_and_target_ownership(self):
+        stage=(REPO_ROOT/"core/workflow/stages/W1_SOURCE.md").read_text("utf8")
+        ko=(REPO_ROOT/"presets/source_languages/ko/qa_guide.md").read_text("utf8")
+        for marker in ("[공지]","휴재","작품 후기"):
+            self.assertIn(marker,ko)
+            self.assertNotIn(marker,stage)
+        self.assertNotIn("Lời tác giả:",stage)
+        self.assertIn("Lời tác giả:",(REPO_ROOT/"presets/target_languages/vi/style_guide.md").read_text("utf8"))
+
 if __name__ == "__main__":
     unittest.main()

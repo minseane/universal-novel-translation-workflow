@@ -518,6 +518,36 @@ def _ambiguous_owners(terms):
             group.append(t)
 
 
+def _proposal_source(workspace, nd, paths):
+    """Only use the exact batch that owns all proposals, never another book or batch."""
+    owners = set()
+    for raw in paths:
+        path = cm.check_input_path(raw, workspace, novel_id=nd.name)
+        if not path.is_relative_to(nd / "batches"):
+            return None
+        rel = path.relative_to(nd / "batches")
+        if len(rel.parts) < 3 or rel.parts[1] != "staging":
+            return None
+        owners.add(rel.parts[0])
+    if len(owners) != 1:
+        return None
+    bd = nd / "batches" / owners.pop()
+    source = cm.assert_no_junction_escape(bd / "SOURCE_CLEAN.txt", nd)
+    state = cm.assert_no_junction_escape(bd / "BATCH_STATE.json", nd)
+    if not source.is_file() or not state.is_file():
+        return None
+    info = cm.read_json_file(state)
+    if info.get("source_clean_sha") == cm.sha256_file(source):
+        return cm.read_utf8_strict(source), info.get("edition_id")
+
+
+def _before_fields(before, after, raw=None):
+    raw = before if raw is None else raw
+    missing = object()
+    return {key: (dict(value=raw[key]) if key in raw else dict(absent=True))
+            for key in sorted(before.keys() | after.keys()) if before.get(key, missing) != after.get(key, missing)}
+
+
 def cmd_term(workspace, args):
     nd = cm.get_novel_dir(workspace,args.novel)
     path = cm.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json",nd)
@@ -548,6 +578,9 @@ def cmd_term(workspace, args):
         terms = doc["terms"]
         profile = cm.load_novel_profile(workspace,nd)
         changed, warnings, renamed = [], [], {}
+        originals = {}
+        variant_checks = []
+        from core.workflow.helpers.terms import term_matches_in_text as present
         accounted, discarded_items, merged_items, skipped_items = {}, [], [], []
         existing_conflicts = set(_ambiguous_owners(terms))
         active_before = {t["canonical_id"] for t in terms if t.get("decision_status")!="deprecated"}
@@ -697,6 +730,8 @@ def cmd_term(workspace, args):
                     candidates = [(t["canonical_id"], t["source"], t["target"]) for t in matches]
                     check(False, "SELECT_ONE_TERM", f"Row {number}: {reason}. Candidates: {candidates}")
                 term=matches[0]
+                if args.check_only and term["canonical_id"] not in originals and term["canonical_id"] not in changed:
+                    originals[term["canonical_id"]] = copy.deepcopy(term)
                 check(not (term.get("locked") or term.get("authority_tier")=="ceo_locked"
                            or term.get("target_lock")=="ceo_lock"),"LOCKED_TERM",term["canonical_id"])
                 if key and source:
@@ -737,6 +772,12 @@ def cmd_term(workspace, args):
                     row["gender"] = "not_applicable"
             cid = term["canonical_id"]
             previous = term.get("target")
+            if "source_variants" in row:
+                for alias in variants:
+                    if alias == term["source"]:
+                        warnings.append(f"{cid}: source_variants repeats source")
+                    elif alias not in term.get("source_variants", []) and proposal_paths:
+                        variant_checks.append((cid, alias, scope.get("edition_id")))
             if op=="update" and "source_variants" in row and not replace:
                 if not variants and term.get("source_variants"):
                     warnings.append(f"{cid}: empty source_variants merges, use replace_source_variants=true to clear")
@@ -865,13 +906,37 @@ def cmd_term(workspace, args):
                     fields.append("decision_status")
                 if fields:
                     warnings.append(f"{cid} ({old}) → {t['canonical_id']} {t['source']}: check {', '.join(fields)}")
+        batch_source = _proposal_source(workspace, nd, proposal_paths) if variant_checks else None
+        if batch_source:
+            source_text, edition = batch_source
+            for cid, alias, required in variant_checks:
+                if (not required or required == edition) and not present(alias, source_text):
+                    warnings.append(f"{cid}: source_variant 0-hit in this batch: {alias}")
+        before_diff = {}
+        changed_ids = set(changed)
+        for term in stored["terms"]:
+            cid = term["canonical_id"]
+            if cid not in changed_ids:
+                continue
+            uses = term.get("uses") or []
+            if (term.get("scope","global") == "global" and uses
+                    and all(u.get("from_chapter",1)>1 and u["target"]==term["target"] for u in uses)):
+                start = min(u["from_chapter"] for u in uses)
+                warnings.append(f"{cid}: global target also applies before C{start}. Check arc scope.")
+            if cid in originals:
+                old = sparse(originals[cid]) if v2 else originals[cid]
+                fields = _before_fields(old, term, originals[cid])
+                if fields:
+                    before_diff[cid] = fields
         did_write = bool(changed) and not args.check_only
         if did_write:
             cm.commit_files(nd,nd/"history",operation="term",targets=[(path,data)],expected_before={path:sha})
             check(cm.read_json_file(path)==stored,"READBACK_FAILED",str(path))
-        out = dict(warning_count=len(set(warnings)),changed_count=len(set(changed)),related_count=len(related),
+        out = dict(warning_count=len(set(warnings)),changed_count=len(changed_ids),related_count=len(related),
                    warnings=list(dict.fromkeys(warnings)),written=did_write,related=related,
-                   terms=[t for t in terms if t["canonical_id"] in changed])
+                   terms=[t for t in terms if t["canonical_id"] in changed_ids])
+        if args.check_only and originals:
+            out["before_diff"] = before_diff
         if proposals:
             out["proposal_audit"] = dict(
                 proposals_checked=len(proposals),
@@ -1118,7 +1183,7 @@ def _dispatch(argv):
             result=({"term":cmd_term,"relation":cmd_relation}.get(args.subcommand,cmd_apply_reader))(workspace,args)
         except (ValueError, re.error) as exc:
             raise cm.UNTWError(cm.EXIT_USAGE,"INVALID_INPUT",str(exc)) from exc
-    return cm.EXIT_OK, result, bool(args.json)
+    return cm.EXIT_OK, result, True
 
 
 def patch_json(result, full=False):
@@ -1145,8 +1210,8 @@ def patch_json(result, full=False):
         return text if len(text.encode("utf-8")) + len(os.linesep) - 1 <= 32768 else None
 
     text = render()
-    # Omit whole fields, with exact counts. Protect warnings and signals until last.
-    for key in ("preview", "terms", "batch_remaining_hits", "related", "relation_views",
+    # Protect warnings and signals until last. Count only omitted entries.
+    for key in ("preview", "terms", "before_diff", "batch_remaining_hits", "related", "relation_views",
                 "proposal_audit", "outputs", "ids", "added_ids", "updated_ids", "unchanged_ids",
                 "details", "message", "affected_chapters", "patch_signals", "warnings"):
         if text:
@@ -1154,17 +1219,19 @@ def patch_json(result, full=False):
         if not body.get(key):
             continue
         value = body.pop(key)
-        omitted[key] = len(value) if isinstance(value, list) else 1
+        omitted[key] = len(value) if isinstance(value, (list,dict)) else 1
         if key in ("preview", "terms"):
             head[key+"_omitted"] = True
             head[key+"_count"] = len(value)
         if key in ("warnings", "patch_signals"):
-            for count in range(min(3,len(value)),0,-1):
+            for count in range(min(3,len(value)-1),0,-1):
                 body[key] = value[:count]
+                omitted[key] = len(value)-count
                 text = render()
                 if text:
                     return text
-            del body[key]
+            body.pop(key,None)
+            omitted[key] = len(value)
         text = render()
     return text or encode(dict(head, output_omitted=True, full_output_flag="--full-output"))
 

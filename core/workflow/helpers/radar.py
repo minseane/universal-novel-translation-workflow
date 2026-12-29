@@ -72,7 +72,7 @@ _VI_THOUSANDS = re.compile(
     r"(?<![\w.,])(?:"
     r"(?P<plain>[1-9]\d[.,]?\d{3})(?!\d|[.,]\d)|"
     r"(?:(?P<small>[1-9](?:[.,]\d+)?|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín)|"
-    rf"(?P<tenk>[1-9]\d(?:[.,]\d+)?|(?:mười|mươi)(?:\s+{_VI_ONES})?)|"
+    rf"(?P<tenk>[1-9]\d(?:[.,]\d+)?|(?:mười|mươi|chục)(?:\s+{_VI_ONES})?)|"
     rf"\d{{3,}}(?:[.,]\d+)?|trăm(?:\s+(?:linh|lẻ|mười|mươi|{_VI_ONES})){{0,3}})"
     r"\s*(?P<unit>nghìn|ngàn|vạn)\b|(?P<bare>vạn)\b)")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,；;。\n]+")
@@ -150,7 +150,7 @@ def _check_yi_pair(src_span: str, dst_low: str, yi_ff: list[str], word_spaced: b
 
 def _find_lowercase_sentence_start(line: str) -> str | None:
     for m in _SENTENCE_BOUNDARY_RE.finditer(line):
-        if m.start() and (line[m.start()]=="…" or re.search(r"\b(?:Mr|Mrs|Ms|Dr|St|Prof)$",line[:m.start()])):
+        if line[:m.start()+1].endswith(("...", "…")) or re.search(r"\b(?:Mr|Mrs|Ms|Dr|St|Prof)$",line[:m.start()]):
             continue
         ch = m.group(1)
         if ch.islower() and ch.upper() != ch:

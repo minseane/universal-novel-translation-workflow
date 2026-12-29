@@ -463,12 +463,41 @@ class HakoCrawlerAdapter(CrawlerAdapter):
         }
 
 
+def _retry_seconds(value):
+    from email.utils import parsedate_to_datetime
+    import math
+    value = str(value or "").strip()
+    try:
+        if re.fullmatch(r"[0-9]+",value):
+            seconds = int(value)
+        else:
+            dt = parsedate_to_datetime(value)
+            if dt.tzinfo is None:
+                return None
+            seconds = math.ceil(dt.timestamp() - time.time())
+        return seconds if 0 <= seconds <= 120 else None
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _chapter_delay(mode, limits):
+    if limits.get("remaining")==0:
+        delay = limits.get("reset_delay")
+        if delay is None:
+            raise HakoCrawlError(c.EXIT_IO,"HAKO_RATE_LIMIT","Quota exhausted. Wait for reset.")
+    else:
+        delay = 0
+    slow = mode=="slow" or mode=="adaptive" and (limits.get("retried") or limits.get("remaining",6)<=5)
+    return max(delay,random.uniform(2.5,4.5) if slow else random.uniform(0.8,1.5))
+
+
 def fetch_html_with_mirror_failover(
     url: str,
     *,
     mirrors: tuple[str, ...] = DEFAULT_HAKO_MIRRORS,
     timeout: float = 20.0,
     fetcher: Callable[[str, float], tuple[int, str]] | None = None,
+    limits: dict | None = None,
 ) -> tuple[str, str]:
     """Fetch Hako page politely via stdlib urllib with 3-mirror failover on 5xx/network errors."""
     parsed = urllib.parse.urlparse(url)
@@ -489,7 +518,7 @@ def fetch_html_with_mirror_failover(
                 )
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
-    def _default_fetch(target_url: str, t_out: float) -> tuple[int, str]:
+    def _default_fetch(target_url: str, t_out: float):
         tp = urllib.parse.urlparse(target_url)
         if tp.scheme not in {"http", "https"} or (tp.hostname or "").lower() not in ALLOWED_HAKO_HOSTS:
             raise HakoCrawlError(c.EXIT_CONFLICT, "HAKO_HOST_NOT_ALLOWED", f"Host {(tp.hostname or '').lower()!r} rejected.")
@@ -498,14 +527,8 @@ def fetch_html_with_mirror_failover(
             target_url,
             headers={"User-Agent": "Mozilla/5.0 (compatible; UNTW-HakoCrawler/1.5; +AGPL-3.0)"},
         )
-        try:
-            with opener.open(req, timeout=t_out) as resp:
-                return int(getattr(resp, "status", 200)), resp.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as he:
-            if he.code == 429:
-                retry = he.headers.get("Retry-After") if he.headers else None
-                raise HakoCrawlError(c.EXIT_IO, "HAKO_RATE_LIMIT", f"HTTP 429, stop. Retry-After: {retry}")
-            return int(he.code), he.read(65536).decode("utf-8", errors="replace") if he.fp else ""
+        with opener.open(req, timeout=t_out) as resp:
+            return int(getattr(resp,"status",200)), resp.read().decode("utf-8",errors="replace"), resp.headers
 
     fn = fetcher or _default_fetch
     last_err = ""
@@ -515,25 +538,48 @@ def fetch_html_with_mirror_failover(
             cand += f"?{parsed.query}"
         if urllib.parse.urlsplit(base).netloc not in ALLOWED_HAKO_HOSTS or not base.startswith("https://"):
             raise HakoCrawlError(c.EXIT_CONFLICT, "HAKO_HOST_NOT_ALLOWED", "Invalid Hako mirror.")
-        try:
-            status, body = fn(cand, timeout)
-        except urllib.error.HTTPError as exc:
-            status, body = exc.code, exc.read(65536).decode("utf-8", errors="replace") if exc.fp else ""
-        except (TimeoutError, ConnectionError, urllib.error.URLError) as exc:
-            last_err = type(exc).__name__
-            continue
-        except HakoCrawlError:
-            raise
-        except Exception as exc:
-            raise HakoCrawlError(c.EXIT_IO, "HAKO_FETCH_STOP", type(exc).__name__) from exc
-        if (re.search(r"<title[^>]*>\s*Just a moment\b", body, re.I)
-                and "/cdn-cgi/challenge-platform/" in body) or re.search(
-                    r"""<form\b[^>]*action\s*=\s*["'][^"']*/login(?:[/?#][^"']*)?["']""", body, re.I):
-            raise HakoCrawlError(c.EXIT_IO, "HAKO_HTTP_STOP", "Verification required. Stop without mirror retry.")
-        if status == 200 and body.strip():
-            return cand, body
-        if status not in (500, 502, 503, 504):
-            raise HakoCrawlError(c.EXIT_IO, "HAKO_HTTP_STOP", f"HTTP {status}: stop without mirror retry.")
+        for attempt in range(2):
+            try:
+                status, body, *extra = fn(cand, timeout)
+                headers = extra[0] if extra else {}
+            except urllib.error.HTTPError as exc:
+                headers = exc.headers or {}
+                status, body = exc.code, exc.read(65536).decode("utf-8",errors="replace") if exc.fp else ""
+            except (TimeoutError, ConnectionError, urllib.error.URLError) as exc:
+                if attempt:
+                    raise HakoCrawlError(c.EXIT_IO,"HAKO_FETCH_STOP","Retry failed") from exc
+                status = type(exc).__name__
+                break
+            except HakoCrawlError:
+                raise
+            except Exception as exc:
+                raise HakoCrawlError(c.EXIT_IO,"HAKO_FETCH_STOP",type(exc).__name__) from exc
+            if (re.search(r"<title[^>]*>\s*Just a moment\b", body, re.I)
+                    and "/cdn-cgi/challenge-platform/" in body) or re.search(
+                        r"""<form\b[^>]*action\s*=\s*["'][^"']*/login(?:[/?#][^"']*)?["']""", body, re.I):
+                raise HakoCrawlError(c.EXIT_IO, "HAKO_HTTP_STOP", "Verification required. Stop without mirror retry.")
+            headers = {k.lower():str(v).strip() for k,v in headers.items()}
+            wait = _retry_seconds(headers.get("retry-after"))
+            if status == 429:
+                if attempt or wait is None:
+                    raise HakoCrawlError(c.EXIT_IO,"HAKO_RATE_LIMIT","HTTP 429: stop without mirror retry.")
+                time.sleep(wait)
+                continue
+            if status == 200 and body.strip():
+                if limits is not None:
+                    limits.clear()
+                    remaining = headers.get("x-ratelimit-remaining","")
+                    if re.fullmatch(r"[0-9]{1,12}",remaining):
+                        limits["remaining"] = int(remaining)
+                    if wait is None and limits.get("remaining")==0:
+                        reset = headers.get("x-ratelimit-reset","")
+                        if re.fullmatch(r"[0-9]{1,12}",reset):
+                            wait = _retry_seconds(str(int(reset)-int(time.time())))
+                    limits.update(retried=bool(attempt),reset_delay=wait)
+                return cand,body
+            if attempt or status not in (500,502,503,504):
+                raise HakoCrawlError(c.EXIT_IO,"HAKO_HTTP_STOP",f"HTTP {status}: stop without mirror retry.")
+            break
         last_err = f"HTTP {status}"
     raise HakoCrawlError(c.EXIT_IO, "HAKO_ALL_MIRRORS_FAILED", f"All Hako mirrors failed: {last_err}")
 
@@ -717,7 +763,7 @@ def run_hako_crawl(
     fmt: str = "txt",
     note_mode: str = "inline",
     for_adoption: bool = False,
-    mode: str = "slow",
+    mode: str = "adaptive",
     fetcher: Callable[[str, float], tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
     """Execute Hako crawl (--plan, --all/--volumes/--range/--chapters, --update, or offline --rebuild)."""
@@ -738,7 +784,8 @@ def run_hako_crawl(
         raise HakoCrawlError(c.EXIT_USAGE, "HAKO_URL_REQUIRED", "Provide --url <series_url>.")
 
     _base, _sec, _sid, canon_url = adapter.normalize_series_url(url, base_url=DEFAULT_HAKO_MIRRORS[0])
-    used_url, toc_html = fetch_html_with_mirror_failover(canon_url, fetcher=fetcher)
+    limits = {}
+    used_url, toc_html = fetch_html_with_mirror_failover(canon_url, fetcher=fetcher, limits=limits)
     plan = adapter.parse_toc_html(toc_html, series_url=used_url)
 
     if plan_only:
@@ -819,10 +866,10 @@ def run_hako_crawl(
                         continue
                 except Exception:
                     pass
-        if fetched_count > 0 and fetcher is None:
-            delay = random.uniform(2.5, 4.5) if mode == "slow" else random.uniform(0.8, 1.5)
+        delay = _chapter_delay(mode,limits)
+        if fetcher is None or limits.get("remaining")==0:
             time.sleep(delay)
-        _ch_url, ch_html = fetch_html_with_mirror_failover(ch.url, fetcher=fetcher)
+        _ch_url, ch_html = fetch_html_with_mirror_failover(ch.url, fetcher=fetcher, limits=limits)
         parsed_ch = adapter.parse_chapter_html(ch_html)
         if not parsed_ch["body_text"].strip():
             raise HakoCrawlError(
@@ -884,7 +931,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_h.add_argument("--format", dest="fmt", default="txt", choices=["txt", "md", "epub", "all"])
     p_h.add_argument("--note-mode", default="inline", choices=["inline", "endnotes", "strip"])
     p_h.add_argument("--for-adoption", action="store_true")
-    p_h.add_argument("--mode", default="slow", choices=["slow", "normal"])
+    p_h.add_argument("--mode", default="adaptive", choices=["adaptive", "slow", "normal"], help="Adaptive GET pacing by remaining quota (default)")
 
     clean_argv = list(argv or [])
     if "--source" in clean_argv:

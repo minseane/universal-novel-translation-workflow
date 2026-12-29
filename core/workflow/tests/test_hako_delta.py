@@ -2608,6 +2608,45 @@ class TestFastHakoBatchEditAndTocLag(_HakoDeltaTestBase):
         self.assertEqual((ctx_toc.exception.code, srv2.post_count, len(toc_gets2)), ("HAKO_INCOMPLETE_TITLES", 1, 5))
         self.assertTrue(self.read_ledger("toc_fail_novel").get("pending_push"))
 
+class TestVerifiedInventory(_HakoDeltaTestBase):
+    def test_first_and_last_book(self):
+        srv=_FakeHakoServer()
+        srv.books.clear()
+        srv.book_order.clear()
+        link=f'<a href="/action/book/create/series={SERIES_ID}">Create</a>'
+        for invalid in ("",link.replace(SERIES_ID,SERIES_ID+"1"),link.replace('href="/','href="https://wrong.invalid/'),
+                        link+"/login",link+"?page=2",link+"/action/chapter/12/edit",link+"/action/book/xx/edit",link+"/c322",link+"captcha",
+                        link+f'<a href="/truyen/{SERIES_ID}-test/c12-x">Chapter</a>',
+                        link+f'<a href="https://DOCLN.SBS/truyen/{SERIES_ID}-test/c12-x">Upper</a>',
+                        link+f'<a href="https://docln.sbs:443/truyen/{SERIES_ID}-test/c12-x">Port</a>',
+                        link+f'<a href="/truyen/99999-o/c5?next=/truyen/{SERIES_ID}/c12">Next</a>',
+                        link+'<section class="book"><h3>Book</h3></section>'):
+            with self.subTest(page=invalid),self.assertRaises(hako_pub.HakoPublishError):
+                hako_pub.inventory(invalid,SITE,SERIES_ID,allow_empty=True)
+        scope=["--novel",self.novel_id,"--series",SERIES_ID,"--apply"]
+        render=srv._render_manage
+        srv._render_manage=lambda:link+render()
+        result,_=self.run_cmd(["map",*scope],srv)
+        self.assertIsNone(result["section"])
+        self.assertFalse(self.read_ledger()["section"])
+        with self.assertRaises(hako_pub.HakoPublishError):
+            hako_pub.inventory(link+f'<a href="/ai-dich/{SERIES_ID}-test">Here</a>',SITE,SERIES_ID,"truyen",allow_empty=True)
+        self.run_cmd(["admin","create-book","--title","First",*scope],srv)
+        book,=srv.books
+        self.run_cmd(["admin","delete-book","--book",book,"--title","First",*scope,"--series",f"{SITE}/truyen/{SERIES_ID}-test"],srv)
+        self.assertFalse(srv.books)
+        self.assertFalse(self.read_ledger().get("pending_admin"))
+        self.assertEqual(sum(x["method"]=="POST" for x in srv.calls),2)
+
+    def test_lost_first_response(self):
+        ledger=dict(chapters={},pending_admin=dict(op="create-book",prior=[]))
+        with self.assertRaises(hako_pub.HakoPublishError):
+            hako_pub._recheck_admin(None,SITE,dict(books=["1","2"]),ledger)
+        hako_pub._recheck_admin(None,SITE,dict(books=["1"]),ledger)
+        self.assertNotIn("pending_admin",ledger)
+        ledger["pending_admin"]=dict(op="create-book",prior=["4"])
+        with self.assertRaises(hako_pub.HakoPublishError):
+            hako_pub._recheck_admin(None,SITE,dict(books=["1"]),ledger)
 
 if __name__ == "__main__":
     unittest.main()

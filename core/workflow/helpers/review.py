@@ -6,6 +6,7 @@ from core.workflow.helpers.terms import term_matches_in_text
 import re
 import difflib
 import json
+import unicodedata
 from uuid import uuid4
 from core.workflow.helpers.terms import load_cast
 from core.workflow.helpers import _common as cm
@@ -220,8 +221,18 @@ def review_text(packet, sources=None):
     families = packet.pop("remaining_in_batch",[])
     if families:
         rows.append("remaining_in_batch:")
+        grouped = {}
         for hit in families:
-            hit = sample_hits(hit)
+            key=(hit.get("first_chapter"), hit["before"], tuple(map(tuple,hit["lines"])))
+            row=grouped.setdefault(key,dict(hit,after=[]))
+            if hit["after"] not in row["after"]:
+                row["after"].append(hit["after"])
+        def common_word(hit):
+            return len(hit["lines"])>50 and bool(re.fullmatch(
+                r"[A-Za-zÀ-ÖØ-öø-ÿĀ-žƠơƯưẠ-ỹ]+",unicodedata.normalize("NFC",hit["before"])))
+        for hit in sorted(grouped.values(),key=common_word):
+            targets=hit["after"]
+            hit = sample_hits(dict(hit,after=targets[0] if len(targets)==1 else targets))
             rows.append(json.dumps({k:v for k,v in hit.items() if k!="first_chapter"},ensure_ascii=False,separators=(",",":")))
     return "\n".join(rows)+"\n"+cm.scene_text(packet)
 
@@ -634,7 +645,6 @@ def patch_signals(items, after, *, review=False, prior=()):
 
 def _safe_snippet(text, pos, before=20, after=50):
     """Slice around pos without cutting inside a word, combining mark, or 《ruby》 block."""
-    import unicodedata
     if not text:
         return ""
     n = len(text)
@@ -658,26 +668,172 @@ def _safe_snippet(text, pos, before=20, after=50):
     return text[lo:hi].strip()
 
 
-def diff_report(items, scope):
+
+_REPORT_FIELDS = ("chapter_id", "before_line", "after_line")
+
+
+def _report_key(row):
+    key = tuple(row.get(field) for field in _REPORT_FIELDS)
+    require(all(type(n) is int and n>0 for n in key), "Use physical line keys from render-report")
+    return key
+
+
+def _reason_index(rows, doc):
     from collections import defaultdict
-    by_change = defaultdict(list)
-    touched = set()
-    keep_lines = []
-    changed = 0
-    for row in items:
-        n = row["chapter_id"]
-        if "keep" in row:
-            keep_lines.append(f"KEEP C{n} L{row['line']} · {row['keep'].rstrip(chr(13) + chr(10))}")
-        else:
-            changed += 1
-            touched.add(n)
-            by_change[row["before"],row["after"]].append(f"C{n} L{row['before_line']} → L{row['after_line']}")
-    lines = ["# W4", f"Changed blocks · {changed} · Distinct edits · {len(by_change)}"]
-    lines.extend(keep_lines)
-    lines.append("Unchanged chapters · "+(", ".join(f"C{n}" for n in sorted(set(scope)-touched)) or "—"))
-    for (a,b), refs in by_change.items():
-        lines.extend(["\n## "+", ".join(refs),a,"→",b])
+    pairs = defaultdict(list)
+    for key, row in rows.items():
+        pairs[row["before"],row["after"]].append(key)
+    reasons = {}
+    for field in ("notes","group_notes"):
+        entries = doc.get(field,[])
+        require(isinstance(entries,list), f"{field} must be a list")
+        for note in entries:
+            require(isinstance(note,dict) and all(isinstance(note.get(k),str) and note[k].strip()
+                    for k in ("group","reason")), "Supply a group and a reason")
+            if field=="group_notes":
+                require(all(isinstance(note.get(k),str) for k in ("before","after")),
+                        "Group notes require the exact before/after text")
+                keys = pairs.get((note["before"],note["after"]),[])
+                require(len(keys)>=5, "Mechanical group requires at least five identical edits")
+            else:
+                keys = [_report_key(note)]
+            for key in keys:
+                require(key in rows and key not in reasons, "Unknown or repeated report key")
+                reasons[key] = (note["group"].strip(),note["reason"].strip())
+    return reasons
+
+
+def _markdown(text):
+    import html
+    text = html.escape(text,quote=False)
+    return re.sub(r"([\\|*_\x60\[\]])", r"\\\1", text).replace("\r\n","\n").replace("\n","<br>")
+
+
+def _display_pair(before, after):
+    """Align complete words and ruby, then merge overlapping windows in each text."""
+    import difflib
+    a,b = before.rstrip("\r\n"),after.rstrip("\r\n")
+    if a==b:
+        return _markdown(a), _markdown(b)
+    if not a or not b:
+        return tuple("**"+_markdown(t)+"**" if t.strip() else "∅" for t in (a,b))
+    token = re.compile(r"[|｜][^|｜《》\n]+《[^》\n]+》|[\u3400-\u9fff]+《[^》\n]+》|[\u3400-\u9fff]|[^\W\u3400-\u9fff]+(?:[\u0300-\u036f]+\w*)*|\s+|.",re.S)
+    left,right = token.findall(a),token.findall(b)
+    ops = [op for op in difflib.SequenceMatcher(None,left,right,autojunk=False).get_opcodes() if op[0]!="equal"]
+    whole = "\n" in a or "\n" in b
+
+    def render(words, side):
+        offsets = [0]
+        for w in words:
+            offsets.append(offsets[-1]+len(w))
+        ranges, highlights = [], {}
+        for op in ops:
+            i,j = op[side:side+2]
+            if i<j:
+                highlights[i]=j
+            if whole or offsets[-1]<=180:
+                continue
+            lo,hi = i,j
+            while lo and offsets[i]-offsets[lo]<60:
+                lo-=1
+            while hi<len(words) and offsets[hi]-offsets[j]<60:
+                hi+=1
+            if ranges and lo<=ranges[-1][1]:
+                ranges[-1]=(ranges[-1][0],max(hi,ranges[-1][1]))
+            else:
+                ranges.append((lo,hi))
+        parts=[]
+        for lo,hi in ranges or [(0,len(words))]:
+            if lo:
+                parts.append("...")
+            i=lo
+            while i<hi:
+                j=highlights.get(i,i+1)
+                value=_markdown("".join(words[i:j]))
+                if i in highlights and value.strip():
+                    value=re.sub(r"^(\s*)(.*?)(\s*)$",r"\1**\2**\3",value)
+                parts.append(value)
+                i=j
+        if ranges and ranges[-1][1]<len(words):
+            parts.append("...")
+        return "".join(parts)
+    return render(left,1),render(right,3)
+
+
+def diff_report(items, scope, reasons=None):
+    from collections import Counter, defaultdict
+    reasons = reasons or {}
+    groups, counts, kept = defaultdict(list), Counter(), []
+    for item in items:
+        n = item["chapter_id"]
+        if "keep" in item:
+            kept.append(f"- KEEP C{n} · "+_markdown(item["keep"].rstrip("\r\n")))
+            continue
+        counts[n]+=1
+        label = reasons.get(_report_key(item))
+        groups[item["before"],item["after"],label].append(n)
+    unchanged = ", ".join(f"C{n}" for n in sorted(set(scope)-counts.keys())) or "—"
+    total=sum(counts.values())
+    short=total+len(kept)<=25 and all(len(s.replace("\r","").replace("\n",""))<120 for a,b,_ in groups for s in (a,b))
+    lines=["# W4 · Review",f"Net edits · {total} · Chapters · {len(counts)}", "Unchanged chapters · "+unchanged,""]
+    if not short:
+        lines.extend(f"- {_markdown(label)} · {count}" for label,count in
+                     Counter(reasons[key][0] for key in reasons).items())
+        lines+=["","## Decisions and KEEP"]
+    lines+=kept or (["—"] if not short else [])
+    details=defaultdict(list)
+    if short:
+        lines+=["","| Chapter | Before | After | Reason |","|---|---|---|---|"]
+    for (a,b,label),chapters in groups.items():
+        old,new = _display_pair(a,b)
+        reason = _markdown(" · ".join(label)) if label else "—"
+        grouped = label and len(chapters)>=5
+        for n in chapters[:1] if grouped else chapters:
+            ref=", ".join(f"C{k}" for k in sorted(set(chapters)))+f" × {len(chapters)}" if grouped else f"C{n}"
+            if short:
+                lines.append(f"| {ref} | {old} | {new} | {reason} |")
+            else:
+                details[n].append(f"- {ref} · {reason}\n  - Before · {old}\n  - After · {new}")
+                if grouped:
+                    for k in sorted(set(chapters)-{n}):
+                        details[k].append(f"- [Shared edit · C{n}](#chapter-{n})")
+    if not short:
+        lines+=["","## Contents",*(f"- [C{n} · {counts[n]}](#chapter-{n})" for n in sorted(counts)),
+                "","## Details"]
+        for n in sorted(counts):
+            lines+=["",f"### Chapter {n}",*details[n]]
     return "\n".join(lines)+"\n"
+
+
+def _render_report(workspace,args,nd,bd,items,scope,basis,digest,paths):
+    rows={_report_key(x):x for x in items if "after" in x}
+    require(len(rows)==sum("after" in x for x in items),"Ambiguous report coordinates")
+    result=dict(basis_sha=basis["sha"],candidate_sha=digest,changes=len(rows))
+    require(bool(args.report_notes)==bool(args.out_dir),"Supply both --report-notes and --out-dir")
+    if not args.report_notes:
+        return dict(result,keys=[{k:row[k] for k in (*_REPORT_FIELDS,"before","after")} for row in rows.values()])
+    stage=cm.assert_no_junction_escape(bd/"staging",bd)
+    note=cm.check_input_path(args.report_notes,workspace,novel_id=nd.name,allowed_root=stage)
+    require(note.is_relative_to(stage),"Notes must be in this batch staging area")
+    out=cm.new_output(args.out_dir,stage,workspace,novel_id=nd.name)
+    require(not out.exists(),"Choose a new report folder")
+    for parent in (note.parent,out.parent):
+        while parent!=stage:
+            require(parent.is_relative_to(stage) and not (parent/"independent.json").exists()
+                    and not (parent/"w4_diff_report.md").exists() and not any(parent.glob("read_part*.md")),
+                    "Keep notes and reports outside QA packets")
+            parent=parent.parent
+    doc=cm.read_json_file(note)
+    require(isinstance(doc,dict) and all(doc.get(k)==result[k] for k in ("basis_sha","candidate_sha")),
+            "Wrong report baseline or draft")
+    reasons=_reason_index(rows,doc)
+    missing=[dict(zip(_REPORT_FIELDS,key)) for key in rows if key not in reasons]
+    data=diff_report(items,scope,reasons).encode()
+    require(all(cm.sha256_file(p)==sha for p,sha in paths),"Review files changed during render")
+    report=out/"w4_diff_report.md"
+    out.mkdir(parents=True)
+    cm.atomic_write_bytes(report,data,expected_before=None)
+    return dict(result,diff_report=str(report),report_sha=cm.sha256_bytes(data),missing_keys=missing)
 
 
 def run(workspace, args):
@@ -740,6 +896,13 @@ def process(workspace, args, nd, bd):
     keeps = cm.read_json_file(cm.check_input_path(args.keep, workspace, novel_id=nd.name)) if getattr(args, "keep", None) else []
     require(isinstance(keeps,list), "--keep expects a JSON array")
     items, scenes = independent_items(before, after, source, scope, keeps)
+    if args.subcommand == "render-report":
+        mark = info.get("review_mark")
+        if mark:
+            prior = _reconstruct(original,info,mark["sha"],profile)
+            items.extend(_carry_keeps(prior,after,mark.get("keep",[])).values())
+        return _render_report(workspace,args,nd,bd,items,scope,basis,digest,
+            [(meta,meta_sha),(draft,digest),(base,basis["sha"]),(src,basis["source_sha"])])
     if args.subcommand == "build-review-pkg":
         from core.workflow.helpers.batch import resolve_guide_paths
         guide_warnings = []
@@ -828,6 +991,7 @@ def process(workspace, args, nd, bd):
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),
                 "candidate_sha":digest,"qa_input_rule":"Give each peer neutral paths to the role card, both language guides and CANON_STYLE.md. Review every read_part. Delta: latest complete non-debug candidate SHA. Omit carried KEEP unless reopening it. A package is not proof of reading.",
                 "review_groups":groups,"independent_work_needed":bool(required)}
+    require(args.subcommand=="accept-w4", "Unknown W4 operation")
     cm.check_editorial(candidate.decode("utf8"))
     require(args.accept == digest, "Draft changed since presentation. Review affected text and ask about the new result.")
     targets = []

@@ -1594,6 +1594,15 @@ def cmd_probe_source(args: Any, workspace: Path) -> dict[str, Any]:
     found = set(ch_nums)
     dup_nums = sorted({n for n, cnt in Counter(ch_nums).items() if cnt > 1})
     unique_nums = sorted(set(ch_nums))
+    collisions = []
+    if dup_nums:
+        explicit = [c.extract_chapter_number(span.heading_line, -1) for span in spans]
+        for i in range(1,len(spans)-1):
+            if (explicit[i] == -1 and explicit[i-1]>=0 and
+                    explicit[i-1]+1 == ch_nums[i] == explicit[i+1]):
+                collisions.append(dict(line=spans[i].start_line, chapter=ch_nums[i],
+                                       heading=spans[i].heading_line[:120],
+                                       next_line=spans[i+1].start_line))
 
     delivery_state = "NEW"
     if args.known_sha:
@@ -1626,6 +1635,7 @@ def cmd_probe_source(args: Any, workspace: Path) -> dict[str, Any]:
         "empty_body": [part.chapter_num for part in spans if not part.body_text.strip()],
         "chapter_range": [unique_nums[0], unique_nums[-1]] if unique_nums else [],
         "duplicate_chapter_numbers": dup_nums,
+        "unnumbered_heading_collisions": collisions,
         "chapter_char_stats": vol_stats_pr["chapter_char_stats"],
         "volume_stats": vol_stats_pr,
         "first_heading": spans[0].heading_line if spans else None,
@@ -1740,7 +1750,7 @@ class _EpubHtmlToText(HTMLParser):
             self._in_cell = True
             self._cell_buf.clear()
             return
-        if t in {"p", "div", "h1", "h2", "h3", "h4", "li"}:
+        if t in {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "li"}:
             self._flush_buf()
 
     def handle_endtag(self, tag: str) -> None:
@@ -1780,7 +1790,7 @@ class _EpubHtmlToText(HTMLParser):
         if t == "table" and self._in_table:
             self._in_table = False
             return
-        if t in {"p", "div", "h1", "h2", "h3", "h4", "li"}:
+        if t in {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "li"}:
             self._flush_buf()
 
     def handle_data(self, data: str) -> None:
@@ -3304,7 +3314,7 @@ def cmd_slice_window(workspace,args):
         return write_window(review.verify_slice(src,target,wanted[0],cm.parse_chapter_selection(args.lines)),wanted)
     if args.mode=="w4-native":
         order = [n for n in target if n in set(wanted)]
-        pack = dict(guidance='Read each numbered part through its final line, in order. Resume any cutoff. Report the last part and line read continuously and any gaps. Flag fluency, repetition, address, gender or logic with chapter and quote. Never edit glossary or invent IP names.',
+        pack = dict(guidance='You may open parts together. Read the target in order through the last line. Resume any cutoff. Report the last part and line read continuously and any gaps. Flag fluency, repetition, address, gender or logic with chapter and quote. Never edit glossary or invent IP names.',
                     chapters={n:dict(target=target[n].raw_bytes.decode(),target_line=target[n].start_line) for n in order})
         return write_window(pack,order)
     master = _authority(nd)
@@ -3745,6 +3755,7 @@ def cmd_reduce_staging(workspace,args):
     if emit and args.stage!="w2":
         raise cm.UNTWError(cm.EXIT_USAGE,"W2_ONLY","Research packs require --stage w2")
     research = {}
+    lookup_rows = set()
     qa_identity = {}
     for filename in args.inputs:
         file = cm.check_input_path(filename, workspace, novel_id=args.novel)
@@ -3770,12 +3781,15 @@ def cmd_reduce_staging(workspace,args):
                         unresolved.append(dict(file=file.name, pack=pack_id, qa_id=qa_id,
                                                qa_identity_conflict=[prev_sig, sig]))
                 key = (src_name, *(str(term.get(k) or row.get(k) or "") for k in ("canonical_id","meaning","sense_id","edition_id","scope","condition","context_condition","question")))
-                if key[0] and (not value or row.get("needs_research") or term.get("needs_research")):
+                lookup = row.get("needs_research") or term.get("needs_research")
+                if key[0] and (not value or lookup):
                     group = research.setdefault((key[1] or key[0],*key[2:8]),[])
                     pos = rows.index(row)+1 if row in rows else len(rows)+1
+                    if lookup:
+                        lookup_rows.add(pos)
                     if pos not in group:
                         group.append(pos)
-                if not value or row.get("needs_research") or term.get("needs_research") or row.get("op") not in ("new_term","adjust_master","watchlist","add","upsert","update","delete") or not key[0]:
+                if not value or lookup or row.get("op") not in ("new_term","adjust_master","watchlist","add","upsert","update","delete") or not key[0]:
                     unresolved.append(dict(file=file.name,unknown=row))
                 else:
                     from core.workflow.helpers.terms import interval
@@ -3850,7 +3864,8 @@ def cmd_reduce_staging(workspace,args):
             if cur_rows:
                 chunks_for_root.append((cur_rows, cur_b))
             for part_no, (part_rows, part_b) in enumerate(chunks_for_root, 1):
-                entry = dict(root=k, rows=part_rows, bytes=part_b)
+                entry = dict(root=k, rows=part_rows, bytes=part_b,
+                             needs_research_rows=[i for i in part_rows if i in lookup_rows])
                 if len(chunks_for_root) > 1:
                     entry.update(part=part_no, parts=len(chunks_for_root))
                 qa_ids = sorted({str(rows[i-1].get("qa_id") or rows[i-1].get("term", rows[i-1]).get("qa_id") or "").strip()
@@ -4369,13 +4384,17 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
             sp.add_argument("--output",required=True)
             sp.add_argument("--newterms")
 
-    for name in ("begin-w4", "build-review-pkg", "accept-w4"):
+    for name in ("begin-w4", "build-review-pkg", "render-report", "accept-w4"):
         sp = sub.add_parser(name)
         sp.add_argument("--novel", required=True)
         sp.add_argument("--batch", required=True)
         if name == "begin-w4":
             sp.add_argument("--reopen", action="store_true")
             sp.add_argument("--chapters")
+        elif name == "render-report":
+            sp.add_argument("--json",action="store_true",default=argparse.SUPPRESS)
+            sp.add_argument("--report-notes",help="JSON for final human report only. Omit both options to list keys.")
+            sp.add_argument("--out-dir",help="Fresh folder in staging, outside review packets")
         elif name == "build-review-pkg":
             sp.add_argument("--delta-from",help="Latest complete Full or Delta candidate SHA (not partial/debug)")
             sp.add_argument("--debug-json",action="store_true",help="Also export independent.json")
@@ -4396,7 +4415,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
         "start":cmd_start,"close":cmd_close,"resume":cmd_resume,"recover":cmd_recover,
         "w3-next":cmd_w3_next,"w3-record":cmd_w3_record,
         "slice-window":cmd_slice_window,"reduce-staging":cmd_reduce_staging,"migrate-novel":cmd_migrate_novel,
-        "begin-w4":review.run,"build-review-pkg":review.run,"accept-w4":review.run
+        "begin-w4":review.run,"build-review-pkg":review.run,"render-report":review.run,"accept-w4":review.run
     }
     def _run_cmd():
         if args.subcmd in common:

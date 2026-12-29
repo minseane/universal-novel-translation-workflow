@@ -201,6 +201,14 @@ class TestKnowledge210UNTW(unittest.TestCase):
             m = samples[i]
             self.assertEqual(text.splitlines()[m["start_line"]-1:m["end_line"]][1:],seq[i-1])
 
+    def test_patch_projection_counts(self):
+        for field in ("patch_signals","warnings"):
+            row={field:["a","b","c","d","x"*40000],"before_diff":{"a":{},"b":{}}}
+            view=json.loads(gp.patch_json(row))
+            self.assertEqual(view[field],["a","b","c"])
+            self.assertEqual(view["omitted"],{field:2,"before_diff":2})
+            self.assertEqual(json.loads(gp.patch_json(row,True)),row)
+
     def test_patch_limits(self):
         import os
         def size(row):
@@ -352,8 +360,27 @@ class TestKnowledge210UNTW(unittest.TestCase):
         root = REPO_ROOT/"core/workflow"
         groups = [[REPO_ROOT/"AGENTS.md"],(root/"stages").glob("*.md"),
                   (root/"subagents").glob("*.md"),[root/"helpers/CLI_INTERFACE.md"]]
-        for paths, limit in zip(groups,(14194,89851,35540,33250)):
+        for paths, limit in zip(groups,(14839,93650,36702,34804)):
             self.assertLessEqual(sum(len(p.read_text("utf8").encode()) for p in paths),limit)
+
+    def test_probe_unnumbered_collision(self):
+        nd = _init_v2_novel(self.ws,"InterludeBook")
+        profile = nd / "NOVEL_PROFILE.json"
+        cfg = json.loads(profile.read_text(encoding="utf8"))
+        cfg["chapter_heading_regex"] = r"^(?:第\d+章.*|Interlude)$"
+        profile.write_text(json.dumps(cfg),encoding="utf8")
+        src = nd/"SOURCE/ORIGINAL/raw.txt"
+        src.parent.mkdir(parents=True,exist_ok=True)
+        for middle, count in [("Interlude",1),("第2章 Duplicate",0)]:
+            body = f"第1章 Opening\nA\n{middle}\nB\n第2章 Next\nC\n".encode()
+            src.write_bytes(body)
+            _, data, _ = batch._dispatch(["--workspace",str(self.ws),"--json","probe-source",
+                                          "--source",str(src),"--novel",nd.name])
+            collisions = data["unnumbered_heading_collisions"]
+            self.assertEqual(len(collisions),count)
+            if count:
+                self.assertEqual(collisions[0],dict(line=3,chapter=2,heading=middle,next_line=5))
+            self.assertEqual(src.read_bytes(),body)
 
     def test_probe_source_summary_and_full_with_boundaries_and_transitions(self):
         nd = _init_v2_novel(self.ws, "ProbeBook", eol="CRLF", trailing_eol=True, blank_policy="compact")
@@ -826,7 +853,9 @@ class TestKnowledge210UNTW(unittest.TestCase):
             _, v_res, _ = integrity._dispatch([
                 "--workspace", str(self.ws), "--json", "verify-w2-delivery", "--novel", "W2Book", "--batch", "C1_3",
             ])
-            self.assertEqual(v_res["status"], "OK")
+            self.assertEqual(v_res["status"], "OK_WITH_WARNINGS")
+            self.assertGreater(v_res["warning_count"],0)
+            self.assertEqual(v_res["stage"],"W3")
             self.assertIn("T_BRANCH",v_res["w2_verified"]["legacy_verify_ids"])
             self.assertEqual(spy_w2.call_count, 1)
 
@@ -865,6 +894,10 @@ class TestKnowledge210UNTW(unittest.TestCase):
         big_rows.append({"qa_id": "Q001", "op": "new_term", "source": "冲突词", "needs_research": True})
         big_rows.extend({"qa_id": q, "source": "龙石", "op": "new_term", "needs_research": True,
                          "context": "文" * 6000} for q in ("Q058", "Q111"))
+        big_rows.extend([dict(source="霜桥",op="new_term",target="Bridge",needs_research=True),
+                         dict(source="月台",op="new_term"),dict(source="石塔",op="new_term",target="Tower"),
+                         dict(source="双月",op="new_term",sense_id="a"),
+                         dict(op="new_term",term=dict(source="双月",sense_id="b",needs_research=True))])
         in_p = _write_jsonl(st / "raw_2a.jsonl", big_rows)
         out_p = st / "reduced_2a.jsonl"
         _, red, _ = batch._dispatch([
@@ -875,9 +908,64 @@ class TestKnowledge210UNTW(unittest.TestCase):
         self.assertTrue(any("qa_identity_conflict" in x for x in red["resolve_first"]))
         parts = [g for pack in red["research_packs"] for g in pack if g["root"] == "龙石"]
         self.assertEqual([g["qa_ids"] for g in parts], [["Q058"], ["Q111"]])
+        roots = {g["root"] for pack in red["research_packs"] for g in pack}
+        self.assertTrue({"霜桥","月台"} <= roots)
+        groups={g["root"]:g for pack in red["research_packs"] for g in pack}
+        self.assertEqual(groups["霜桥"]["needs_research_rows"],groups["霜桥"]["rows"])
+        self.assertEqual(groups["月台"]["needs_research_rows"],[])
+        self.assertEqual(len(groups["双月"]["rows"]),2)
+        self.assertEqual(groups["双月"]["needs_research_rows"],groups["双月"]["rows"][1:])
+        self.assertNotIn("石塔",roots)
         first_group = red["research_packs"][0][0]
         self.assertTrue(any(lk["canonical_id"] == "T_CLEAN" for lk in first_group.get("related_locked", [])))
 
+class TestDelivery217(unittest.TestCase):
+    def test_patch_invocation_matrix(self):
+        from contextlib import nullcontext,redirect_stdout,redirect_stderr
+        from unittest.mock import patch
+        from io import StringIO
+        payload=dict(written=True,preview=["雪"*700000])
+        for cmd in ("term","relation","apply-reader","bulk-replace"):
+            for flag in ([],["--json"]):
+                for full in ([],["--full-output"]):
+                    handler={"term":"cmd_term","relation":"cmd_relation"}.get(cmd,"cmd_apply_reader")
+                    with self.subTest(cmd=cmd,flags=flag+full),patch.object(gp.cm,"resolve_workspace",return_value=Path(".")), \
+                         patch.object(gp.cm,"helper_lease",return_value=nullcontext()),patch.object(gp,handler,return_value=payload) as call,redirect_stdout(StringIO()) as buf:
+                        self.assertEqual(gp.main([cmd,"--novel","demo",*flag,*full]),0)
+                        call.assert_called_once()
+                        self.assertEqual("preview" in json.loads(buf.getvalue()),bool(full))
+                        self.assertEqual(len(buf.getvalue().encode())>32768,bool(full))
+                        call.side_effect = ValueError("invalid input")
+                        buf.seek(0)
+                        buf.truncate()
+                        with redirect_stderr(StringIO()) as err:
+                            self.assertEqual(gp.main([cmd,"--novel","demo",*flag,*full]),gp.cm.EXIT_USAGE)
+                        if flag:
+                            self.assertEqual(err.getvalue(),"")
+                            self.assertEqual(json.loads(buf.getvalue())["code"],"INVALID_INPUT")
+                        else:
+                            self.assertIn("INVALID_INPUT",err.getvalue())
+                        self.assertEqual(json.loads(buf.getvalue())["status"] if flag else buf.getvalue(),
+                                         "ERROR" if flag else "")
+    def test_delivery_warnings(self):
+        english="the name of this city is used here when people speak softly"
+        self.assertTrue(integrity._english_note(english))
+        for note in [english.rsplit(" ",1)[0],english+" một",'"'+english+'"',"https://a.co/name "+"the of "*8,"IP"]:
+            self.assertFalse(integrity._english_note(note))
+        t=dict(source="雪",target="Snow",canonical_id="A",category="entity.place",remark=english,usage_note=english)
+        def check(other,vi=True):
+            rows=[t,dict(t,canonical_id="B",**other)]
+            return integrity._w2_warnings(rows,rows,[{"from":dict(ids=["A"]),"to":{}}],{1:"雪"},None,vi)
+        for key in ("duplicate_note","english_note","target_case","check_cast_endpoint"):
+            self.assertIn((key,"A"),check(dict(target="snow")))
+        self.assertNotIn(("english_note","A"),check({},False))
+        for other in [dict(target="Snów"),dict(target="snow",senses=[dict(meaning="Other")])]:
+            self.assertNotIn(("target_case","A"),check(other))
+        arc = dict(target="snow",scope="arc",uses=[dict(from_chapter=2,target="snow")])
+        self.assertNotIn(("target_case","A"),check(arc))
+        self.assertEqual(gp._before_fields({},dict(a=1),dict(a=None)),dict(a=dict(value=None)))
+        self.assertEqual(gp._before_fields(t,dict(t)),{})
+        self.assertEqual(gp._before_fields(dict(a=None,b=False),dict(a=1,b=False,c=None)),dict(a=dict(value=None),c=dict(absent=True)))
 
 if __name__ == "__main__":
     unittest.main()

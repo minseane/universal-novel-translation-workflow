@@ -29,6 +29,7 @@ Modern game/system novels weave **distinct text channels** inside the same chapt
 
 ## 3. Pacing, Comedy, Honorifics & Dual-Layer Devices
 
+- Check unfamiliar fandom references at W2 and follow the agreed tone. If a rule bars players and a player sends a pet, keep the exact restriction and the straight-faced reply. Keep a genuine notice factual.
 - **`[DEFAULT]` Light-Novel / Mobile Webnovel Rhythm:** Respect short 1-line comedic beats, rapid-fire banter (`ボケ/ツッコミ`), and solo cliffhanger lines (`[Level Up!]`, `He died.`). Do NOT fuse crisp dialogue exchanges into heavy literary blocks!
 - **Layered readings and wordplay.** A skill’s visible name may contradict its spoken name. Check the source guide, frozen rendering policy and cultural allusions before resolving a joke or hidden clue.
 - **`[STYLE_OPTION]` Honorific Policy:** Lock `retain_suffix` (`-san/-senpai/-nim`) vs `localize` vs `adaptive_hybrid` once at `NEW` and enforce 100% across all chapters.

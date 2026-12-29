@@ -498,7 +498,7 @@ def _build_epub3_bytes(
             ch_asides: list[tuple[int, str]] = []
             fn_cursor = 1
             in_quote = False
-            for ln in eff_body.splitlines()[1:]:
+            for ln in c.trim_orphan_scene("\n".join(eff_body.splitlines()[1:])).splitlines():
                 s = ln.strip()
                 quote = bool(re.match(r"^>(?:\s|$)",s))
                 if quote != in_quote:
@@ -724,7 +724,7 @@ def verify_epub3_export_gate(
                 if expected_note_mode == "strip":
                     norm_body = inline_notes.render_notes_for_text(norm_body,mode="strip")[0]
                 want_paras_raw, want_quotes = [], []
-                for ln in norm_body.splitlines()[1:]:
+                for ln in c.trim_orphan_scene("\n".join(norm_body.splitlines()[1:])).splitlines():
                     s = ln.strip()
                     quoted = bool(re.match(r"^>(?:\s|$)",s))
                     if quoted:
@@ -1400,7 +1400,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                         header_line = _safe_format_template(hdr_no_title_tpl, {"chapter": ch, "title": ""}, frozenset({"chapter", "title"}), label="chapter_header_no_title_template")
                     prose = "\n".join(body.splitlines()[1:])
                     if header_line.lstrip().startswith("***"):
-                        prose = c.format_hako_body(prose)
+                        prose = c.format_hako_body(c.trim_orphan_scene(prose))
                     body_lines = [sb_repl if SCENE_BREAK_RE.match(ln) else ln.strip() for ln in prose.splitlines() if ln.strip()]
                     rendered = header_line + p_sep + p_sep.join(body_lines) + "\n"
                     rendered_list.append((ch, header_line, rendered, pub_note_counts[ch]))

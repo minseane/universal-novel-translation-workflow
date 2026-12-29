@@ -269,6 +269,53 @@ class TestMirrorStop(unittest.TestCase):
                     fetcher=lambda url,t: calls.append(url) or (status,body))
             self.assertEqual(len(calls),1)
 
+class TestAdaptiveReads(unittest.TestCase):
+    def test_get_limit_and_retry(self):
+        from core.workflow.crawlers import hako as h
+        from urllib.error import HTTPError
+        from unittest.mock import Mock,patch
+        from email.utils import formatdate
+        url="https://docln.sbs/truyen/11-test"
+        limits={}
+        def get(*responses,fail=False):
+            fetch=Mock(side_effect=responses)
+            def read():
+                return h.fetch_html_with_mirror_failover(url,fetcher=fetch,limits=limits)
+            if fail:
+                with self.assertRaises(h.HakoCrawlError):
+                    read()
+            else:
+                self.assertEqual(read(),(url,"ok"))
+            self.assertEqual(fetch.call_count,len(responses))
+            self.assertTrue(all(call.args[0]==url for call in fetch.call_args_list))
+        with patch.object(h.time,"sleep") as sleep,patch.object(h.time,"time",return_value=1000000):
+            for quota,slow in [(None,False),("6",False),("5",True)]:
+                get((200,"ok",{"X-RateLimit-Remaining":quota}))
+                self.assertEqual(h._chapter_delay("adaptive",limits)>2,slow)
+            for kind in ["slow","normal"]:
+                self.assertEqual(h._chapter_delay(kind,limits)>2,kind=="slow")
+            get((200,"ok",{"x-ratelimit-remaining":"0"}))
+            with self.assertRaises(h.HakoCrawlError):
+                h._chapter_delay("adaptive",limits)
+            get((200,"ok",{"x-ratelimit-remaining":"0","x-ratelimit-reset":"²"}))
+            with self.assertRaises(h.HakoCrawlError):
+                h._chapter_delay("adaptive",limits)
+            get((200,"ok",{"x-ratelimit-remaining":"0","Retry-After":"10"}))
+            self.assertEqual(h._chapter_delay("adaptive",limits),10)
+            for bad in ["121","?","-1",""]:
+                get((429,"",{"Retry-After":bad}),fail=True)
+            get((403,"blocked"),fail=True)
+            get((200,'<form action="/login">'),fail=True)
+            sleep.assert_not_called()
+            retry=(429,"",{"Retry-After":"120"})
+            get(retry,(200,"ok"))
+            sleep.assert_called_once_with(120)
+            self.assertGreater(h._chapter_delay("adaptive",limits),2)
+            get(HTTPError(url,429,"wait",{"Retry-After":formatdate(1000007,usegmt=True)},None),(200,"ok"))
+            sleep.assert_called_with(7)
+            get(retry,retry,fail=True)
+            get((200,"ok"))
+            self.assertLess(h._chapter_delay("adaptive",limits),2)
 
 if __name__ == "__main__":
     unittest.main()
