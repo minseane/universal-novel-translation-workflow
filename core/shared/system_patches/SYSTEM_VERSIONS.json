@@ -308,8 +308,8 @@
       "bytes": 34
     },
     "core/workflow/publishers/hako.py": {
-      "sha256": "aaa283620f6c4ca910d5e9bcdc937b179db626c515ae3cb25f6e68f64ad8a41a",
-      "bytes": 100110
+      "sha256": "c6fc46b6dd76e6b94413cb372e3df41617fd8b80a1817ba33259d809a56aeadc",
+      "bytes": 99934
     },
     "core/workflow/schemas/BATCH_STATE.schema.json": {
       "sha256": "ab7cdc3aabc6062b41219f4ca205ac7e89c47123804763d262fb164705f971ad",
@@ -484,8 +484,8 @@
       "bytes": 18454
     },
     "core/workflow/tests/test_hako_delta.py": {
-      "sha256": "b05c5a5731816bab67712b1354505be894e6e5de52dd349d660818f1893ad95d",
-      "bytes": 153382
+      "sha256": "f0d5197906ee7ee8e3f2124dabae1902bbedd40ef6eddc7df86f966c509979c5",
+      "bytes": 155172
     },
     "core/workflow/tests/test_helpers_and_locks.py": {
       "sha256": "534e632bf3d4ac147eab61a9a3e14d3664fe92b507e3fdbf88e0fa1d791e0d52",

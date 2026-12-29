@@ -730,12 +730,8 @@ def inventory(page, site, sid, section=None, *, allow_empty=False):
         except ValueError:
             u_port = -1
         same_site = (uri.scheme.lower(), u_host, u_port or (443 if uri.scheme.lower() == "https" else 80)) == site_key
-        if same_site:
-            if uri.path.rstrip("/") == f"/action/book/create/series={sid}" and not uri.query:
-                create_link = True
-            series = re.fullmatch(r"/(ai-dich|truyen|sang-tac)/"+sid+r"(?:-[^/]*)?/?", uri.path)
-            if series:
-                sections.add(series[1])
+        if same_site and uri.path.rstrip("/") == f"/action/book/create/series={sid}" and not uri.query:
+            create_link = True
         if allow_empty and not by_book:
             # A link to another series is not evidence of a chapter in this inventory.
             target = re.fullmatch(r"/(?:ai-dich|truyen|sang-tac)/([1-9]\d*)(?:-[^/]*)?/c[1-9]\d*(?:-[^/]*)?/?", uri.path)

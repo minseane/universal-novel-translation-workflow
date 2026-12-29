@@ -184,7 +184,7 @@ class _FakeHakoServer:
         return self._resp(url, "ok", status=302, headers={"location": f"{self.site}/action/series/{self.series_id}/manage"})
 
     def _render_manage(self) -> str:
-        parts = ["<html><body>"]
+        parts = ["<html><body>", f'<a href="/truyen/{self.series_id}-{SERIES_SLUG}">Series</a>']
         if self.pagination:
             parts.append('<a rel="next" href="?page=2">Next</a>')
         if self.include_other_series_link:
@@ -2629,8 +2629,13 @@ class TestVerifiedInventory(_HakoDeltaTestBase):
         result,_=self.run_cmd(["map",*scope],srv)
         self.assertIsNone(result["section"])
         self.assertFalse(self.read_ledger()["section"])
-        with self.assertRaises(hako_pub.HakoPublishError):
-            hako_pub.inventory(link+f'<a href="/ai-dich/{SERIES_ID}-test">Here</a>',SITE,SERIES_ID,"truyen",allow_empty=True)
+        self.assertEqual(
+            hako_pub.inventory(link+f'<a href="/truyen/{SERIES_ID}-test">Series</a>',SITE,SERIES_ID,"ai-dich",allow_empty=True)["section"],
+            "ai-dich",
+        )
+        self.assertIsNone(
+            hako_pub.inventory(link+f'<a href="/truyen/{SERIES_ID}-test">Series</a>',SITE,SERIES_ID,None,allow_empty=True)["section"]
+        )
         self.run_cmd(["admin","create-book","--title","First",*scope],srv)
         book,=srv.books
         self.run_cmd(["admin","delete-book","--book",book,"--title","First",*scope,"--series",f"{SITE}/truyen/{SERIES_ID}-test"],srv)
@@ -2647,6 +2652,34 @@ class TestVerifiedInventory(_HakoDeltaTestBase):
         ledger["pending_admin"]=dict(op="create-book",prior=["4"])
         with self.assertRaises(hako_pub.HakoPublishError):
             hako_pub._recheck_admin(None,SITE,dict(books=["1"]),ledger)
+
+    def test_manage_header_truyen_link_with_ai_dich_chapters(self):
+        for count in (100, 502):
+            with self.subTest(count=count):
+                srv = _FakeHakoServer(section="ai-dich")
+                srv.books = {"101": "Tap 1"}
+                srv.book_order = ["101"]
+                srv.chapters.clear()
+                srv.chapter_order = {"101": []}
+                srv.notes.clear()
+                for idx in range(1, count + 1):
+                    srv.seed_chapter("101", f"Chương {idx}: Test", f"<p>Body {idx}</p>", cid=str(10000 + idx))
+                nid = f"ai_dich_header_{count}"
+                self.make_novel(nid)
+                res, _ = self.run_cmd(
+                    ["map", "--novel", nid, "--series", f"{SITE}/ai-dich/{SERIES_ID}-{SERIES_SLUG}", "--apply"],
+                    srv,
+                )
+                self.assertEqual(res["section"], "ai-dich")
+                self.assertEqual(len(res["chapters"]["101"]), count)
+                self.assertEqual(self.read_ledger(nid)["section"], "ai-dich")
+                self.assertEqual(len(srv.calls), 1)
+                self.assertEqual(srv.calls[0]["method"], "GET")
+                self.assertEqual(srv.post_count, 0)
+                srv.conflicting_sections = True
+                with self.assertRaises(hako_pub.HakoPublishError) as ctx:
+                    self.run_cmd(["map", "--novel", nid, "--series", f"{SITE}/ai-dich/{SERIES_ID}-{SERIES_SLUG}"], srv)
+                self.assertEqual(ctx.exception.code, "HAKO_SECTION_DRIFT")
 
 if __name__ == "__main__":
     unittest.main()
