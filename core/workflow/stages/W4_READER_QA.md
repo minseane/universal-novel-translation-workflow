@@ -1,6 +1,6 @@
 # Stage `W4` — Bilingual Editing & Accurate Independent QA (`JOB3_REVIEW_ONLY`)
 
-Main and Semantic read both resolved guides in full before review. Main reads current Canon. Enable one separate staging report per Semantic worker. Native receives only target prose and reading instructions. Native and W4 QA always read only and reply directly. Give each Full/Delta peer neutral paths to the role card, guides and Canon to read applicable sections alongside `read_parts`.
+Main and Semantic read both language guides from `batch --json resume` in full. Apply only the matching source subsection in the target guide. Use shared rules for all sources. Main reads current Canon. Enable one separate staging report per Semantic worker. Native receives only target prose and reading instructions. Native and W4 QA always read only and reply directly. Give each Full/Delta peer neutral paths to the role card, guides and Canon to read applicable sections alongside `read_parts`.
 
 Independent QA · [independent-qa-reviewer.md](../subagents/independent-qa-reviewer.md) (`core/workflow/subagents/independent-qa-reviewer.md`, Section `W4`, default **mid-tier High**, 1–3 concurrent peers by load) after semantic, native, and integration passes, before sign-off. Delivery never closes a batch; review W6 before `batch close`.
 
@@ -14,7 +14,7 @@ Independent QA · [independent-qa-reviewer.md](../subagents/independent-qa-revie
 
 ## Reading, Semantic QA (with Absorbed Reader Lens) & Integration
 
-Consult the novel’s frozen 3D presets (`presets/source_languages/<code>/qa_guide.md`, `presets/target_languages/<code>/style_guide.md`, `presets/genres/`) as needed, preserving overrides. Follow target conventions for dialogue/interruptions; choose interjections by speaker/mood; keep deliberate echoes/catchphrases while fixing mechanical repetition. Before broad edits, compare previews with source per scene and prefer whole phrases (“Silver Guard” vs “silver” coin, even in one chapter); bulk-replace only uniform readings, check actual diffs + neighbors + a contrasting unchanged passage (zero old matches proves little).
+Follow target conventions for dialogue/interruptions; choose interjections by speaker/mood; keep deliberate echoes/catchphrases while fixing mechanical repetition. Before broad edits, compare previews with source per scene and prefer whole phrases (“Silver Guard” vs “silver” coin, even in one chapter); bulk-replace only uniform readings, check actual diffs + neighbors + a contrasting unchanged passage (zero old matches proves little). Check the chosen genre as needed. Honor project overrides.
 
 **Zero-Shell** applies to W4 Semantic, Native, and Independent QA (`AGENTS.md` §2). Fresh worker per Semantic or Native packet and per QA peer. Keep Semantic opinions out of Independent inputs.
 

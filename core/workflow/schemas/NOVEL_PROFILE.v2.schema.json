@@ -377,6 +377,7 @@
         "proper_noun_strategy_by_source": {
           "type": "object"
         },
+        "requires_pairwise_pronoun_matrix": {"type": "boolean"},
         "magnitude_false_friends": {
           "type": "object"
         },

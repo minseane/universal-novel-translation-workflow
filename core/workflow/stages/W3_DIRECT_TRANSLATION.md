@@ -1,10 +1,10 @@
 # W3 · Translate the story
 
-Main coordinating only is exempt. The translator reads both resolved language guides in full. Use Canon in `brief_<sha16>.md` once per cluster. Reopen only when missing or changed.
+Main coordinating only is exempt. Pass both language guides from `guide_paths` to the translator to read in full. Use Canon in `brief_<sha16>.md` once per cluster. Reopen only when missing or changed. Apply only the matching source subsection in the target guide. Use shared rules for all sources.
 
 No prose QA; narrow user edits use machine check, reusable rules follow [independent-qa-reviewer.md](../subagents/independent-qa-reviewer.md) (`core/workflow/subagents/independent-qa-reviewer.md`, Section `W6 & Knowledge`).
 
-`python -B untw.py batch w3-next --novel demo --batch C1_2 --chunk-id a --chapters 1`
+`python -B untw.py batch --json w3-next --novel demo --batch C1_2 --chunk-id a --chapters 1`
 
 After W1 and W2, translate the agreed scope in parallel. Preserve meaning, voice, relationships and continuity. Hand immutable `RAW0` to a fresh [W4](W4_READER_QA.md) chat.
 
@@ -26,7 +26,7 @@ After W1 and W2, translate the agreed scope in parallel. Preserve meaning, voice
 New batches neither write nor display `w3_lane`/`w3_adapter`; readiness depends on real source, partial dispatches, merges, and `RAW0`. `w3-chunk-translator` is the **only** worker role — no separate `w3-plan`, no polishing chain, and no self-grading as `W4`.
 
 ### Craft & Self-Check
-- Consult frozen 3D presets (`presets/source_languages/<code>/qa_guide.md`, `presets/target_languages/<code>/style_guide.md`, `presets/genres/`) as needed; preserve overrides. Follow target conventions for dashes, dialogue, and interruptions; compare dialogue quotation marks against source and project conventions; pick interjections by speaker/mood; keep deliberate echoes/catchphrases while fixing mechanical repetition; apply scene-specific speech/gesture grouping, separate speakers, keep shared title stems, image anchors, break dialogue, and approved author-notice scope; avoid formatting marks in plain text.
+- Follow target conventions for dashes, dialogue, and interruptions; compare dialogue quotation marks against source and project conventions; pick interjections by speaker/mood; keep deliberate echoes/catchphrases while fixing mechanical repetition; apply scene-specific speech/gesture grouping, separate speakers, keep shared title stems, image anchors, break dialogue, and approved author-notice scope; avoid formatting marks in plain text. Check the chosen genre as needed. Honor project overrides.
 - **Damaged/OCR source:** Translate naturally when still readable. If genuinely broken, send Main the exact location and flanking sentences outside the translation and never insert editorial/OCR placeholder markers into story prose (keep legitimate game/system `[...]` tags intact); prefer **grounded smooth join -> natural trail-off -> omit only the broken span**.
 - Read lead-in, scene, and relevant lore to track observer, speaker, and knowledge state; separate speech, thought, and narration at re-entry. Preserve subtext, negation, polarity, certainty, irony, pacing, and dialogue/thought boundaries.
 - Re-read in natural target flow and fix issues immediately (lookups and revisiting earlier lines allowed; keep pun explanations outside prose). Before returning, cross-check output against source for completeness, dialogue fidelity, voice, order, and seam flow — fix known defects immediately, check earlier lines for the same root cause, and flag related threads (never push known defects to `W4`). Send Main unresolved passages with **chapter, short locator, and exact issue**.
@@ -45,7 +45,7 @@ New batches neither write nor display `w3_lane`/`w3_adapter`; readiness depends 
 ## 3. Dispatch, Validation, Recording & Scoped Rework
 
 1. **Dispatch (`w3-next`):**
-   `python -B untw.py batch w3-next --novel <id> --batch <id> --chunk-id <id> --chapters <expr> [--lines START END] [--reissue]`
+   `python -B untw.py batch --json w3-next --novel <id> --batch <id> --chunk-id <id> --chapters <expr> [--lines START END] [--reissue]`
    - Previewing splits never overwrites completed work; undelivered chunks resize for language density (`--check-only` previews scope only — verify issued input before translating).
    - Assign a coherent cluster once to one translator working in sequence (writing only new text). Supply `brief` + ordered `read_parts` when present (if empty/unsplit, fall back to `input.md`/pack); open `read_parts` together in order and resume at cutoffs. Split mega-chapters with `--lines START END` (continuations suppress duplicate headings and stay with the **same translator**).
    - Pre-issued inputs cannot pick up new term decisions: split at real dependencies and pass updated choices/seams first. Use `--same-worker-prev ID` ONLY for contiguous preassigned chunks in the same live session, worker, and brief; after a switch, lost context, or interruption, use `--reissue` without it and recheck the seam.

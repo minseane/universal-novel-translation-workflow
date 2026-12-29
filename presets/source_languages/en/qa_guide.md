@@ -44,6 +44,7 @@
 3. **Narrative Tense & Free Indirect Discourse:**
    - English distinguishes **Past Simple** (standard narration), **Past Perfect** (`had done` — flashbacks), **Present Simple** (YA / thriller immediate narration), and **Free Indirect Discourse** (character's unspoken thoughts blended seamlessly into 3rd-person past tense without quotes: *"He stared at the locked door. Great. Just his luck."*).
    - `[HARD]` Preserve the boundary between narrator facts and character free indirect thoughts — do NOT flatten sarcastic internal beats into neutral narrator statements!
+   - Trace the focus of only. Read would for habit, condition or future in the past. With needn't have done the action happened. With didn't need to check the scene before inferring that. For unresolved W2B usage consult Cambridge or Merriam-Webster and the original publisher for IP spellings.
 
 ---
 
@@ -116,7 +117,7 @@ Grounded in WMT23/WMT24 literary studies, ANLP 2026 (`EN->JA`), and EAMT 2023 (`
 
 - **3D Interactions (`en × Target × Genre`):**
   - *`en -> zh / ja / ko / vi / th`:* Break deeply nested English relative clauses (`who/which/that`) into flowing paratactic clauses; avoid stacked `的` (`zh`), `の` (`ja`), `của / mà` (`vi`); map `I/you` onto full target pronoun matrices.
-  - *`en -> es / pt / fr / de / it / ru / ar / hi`:* Enforce mandatory grammatical gender agreement on adjectives/past participles (`ru`, `ar`, `hi`, `es`, `fr`, `pt`, `it`) from `Cast Gender Block`, plus target dialogue typography (`—` raya/travessão, `«\u00A0...\u00A0»` NBSP, `„...“` German quotes).
+  - *`en -> es / pt / fr / de / it / ru / ar / hi`:* Enforce mandatory grammatical gender agreement on adjectives/past participles (`ru`, `ar`, `hi`, `es`, `fr`, `pt`, `it`) using confirmed cast cues where applicable, plus target dialogue typography (`—` raya/travessão, `«\u00A0...\u00A0»` NBSP, `„...“` German quotes).
   - *Genre pivot:* **LitRPG/Progression Fantasy** prioritizes exact stat-table integrity and crisp skill-name consistency; **Literary/Mystery** prioritizes free indirect discourse, ambiguity, and dry understatement.
 - **W2–W4 Shift-Left Checklist:**
   - [ ] `0` CP1252 mojibake (`â€™`), `0` RoyalRoad anti-scraper injection banners, `0` Patreon/Next-Chapter navigation footers.

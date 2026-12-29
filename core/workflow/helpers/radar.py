@@ -29,7 +29,7 @@ UNUSUAL_WS_NO_NBSP_RE = re.compile(r"(?:[\u3000\u2003\u00a0\u200b\u200c\u200d\uf
 UNUSUAL_WS_ALLOW_NBSP_RE = re.compile(r"(?:[\u3000\u2003\u200b\u200c\u200d\ufeff]|  +)")
 EMPTY_PARENS_RE = re.compile(r"(?:(?<!\w)\(\s*\)|（\s*）|(?<!\w)\[\s*\])")
 EM_DASH_NESTED_RE = re.compile(r"—[^—\n]{2,120}—")
-EM_DASH_GLUED_RE = re.compile(r"[^\s—]—[^\s—]")
+EM_DASH_GLUED_RE = re.compile(r"[^\s—]—[^\s—”\"’'」』】\])]")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 MARKUP_RE = re.compile(r"(?:<[^>]+>|\[[^\]\n]{1,120}\])")
 HAN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]+")
@@ -46,10 +46,35 @@ MID_SENTENCE_PREFIX_EN_RE = re.compile(
 )
 
 # Count-aware & clause-aligned CJK/Korean magnitude patterns
-_SUB_BILLION_YI_RE = re.compile(r"(?<![0-9一二两兩三四五六七八九十百千万萬零〇])[1-9一二两兩三四五六七八九数數几幾]\s*[亿億억]")
-_TEN_PLUS_YI_RE = re.compile(r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[一二两兩三四五六七八九]?[十拾百佰千仟万萬][0-9一二两兩三四五六七八九零〇十百千万萬点點.]*)\s*[亿億억]")
-_SMALL_WAN_RE = re.compile(r"(?<![0-9一二两兩三四五六七八九十百千零〇])[1-9一二两兩三四五六七八九数數几幾]\s*[万萬만]")
-_BIG_WAN_RE = re.compile(r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[一二两兩三四五六七八九]?[十拾百佰千仟][0-9一二两兩三四五六七八九零〇十百千点點.]*)\s*[万萬만]")
+_SUB_BILLION_YI_RE = re.compile(
+    r"(?<![0-9一二两兩三四五六七八九十百千万萬零〇.])(?:[1-9](?:\.\d+)?|[一二两兩三四五六七八九数數几幾])\s*[亿億억]"
+    r"|(?<![가-힣0-9])(?:[일삼사오육칠팔구]\s*|이)억(?![가-힣])")
+_TEN_PLUS_YI_RE = re.compile(
+    r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[一二两兩三四五六七八九]?[十拾百佰千仟万萬][0-9一二两兩三四五六七八九零〇十百千万萬点點.]*)\s*[亿億억]"
+    r"|(?<![가-힣0-9])[일이삼사오육칠팔구]?[십백천만][일이삼사오육칠팔구십백천만]*\s*억(?![가-힣])")
+_SMALL_WAN_RE = re.compile(
+    r"(?<![0-9.一二两兩三四五六七八九十百千零〇])(?:[1-9](?:\.\d+)?|[一二两兩三四五六七八九数數几幾])\s*[万萬만]"
+    # Hangul 만 can mean "only". Require a counter, allowing attached particles (삼만 원을).
+    r"|(?<![가-힣0-9])[일이삼사오육칠팔구]\s*만(?=\s*(?:원|명|년|개|배|번|층|리|보|석|냥|톤|달러|엔|위안|킬로|미터|권|장|회|점|마리|여|쯤|이상|이하|정도|가량|군대|대군|병사|척|자)"
+    r"(?:[은는이가을를의에과와도]|으로|에서|이다)?(?![가-힣]))")
+_BIG_WAN_RE = re.compile(
+    r"(?!(?<![0-9一二两兩三四五六七八九])千[万萬][别別不莫要可])"
+    r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[一二两兩三四五六七八九]?[十拾百佰千仟][0-9一二两兩三四五六七八九零〇十百千点點.]*)\s*[万萬만]"
+    r"|(?<![가-힣0-9])[일이삼사오육칠팔구]?[십백천][일이삼사오육칠팔구십백천]*\s*만(?![가-힣])")
+_VI_TY_RE = re.compile(
+    r"(?<!\w)(?<!\d[.,])(?!(?:0[.,]\d+)\b)(?:\d+(?:[.,]\d+)*|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|chục|trăm|vài|mấy|hơn|gần|nửa)"
+    r"[ \t]*t[ỷỉ]\b(?![ \t]+(?:lệ|số|trọng|suất|phú|mỉ|thí|dụ|như|muội|đệ)\b)"
+)
+# Consume larger quantities too, so neither "200 nghìn" nor "hai mươi vạn"
+# can stand in for a second amount in the 10,000–99,999 range.
+_VI_ONES = r"(?:mốt|một|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín)"
+_VI_THOUSANDS = re.compile(
+    r"(?<![\w.,])(?:"
+    r"(?P<plain>[1-9]\d[.,]?\d{3})(?!\d|[.,]\d)|"
+    r"(?:(?P<small>[1-9](?:[.,]\d+)?|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín)|"
+    rf"(?P<tenk>[1-9]\d(?:[.,]\d+)?|(?:mười|mươi)(?:\s+{_VI_ONES})?)|"
+    rf"\d{{3,}}(?:[.,]\d+)?|trăm(?:\s+(?:linh|lẻ|mười|mươi|{_VI_ONES})){{0,3}})"
+    r"\s*(?P<unit>nghìn|ngàn|vạn)\b|(?P<bare>vạn)\b)")
 _CLAUSE_SPLIT_RE = re.compile(r"[，,；;。\n]+")
 
 _CASELESS_SCRIPTS = frozenset({"cjk_han", "japanese", "hangul", "thai", "arabic", "devanagari"})
@@ -59,14 +84,14 @@ _SENTENCE_BOUNDARY_RE = re.compile(
 )
 
 _LEGACY_MAGNITUDE_FALLBACK: dict[str, list[str]] = {
-    "yi_false_friends": ["tỷ", "tỉ", "ty", "billion", "billions"],
+    "yi_false_friends": ["tỷ", "tỉ", "billion", "billions"],
     "yi_valid_multipliers": ["trăm triệu", "hundred million"],
     "wan_false_friends": ["million", "millions", "triệu"],
     "wan_valid_multipliers": ["vạn", "mười nghìn", "ten thousand", "thousand"],
 }
 
 
-from core.workflow.helpers.terms import project, scoped_notes
+from core.workflow.helpers.terms import project, scoped_notes, magnitude_config
 
 def _normalized_unicode_char_count(text: str) -> int:
     nfc = unicodedata.normalize("NFC", text)
@@ -110,12 +135,16 @@ def _count_terms(low_text: str, terms: list[str], word_spaced: bool) -> int:
     return len(rx.findall(low_text))
 
 
-def _check_yi_pair(src_span: str, dst_low: str, yi_ff: list[str], word_spaced: bool) -> bool:
+def _check_yi_pair(src_span: str, dst_low: str, yi_ff: list[str], word_spaced: bool, vi=False) -> bool:
     src_sub = len(_SUB_BILLION_YI_RE.findall(src_span))
     if src_sub <= 0:
         return False
     src_ten_plus = len(_TEN_PLUS_YI_RE.findall(src_span))
-    dst_ff = _count_terms(dst_low, yi_ff, word_spaced)
+    if vi:
+        dst_ff = len(_VI_TY_RE.findall(dst_low)) + _count_terms(
+            dst_low, [f for f in yi_ff if f not in {"tỷ", "tỉ", "ty"}], word_spaced)
+    else:
+        dst_ff = _count_terms(dst_low, yi_ff, word_spaced)
     return dst_ff > src_ten_plus
 
 
@@ -331,14 +360,21 @@ def scan_chapter_pair(
                 elif dst_base == "en":
                     pref_re = MID_SENTENCE_PREFIX_EN_RE
             if pref_re is not None:
+                labels = {label for term in master_terms if term.get("decision_status") != "deprecated"
+                          for label in current_labels(term) if label} if dst_base == "vi" else set()
                 for ln in dst_body.splitlines():
                     s = ln.strip()
-                    if not s:
-                        continue
-                    m_pref = pref_re.search(s)
-                    if m_pref:
-                        _add("mid_sentence_prefix_capitalization", "warning", f"Check mid-sentence capitalized generic prefix: {m_pref.group(0)!r}", s)
+                    for match in pref_re.finditer(s):
+                        if any(len(name) >= len(match[0]) and s.startswith(name, match.start())
+                               and not s[match.start()+len(name):match.start()+len(name)+1].isalnum()
+                               for name in labels):
+                            continue
+                        _add("mid_sentence_prefix_capitalization", "warning",
+                             f"Check mid-sentence capitalized generic prefix: {match[0]!r}", s)
                         break
+                    else:
+                        continue
+                    break
 
     # Use the same paragraph alignment for magnitude and stale terms.
 
@@ -374,7 +410,7 @@ def scan_chapter_pair(
 
     # 7. Count-Aware & Clause-Aligned CJK/KO Magnitude Mismatch (亿/億/억 & 万/萬/만 across all 16 targets)
     if src_base in {"zh", "ja", "ko"} or any(ch in src_body for ch in ("亿", "億", "억", "万", "萬", "만")):
-        mag_cfg = eff.get("target_magnitude_false_friends")
+        mag_cfg = magnitude_config(eff, dst_base)
         if not isinstance(mag_cfg, dict):
             mag_cfg = _LEGACY_MAGNITUDE_FALLBACK if dst_base in {"en", "vi"} else {}
         yi_ff = list(mag_cfg.get("yi_false_friends", []) or [])
@@ -386,13 +422,13 @@ def scan_chapter_pair(
         for seg_src, seg_dst in mag_pairs:
             seg_dst_low = _fold_for_lang(seg_dst, dst_lang)
             if not yi_flagged and yi_ff:
-                yi_hit = _check_yi_pair(seg_src, seg_dst_low, yi_ff, word_spaced)
+                yi_hit = _check_yi_pair(seg_src, seg_dst_low, yi_ff, word_spaced, dst_base == "vi")
                 if not yi_hit:
                     src_clauses = [cl.strip() for cl in _CLAUSE_SPLIT_RE.split(seg_src) if cl.strip()]
                     dst_clauses = [cl.strip() for cl in _CLAUSE_SPLIT_RE.split(seg_dst_low) if cl.strip()]
                     if len(src_clauses) == len(dst_clauses) and len(src_clauses) > 1:
                         for sc, dc in zip(src_clauses, dst_clauses):
-                            if _check_yi_pair(sc, dc, yi_ff, word_spaced):
+                            if _check_yi_pair(sc, dc, yi_ff, word_spaced, dst_base == "vi"):
                                 yi_hit = True
                                 break
                 if yi_hit:
@@ -409,11 +445,22 @@ def scan_chapter_pair(
                     src_big_wan = len(_BIG_WAN_RE.findall(seg_src))
                     dst_wan_ff = _count_terms(seg_dst_low, wan_ff, word_spaced)
                     dst_wan_ok = _count_terms(seg_dst_low, wan_ok, word_spaced)
-                    if dst_wan_ff > src_big_wan and dst_wan_ok < src_small_wan:
+                    wrong_thousands = 0
+                    if dst_base == "vi":
+                        dst_wan_ok = 0
+                        for m in _VI_THOUSANDS.finditer(seg_dst_low):
+                            if m["plain"] or m["bare"]:
+                                dst_wan_ok += 1
+                            elif m["unit"] == "vạn":
+                                dst_wan_ok += bool(m["small"])
+                            else:
+                                wrong_thousands += bool(m["small"])
+                                dst_wan_ok += bool(m["tenk"])
+                    if (wrong_thousands or dst_wan_ff > src_big_wan) and dst_wan_ok < src_small_wan:
                         _add(
                             "cjk_magnitude_mismatch",
                             "warning",
-                            f"Source uses 万/萬/만 (10,000) without >=100x multiplier; verify target scale ({wan_ff[:3]})",
+                            f"Source uses 万/萬/만 (10,000). Check the value and unit for a possible scale shift.",
                             seg_dst,
                         )
                         wan_flagged = True

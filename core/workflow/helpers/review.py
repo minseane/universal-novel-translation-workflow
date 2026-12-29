@@ -741,6 +741,9 @@ def process(workspace, args, nd, bd):
     require(isinstance(keeps,list), "--keep expects a JSON array")
     items, scenes = independent_items(before, after, source, scope, keeps)
     if args.subcommand == "build-review-pkg":
+        from core.workflow.helpers.batch import resolve_guide_paths
+        guide_warnings = []
+        guides = resolve_guide_paths(workspace, profile, guide_warnings)
         # Only a complete, non-debug package can advance the checkpoint.
         prior = ()
         final_items = items
@@ -816,14 +819,14 @@ def process(workspace, args, nd, bd):
                 print(f'C{item["chapter_id"]} L{item["after_line"]}', _safe_snippet(a, i), "→", _safe_snippet(b, i))
         spacing = cm.paragraph_spacing(profile, (
             (num, source[num].raw_bytes.decode(), after[num].raw_bytes.decode()) for num in scope))
-        return {"read_parts":files, **spacing, "output":str(out), "diff_report":str(report),
+        return {"guide_paths": guides, "warnings": guide_warnings, "read_parts":files, **spacing, "output":str(out), "diff_report":str(report),
                 "reading_bytes":sum(g["reading_bytes"] for g in groups), "json_bytes":len(data),
                 "remaining_in_batch":len(remaining), "unassigned_remaining_in_batch":unassigned,
                 "delta_from":delta, "size_bytes":len(data), "text_chars":len(text), "changes":sum("after" in x for x in items),
                 "keep":sum("keep" in x for x in items), "required_chapters":required,
                 "sliced_chapters":_sliced_chapters(scenes),
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),
-                "candidate_sha":digest,"qa_input_rule":"Give each peer neutral paths to the role card, craft guide and CANON_STYLE.md. Review every read_part. Delta: latest complete non-debug candidate SHA. Omit carried KEEP unless reopening it. A package is not proof of reading.",
+                "candidate_sha":digest,"qa_input_rule":"Give each peer neutral paths to the role card, both language guides and CANON_STYLE.md. Review every read_part. Delta: latest complete non-debug candidate SHA. Omit carried KEEP unless reopening it. A package is not proof of reading.",
                 "review_groups":groups,"independent_work_needed":bool(required)}
     cm.check_editorial(candidate.decode("utf8"))
     require(args.accept == digest, "Draft changed since presentation. Review affected text and ask about the new result.")

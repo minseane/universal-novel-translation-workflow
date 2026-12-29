@@ -282,6 +282,17 @@ class ReaderFlow(unittest.TestCase):
         self.assertEqual(submit(update)["terms"][0]["senses"], senses)
         self.assertEqual(json.loads(master.read_bytes())["terms"][-1]["senses"], senses)
 
+    def test_english_possessive_and_dialogue_in_record(self):
+        self.start("en", "vi", "Chapter 1: Dusk\nThe guards’ swords gleamed in the dusk.\n"
+                   "Chapter 2: Night\n‘Yes’ he said.\n")
+        part = self.cli("batch w3-next", "--chunk-id", "both", "--chapters", "1-2")
+        Path(part["output"]).write_text("Chương 1: Chiều tà\nKiếm của lính gác sáng lên trong chiều tà.\n"
+                                        "Chương 2: Đêm\n‘Vâng’ anh nói.\n", encoding="utf8", newline="\n")
+        result = self.cli("batch w3-record", "--chunk-id", "both", "--output", part["output"])
+        self.assertTrue(result["recorded"])
+        self.assertFalse({"unbalanced quotes", "dialogue", "dialogue by paragraph"} &
+                         {row.get("check") for row in result["warnings"]}, result)
+
     def test_dialogue_mix_is_advisory(self):
         from core.workflow.helpers.integrity import _quote_mix
         self.assertFalse(_quote_mix("「彼の『本』」 She's here."))
@@ -802,6 +813,7 @@ class ReaderFlow(unittest.TestCase):
         pkg = self.cli("batch build-review-pkg","--debug-json","--out-dir",self.stage/"read")
         self.check_sizes(pkg,self.stage/"read/independent.json")
         native = self.cli("batch slice-window","--debug-json","--mode","w4-native","--chapters","1-2","--out-dir",self.stage/"native")
+        self.assertNotIn("guide_paths", native)
         self.assertEqual(next(iter(native)), "read_parts")
         self.assertEqual(native["draft_sha256"], c.sha256_file(draft))
         self.check_sizes(native,self.stage/"native/window.json")

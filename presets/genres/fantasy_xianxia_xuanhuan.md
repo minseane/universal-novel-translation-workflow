@@ -45,7 +45,7 @@ Fantasy and cultivation novels fail primarily through **entity & tier drift acro
 |---|---|---|---|
 | `zh` cultivation realm `金丹期` + `三亿灵石` | `vi`: `Kim Đan kỳ` + `ba trăm triệu linh thạch` (Sino-Vietnamese) | `ru`: `стадия Золотого Ядра` + `триста миллионов духовных камней` (translated realm + Palladius names) | Mixing Pinyin/Sino-Vietnamese or misreading `亿` breaks genre immersion and causes `10×` value errors. |
 | `ko` Murim sect `화산파 검기` | `vi`: `kiếm khí Hoa Sơn phái` (verified Hanja Sino-Vietnamese) | `en`: `Mount Hua Sect's sword qi` (or locked RR `Hwasan`) | Never read `화산` as literal *volcano* (`火山` homophone!) and never mix RR with Pinyin in the same novel. |
-| Elder formal address (`师尊 / 장로`) | `de`: archaic **`Ihr`** (`Ihr wisst, Meister`) | `ko`: **`하오체 / 하십시오체`** (`노부를 따라오게`) | Modern corporate `Sie` (`de`) or `해요체` (`ko`) ruins ancient martial hierarchy. |
+| Elder formal address (`师尊 / 장로`) | `de`: archaic **`Ihr`** (`Ihr wisst, Meister`) | `ko`: **`하게체`** (`노부를 따라오게`) | Modern corporate `Sie` (`de`) or `해요체` (`ko`) ruins ancient martial hierarchy. |
 
 ---
 

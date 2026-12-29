@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from typing import Any
 
@@ -147,6 +148,75 @@ def _make_term(
 
 
 class TestProjectedGuidanceAndAdapters(unittest.TestCase):
+    def test_frozen_magnitude_key_precedence(self):
+        from core.workflow.helpers.terms import magnitude_config
+        old = {"wan_false_friends": ["nghìn", "ngàn", "triệu"]}
+        new = {"yi_false_friends": ["ty", "tỷ"]}
+        for cfg, expected in (
+            ({}, None),
+            ({"target_magnitude_false_friends": old}, {"wan_false_friends": ["triệu"]}),
+            ({"magnitude_false_friends": new}, {"yi_false_friends": ["tỷ"]}),
+            ({"magnitude_false_friends": new, "target_magnitude_false_friends": old},
+             {"yi_false_friends": ["tỷ"]}),
+        ):
+            before = json.dumps(cfg)
+            self.assertEqual(magnitude_config(cfg, "vi"), expected)
+            self.assertEqual(json.dumps(cfg), before)
+
+    def test_resolved_guides_and_workspace_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _ws(Path(tmp).resolve())
+            profile = dict(source_language="en-GB", target_language="vi-VN", primary_genre="generic_prose")
+            warnings = []
+            paths = batch.resolve_guide_paths(ws, profile, warnings)
+            self.assertEqual(warnings, [])
+            self.assertEqual(Path(paths[0]), ws / "presets/source_languages/en/qa_guide.md")
+            self.assertEqual(Path(paths[1]), ws / "presets/target_languages/vi/style_guide.md")
+            fallback = batch.resolve_guide_paths(ws, dict(profile, source_language="fi"), warnings)
+            self.assertIn("_template", Path(fallback[0]).parts)
+            custom = ws / "user_config/presets/source_languages/en-GB/qa_guide.md"
+            custom.parent.mkdir(parents=True)
+            custom.write_text("local", encoding="utf8")
+            self.assertEqual(Path(batch.resolve_guide_paths(ws, profile, warnings)[0]), custom)
+            with patch.object(batch, "_resolve_lang_preset_dir", return_value=(ws / "novels", "tracked", "en")):
+                with self.assertRaises(batch.cm.UNTWError):
+                    batch.resolve_guide_paths(ws, profile, warnings)
+
+    def test_live_target_presets_make_valid_direct_briefs(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _ws(Path(tmp).resolve())
+            targets = sorted(p.parent.name for p in (ws/"presets/target_languages").glob("*/profile.json")
+                             if p.parent.name != "_template")
+            self.assertEqual(len(targets), 16)
+            for dst in targets:
+                with self.subTest(dst=dst):
+                    name = "matrix_" + dst
+                    src = "ja" if dst == "ko" else "ko"
+                    rc, info, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", name,
+                                                  "--source-lang", src, "--target-lang", dst])
+                    self.assertEqual(rc, 0, info)
+                    nd = ws/"novels"/name
+                    book = json.loads((nd/"NOVEL_PROFILE.json").read_text("utf8"))
+                    eff = book["effective_config"]
+                    self.assertEqual(vs.validate_document("NOVEL_PROFILE", book), [])
+                    expected = dst not in {"zh", "en"}
+                    self.assertIs(eff.get("requires_pairwise_pronoun_matrix"), expected)
+                    inputs = batch._direct_pack(nd, nd/"batches"/"C1_1", book,
+                                                {"w4_watchlist": [], "active_chapters": [1]},
+                                                {1: SimpleNamespace(raw_bytes=b"text")}, {"chapters": [1]},
+                                                master={"terms": []})
+                    self.assertIn(build_target_language_guidance(book), inputs["style"])
+                    self.assertEqual("Pronoun & address discipline:" in inputs["style"], expected)
+                    if dst == "vi":
+                        self.assertIn("verified_western_for_rofan", inputs["style"])
+                        self.assertNotIn("nghìn, ngàn, triệu", inputs["style"])
+                    eff["requires_pairwise_pronoun_matrix"] = "yes"
+                    self.assertTrue(vs.validate_document("NOVEL_PROFILE", book))
+                    del eff["requires_pairwise_pronoun_matrix"]
+                    self.assertEqual(vs.validate_document("NOVEL_PROFILE", book), [])
+                    self.assertNotIn("Pronoun & address discipline:", build_target_language_guidance(book))
+
     def test_word_boundaries_script_safety_and_null_variants(self) -> None:
         # Latin boundaries: Art must NOT match Artist; Manmon must NOT match Akmanmon/AkManmon
         self.assertFalse(term_matches_in_text("Art", "The Artist entered the hall."))
@@ -255,7 +325,8 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         g_zh_vi = build_target_language_guidance(zh_vi)
         self.assertIn("Language pair: zh -> vi.", g_zh_vi)
         self.assertIn("sino_vietnamese", g_zh_vi)
-        self.assertIn("tỷ, tỉ, ty", g_zh_vi)
+        self.assertIn("tỷ, tỉ", g_zh_vi)
+        self.assertNotIn("tỷ, tỉ, ty", g_zh_vi)
         self.assertIn("vạn", g_zh_vi)
         self.assertIn("Pronoun & address discipline:", g_zh_vi)
         self.assertIn("strategy=euphemism_or_pun", g_zh_vi)
@@ -350,11 +421,38 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
             self.assertEqual(integrity.main([*prefix, "verify-w2-delivery", *flags]), 0)
             self.assertFalse(list((bd / "deliveries").glob("**/W3_DIRECT_BRIEF.md")))
 
-            rc, pack, _ = batch._dispatch([*prefix, "w3-next", *flags, "--chapters", "1", "--chunk-id", "c1"])
+            args = [*prefix, "w3-next", *flags, "--chapters", "1", "--chunk-id", "c1"]
+            state_path = bd / "BATCH_STATE.json"
+            before = state_path.read_bytes()
+            with patch.object(batch, "_resolve_lang_preset_dir", return_value=(ws.parent, "tracked", "zh")):
+                with self.assertRaises(batch.cm.UNTWError):
+                    batch._dispatch(args)
+            self.assertEqual(before, state_path.read_bytes())
+            self.assertFalse((bd / "staging/w3_chunks").exists())
+            rc, preview, _ = batch._dispatch([*args, "--check-only"])
+            self.assertEqual(rc, 0, preview)
+            rc, pack, _ = batch._dispatch(args)
             self.assertEqual(rc, 0, pack)
             brief_txt = Path(pack["prefix"]).read_text(encoding="utf-8")
             input_txt = Path(pack["pack"]).read_text(encoding="utf-8")
 
+            rc, resumed, _ = batch._dispatch([*prefix, "--json", "resume", *flags])
+            self.assertEqual(rc, 0, resumed)
+            self.assertEqual(preview["guide_paths"], pack["guide_paths"])
+            self.assertEqual(resumed["guide_paths"], pack["guide_paths"])
+            self.assertTrue(any(p.endswith("style_guide.md") for p in pack["guide_paths"]))
+            self.assertNotIn("guide_paths", brief_txt + input_txt)
+            def issued_hash():
+                return json.loads(state_path.read_text(encoding="utf8"))["w3_chunks"][0]["input_sha"]
+            original_hash = issued_hash()
+            override = ws / "user_config/presets/source_languages/zh/qa_guide.md"
+            override.parent.mkdir(parents=True)
+            override.write_text("local", encoding="utf8")
+            rc, again, _ = batch._dispatch([*args, "--reissue"])
+            self.assertEqual(rc, 0, again)
+            self.assertEqual(Path(again["guide_paths"][0]), override)
+            self.assertEqual(issued_hash(), original_hash)
+            self.assertIn("Pronoun & address discipline:", brief_txt)
             # Shared brief carries CANON + authentic zh->vi guidance
             self.assertIn("Giữ nhịp đối thoại gọn, tự nhiên.", brief_txt)
             self.assertIn("Language pair: zh -> vi.", brief_txt)
@@ -483,7 +581,10 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
             src.write_text(src_text, encoding="utf-8", newline="\n")
             self.assertEqual(batch.main([*prefix, "check-source", *flags, "--source", str(src), "--build-map"]), 0)
             self.assertEqual(integrity.main([*prefix, "verify-w2-delivery", *flags]), 0)
-            rc, pack, _ = batch._dispatch([*prefix, "w3-next", *flags, "--chapters", "1", "--chunk-id", "c1"])
+            args = [*prefix, "w3-next", *flags, "--chapters", "1", "--chunk-id", "c1"]
+            rc, preview, _ = batch._dispatch([*args, "--check-only"])
+            self.assertEqual(rc, 0, preview)
+            rc, pack, _ = batch._dispatch(args)
             self.assertEqual(rc, 0, pack)
             brief_txt = Path(pack["prefix"]).read_text(encoding="utf-8")
             self.assertIn("Language pair: ko -> zh-Hant.", brief_txt)

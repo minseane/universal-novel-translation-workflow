@@ -103,6 +103,15 @@ class TestHelpersAndLocks(unittest.TestCase):
             self.assertEqual(batch.cmd_resume(root, args)["chunks"], chunks)
             (bd / "RAW0.txt").write_bytes(b"draft")
             summary = batch.cmd_resume(root, args)
+            self.assertEqual(summary["guide_paths"], [])
+            self.assertIn("Missing NOVEL_PROFILE.json", " ".join(summary["warnings"]))
+            profile = bd.parents[1] / "NOVEL_PROFILE.json"
+            for data, reason in [(b'{"w3_lane":"agent_direct"}', "SCHEMA_ERROR"), (b"{", "JSON_PARSE_ERROR")]:
+                profile.write_bytes(data)
+                resumed = batch.cmd_resume(root, args)
+                self.assertEqual(resumed["guide_paths"], [])
+                self.assertIn(reason, " ".join(resumed["warnings"]))
+                self.assertEqual(profile.read_bytes(), data)
             self.assertNotIn("chunks", summary)
             self.assertEqual((summary["chunk_count"], summary["validated_count"], summary["pending_intents"]), (2, 2, 0))
             args.verbose = True

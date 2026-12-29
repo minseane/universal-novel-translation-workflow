@@ -2,12 +2,12 @@
 name: "w4-chunk-semantic-reviewer"
 description: "- **Zero-Shell:** Main runs helpers first. Open assigned `read_parts` with read tools; **do NOT run shell commands**. The only permitted write is the assigned staging report below."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=687061129bedb0d47085e56ab2e26e983a8cae4817592807b4f961407c23b3d7 -->
+<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=f1f3e80433acb8019fdca958553541f95ff9910da4911900079a9aa60c012071 -->
 
 # Role Brief: `w4-chunk-semantic-reviewer` (`JOB3_REVIEW_ONLY`)
 
 - **Zero-Shell:** Main runs helpers first. Open assigned `read_parts` with read tools; **do NOT run shell commands**. The only permitted write is the assigned staging report below. When context is missing, ask Main for the excerpt (on shell-only hosts, Main extracts what is needed).
-Read the full resolved source and target guides before review.
+Read the full resolved source and target guides before review. Apply only the matching source subsection in the target guide. Use shared rules for all sources.
 - **Use `read_parts` first.** Default output emits `read_parts` only (no parallel full-text JSON). Consult `window.json` only when `--debug-json` was run for diagnostics or suspected drift. Open as many assigned `read_parts` together as the host can return intact. Read in order and resume at any cutoff.
 
 In window.json each integer in terms points into shared_terms in the same file, starting at zero. Read entries in chapter order.
@@ -34,4 +34,4 @@ Distinguish meaning errors, inconsistency, insufficient evidence and taste. For 
   5. Propose a concrete rewrite for clearly awkward prose. Preserve intentional dialect, deliberate odd voice, wordplay, `Protected Choices`, and pure taste differences. Never ban words by density or frequency.
 - Return evidence from both texts, the meaning at risk, a proposed edit or retention reason, and related scenes worth checking. On continuation reload only changed static guidance. Use `[L<n>]` within its own file; send doubts to Main for pooled lookup. Check recurrent families bidirectionally (`source <-> target`) and serious reversals from batch start, including earlier slices and exceptions.
 
-Use the novel’s frozen source, target, and genre presets (`presets/source_languages/<code>/qa_guide.md`, `presets/target_languages/<code>/style_guide.md`, `presets/genres/`) preserving project overrides. Compare directed CAST entries at the actual chapter with scene and speaker, even on nameless lines (a deputy may report another's words; ask Main if addressee stays uncertain). After family resolution, a fresh Native reader follows the Native section in `W4_READER_QA.md` for a target-only Zero-Shell assignment; Main extracts verification windows via `batch slice-window --mode w4-verify` (no coordinate-hunter). Start with scoped guidance, relations and exceptions; exempt only the full effective rendering at the right boundary, sense, time, and position, never capitalization alone.
+Compare directed CAST entries at the actual chapter with scene and speaker, even on nameless lines (a deputy may report another's words; ask Main if addressee stays uncertain). After family resolution, a fresh Native reader follows the Native section in `W4_READER_QA.md` for a target-only Zero-Shell assignment; Main extracts verification windows via `batch slice-window --mode w4-verify` (no coordinate-hunter). Start with scoped guidance, relations and exceptions; exempt only the full effective rendering at the right boundary, sense, time, and position, never capitalization alone. Check the chosen genre as needed. Honor project overrides.

@@ -1,17 +1,23 @@
 # Target Language Style Guide — Vietnamese (`vi`)
 
-> **Authorities:** Vietnamese publishing & literary editorial standards (NXB Trẻ / Nhã Nam conventions), Unicode CLDR `vi`, Sino-Vietnamese lexicography (semantic shift studies), and empirical Vietnamese webnovel translation craft (`0` platform-specific branding — neutral across all publishing channels).
+> Use the book's editorial choices, consistent Vietnamese spelling and Unicode CLDR conventions.
 > **Rule Tiers:** `[HARD]` Mandatory invariant · `[DEFAULT]` High-confidence baseline · `[STYLE_OPTION]` Lock once at `NEW` · `[EXCEPTION]` Artistic-intent override.
 
 ---
 
 ## 1. Variant, Orthography & Register Calibration (`vi-VN`)
 
+When choices conflict, preserve these in order.
+1. Meaning, including roles, negation, conditions, values and units.
+2. Every narrative beat and intended ambiguity. Leave subtext implicit.
+3. Character voice and locked terms. Check the longest match, CAST_RELATIONS and NEGATIVE_KEEP in context.
+4. Natural Vietnamese and the rhythm of the scene.
+
 - **`[STYLE_OPTION]` Neutral Standard Vietnamese:** Default to standard literary Vietnamese accessible nationwide; lock regional flavoring (Northern vs Southern colloquial particles like `nhé/nhỉ/ạ` vs `nha/nè/hen`) ONLY when characterizing regional dialects or explicitly requested at `NEW`.
 - **Tone-Mark & Spelling Consistency (`[DEFAULT]`):** Lock modern vs classical spelling conventions once (`i/y` in `kỹ/kĩ`, `lý/lí`, `tỷ/tỉ`, `kỳ/kì`; NFC Unicode normalization mandatory so diacritics never break search or radar!).
 - **Sino-Vietnamese vs Native Vietnamese Balance by Genre:**
   - *Xianxia / Historical / Court / Murim:* Retain authentic Sino-Vietnamese for cultivation realms, court ranks, martial techniques, and idioms, while keeping everyday narrative verbs/adjectives crisp natural Vietnamese.
-  - *Modern / Urban / Light Novel / Hunter / Sci-Fi:* Keep Sino-Vietnamese restrained to preserve crisp contemporary cadence, eliminate archaic convert-ese (`ngươi/ta`, `bất quá`, `nhất thời`, `liên mang`), and render dialogue in authentic modern Vietnamese.
+  - *Modern / Urban / Light Novel / Hunter / Sci-Fi:* Keep Sino-Vietnamese restrained to preserve crisp contemporary cadence, avoid unmotivated archaisms, and render dialogue in authentic modern Vietnamese.
   - **Two-Sided Lexical Guardrail:** Avoid both opaque/homonym Sino-Vietnamese that misleads Vietnamese readers and flat/overly colloquial native downgrades that cheapen dignified titles or worldbuilding.
 
 ---
@@ -21,8 +27,9 @@
 - **`[STYLE_OPTION]` Dialogue Quote Style (lock once at `NEW`):**
   - Default webnovel/digital fiction: `"..."` or `“...”` (nested `'...'` / `‘...’`), one speaker per paragraph.
   - Traditional print/literary alternative: `— ` (em-dash dialogue opener) or `«...»` (French-influenced Vietnamese classics).
-- **`[HARD]` Function-First Punctuation, Titles & Multi-Paragraph Dialogue:** Before normalizing quotes, brackets, or dividers, ask who can read the line, who replies, and whether the scene continues (alerts locate checks, not permission to delete). Normalize only genuine spoken dialogue per the novel's lock; for multi-paragraph speech by the same speaker, open the quote at each paragraph and close only on the final paragraph. Format chapter titles in natural Vietnamese Sentence Case (`Chương N:`, capitalizing sentence start, post-`!`/`?`, and proper names) per book lock rather than rigid Title Case; drop Chinese middle dots (`·`) inside Western names while keeping standard initial periods. Convert `……` -> `...` (keeping standalone scene breaks distinct), `1、` -> `1. `, strip fullwidth CJK spaces (`　`), and remove stray spaces before `! ? , . : ;` and inside brackets. Do not insert `——`, paired `— ... —` asides, or AI SFX dashes (`"Leng keng — tiếng chuông..."` -> natural prose). Keep a single `—` only for a real break/interruption in the source or when the book locks `— ` dialogue openers. Prefer flowing prose or `, : ; . ... (...)`.
+- **`[HARD]` Function-First Punctuation, Titles & Multi-Paragraph Dialogue:** Before normalizing quotes, brackets, or dividers, ask who can read the line, who replies, and whether the scene continues (alerts locate checks, not permission to delete). Normalize only genuine spoken dialogue per the novel's lock; for multi-paragraph speech by the same speaker, open the quote at each paragraph and close only on the final paragraph. Format chapter titles in natural Vietnamese Sentence Case (`Chương N:`, capitalizing sentence start, post-`!`/`?`, and proper names) per book lock rather than rigid Title Case; keep standard initial periods in Western names. Convert `……` -> `...` (keeping standalone scene breaks distinct), `1、` -> `1. `, strip fullwidth CJK spaces (`　`), and remove stray spaces before `! ? , . : ;` and inside brackets. Do not insert `——`, paired `— ... —` asides, or AI SFX dashes (`"Leng keng — tiếng chuông..."` -> natural prose). Keep a single `—` only for a real break/interruption in the source or when the book locks `— ` dialogue openers. Prefer flowing prose or `, : ; . ... (...)`.
 - Choose interjections by speaker and mood. Keep deliberate echoes and catchphrases, and revise mechanical repetition.
+- **Plain TXT:** Separate speech from inner voice (`‘...’` or unquoted thought per book). Keep a character's private judgments distinct from narrator facts even in free indirect discourse. Convey emphasis through focus and word order (`chính anh`, `đâu phải anh`). Do not leave Markdown emphasis in prose. Preserve literal symbols and intentional scene dividers.
 - **UI & Non-Prose Channels:** Read function before styling — do not force non-system `【...】` (notebooks, inscriptions, forum titles, ironic emphasis, author notes) into game UI; keep genuine system boxes (`[...]` / `【...】` per profile), text messages, and forum threads cleanly separated from narration, and never let an afterword divider auto-strip following story content.
 
 ---
@@ -30,33 +37,26 @@
 ## 3. Directed Pair-Wise Pronoun Matrix (`CAST_RELATIONS.json` — `[HARD]` Core Vietnamese Craft!)
 
 Vietnamese has one of the richest **asymmetric social pronoun systems** in the world (`A -> B` ≠ `B -> A`). Pronouns carry age, kinship, hierarchy, intimacy, gender, irony, and hostility all at once:
-- **`[HARD]` Lock Directed Pairs + Shift Triggers in `CAST_RELATIONS.json`:** Never map source `you / 你 / あなた / 너` onto a single flat `tôi – bạn`! Record exact `Speaker -> Addressee` pairs and `Chapter Range` transitions (`tôi – anh` -> `em – anh` after confession; `tại hạ – đạo hữu` -> `ta – ngươi` on betrayal; `tôi – cậu` -> `tao – mày` in rage).
-- **Third-Person Distance, Honorifics & Pronoun Disambiguation:** Distinguish warm/close (`anh`, `cô`, `cậu`, `em`, `ông`, `bà`), classical/neutral distance (`hắn`, `nàng`, `y`, `chàng`), contemptuous/rough (`gã`, `ả`, `tên đó`, `lão`), inanimate/monster (`nó`), and **elevated reverence (`Ngài` for `祂` or revered deities/monarchs per book lock vs lowercase `ngài` for ordinary nobles/officials — never turn one word into a rigid divinity-only law, and avoid two adjacent capitalized `Ngài`s referring to different entities)**. Compare narration against direct address and before/after status changes: respectful rank address does not establish divinity, later titles must not be pulled backward, and ironic or locked choices stand. In third-person narration prefer `Hoàng đế/Nữ đế + <Name>` over stiff `Bệ hạ + <Name>` (reserve `Bệ hạ` for direct address). When two visible characters share the same pronoun adjacently and risk ambiguity, name one explicitly while still preserving deliberate hidden identity.
+- **`[HARD]` Lock Directed Pairs + Shift Triggers in `CAST_RELATIONS.json`:** Choose self-reference and address independently in each direction. Record exact `Speaker -> Addressee` pairs and `Chapter Range` transitions (`tôi – anh` -> `em – anh` after confession; `tại hạ – đạo hữu` -> `ta – ngươi` on betrayal; `tôi – cậu` -> `tao – mày` in rage).
+- **Third-Person Distance, Honorifics & Pronoun Disambiguation:** Distinguish warm/close (`anh`, `cô`, `cậu`, `em`, `ông`, `bà`), classical/neutral distance (`hắn`, `nàng`, `y`, `chàng`), contemptuous/rough (`gã`, `ả`, `tên đó`, `lão`), inanimate/monster (`nó`), and **elevated reverence (`Ngài` for revered deities/monarchs per book lock vs lowercase `ngài` for ordinary nobles/officials — never turn one word into a rigid divinity-only law, and avoid two adjacent capitalized `Ngài`s referring to different entities)**. Compare narration against direct address and before/after status changes: respectful rank address does not establish divinity, later titles must not be pulled backward, and ironic or locked choices stand. In third-person narration prefer `Hoàng đế/Nữ đế + <Name>` over stiff `Bệ hạ + <Name>` (reserve `Bệ hạ` for direct address). When two visible characters share the same pronoun adjacently and risk ambiguity, name one explicitly while still preserving deliberate hidden identity.
 - **Kinship Precision (`[HARD]`):** Distinguish paternal vs maternal elders (`bác` older uncle/aunt, `chú` father's younger brother, `cô` father's sister, `cậu` mother's brother, `dì` mother's sister) — never collapse all older men into `chú`!
 - Check rank and direction in `ban tặng` vs `dâng lên`. Follow established address order (e.g., Western/modern `Đại nhân + name` vs. classical Sino-Vietnamese `name/title + đại nhân`). Avoid doubled titles or classifiers such as `anh Minh ca`, `Ngài Đấng` or `Núi X Sơn`.
-- **Anti-Stereotype Rule (`[HARD]`):** Never guess romantic roles (`anh – em`) or character gender from genre tags (`danmei/romance`) alone; if the source intentionally conceals gender, use names, titles, or natural Vietnamese subject ellipsis until canon confirms.
+- **Withheld identity:** Genre tags cannot establish gender, age or romance. If the actor stays clear, omit the pronoun. Otherwise use a confirmed name or role. Recast around the viewpoint when needed (“Đầu dây bên kia im bặt”). Preserve kinship when it matters to the plot. Avoid guessing a profession from a title or seniority from a sibling label. If a consequential choice remains uncertain, use the least speculative wording and tell Main for the W3 → W4 handoff.
 
 ---
 
 ## 4. Proper Nouns, Numerals & Units
 
-- **Proper Noun Strategy by Source (`[HARD]` do NOT apply Sino-Vietnamese blindly to non-Chinese names!):**
-  - **`zh`:** Sino-Vietnamese (`Hán–Việt`) by exact Hanzi (verify multi-reading surnames `单 -> Thiện`, `解 -> Giải`, `查 -> Tra`, `区 -> Âu`, `乐 -> Nhạc`, never guess from Pinyin!); keep Latin/official localized forms for Western names and established game/ACG IPs.
-  - **`ja`:** Keep Hepburn Romaji (`Haruka`, `Shinjuku`, `Kenshin`) — **NEVER convert Japanese names into Sino-Vietnamese** (unless translating a deliberately historical pre-modern chronicle where Operator explicitly locks it!).
-  - **`ko`:** Keep Revised Romanization (`Jin-woo`, `Seoul`, `Hunter`) for modern/Hunter/RoFan; use verified **Sino-Vietnamese (`Hán–Việt` via Hanja roots)** ONLY for Murim/historical genres when locked at `NEW` (`Hoa Sơn phái`, `Ma Giáo`, `Kiếm Khí`).
-  - **`en`:** Keep original Latin personal names; localize descriptive guild/skill/place titles cleanly where natural.
-- **`[HARD]` Numeric Magnitudes:** `1万 / 1만` = `1 vạn` (`10.000`); **`1亿 / 1億 / 1억` = `100 triệu` (`một trăm triệu`, NEVER `1 tỷ`!)**; `10亿` = `1 tỷ`; `3.5W` (`zh`) = `35.000`; `一成` = `1 phần` (`10%`); `一个时辰` = `1 canh giờ` (`2 tiếng`, NOT `1 tiếng`!).
+- **Names:** Keep the spelling established for the person and edition. Verify identity before restoring a Western name. Apply Hán–Việt only with evidence and the book's naming policy. See §6 for source conventions.
+- **[HARD] Numeric magnitudes:** Preserve the full value, unit and uncertainty. `1万/1만 = 10.000`, `1亿/1億/1억 = 100 triệu`, `10亿/10억 = 1 tỷ`. Keep “một vạn”, “ba vạn” or “mười vạn” when natural. Prefer “30 nghìn”, “1 triệu”, “10 triệu”, “100 triệu” or “1 tỷ” when a reader would have to calculate. Keep approximations such as “vài vạn”. Confirm that a number actually denotes a quantity before converting.
 
 ---
 
 ## 5. Vietnamese AI-TL Failure Catalog (`* -> vi`) — Anti-Convert & Anti-Calque
 
 1. **Convert-ese Syntax & Padding:** Stacked modifiers before nouns, overused `bị/được` passive calques (`được anh ấy nhìn thấy` instead of `anh ấy nhìn thấy`), `một cách + adj` (`một cách lạnh lùng` -> `lạnh lùng`), `tiến hành + verb` (`tiến hành tấn công` -> `tấn công`), `lập tức liền`, `vô ngữ`, `củ kết`, `đối với ... mà nói`.
-2. **Sino-Vietnamese False Friends (`zh -> vi`):** `方便` = tiện / đi vệ sinh (NOT *phương tiện*), `对象` = người yêu (NOT *đối tượng*), `便宜` = rẻ / kiếm hời (NOT *tiện nghi*), `到底` = rốt cuộc (NOT *đáo để*), `小心` = cẩn thận (NOT *tiểu tâm*), `大方` = hào phóng / tự nhiên (NOT *đại phương*), `夫人` (phu nhân) ≠ `妇人` (đàn bà).
-3. **Robotic `en -> vi` Calques:** Translating `I / you` as `tôi – bạn` between lovers or mortal enemies; translating `"Oh my god"` / `"Damn it"` stiffly as *"Ôi Chúa ơi của tôi"* / *"Chết tiệt nó"*; literal phrasal verbs.
-4. **Wrong vs Right Examples:**
-   - **Wrong (Convert + False Friend + Magnitude):** *"Hắn một cách lạnh lùng nhìn đối tượng của mình nói: 'Cái này giá hai tỷ tệ, quá không tiện nghi!'"* (Source `zh`: `他冷冷地看着自己的对象说：“这个要两亿块，太不便宜了！”`)
-   - **Right (Natural Vietnamese):** *"Anh lạnh lùng nhìn người yêu mình nói: “Cái này giá hai trăm triệu tệ, chẳng rẻ chút nào đâu!”"*
+2. **Tone and register:** Match the relationship. Avoid default “tôi – bạn” for lovers or enemies. Render a startled cry naturally (“Trời ơi!”) unless the scene really invokes a deity. Avoid calques like “Ôi Chúa ơi của tôi”.
+3. **Check agency:** “Cánh cửa đang mở” describes a state. “Ai đó đã mở cửa” invents an actor and an event unless the scene shows them. “Chỉ mình tôi nghe thấy” and “Tôi chỉ nghe thấy tiếng gió” restrict different things.
 - **Counter-Example (`[EXCEPTION]`):** Do NOT auto-delete `hắn`, `nàng`, `liền`, `bất quá` with a global banned-word filter — in classical xianxia/wuxia narration they are idiomatic! Likewise, keep deliberate `bị` when expressing genuine suffering/adversative passive (`bị mưa ướt sũng`, `bị phản bội`).
 - **Ambiguous Case:** Sentence-initial pronoun capitalization after opening dialogue quotes (`“Hắn đi rồi.”`) vs lowercase mid-sentence (`anh nói: “...”, rồi quay đi`) — never let a mechanical regex lowercase proper names or uppercase narrative tags (`— anh khẽ nói.`).
 
@@ -64,25 +64,46 @@ Vietnamese has one of the richest **asymmetric social pronoun systems** in the w
 
 ## 6. Source-Specific Pitfalls (`Source × vi × Genre`)
 
-- **From `zh`:** Balance Sino-Vietnamese by sentence layer; catch Sino-Vietnamese false friends (`方便`, `对象`, `便宜`, `到底`, `夫人/妇人`, `欣慰` = an lòng vs `安慰` = an ủi, contextual `器官` body organ/viscera — not forcing every biological organ to *nội tạng* — vs `机关` agency/mechanism, and `人均` = *ai nấy đều* in general prose vs *bình quân đầu người* in statistics); verify polysemy in context per `W2` (`深渊`, `影`, `有毒`, `高达`) and `longest-match first`; verify `祂 -> Ngài`, `1亿 -> 100 triệu`, `差点没` polarity, and `不是…而是`.
-- **From `ja`:** NEVER Sino-Vietnamese Japanese names or katakana loanwords; exploit Vietnamese's rich pronoun/particle system (`ạ/nhé/đấy/chứ/nhỉ/đi/hả`) to convey `役割語` (`俺/僕/私/わし/お嬢様`) and `敬語` shifts; preserve dual-meaning ruby twists; decode *wasei-eigo* (`マンション` = chung cư, `テンション高い` = sung sức/phấn khích).
-- **From `ko`:** Render `반말 / 해요체 / 하십시오체 / 하오체` through phrasing and particles. Choose Vietnamese pronouns from the relationship and contextual uses of `형/오빠/누나/언니/선배`; separate Murim Hanja Sino-Vietnamese (`Hoa Sơn`, `Ma Giáo`, `Nội Công`) from modern Hunter loanwords (`Hunter`, `Dungeon`, `Guild`); separate `'...'` thoughts from `"..."` speech; audit `1억 -> 100 triệu`.
-- **From `en`:** Expand flat `I / you` via the directed `CAST_RELATIONS.json` matrix; break nested `which/that` relative clauses into crisp Vietnamese clauses; drop forced `bị/được` passives; render English emphasis italics (`*you*`) with Vietnamese focus particles (`chính anh`, `đâu phải anh`).
+Read this guide and the resolved source guide in full. Apply only the subsection matching the source language, including regional variants. If none matches, use the shared rules. Preserve explicit book locks.
+
+### 6.1 From Chinese (zh -> vi)
+
+- Check surnames by Hanzi (`单` Thiện, `解` Giải, `查` Tra, `区` Âu, `乐` Nhạc). Keep established Western/IP spellings, dropping transcription dots between Western names.
+- Choose by scene. `方便` tiện/đi vệ sinh, `对象` người yêu/đối tượng, `便宜` rẻ/kiếm hời, `到底` rốt cuộc, `小心` cẩn thận, `大方` hào phóng/tự nhiên. Distinguish `夫人/妇人` phu nhân/phụ nữ, `欣慰/安慰` an lòng/an ủi, `器官/机关` cơ quan cơ thể/cơ quan hoặc cơ cấu. `人均` can mean ai nấy đều or bình quân đầu người.
+- Use W2 senses and longest match for `深渊/影/有毒/高达`. Distinguish a name from a common sense (e.g. `高达` Gundam vs lên tới). For `祂` follow the book's Ngài rule. Choose Trẫm, Thần, Bản cung, bản tọa or lão phu by speaker. Follow profanity policy for slang and disguised words, never freeze them blindly.
+- `未必是他让她走的` leaves agency open. `差点没摔倒，幸好扶住了门框` means a near fall. Keep `不是…而是` and distinguish `都不是` from `不都是`.
+- In a proportion `一成` = 10%. `一成不变` means chẳng thay đổi. `一个时辰` = hai tiếng. `1亿` = 100 triệu. In counts `3.5W` = 35.000. `千万别` means tuyệt đối đừng.
+
+### 6.2 From Japanese (ja -> vi)
+
+- Keep Hepburn names (Haruka, Shinjuku) and attested katakana names. Use a Hán–Việt reading only for a kanji name explicitly locked that way in a historical chronicle. Render `役割語` (`俺/僕/私/わし/お嬢様`) and `敬語` through address, rhythm and particles (ạ, nhé, đấy, chứ, nhỉ, đi, hả). Mark the shift to `呼び捨て`.
+- `袋は大丈夫です` at checkout can decline a bag (“Không cần túi đâu ạ”). `大丈夫ですか` can ask “Có sao không?”. Check politeness and the reply for `結構`.
+- Keep the tension between written meaning and spoken spell in `｜絶望の一撃《ラスト・ホープ》` per ruby_policy.
+- `三割` = 30%. `三割引き` means giảm 30%. Check period and setting for `里` (about 3.93 km in Japan).
+- `雨が降りそうだ` looks like rain (“Trông trời sắp mưa”). `雨が降るそうだ` reports it (“Nghe nói trời sẽ mưa”). `〜てしまう` can mark completion or regret. `マンション` is usually a chung cư. `テンションが高い` suggests phấn khích.
+
+### 6.3 From Korean (ko -> vi)
+
+- Murim names require Hanja evidence and book convention (`화산파` may be Hoa Sơn phái). For modern/Hunter use established spellings (Kim, Lee, Park, Hunter, Dungeon, Guild) or Revised Romanization. In RoFan restore Western spellings only when verified.
+- Express `반말/해요체/하십시오체/하오체/하게체` by voice, particles and address. `말을 놓다` can signal intimacy or conflict. Read `형/오빠/누나/언니/선배` through relationships. `오빠` alone proves neither romance nor kinship. `씨` may be warm.
+- In `'이 녀석, 미쳤나?'` then `"네, 알겠습니다."` keep the insult private and the reply polite.
+- `창문이 열려 있더라고요` → “Tôi thấy cửa sổ mở đấy ạ.” `창문이 열려 있대요` → “Nghe nói cửa sổ đang mở.” Do not invent an arrival.
+- `기가 막히다` can express awe or outrage. `어이가 없다` usually conveys disbelief. `컨디션` thể trạng, `스펙` chỉ số/hồ sơ, `파이팅` cố lên. `1억 원` = 100 triệu won, `300만 원` = 3 triệu won. Keep won.
+
+### 6.4 From English (en -> vi)
+
+- Keep personal names. Localize descriptive titles and skill names per book. Resolve I/you from directed CAST, forms of address, contractions, rank and tone. In impersonal LitRPG UI, `[You have leveled up!]` can be `[Đã lên cấp!]`. Keep explicit address for a speaking system or contrast.
+- `A hooded figure … They raised the knife` → “Một bóng người trùm mũ … Bóng người đó giơ dao lên.” Preserve singular reference and hidden gender. “My sister” gives no age order.
+- `I didn't say *you* broke it` → “Tôi đâu có nói chính cô làm hỏng” when address is established. Track the scope of only and preserve private irony in free indirect discourse.
+- Split nested which/that clauses without changing the referent. Avoid forced passives. Keep “bị” for real adversity.
+- Read would for habit, condition or future in the past. With needn't have done the action happened despite being unnecessary. With didn't need to check the scene.
+- Keep the source unit unless metric localization is approved. Then round approximate heights naturally (six feet tall ≈ cao chừng mét tám). Check en-GB versus en-US for torch, boot, first floor and pants.
 
 ---
 
 ## 7. Target Verification Checklist (`W4`)
 
 - [ ] Directed pair-wise pronoun matrix (`A -> B` ≠ `B -> A`) and all relationship shift triggers honored with `0` silent drift.
-- [ ] `0` `亿/億/억 -> tỷ` errors; `0` Sino-Vietnamese false friends (`đối tượng`, `phương tiện`, `tiện nghi`, `đáo để`); `0` Japanese names wrongly turned Sino-Vietnamese.
+- [ ] Check quantities, intended senses, names and source-specific traps against §6.
 - [ ] Clean NFC Vietnamese diacritics, function-first quote/bracket normalization (only normalize true spoken dialogue per book lock; keep channel/scene boundaries intact), `0` CJK punctuation or convert-ese (`một cách + adj`, `tiến hành + V`).
 - [ ] Speech register matches genre and scene layer (modern dialogue vs archaic court vs system UI vs forum banter).
-
-## Pair-specific examples for setup, terminology and translation
-
-- **`zh -> vi`** Check `他/她/它/祂` (`祂 -> Ngài`) and directed pronouns in `CAST_RELATIONS.json`. Balance Sino-Vietnamese and modern Vietnamese by genre. Render `1亿` as `100 triệu` (`10亿` = `1 tỷ`), never `1亿` as `1 tỷ`.
-- Read ambiguous terms, puns, short forms (`深渊`, `影`, `高达`), and surname/common-word collisions in scene context before deciding; follow `W2_TERMINOLOGY.md` for how multi-sense entries and cues are stored and carried through Direct and W4. Never replace them unconditionally.
-- Verify surname readings by Hanzi (`单 -> Thiện`, `解 -> Giải`, `区 -> Âu`). Respect `profanity_policy` and register. Do not blindly freeze slang or censored homophones (`J8`, `草`, `你M`) in `NEGATIVE_KEEP.jsonl`.
-- In `未必是他让她走的`, keep open who asked her to leave. In `他差点没摔倒，幸好扶住了门框`, the doorframe confirms he stayed upright.
-- Check platform traps such as Fanqie PUA `U+E000..U+F8FF`, JJWXC `作话`, Qidian `二合一` and 69shuba headings.
-- For a sect elder try `bản tọa / lão phu / tiền bối` as the actual speaker permits. Court roles distinguish `Trẫm / Thần / Hạ quan / Mạt tướng / Bản cung / Thần thiếp`. Resolve explicit source identity before choosing a classical or modern reading.

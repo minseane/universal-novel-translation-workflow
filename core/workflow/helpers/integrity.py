@@ -2202,7 +2202,23 @@ def _line_quotes(line):
         pair = (text[i - 1], text[i + 1])
         return all((c.isalnum() or c == "_" or ud.category(c).startswith("M")) and not
                    ud.name(c, "").startswith(("CJK ", "HIRAGANA ", "KATAKANA ", "HANGUL ")) for c in pair)
-    return "".join(c for i, c in enumerate(text) if c in '“”「」『』"‘’' and not (c == "’" and apostrophe(i)))
+    marks = []
+    open_sq = 0
+    for i, char in enumerate(text):
+        if char == "‘":
+            open_sq += 1
+        elif char == "’":
+            if apostrophe(i):
+                continue
+            if open_sq:
+                open_sq -= 1
+            elif (i >= 2 and text[i-1] in "sS" and text[i-2].isascii() and text[i-2].isalpha()
+                  and (i+1 == len(text) or not text[i+1].isalnum())):
+                continue
+        elif char not in '“”「」『』"':
+            continue
+        marks.append(char)
+    return "".join(marks)
 
 
 def _intake_quote_warnings(pairs):
@@ -2290,17 +2306,7 @@ def validate_chunk(workspace,args,*,record=False):
         if spacing:
             warnings.append(dict(check="paragraph spacing", **spacing))
         from core.workflow.helpers.inline_notes import without_note_markup
-        def quotes(line):
-            import unicodedata as ud
-            text = without_note_markup(line,body=True)
-            def apostrophe(i):
-                if not (0<i<len(text)-1):
-                    return False
-                pair = (text[i-1],text[i+1])
-                return all((c.isalnum() or c=="_" or ud.category(c).startswith("M")) and not
-                           ud.name(c,"").startswith(("CJK ","HIRAGANA ","KATAKANA ","HANGUL ")) for c in pair)
-            return "".join(c for i,c in enumerate(text) if c in '“”「」『』"‘’' and not (c=="’" and apostrophe(i)))
-        left,right=([quotes(x) for x in t.splitlines() if x.strip()] for t in (src,text))
+        left,right=([_line_quotes(x) for x in t.splitlines() if x.strip()] for t in (src,text))
         wrong_set = set()
         if len(left)==len(right):
             offsets=[i for i,(x,y) in enumerate(zip(left,right),1) if len(x)!=len(y)]
@@ -2315,22 +2321,22 @@ def validate_chunk(workspace,args,*,record=False):
                     (len(lines)!=len(other) or not (_open_dialogue(q) and (q==other[i-1] or _open_dialogue(other[i-1]))))]
             if uneven:
                 warnings.append(dict(check="unbalanced quotes",side=side,paragraphs=uneven))
-        right = [x for x in text.splitlines() if x.strip()]
-        dots=[i for i,x in enumerate(right,1) if re.search(r"\.{4,}",without_note_markup(x,body=True))]
+        target_lines = [x for x in text.splitlines() if x.strip()]
+        dots=[i for i,x in enumerate(target_lines,1) if re.search(r"\.{4,}",without_note_markup(x,body=True))]
         if dots:
             warnings.append(dict(check="repeated dots",paragraphs=dots))
         if str(profile.get("target_language","")).lower().startswith(("vi","en")):
-            marks = _target_bracket_alerts(src, [without_note_markup(line, body=True) for line in right])
+            marks = _target_bracket_alerts(src, [without_note_markup(line, body=True) for line in target_lines])
             if marks:
                 warnings.append(dict(check="check target bracket convention",paragraphs=marks))
         if re.search(r"(?:\r?\n){3}",text):
             warnings.append(dict(check="extra blank lines"))
-        for label,fn in (("dialogue",lambda s:len(quotes(s))),
-                         ("paragraphs",lambda s:sum(bool(p.strip()) for p in s.splitlines()))):
-            if fn(src)!=fn(text):
-                alert = dict(check=label,source=fn(src),target=fn(text))
+        for label, lhs, rhs in (("dialogue", "".join(left), "".join(right)),
+                                ("paragraphs", left, right)):
+            if len(lhs) != len(rhs):
+                alert = dict(check=label, source=len(lhs), target=len(rhs))
                 if label == "dialogue":
-                    alert.update(source_marks=dict(Counter(quotes(src))), target_marks=dict(Counter(quotes(text))))
+                    alert.update(source_marks=dict(Counter(lhs)), target_marks=dict(Counter(rhs)))
                 warnings.append(alert)
 
         # Reuse the language check's exempted script profile. Shared scripts are legitimate.

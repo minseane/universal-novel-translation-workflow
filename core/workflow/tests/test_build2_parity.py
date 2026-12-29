@@ -39,6 +39,17 @@ class TestBuild2WP4ParityUNTW(unittest.TestCase):
         prof_p.write_text(json.dumps(prof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return nd
 
+    def test_leading_scale_in_headings_and_prose(self):
+        parse = c.parse_chinese_numeral
+        for raw, value in (("百万", 10**6), ("百萬", 10**6), ("千万", 10**7), ("千萬", 10**7),
+                           ("一百二十三万", 1230000), ("千百万", None), ("百千万", None),
+                           ("三百零五", 305), ("亿", None), ("十亿", None), ("万亿", None)):
+            for prose in (True, False):
+                self.assertEqual(parse(raw, colloquial_shorthand=prose), value, raw)
+        for raw, strict, prose in (("百五",105,150), ("千五",1005,1500), ("一万五",10005,15000)):
+            self.assertEqual(parse(raw), strict)
+            self.assertEqual(parse(raw, colloquial_shorthand=True), prose)
+
     def test_radar_parity_export_new10_r0405_adoption_and_unsynced_guard(self) -> None:
         # Chinese numeral shorthand parity
         self.assertEqual(c.parse_chinese_numeral("三百五"), 305)
@@ -287,7 +298,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.5")
+        self.assertEqual(pyp["project"]["version"], "2.1.6")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
@@ -357,7 +368,7 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (_REPO_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.5"))
+        self.assertTrue(latest_cl.startswith("2.1.6"))
         self.assertIn("reopen the updated `UPGRADE.md`", latest_cl)
         self.assertIn("post-`REVIEW`", latest_cl)
         self.assertIn("**pre-write**", latest_cl)

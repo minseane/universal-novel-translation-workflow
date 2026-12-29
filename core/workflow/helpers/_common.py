@@ -1189,7 +1189,7 @@ def parse_chinese_numeral(token: str, *, colloquial_shorthand: bool = False) -> 
     current = 0
     last_unit: int | None = None
     has_any = False
-    for ch in s:
+    for idx, ch in enumerate(s):
         if ch in _CN_DIGITS:
             current = _CN_DIGITS[ch]
             if current == 0:
@@ -1204,7 +1204,9 @@ def parse_chinese_numeral(token: str, *, colloquial_shorthand: bool = False) -> 
                 section = 0
                 current = 0
             else:
-                if current == 0 and unit == 10:
+                if current == 0 and unit in (100, 1000) and idx:
+                    return None  # Stacked scales such as 千百万 are not exact counts.
+                if current == 0 and unit in (10, 100, 1000):
                     current = 1
                 section += current * unit
                 current = 0
@@ -1426,7 +1428,7 @@ def parse_heading_metadata(
         raw_num = m_multi.group(1) or m_multi.group(2)
         return {"kind": "numbered", "major_num": int(raw_num), "sub_part": None}
 
-    m_en_word = re.match(r"^Chapter\s+(One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)(?=$|[:.\-—–])", folded)
+    m_en_word = re.match(r"^Chapter\s+(One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)(?=$|[ \t]*[:.\-—–])", folded, re.I)
     if m_en_word:
         return {"kind": "numbered", "major_num": _EN_WORD_NUMS[m_en_word.group(1).lower()], "sub_part": None}
 

@@ -78,11 +78,12 @@ _DASH_RULE_DIVIDER_RE = re.compile(r"^\s*(?:[-_=~—–─━]{3,}|(?:-\s+){2,}-
 _AUTHOR_NOTE_LABEL_RE = re.compile(
     r"^\s*(?:[\[(（【*]*\s*)?"
     r"(?:"
-    r"Author'?s?\s+Note(?:s)?(?:\s*[:：\-—–]|$)"
+    r"(?:Author|Editor)[’']?s?\s+Notes?(?:\s*[:：\-—–]|$)"
     r"|A/N(?:\s*[:：\-—–]|$)"
     r"|From\s+the\s+Author(?:\s*[:：\-—–]|$)"
     r"|Afterword(?:\s*[:：\-—–]|$)"
     r"|P\.?S\.?\s*[:：]"
+    r"|Ghi\s+chú\s+(?:của\s+)?tác\s+giả(?:\s*[:：\-—–]|$)"
     r"|Lời\s+tác\s+giả(?:\s*[:：\-—–]|$)"
     r"|Tác\s+giả\s+(?:nói|nhắn|ghi\s+chú|lời)(?:\s*[:：\-—–]|$)"
     r"|T/G\s*[:：]"
@@ -205,6 +206,9 @@ def process_author_notes(
     for raw_pat in pol.get("separator_patterns") or []:
         if isinstance(raw_pat, str) and raw_pat.strip():
             try:
+                # Only the old bundled EN pattern treated ordinary "An ..." as a note.
+                if raw_pat == r"^\s*(?:Author'?s?\s+Note|A/N|AN[:\s]|Before\s+the\s+Chapter|After\s+the\s+Chapter|Editor'?s?\s+Note)\b":
+                    raw_pat = r"^\s*(?:(?-i:AN)|(?:Before|After)\s+the\s+Chapter)\s*(?:[:：\-—–]|$)"
                 policy_pats.append(re.compile(raw_pat, re.IGNORECASE))
             except re.error as exc:
                 raise c.UNTWError(c.EXIT_USAGE, "INVALID_AUTHOR_NOTE_PATTERN", f"Invalid author note regex {raw_pat!r}: {exc}") from exc

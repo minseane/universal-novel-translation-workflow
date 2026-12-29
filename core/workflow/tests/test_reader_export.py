@@ -312,6 +312,34 @@ class TestAuthorNotesProcessing(unittest.TestCase):
             self.assertTrue(issue["preview"])
             self.assertEqual(text.splitlines()[issue["line"]-1],issue["preview"])
 
+    def test_english_labels_do_not_delete_prose_even_with_frozen_presets(self):
+        preset = _REPO_ROOT / "presets/source_languages/en/hygiene_patterns.json"
+        current = json.loads(preset.read_text(encoding="utf8"))["author_note_patterns"]
+        legacy = [r"^\s*(?:Author'?s?\s+Note|A/N|AN[:\s]|Before\s+the\s+Chapter|After\s+the\s+Chapter|Editor'?s?\s+Note)\b"]
+        base = "Chapter 1: Dusk\nThe bell rang.\n"
+        for patterns in (current, legacy):
+            policy = {"separator_patterns": patterns}
+            for prose in ("An old guard stood.", "An: Chờ đã!", "After the chapter ended, she cried.",
+                          "Before the chapter closed, he spoke.", "Author's note was missing."):
+                full = base + prose + "\nHe raised his lantern.\n"
+                self.assertEqual(export.process_author_notes(full, policy, strip_override=True)[0], full)
+            for label in ("AN: Thanks!", "Editor’s Note: Goodbye", "A/N: Hi"):
+                full = base + label + "\n"
+                self.assertEqual(export.process_author_notes(full, policy)[0], full)
+                self.assertEqual(export.process_author_notes(full, policy, strip_override=True)[0], base)
+
+    def test_curly_note_labels_are_publish_only(self):
+        for label in ("Author’s Note:", "Editor's Note:", "Ghi chú của tác giả:"):
+            base = "Chương 1: Sao\n" + "Đêm đã xuống.\n" * 42 + "***\n"
+            note = label + " Hẹn gặp lại!"
+            full = base + note + "\n"
+            self.assertEqual(export.process_author_notes(full, {})[0], full)
+            cleaned, removed, _ = export.process_author_notes(full, {}, chapter_num=1, strip_override=True)
+            self.assertNotIn(note, cleaned)
+            self.assertEqual(len(removed), 1)
+            dialogue = base + "“" + note + "”\n"
+            self.assertEqual(export.process_author_notes(dialogue, {}, strip_override=True)[0], dialogue)
+
     def test_default_keeps_author_notes(self) -> None:
         ch = "Chương 1: Khởi đầu\n\nĐoạn chính văn.\n\n---\nLời tác giả: Cảm ơn đã đọc.\n"
         cleaned, stripped, warnings = export.process_author_notes(ch, {})

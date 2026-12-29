@@ -299,6 +299,8 @@ class TestP02ReviewRadarExportUNTW(unittest.TestCase):
                                       out_dir=str(bd / "staging" / "pkg2_delta"), keep=str(keep_file),
                                       delta_from=sha1, debug_json=True, full_scenes=False, chapters=None, json=True))
             self.assertEqual(pkg2["delta_from"], sha1)
+            self.assertEqual(pkg1["guide_paths"], pkg2["guide_paths"])
+            self.assertEqual(pkg1["guide_paths"], sliced["guide_paths"])
             self.assertEqual(pkg2["keep"], 1)
             pkt2 = cm.read_json_file(bd / "staging" / "pkg2_delta" / "independent.json")
             self.assertEqual(sorted({x["chapter_id"] for x in pkt2["items"]}), [2])

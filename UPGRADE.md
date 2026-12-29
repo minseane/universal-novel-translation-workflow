@@ -2,7 +2,7 @@
 
 Ask your assistant to update UNTW.
 
-> “Upgrade UNTW to 2.1.5, back up and remove only the superseded workflow files I haven’t edited.”
+> “Upgrade UNTW to 2.1.6, back up and remove only the superseded workflow files I haven’t edited.”
 
 ## From 1.5.13 to 2.0.0
 
@@ -13,14 +13,16 @@ Before replacing Core, read this transition in the verified new release. Start w
 3. With authority, use `python -B untw.py upgrade --zip "<ZIP>" --allow-retire --json` on that exact archive. The updater checks again under lock, backs up before swap and journals recovery. Do not delete folders by hand. Under `novels/` only `novels/_template/` changes. Preserve all user novels, private preferences, local customizations and the merged workspace marker.
 4. Check the running version, manifest, `core_hydration_zip_refresh` and `saved_skill_changed`. When `post_check` is missing, run `python -B untw.py --version` and `python -B untw.py diagnose --json` once in the upgraded workspace. Keep warnings explicit. On Hybrid verify the PC cache and wait for Drive convergence. Check the current account’s saved Skill after any update. Do not run developer suites or load manuscripts to verify Core.
 
-## Updates initiated from v2 (including v2.1.5)
+## Updates initiated from v2 (including v2.1.6)
+
+**v2.1.6 is Core-only.** Leave existing books and frozen presets unchanged. If a W3 chunk was issued but not recorded, finish `w3-record` on v2.1.5 before upgrading. If already upgraded and `CHUNK_INPUT_CHANGED` appears, keep the translation and its path. Reissue only that chunk with `w3-next --reissue`. Compare against the new brief and save the checked translation to the **new** `output` path before recording.
 
 For a requested update, `upgrade --latest` can retire a formerly managed file only when the verified release no longer contains it and its bytes match the previous manifest. Backups, lock, journal and conflict checks still apply. Leave untracked files alone. A manually supplied ZIP still needs explicit authority and the pinned path when retiring files (`--allow-retire`). Use `--check-only` for previews.
 
 **Upgrading from v2.0.3 (legacy markers & retired config keys):** The v2.1.0 updater reads legacy markers containing retired `w3_lanes.external_adapter` fields and emits a clean marker on valid upgrade (never rewriting the marker during `diagnose`). `_post_check` runs uniformly after lock release for `--latest`, `--zip`, and real `NOOP` (never for previews or check-reminder). If an older v2.0.3 updater lacks `post_check`, run `python -B untw.py diagnose --json` once from the new launcher.
 
 - **`lifecycle_status` (optional):** On `NOVEL_PROFILE.json`, set `active`, `completed`, or `archived` only when requested by the user. Missing keeps existing behavior. `completed`/`archived` suppresses periodic upgrade reminders while keeping read/export open.
-- **Cleaning retired config keys (`--clean-config`):** Run `python -B untw.py batch migrate-novel --novel ID --clean-config --dry-run` (then `--apply` when authorized). Runs independently of Master v2 status, backs up first, diffs, and removes only retired keys (`default_w3_lane`, `default_w3_adapter`, `w3_lane`, `w3_adapter`, `no_ask_lane`) at the authorized profile/prefs scope — never touching history or global prefs when authorized for one book only.
+- **Cleaning retired config keys (`--clean-config`):** Run `python -B untw.py batch migrate-novel --novel ID --clean-config --dry-run` (then `--apply` when authorized). Runs independently of Master v2 status, backs up first, diffs, and removes only retired keys (`default_w3_lane`, `default_w3_adapter`, `w3_lane`, `w3_adapter`, `no_ask_lane`) at the authorized profile/prefs scope — never touching history or global prefs when authorized for one book only. Omit `--include-user-prefs` unless separately authorized.
 - **Breaking change for helpers reading `slice-window` / `build-review-pkg` `out`:** By default these commands now emit `read_parts` (no full parallel JSON); `out` points to the first reading part. Pass `--debug-json` when a diagnostic script expects the full JSON path.
 
 
@@ -139,15 +141,6 @@ After Core, cache and Skill checks for this environment (and after reopening the
   > “Book A still uses the older storage format, which I can back up and migrate. Book B is eligible for a foundation profile refresh with independent pre-write review. Book C has an open batch so I will leave it untouched. Would you like me to handle A, B, both, or leave them for later?”
   Drop inapplicable clauses; if no book is eligible right now, report only what is deferred. Silence or deferral ends the update with all novels untouched. Keep Drive write consent separate (do not re-ask if already clearly granted).
 - **Explicit user requests & multi-generation jumps:** If the user already named the target books/scope (or explicitly requests a `v1` migration or older `v2` profile refresh across multiple versions), execute **Part 2** directly within that exact scope without re-asking.
-
-### Part 1 — Latest-Release Project Delta (`v2.1.2 → v2.1.3–2.1.5`)
-
-*(Maintainer rule: keep this short section ONLY when the newest release vs. the immediately preceding latest release meaningfully impacts or recommends refreshing existing novel projects. Delete this block cleanly on the next Core-only release; always keep Part 2 below permanently.)*
-
-- **Who this applies to (evidence-based, never guess age):** Do not equate the installed Core version with when a book's profile was created or refreshed (schemas have no refresh timestamp). Identify older `v2` candidates from observable evidence only: seed metadata, missing or invalid required genre metadata, thin or oversized `CANON_STYLE.md` (`> 8 KiB` reminds dedup; `> 10 KiB` mixed legacy files are skipped when `NEW` cross-references style), or stale progress/source notes. If evidence is unclear, do not claim the book predates `v2.1.3` and do not write. Exclude books already created or refreshed on `v2.1.3+`, and defer any book with an unclosed `W2–W5` batch or unclear status.
-- Include eligible books in the single combined post-upgrade question above; once approved, run **Part 2B** without asking piecemeal per novel.
-
----
 
 ### Part 2 — Permanent General Guide for Existing Novels (Multi-Generation Upgrades)
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.6 (2026-12-29)
+
+- Refine Japanese, Korean, English and Chinese translation into Vietnamese. Resolve reading guides separately from W3 input hashes and keep Native source-blind.
+- Correct target brief guidance, number checks, heading detection, ruby readings, apostrophes and author-note stripping. Keep existing preset snapshots. See `UPGRADE.md` before upgrading with an issued W3 chunk.
+- After a real Core upgrade, reopen the updated `UPGRADE.md`. For approved novel changes, keep post-`REVIEW` QA for interpretive v1 migration and **pre-write** QA for v2 profile refreshes.
+
 ## 2.1.5 (2026-12-29)
 
 - Restructured `UPGRADE.md` into two parts: a release-specific Project Delta (`v2.1.2 → v2.1.3–2.1.5`) and a Permanent General Guide covering `v1 → v2` migration (post-`REVIEW` independent verification + `--patch-file` full-replacement `NO-LOSS` contract in `CLI_INTERFACE.md`) and older `v2` foundation profile refreshes (**pre-write** independent review, bundled `presets/` method reference keeping `user_config/` untouched, two-scene contrast checks in the target book, sources and Readers strictly read-only).

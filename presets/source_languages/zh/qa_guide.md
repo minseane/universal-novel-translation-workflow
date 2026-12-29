@@ -49,10 +49,10 @@
 
 - **Flat Spoken `tā` vs Written `他 / 她 / 它 / 祂` (`[HARD]`):**
   - The written distinction `他` (he) vs `她` (she) is modern (1920s) and inconsistently applied in fast-serialized webnovels; `他` often appears as gender-neutral or as an author typo for female characters, while `祂` specifically marks **deities / cosmic entities / revered divine beings**!
-  - `[HARD]` Maintain `Cast Gender Block` in `MASTER_GLOSSARY.json`; **never let AI infer gender by stereotype** (aggressive = he, gentle = she — empirically documented failure mode in danmei/webnovel AI studies).
+  - `[HARD]` Record confirmed gender cues in the Master and directed address in `CAST_RELATIONS.json`. Preserve intentional ambiguity. Temperament and genre cannot establish gender.
   - `[HARD]` Preserve **`祂`** as an elevated divine pronoun/honorific in target languages that support it (e.g., `Ngài` in `vi`, capitalized `He/It/They` or elevated register in `en`/`ru`/`ar`/`es`), unless the speaker is deliberately blaspheming (`[EXCEPTION]`). Compare narration against direct address and status before/after a role shift: respectful address for rank does not establish divinity, later titles must not be pulled backward, and ironic or locked choices stand.
 - **Flat `我 / 你 / 您` into High-Pronoun Targets (`vi`, `ja`, `ko`, `th`, `id`, `ru`, `fr`, `de`, `es`, `ar`, `hi`):**
-  - Chinese `你` hides massive social distance, kinship, sect seniority, and court rank; the shift from `您` to `你` (or vice versa) is a major plot/relationship milestone. Track directed pairs (`A -> B` ≠ `B -> A`) and shift triggers in `CAST_RELATIONS.json`.
+  - Chinese `你` hides massive social distance, kinship, sect seniority, and court rank; the shift from `您` to `你` (or vice versa) can mark a relationship change. Check whether the speaker is simply being courteous. Track directed pairs (`A -> B` ≠ `B -> A`) and shift triggers in `CAST_RELATIONS.json`.
 - **Relational Titles & Kinship Traps:**
   - `师兄 / 师姐 / 师弟 / 师妹` follow **order of entry into the sect**, NOT biological age!
   - `哥 / 姐` frequently function as social/workplace/romantic/fandom honorifics, not biological siblings.
@@ -85,7 +85,7 @@
   - `一亿 / 億` = **100,000,000** (`10^8` — one hundred million). **NEVER translate `一亿` as `1 billion / 1 tỷ / 1 miliar / 1 миллиард / 1 milliard / 1 Milliarde / 1 مليار / 1 अरब`!** `十亿` = `1 billion` (`10^9`).
 - **Fractions & Approximations:** `一成 / 三成 / 九成 / 九成九` = `10% / 30% / 90% / 99%` when quantitative; `小半` = **less than half** (NOT more than half!); `大半` = **more than half / most of**.
 - When context supports colloquial omission of the next place value, read `九千八 / 一万二 / 两千五` as 9,800 / 12,000 / 2,500.
-- **Time & Traditional Units:** `一个小时` = `1 hour`, whereas `一个时辰` = **`2 hours`** (`12时辰 = 24h`); `一刻` = `15 minutes`; `三更` = the 3rd night watch (`23:00–01:00`, NOT `3 AM`!); `一斤` = `500g` (modern) or `16两` (ancient — `半斤八两` = six of one, half a dozen of the other); `一里` ≈ `500m` (Chinese *li*, NOT English mile `1.6km`!); `石` (`dàn`) = grain/salary volume unit (not "stone/rock"); `码` = colloquial driving speed (`km/h`) vs yard vs `起码` (at least).
+- **Time & Traditional Units:** Check period and setting before converting. `一个小时` = `1 hour`, whereas `一个时辰` = **`2 hours`** (`12时辰 = 24h`); `一刻` is often `15 minutes`; `三更` = the 3rd night watch (`23:00–01:00`, NOT `3 AM`!); `一斤` = `500g` (modern) or `16两` (ancient — `半斤八两` = six of one, half a dozen of the other); modern `一里` ≈ `500m` (Chinese *li*, NOT English mile `1.6km`!); `石` (`dàn`) = grain/salary volume unit (not "stone/rock"); `码` = colloquial driving speed (`km/h`) vs yard vs `起码` (at least).
 - **Four-Character Idioms (`成语`) & Internet Memes (`玩梗`):** Translate **communicative function** in context (mockery, praise, shock, deadpan irony). Preserve the literal image only when it ties into a motif, pun, or clue. Do NOT insert `(Translator's note: this is a Chinese pun...)` into body prose (`[HARD]`).
 
 ---
@@ -106,7 +106,7 @@
 | 2 | **`不是…而是…` Collapse** | `这并非善意，而是试探。` | Renders as *"not only... but also..."* | Keep strict contrast: *"not goodwill, but a test"*. |
 | 3 | **`亿 / W` 10× Error** | `三亿金币` / `5W人` | *"3 billion gold"* / *"5,000 people"* | **`300 million gold`** / **`50,000 people`**. |
 | 4 | **Hedge / Uncertainty Erasure** | `据传 / 或许 / 未必 / 似乎 / 差点` | Turns speculation into narrator fact (documented Danmei-EPV & detective hazard) | Preserve exact epistemic degree (`reportedly`, `perhaps`, `not necessarily`, `seemed`). |
-| 5 | **Gender Stereotyping on `他`** | Early chapter with ambiguous/neutral `他` | Assigns `he` to assertive characters, `she` to gentle ones | Consult `Cast Gender Block`; keep deliberately ambiguous phrasing until canon reveals. |
+| 5 | **Gender Stereotyping on `他`** | Early chapter with ambiguous/neutral `他` | Assigns `he` to assertive characters, `she` to gentle ones | Consult confirmed cast cues; keep deliberately ambiguous phrasing until canon reveals. |
 | 6 | **Literal Idiom / Meme Calque** | `画蛇添足`, `破防`, `吃独食`, `楼主`, `卧槽`, `草` | Translates `草` as *"grass"*, `楼主` as *"building owner"*, `破防` as *"broke defense"* in chat | Translate pragmatic meaning per scene register (`[EXCEPTION]`: keep combat meaning of `破防` in battle logs, and never blindly decode single-char/homophone censor substitutes like `草` when they appear as literal nouns or inside surnames/place names!). |
 | 7 | **Ordinal Scope Mismatch** | `第一百颗宝石的献祭仪式` | *"The 100th sacrifice ceremony of gems"* | *"The sacrifice ceremony for the 100th gem"*. |
 | 8 | **Degradation / Repetition Loop** | Long 6k–12k CJK chapters (`二合一`) | Truncates tail or enters `>= 3×` sentence loop | Split mega-chapters (`> 7,500` CJK) at scene/paragraph boundaries; run source-aware repetition & ratio gates. |
@@ -126,6 +126,4 @@
   - [ ] All `二合一` chapters verified; mega-chapters split cleanly at scene/paragraph boundaries.
   - [ ] All `万 / 亿 / W / 成 / 时辰 / 更 / 石` magnitudes audited (`0` `10×` errors).
   - [ ] `Branch B/C` polysemous terms separated from locked `Branch A` compounds (`longest-match first`).
-  - [ ] `祂` vs `他/她/它` verified against `Cast Gender Block` and deity list; `差点没` / `不是…而是` / hedging intact.
-
-Check the period for `里` (about 0.5 km in modern usage) and `时辰` (two hours). Distinguish `1万` (10,000), `1亿` (100,000,000) and `10亿` (1,000,000,000).
+  - [ ] `祂` vs `他/她/它` verified against confirmed cast cues and deity list; `差点没` / `不是…而是` / hedging intact.

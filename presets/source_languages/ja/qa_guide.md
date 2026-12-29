@@ -16,7 +16,7 @@
      - Commercial Japanese EPUBs use CSS `writing-mode: vertical-rl` (`縦組み`), fullwidth spaces (`\u3000`) at paragraph starts, `tate-chu-yoko` (rotated 2-digit numbers/exclamation marks `!?`), and `―` / `——` (two consecutive horizontal bars) or `……` (two consecutive 3-dot leaders).
      - **Dual-Meaning Ruby / Furigana (`義訓 / 当て字` — `[HARD]` CRITICAL TRAP!):**
        - Formats: Syosetu/Kakuyomu `｜漢字《ルビ》` or `漢字《ルビ》`, HTML `<ruby><rb>怪物</rb><rt>ともだち</rt></ruby>`.
-       - **Two totally distinct functions:** (a) *Reading aid* (`｜薔薇《ばら》`, `｜剣聖《けんせい》`) -> use normal reading; (b) **Semantic Twist / Gikun (`｜怪物《ともだち》` = kanji "monster", furigana "friend"; `｜本気《マジ》`; `｜殺す《すくう》` = kanji "kill", furigana "save"; spell names where kanji = meaning and katakana = chanted name!)** -> `[HARD]` NEVER let regex blindly strip ruby before W1/W2 checks! Honor `ruby_policy` (`preserve_dual_warning` / `keep_paren` / `strip_reading_only`) so the hidden second layer is NOT erased!
+       - **Two totally distinct functions:** (a) *Reading aid* (`｜薔薇《ばら》`, `｜剣聖《けんせい》`) -> use normal reading; (b) **Semantic Twist / Gikun (`｜怪物《ともだち》` = kanji "monster", furigana "friend"; `｜本気《マジ》`; `｜殺す《すくう》` = kanji "kill", furigana "save"; spell names where kanji = meaning and katakana = chanted name!)** -> `[HARD]` NEVER let regex blindly strip ruby before W1/W2 checks! Honor `ruby_policy` (`preserve_dual_warning` / `keep_paren` / `strip_reading_only`) so the hidden second layer is NOT erased! In `｜絶望の一撃《ラスト・ホープ》` the spoken spell can reverse the written meaning. Without a bar, check whether the kana actually give the reading. In `愛読書《こころ》` the brackets may name a book. Preserve the title.
    - **Scene Breaks & Typography:** `＊　＊　＊`, `◇`, `―――`, or 2–3 blank lines mark scene/POV cuts or preface/afterword boundaries; preserve scene breaks reliably so POV jumps do not merge into a single paragraph, and never let a divider near an afterword (`あとがき`) or preface (`前書き`) automatically strip following story prose or plot-bearing notes without checking function.
 
 ---
@@ -61,7 +61,7 @@ Japanese encodes character age, gender, status, archetype, and relationship dist
 ## 5. Proper Nouns, Kanji/Katakana Traps & `和製英語` (*Wasei-Eigo*)
 
 1. **Kanji Readings (`名乗り / キラキラネーム`):** Japanese personal names have highly irregular readings (`一` can be *Hajime, Ichi, Kazu, Hitoshi*; `明` can be *Akira, Mei, Haru*). Check first-appearance furigana (`｜月《ライト》` = *Light*, NOT *Tsuki*!) and lock immediately in `MASTER_GLOSSARY.json`.
-2. **Katakana Fantasy/Foreign Names:** Katakana collapses `L/R`, `B/V`, `F/H`, `S/TH` (`アリス` Alice, `ルシファー` Lucifer, `ヴァルキリー` Valkyrie). Verify established mythological/IP/Western spellings before inventing eccentric spellings (`Rushiifa`!). Never apply Sino-Vietnamese or Pinyin to Japanese or Western Katakana names (`[HARD]`).
+2. **Katakana Fantasy/Foreign Names:** Katakana collapses `L/R`, `B/V`, `F/H`, `S/TH` (`アリス` Alice, `ルシファー` Lucifer, `ヴァルキリー` Valkyrie). Verify established mythological/IP/Western spellings before inventing eccentric spellings (`Rushiifa`!). Never derive Sino-Vietnamese or Pinyin readings from katakana (`[HARD]`).
 3. **`和製英語` (*Wasei-Eigo* — Pseudo-English False Friends — `[HARD]`):**
    - `マンション` = **condominium / apartment building** (NOT *"mansion"*!).
    - `スマート` = **slim / sleek / stylish** (NOT *"intelligent"*!).
@@ -75,7 +75,7 @@ Japanese encodes character age, gender, status, archetype, and relationship dist
 ## 6. Numbers, Traditional Units, School System & Cultural Shorthand
 
 - **`[HARD]` CJK Magnitudes:** `一万` = **10,000**; `一億` = **100,000,000** (NEVER `1 billion`! `十億` = `1 billion`; watch false-positive compounds like `億劫` = troublesome/bothersome, not a number).
-- **Japanese Units & Calendar:** `畳` (*tatami mat* area ≈ 1.62 m² — `六畳一間` = small 6-tatami studio), `坪` (*tsubo* ≈ 3.3 m²), `尺` (~30.3 cm), `寸` (~3.03 cm), `里` (~3.93 km — **NOTE:** Japanese *ri* ≈ 3.93 km is nearly **8× longer** than Chinese *li* ≈ 0.5 km!!), `両` (Edo gold coin), `円` (Yen).
+- **Japanese Units & Calendar:** `畳` (*tatami mat* area ≈ 1.62 m² — `六畳一間` = small 6-tatami studio), `坪` (*tsubo* ≈ 3.3 m²), `尺` (~30.3 cm), `寸` (~3.03 cm), `里` (check era and setting before using 3.93 km), `両` (Edo gold coin), `円` (yen). `三割` is 30%. `三割引き` takes 30% off.
 - **School Year Mapping:** `中1–中3` (7th–9th grade / junior high), `高1–高3` (10th–12th grade / high school; `高校一年` = 1st-year high school = 10th grade, NOT "freshman" unless localized to US style!), `先輩 / 後輩` (*senpai / kōhai*), `部活` (school club activities), `文化祭` (school cultural festival), `修学旅行` (school trip).
 - **Seasonal & Cultural Shorthand:** Cherry blossoms = April school start/farewells; cicadas/fireworks/yukata = peak August summer; `お盆` (Obon); `初詣` (New Year shrine visit). Preserve seasonal mood rather than flattening to bare dates.
 
@@ -92,7 +92,7 @@ Japanese encodes character age, gender, status, archetype, and relationship dist
 
 ## 8. Source-Specific AI-TL Failure Catalog (`ja -> *`)
 
-Grounded in WMT literary studies and the 2026 Japanese Light Novel *Frontier Reading Comprehension* benchmark (`Comprehension, Not Fluency`):
+Check the stem before `そうだ`. `降りそうだ` signals appearance, `降るそうだ` reports hearsay. At W2B consult Kotobank or Jisho when needed. Cross-check Pixiv Dic IP clues with official usage.
 
 | # | Failure Mode | Concrete `ja` Trigger | Typical AI Failure | Correct Shift-Left Handling |
 |---|---|---|---|---|
@@ -101,9 +101,9 @@ Grounded in WMT literary studies and the 2026 Japanese Light Novel *Frontier Rea
 | 3 | **Double Negatives & Nuanced Scope (`わけではない / ないこともない`)** | `嫌いなわけではない。` / `行かないこともない。` | Flips to *"I like it"* or *"I hate it"* | Keep guarded nuance: *"It's not that I dislike it"* / *"It's not out of the question that I'd go"*. |
 | 4 | **`和製英語` Mistranslation** | `古いマンションに住んでいて、今日はテンションが高い。` | *"Lives in an old mansion, tension is high today."* | *"Lives in an old apartment building, feeling super hyped today."* |
 | 5 | **Speaker Swap in Tagless Dialogue** | 12 consecutive `「...」` lines with dropped subjects | Silently swaps Character A and Character B halfway down the page | Map every turn against `一人称` / `語尾` / `役割語` before rendering; verify alternation in `W4`. |
-| 6 | **Dropping `〜てしまう` (Regret / Completion)** | `約束を忘れてしまった。` | Flat *"I forgot the promise."* (loses regret/accident nuance) | Convey unintended/regretful nuance naturally (*"ended up forgetting" / "lỡ quên mất"*). |
+| 6 | **Dropping `〜てしまう` (Regret / Completion)** | `約束を忘れてしまった。` | Flat *"I forgot the promise."* (loses regret/accident nuance) | Check whether it marks completion or an unwelcome outcome (*"lỡ quên mất"* here). |
 | 7 | **Over-Literal `〜の` Chains & `こと / もの` Nominalizers** | `彼が昨日駅で買った本のことだが…` | Clunky nested *"the thing of the book that he bought..."* | Restructure into idiomatic target syntax (*"About that book he bought at the station yesterday..."*). |
-| 8 | **Japanese `里` vs Chinese `里` Error** | `十里先` in historical/fantasy `ja` | Translates as 5 km (Chinese *li*) instead of ~39 km (Japanese *ri*) | Verify source-language unit system (`ja` `里` ≈ 3.93 km)! |
+| 8 | **Japanese `里` vs Chinese `里` Error** | `十里先` in historical/fantasy `ja` | Assumes 5 km from modern Chinese *li* | Check the era and setting. Use ~39 km only where the Japanese *ri* is ~3.93 km. |
 
 - **Counter-Example (`[EXCEPTION]`):** If a character speaks intentionally stilted, broken, or overly polite *chuunibyou* (`中二病`) melodrama (`「我が左腕に宿りし漆黒の炎よ……！」`), **preserve the theatrical absurdity** — do NOT modernize it into plain casual speech!
 - **Ambiguous Case:** `大丈夫` (*daijōbu*) means either **"I'm fine / it's okay"** OR a polite **"No thank you / I don't need it"** (`袋は大丈夫です` = *"No bag needed, thanks"*). Always check offer-vs-reassurance context so politeness is not flipped to acceptance!
@@ -122,5 +122,3 @@ Grounded in WMT literary studies and the 2026 Japanese Light Novel *Frontier Rea
   - [ ] Tagless `「...」` dialogue chains audited turn-by-turn for speaker & gender continuity.
   - [ ] `和製英語` (*wasei-eigo*), Kanji false friends, `大丈夫` refusals, and `わけではない` nuances checked.
   - [ ] Honorific suffix policy & `呼び捨て` name-shift milestones verified consistent across all chapters.
-
-A dual reading such as `｜絶望の一撃《ラスト・ホープ》` can reverse the attack’s meaning. Preserve the distinction under the chosen ruby policy. Confirm era and context for `里` (roughly 3.93 km in a modern Japanese convention).

@@ -613,7 +613,8 @@ def reading_text(text: str) -> str:
     """Aozora readings are transparent for lookup only, never for edits."""
     if "《" not in text:
         return text
-    return re.sub(r"｜?([一-鿿々ヶ]+)《[ぁ-ゖァ-ヺー・]+》",r"\1",text)
+    out = re.sub(r"[|｜]([^|｜\r\n《》]{1,40})《[ぁ-ゖァ-ヺー・]+》(?!》)", r"\1", text)
+    return re.sub(r"(?<!《)([一-鿿々ヶ]+)《[ぁ-ゖァ-ヺー・]+》(?!》)", r"\1", out)
 
 
 def term_text(token: str, text: str) -> str:
@@ -758,6 +759,21 @@ def _lookup_proper_noun_strategy(strategy_map: dict[str, Any], source_lang: str,
     return []
 
 
+def magnitude_config(eff, dst_base):
+    """Read either frozen key without modifying a book's stored preset."""
+    cfg = eff.get("magnitude_false_friends")
+    if not isinstance(cfg, dict):
+        cfg = eff.get("target_magnitude_false_friends")
+    if not isinstance(cfg, dict):
+        return None
+    if dst_base != "vi":
+        return cfg
+    return {**cfg, **{key: [s for s in cfg[key] if str(s).strip().casefold() not in obsolete]
+                     for key, obsolete in (("yi_false_friends", {"ty"}), ("yi_valid_multipliers", {"triệu"}),
+                                           ("wan_false_friends", {"nghìn", "ngàn"}))
+                     if isinstance(cfg.get(key), list)}}
+
+
 def build_target_language_guidance(novel_profile: dict[str, Any] | None) -> str:
     """Build deterministic, language-accurate guidance for Direct translation without forcing VI conventions."""
     if not isinstance(novel_profile, dict) or not novel_profile:
@@ -811,9 +827,7 @@ def build_target_language_guidance(novel_profile: dict[str, Any] | None) -> str:
             pair_lbl = f"{source_lang} -> {target_lang}" if target_lang else source_lang
             hints.append(f"Proper noun strategy ({pair_lbl}): {', '.join(strats)}.")
 
-    mff = eff.get("magnitude_false_friends")
-    if not isinstance(mff, dict):
-        mff = eff.get("target_magnitude_false_friends")
+    mff = magnitude_config(eff, dst_base)
     if isinstance(mff, dict) and src_base in _CJK_MAGNITUDE_SOURCES:
         yi_ff = [str(x).strip() for x in (mff.get("yi_false_friends") or []) if isinstance(x, str) and x.strip()]
         yi_ok = [str(x).strip() for x in (mff.get("yi_valid_multipliers") or []) if isinstance(x, str) and x.strip()]
@@ -821,10 +835,10 @@ def build_target_language_guidance(novel_profile: dict[str, Any] | None) -> str:
         wan_ok = [str(x).strip() for x in (mff.get("wan_valid_multipliers") or []) if isinstance(x, str) and x.strip()]
         if yi_ff:
             valid_part = f" (use: {', '.join(yi_ok)})" if yi_ok else ""
-            hints.append(f"Magnitude check (10^8 亿/億/억): do NOT mistranslate as {', '.join(yi_ff)}{valid_part}.")
+            hints.append(f"Magnitude check (10^8 亿/億/억): preserve the full value. One unit is not {', '.join(yi_ff)}{valid_part}.")
         if wan_ff:
             valid_part = f" (use: {', '.join(wan_ok)})" if wan_ok else ""
-            hints.append(f"Magnitude check (10^4 万/萬/만): do NOT confuse with {', '.join(wan_ff)}{valid_part}.")
+            hints.append(f"Magnitude check (10^4 万/萬/만): preserve the full value. One unit is not {', '.join(wan_ff)}{valid_part}.")
 
     pp = eff.get("punctuation_policy")
     if isinstance(pp, dict):

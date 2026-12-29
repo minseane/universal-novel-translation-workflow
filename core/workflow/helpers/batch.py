@@ -279,7 +279,7 @@ DEFAULT_FALLBACK_HEADING_REGEX = (
 
 
 # ---------------------------------------------------------------------------
-# Unified Preset Resolver (user/exact > user/base > tracked/exact > tracked/base > _template)
+# Bundled preset resolution. Only reading guides use local Markdown overrides.
 # ---------------------------------------------------------------------------
 
 def _workspace_release_version(workspace: Path) -> str:
@@ -364,6 +364,41 @@ def _rel_posix(path: Path, workspace: Path) -> str:
     return Path(os.path.realpath(path)).relative_to(Path(os.path.realpath(workspace))).as_posix()
 
 
+def resolve_guide_paths(workspace: Path, profile: dict, warnings: list[str]) -> list[str]:
+    """Resolve reading material only. Never re-seed frozen rules from a guide."""
+    paths = []
+    root = workspace.absolute()
+
+    def add(override_paths, bundled, label):
+        for path in (*override_paths, bundled):
+            if path is None:
+                continue
+            checked = c.assert_no_junction_escape(path, root)
+            allowed = root / "presets" if path == bundled else custom
+            if not checked.is_relative_to(allowed.resolve()):
+                raise c.UNTWError(c.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", str(path))
+            if checked.is_file():
+                if str(checked) not in paths:
+                    paths.append(str(checked))
+                return
+        warnings.append(f"Missing guide: {label}")
+
+    custom = root / "user_config" / "presets"
+    for key, directory, anchor, leaf in (
+        ("source_language", "source_languages", "hygiene_patterns.json", "qa_guide.md"),
+        ("target_language", "target_languages", "profile.json", "style_guide.md"),
+    ):
+        code = profile[key]
+        folder, _, _ = _resolve_lang_preset_dir(root, directory, code, anchor)
+        tags = dict.fromkeys((code, code.split("-", 1)[0].lower()))
+        add([custom / directory / tag / leaf for tag in tags],
+            folder / leaf if folder else None, f"{code}/{leaf}")
+    for slug in (profile["primary_genre"], *profile.get("secondary_mixins", [])):
+        genre, _, _ = _resolve_genre_preset_file(root, slug)
+        add([custom / "genres" / f"{slug}.md"], genre, f"genres/{slug}.md")
+    return paths
+
+
 def build_effective_config(
     workspace: Path,
     *,
@@ -374,7 +409,7 @@ def build_effective_config(
     source_override_encoding: str | None = None,
     guide_paths: list[str] | None = None,
 ) -> tuple[dict[str, Any], str]:
-    """Resolve 3D presets (user > tracked > _template) for this project."""
+    """Freeze bundled preset data. Resolve current reading paths separately."""
     c.validate_bcp47_tag(source_lang, "source_language")
     c.validate_bcp47_tag(target_lang, "target_language")
     c.validate_preset_slug(primary_genre, "primary_genre")
@@ -409,16 +444,11 @@ def build_effective_config(
 
     genre_f, genre_origin, _g_slug = _resolve_genre_preset_file(workspace, primary_genre)
 
+    mixin_origins = {mx: _resolve_genre_preset_file(workspace, mx)[1] for mx in secondary_mixins}
     if guide_paths is not None:
-        for guide in (src_dir and src_dir / "qa_guide.md", dst_dir and dst_dir / "style_guide.md", genre_f):
-            if guide and guide.is_file():
-                guide_paths.append(str(guide.resolve()))
-    mixin_origins: dict[str, str] = {}
-    for mx in secondary_mixins:
-        mf, m_origin, _ms = _resolve_genre_preset_file(workspace, mx)
-        mixin_origins[mx] = m_origin
-        if guide_paths is not None and mf and mf.is_file():
-            guide_paths.append(str(mf.resolve()))
+        guide_paths.extend(resolve_guide_paths(workspace, dict(
+            source_language=source_lang, target_language=target_lang,
+            primary_genre=primary_genre, secondary_mixins=secondary_mixins), []))
 
     enc_fallbacks = list(
         src_preset.get("encoding_fallbacks") or DEFAULT_FALLBACKS_BY_LANG.get(src_base, ["utf-8-sig", "utf-8"])
@@ -507,6 +537,9 @@ def build_effective_config(
         eff["target_cldr_delimiters"] = dict(dst_preset["cldr_delimiters"])
 
 
+    matrix = dst_preset.get("requires_pairwise_pronoun_matrix")
+    if isinstance(matrix, bool):
+        eff["requires_pairwise_pronoun_matrix"] = matrix
     for key in ("proper_noun_strategy_by_source","magnitude_false_friends"):
         if key in dst_preset:
             eff[key] = copy.deepcopy(dst_preset[key])
@@ -1784,7 +1817,7 @@ def _render_ruby(base: str, rt: str, policy: str, warnings: list[str]) -> str:
     return f"{base}({rt})"
 
 
-def _normalize_inline_ruby(text: str, ruby_policy: str) -> tuple[str, list[str]]:
+def _normalize_inline_ruby(text: str, ruby_policy: str, *, aozora: bool = True) -> tuple[str, list[str]]:
     warnings: list[str] = []
 
     def _repl_xml(m: re.Match[str]) -> str:
@@ -1794,7 +1827,9 @@ def _normalize_inline_ruby(text: str, ruby_policy: str) -> tuple[str, list[str]]
         return _render_ruby(m.group(1), m.group(2), ruby_policy, warnings)
 
     out = re.sub(r"<ruby>\s*(?:<rb>)?(.*?)(?:</rb>)?\s*(?:<rp>.*?</rp>)?\s*<rt>(.*?)</rt>\s*(?:<rp>.*?</rp>)?\s*</ruby>", _repl_xml, text)
-    out = re.sub(r"[|｜]([^|\n《》]+)《([^》\n]+)》", _repl_aozora, out)
+    if aozora:
+        # A vertical column separator can precede a book title. Leave ambiguous text intact.
+        out = re.sub(r"[|｜]((?=[一-鿿ぁ-ゖァ-ヺ々])[^|｜\s《》。、！？]{1,40})《([^《》\r\n]+)》(?!》)", _repl_aozora, out)
     return out, warnings
 
 
@@ -1997,7 +2032,8 @@ def cmd_convert_source(args: Any, workspace: Path) -> dict[str, Any]:
         fallbacks = DEFAULT_FALLBACKS_BY_LANG.get((args.source_lang or "zh").split("-", 1)[0].lower(), ["utf-8-sig", "utf-8"])
         decoded, det_enc, _bom = _decode_with_fallbacks(raw, fallbacks, args.source_encoding)
         text = decoded.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-        text, rw = _normalize_inline_ruby(text, ruby_policy)
+        japanese = (args.source_lang or "").split("-", 1)[0].lower() == "ja"
+        text, rw = _normalize_inline_ruby(text, ruby_policy, aozora=japanese)
         meta["detected_encoding"] = det_enc
         meta["ruby_warnings"] = rw
 
@@ -2490,7 +2526,8 @@ def cmd_resume(workspace,args):
     if not (bd/"BATCH_STATE.json").exists() and (bd/"Reader_CURRENT.txt").is_file():
         profile = cm.load_novel_profile(workspace,nd)
         parts = cm.reader_chapters(nd,profile,None,batch_id=bd.name)
-        return dict(user_prefs=_resume_prefs(workspace),novel_id=nd.name,batch_id=bd.name,warnings=warnings,edition=profile["primary_edition_id"],
+        return dict(guide_paths=resolve_guide_paths(workspace, profile, warnings),
+                    user_prefs=_resume_prefs(workspace),novel_id=nd.name,batch_id=bd.name,warnings=warnings,edition=profile["primary_edition_id"],
                     chapters=[x.chapter_num for x in parts],existing=[name for name in
                     ("Reader_CURRENT.txt","staging/W4.txt","SOURCE_CLEAN.txt") if (bd/name).is_file()],
                     pending=[str(p) for p in cm.pending_intents(nd)])
@@ -2528,6 +2565,19 @@ def cmd_resume(workspace,args):
             or any(x.get("status") != "validated" for x in chunks) or "staging/W4.txt" in actual):
         reads.insert(0, "BATCH_STATE.json")
     result["must_read"] = reads
+    if cm.assert_no_junction_escape(nd/"NOVEL_PROFILE.json", nd).is_file():
+        try:
+            profile = cm.load_novel_profile(workspace, nd)
+        except cm.UNTWError as exc:
+            if exc.code not in {"SCHEMA_ERROR", "JSON_PARSE_ERROR"}:
+                raise
+            result["guide_paths"] = []
+            warnings.append(f"NOVEL_PROFILE.json: {exc.code}. Check the profile before resuming work.")
+        else:
+            result["guide_paths"] = resolve_guide_paths(workspace, profile, warnings)
+    else:
+        result["guide_paths"] = []
+        warnings.append("Missing NOVEL_PROFILE.json: guides unavailable")
     if (getattr(args,"json",False) and not getattr(args,"verbose",False) and chunks and
             (state.get("stage") or "RAW0.txt" in actual and all(x.get("status")=="validated" for x in chunks))):
         unfinished = [x["chunk_id"] for x in chunks if x.get("status")!="validated"]
@@ -3976,10 +4026,12 @@ def cmd_w3_next(workspace,args):
             if set(selected)&set(prev["chapters"]):
                 if not chunk.get("lines") or not prev.get("lines") or not (last<prev["lines"][0] or first>prev["lines"][1]):
                     raise cm.UNTWError(cm.EXIT_CONFLICT,"CHUNK_OVERLAP",prev["chunk_id"])
+        warnings = []
+        guides = resolve_guide_paths(workspace, profile, warnings)
         inputs = _direct_pack(nd,bd,profile,state,parts,chunk)
         context = _context(parts,nd,bd,profile,state,chunk,getattr(args,"same_worker_prev",None),inputs["style"])
         if args.check_only:
-            return dict(chapters=selected,characters=len(inputs["source"]),context=context)
+            return dict(guide_paths=guides,warnings=warnings,chapters=selected,characters=len(inputs["source"]),context=context)
         root = cm.assert_no_junction_escape(bd/"staging"/"w3_chunks",bd)
         prefix = root/("brief_"+cm.sha256_bytes(inputs["style"].encode())[:16]+".md")
         cm.assert_no_junction_escape(prefix,bd)
@@ -4020,7 +4072,7 @@ def cmd_w3_next(workspace,args):
         state["updated_at"] = cm.utc_now_iso()
         state.pop("w3_merged_sha",None)
         cm.atomic_write_json(bd/"BATCH_STATE.json",state)
-        return dict(pack=str(file),read_parts=read_parts,size_bytes=len(pack_bytes),text_chars=len(content),prefix=str(prefix),output=str(bd/chunk["output_relpath"]),chapters=selected)
+        return dict(guide_paths=guides,warnings=warnings,pack=str(file),read_parts=read_parts,size_bytes=len(pack_bytes),text_chars=len(content),prefix=str(prefix),output=str(bd/chunk["output_relpath"]),chapters=selected)
 
 
 def cmd_w3_record(workspace,args):

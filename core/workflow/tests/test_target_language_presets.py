@@ -67,6 +67,150 @@ GENRES = (
 
 
 class TestTargetLanguagePresets(unittest.TestCase):
+    def test_heading_and_monologue_boundaries(self):
+        for lang, good, bad in (
+            ("ja", ("第12話「鍵」", "第14話（前編）", "第13章(上)"), ("第12話「鍵」を読んだ。", "第12話「鍵)")),
+            ("ko", ("제12화 문",), ("'1화는 재미있었다'", "12화 읽고 싶어.", "12장 남았어.")),
+            ("en", ("Chapter 12: iPhone", "Chapter XII – Return", "Chapter One – Dawn", "Act I — Start"), ("Chapter 12 was missing.",)),
+        ):
+            eff, rx = batch.build_effective_config(REPO_ROOT, source_lang=lang, target_lang="vi",
+                                                   primary_genre="generic_prose", secondary_mixins=[])
+            openers = tuple(eff["hygiene_patterns"]["dialogue_quote_openers"])
+            if lang == "ko":
+                self.assertFalse(c.is_hygiene_candidate_line(bad[0], openers))
+            for heading in good:
+                body = ("\n".join([heading, *bad]) + "\n").encode()
+                parts = c.parse_chapters_from_bytes(body, rx, dialogue_openers=openers)
+                self.assertEqual([p.raw_bytes for p in parts], [body], heading)
+
+    def test_ruby_lookup_is_separate_from_source_conversion(self):
+        from core.workflow.helpers.terms import reading_text
+        self.assertEqual(reading_text("｜絶望の一撃《ラスト・ホープ》|怪物《ともだち》"), "絶望の一撃怪物")
+        self.assertEqual(reading_text("牢獄《わがや》"), "牢獄")
+        for raw in ("愛読書《こころ》", "他读《红楼梦》", "《《強調》》", "｜語《《強調》》"):
+            self.assertEqual(batch._normalize_inline_ruby(raw, "strip")[0], raw)
+        for policy, expected in (("strip", "A｜a牢獄"), ("keep_paren", "A｜a牢獄(わがや)")):
+            self.assertEqual(batch._normalize_inline_ruby("A｜a｜牢獄《わがや》", policy)[0], expected)
+
+    def test_titles_after_vertical_separator_survive_conversion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "core").mkdir()
+            shutil.copyfile(REPO_ROOT / "core/WORKSPACE.json", root / "core/WORKSPACE.json")
+            for lang, raw, expected in (
+                ("zh", "第1章｜他读《红楼梦》", "第1章｜他读《红楼梦》"),
+                ("ja", "選択肢A｜Bの愛読書《こころ》", "選択肢A｜Bの愛読書《こころ》"),
+                ("ja-JP", "｜絶望の一撃《ラスト・ホープ》", "絶望の一撃"),
+            ):
+                source = root / (lang + ".txt")
+                source.write_text(raw, encoding="utf8")
+                out = root / (lang + "-read.txt")
+                rc, result, _ = batch._dispatch(["--workspace", str(root), "convert-source", "--input",
+                    str(source), "--out", str(out), "--source-lang", lang, "--ruby-policy", "strip"])
+                self.assertEqual(rc, 0, result)
+                self.assertEqual(out.read_text(encoding="utf8").strip(), expected)
+
+    def test_quotes_in_intake_and_w3(self):
+        for sentence, marks in (("The guards’ swords.", ""), ("“The guards’ swords.”", "“”"),
+                                ("‘Yes’ he said.", "‘’"), ("‘James’", "‘’"), ("Chris’s", ""),
+                                ("“At the Smiths’ we asked for tea.”", "“”")):
+            self.assertEqual(integrity._line_quotes(sentence), marks)
+            self.assertEqual(integrity._intake_quote_warnings([(1,sentence,sentence)]), [])
+        self.assertTrue(integrity._intake_quote_warnings([(1, "Yes", "‘Yes")]))
+        self.assertTrue(integrity._intake_quote_warnings([(1, "No", "No’ he said.")]))
+
+    def test_vi_pair_budgets(self):
+        presets = REPO_ROOT / "presets"
+        guide = (presets / "target_languages/vi/style_guide.md").read_text(encoding="utf8")
+        self.assertLessEqual(len(guide.encode()), 16290)
+        sections = re.split(r"(?m)(?=^### 6\.\d )", guide.split("## 7.")[0])[1:]
+        self.assertEqual(len(sections), 4)
+        for index, (lang, part) in enumerate(zip(("zh", "ja", "ko", "en"), sections), 1):
+            self.assertTrue(part.startswith(f"### 6.{index} "))
+            self.assertIn(f"({lang} -> vi)", part.splitlines()[0])
+            self.assertLessEqual(len(part.encode()), 1500, lang)
+            source = (presets / "source_languages" / lang / "qa_guide.md").read_text(encoding="utf8")
+            self.assertLessEqual(len((source + guide).encode()), 35000, lang)
+
+    def test_korean_magnitude_boundaries(self):
+        eff, rx = batch.build_effective_config(REPO_ROOT, source_lang="ko", target_lang="vi",
+                                               primary_genre="generic_prose", secondary_mixins=[])
+        profile = dict(source_language="ko", target_language="vi", effective_config=eff, chapter_heading_regex=rx)
+        for src, dst, expected in (
+            ("일만 남았다. 팔만 보인다. 그렇구만. 고칠 만한 일.", "Còn ba nghìn.", []),
+            ("팔만으로 칠만한 일만큼", "Hai nghìn.", []),
+            ("구만. 일만 잘하면", "Một nghìn.", []),
+            ("이 억울함을", "Một tỷ.", []), ("이 억", "Hai tỷ.", []),
+            ("이억 원", "Hai tỷ.", ["blocking"]), ("삼 억 원", "Ba tỷ.", ["blocking"]),
+            ("삼억 원과 십억 원", "Ba trăm triệu và một tỷ.", []),
+            ("천만다행 삼만 원", "Ba triệu.", ["warning"]),
+            ("천만에 삼만 원", "Ba triệu.", ["warning"]),
+            ("천만 원과 삼만 원", "Mười triệu và ba vạn.", []),
+            ("1만 명 7만 8만 원", "Một vạn, bảy vạn và tám nghìn.", ["warning"]),
+            *((s, "Ba nghìn.", ["warning"]) for s in (
+                "일만 군대", "이만 대군", "삼만 병사", "사만 척", "오만 자", "육만 명",
+                "칠만 원", "팔만 리", "구만 냥", "구만 리", "삼만 원을", "삼만명")),
+        ):
+            with self.subTest(src=src, dst=dst):
+                rows = radar.scan_chapter_pair(chapter_id=1, source_text="1화\n"+src,
+                    reader_text="Chương 1\n"+dst, raw0_text=None, profile=profile, master_terms=[], watchlist=[])
+                self.assertEqual([r["severity"] for r in rows if r["check"] == "cjk_magnitude_mismatch"], expected)
+
+    def test_vi_magnitude_and_locked_spans(self):
+        self.assertIsNotNone(radar._BIG_WAN_RE.search("一千万不是小数目"))
+        self.assertIsNone(radar._BIG_WAN_RE.search("千万别把三万元交给他"))
+        def scan(src, dst, *, lang="zh", master=(), old=False):
+            eff, rx = batch.build_effective_config(REPO_ROOT, source_lang=lang, target_lang="vi",
+                                                   primary_genre="generic_prose", secondary_mixins=[])
+            if old:
+                eff.pop("magnitude_false_friends")
+                old_cfg = eff["target_magnitude_false_friends"]
+                old_cfg.update(yi_false_friends=["ty","tỷ","tỉ"], wan_false_friends=["ngàn","nghìn","triệu"])
+            p = dict(source_language=lang, target_language="vi", effective_config=eff, chapter_heading_regex=rx)
+            return radar.scan_chapter_pair(chapter_id=1, source_text="第1章 文\n"+src,
+                reader_text="Chương 1: Số\n"+dst, raw0_text=None, profile=p, master_terms=list(master), watchlist=[])
+        for lang, src, dst, problem in (
+            ("zh","一亿","Công ty thu 100 triệu.",False), ("zh","一億","Một tỷ lệ.",False),
+            ("zh","一亿","Tỉ mỉ.",False), ("zh","一亿","Một tỷ tệ.",True),
+            ("zh","一亿","0,1 tỷ.",False), ("zh","两亿","0.2 tỷ.",False),
+            ("zh","一亿","Hai tỷ muội.",False),
+            ("zh","三万","Ba mươi nghìn.",False), ("zh","三万","30 nghìn.",False),
+            ("zh","100.5万，外加五千","1 triệu 5 nghìn.",False),
+            ("zh","三万和三千","30000 và ba nghìn.",False),
+            ("zh","1.25万和五千","12,5 nghìn và năm nghìn.",False),
+            ("ko","1.25만 원과 오천 원","12.5 ngàn và năm nghìn.",False),
+            ("zh","一万五和三千","Mười lăm nghìn và ba nghìn.",False),
+            ("zh","三万和三千","Ba mươi nghìn và ba nghìn.",False),
+            ("zh","三万和三千","30.000 và ba nghìn.",False),
+            ("zh","三万和三千","Ba vạn và ba nghìn.",False),
+            ("zh","二十万和三万","200.000 và ba nghìn.",True),
+            ("ko","이십만 원과 삼만 원","200 nghìn và ba nghìn.",True),
+            ("zh","二十万和三万","200000 và ba nghìn.",True),
+            ("zh","十万和三万","Một trăm nghìn và ba nghìn.",True),
+            ("zh","二十三万和三万","Hai trăm ba mươi nghìn và ba nghìn.",True),
+            ("zh","二十万和三万","20 vạn và ba nghìn.",True),
+            ("zh","二十万和三万","Hai mươi vạn và ba nghìn.",True),
+            ("zh","二十万和三万","200 nghìn và 30 nghìn.",False),
+            ("zh","1.5万","1,5 nghìn.",True), ("zh","2.0万","2 triệu.",True),
+            ("zh","三万","Ba nghìn.",True), ("zh","三万和三万","30 nghìn và ba nghìn.",True),
+            ("zh","千万别把三万元交给他","Ba nghìn.",True),
+            ("zh","一千万不是小数目，还有三万","10 triệu và ba vạn.",False),
+            ("ko","삼억","Ba tỷ.",True), ("ko","십일억","1,1 tỷ.",False),
+            ("ko","1억 원과 십억 원","100 triệu và một tỷ.",False),
+            ("ko","이만 가보겠습니다","Một triệu.",False), ("ko","오만한 태도","Một triệu.",False),
+            ("ko","이만 원","Hai triệu.",True), ("ko","오만 명","Năm triệu.",True),
+            ("ko","기억 추억 하지만 그만 수만","Một tỷ và một triệu.",False)):
+            for old in (True, False):
+                with self.subTest(src=src,dst=dst,old=old):
+                    checks = [f["check"] for f in scan(src,dst,lang=lang,old=old)]
+                    self.assertEqual("cjk_magnitude_mismatch" in checks,problem)
+        for dst in ("“Dừng—”","“Dừng—’”"):
+            self.assertNotIn("em_dash_overuse", [f["check"] for f in scan("中断",dst)])
+        term = dict(source="春城",target="Thành phố An Bình",canonical_id="T1", decision_status="approved")
+        for end, warn in ((".",False),(" và Thành phố An Lạc.",True)):
+            alerts = scan("春城","Đến Thành phố An Bình"+end,master=[term])
+            self.assertEqual("mid_sentence_prefix_capitalization" in [f["check"] for f in alerts],warn)
+
     def test_01_all_preset_schemas_redos_before_fixtures_and_substance_markers(self) -> None:
         presets_dir = REPO_ROOT / "presets"
         # Strictly 3 dimensions (no 4th pairs/ explosion!)

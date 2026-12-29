@@ -79,17 +79,13 @@
   "magnitude_false_friends": {
     "yi_false_friends": [
       "tỷ",
-      "tỉ",
-      "ty"
+      "tỉ"
     ],
     "yi_valid_multipliers": [
       "trăm triệu",
-      "100 triệu",
-      "triệu"
+      "100 triệu"
     ],
     "wan_false_friends": [
-      "nghìn",
-      "ngàn",
       "triệu"
     ],
     "wan_valid_multipliers": [
@@ -110,6 +106,7 @@
     ],
     "ko": [
       "keep_revised_romanization",
+      "verified_western_for_rofan",
       "sino_vietnamese_for_murim"
     ],
     "en": [

@@ -8,7 +8,7 @@
     "script": "latin",
     "stopwords": ["the", "and", "of", "to", "that", "was", "with", "for", "his", "her", "from", "had", "not", "but", "they", "this", "which", "have", "were", "their", "she", "him", "there", "would", "could"]
   },
-  "heading_regex": "^(?:Chapter[ \\t]+(?:[0-9]+|[VXLCDM][IVXLCDM]*|I[IVXLCDM]+|I(?=$|[:.\\-—–]))|Chapter[ \\t]+(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)(?=$|[:.\\-—–])|Prologue|Epilogue|Interlude(?:[ \\t]+[0-9]+(?:\\.[0-9]+)?)?|Side[ \\t]+Story(?:[ \\t]+[0-9]+(?:\\.[0-9]+)?)?|Act[ \\t]+(?:[0-9]+|[IVXLCDM]+)(?=$|[:.\\-—–])|Part[ \\t]+(?:[0-9]+|[IVXLCDM]+)(?=$|[:.\\-—–]))(?:$|[:.\\-—–][ \\t]*.*|[ \\t]+(?:[—–\\-:][ \\t]*.*|[A-Z0-9][^\\r\\n]{0,80}))$",
+  "heading_regex": "^(?:Chapter[ \\t]+(?:[0-9]+|[VXLCDM][IVXLCDM]*|I[IVXLCDM]+|I(?=$|[ \\t]*[:.\\-—–]))|Chapter[ \\t]+(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)(?=$|[ \\t]*[:.\\-—–])|Prologue|Epilogue|Interlude(?:[ \\t]+[0-9]+(?:\\.[0-9]+)?)?|Side[ \\t]+Story(?:[ \\t]+[0-9]+(?:\\.[0-9]+)?)?|Act[ \\t]+(?:[0-9]+|[IVXLCDM]+)(?=$|[ \\t]*[:.\\-—–])|Part[ \\t]+(?:[0-9]+|[IVXLCDM]+)(?=$|[ \\t]*[:.\\-—–]))(?:$|[:.\\-—–][ \\t]*.*|[ \\t]+(?:[—–\\-:][ \\t]*.*|(?-i:[A-Z0-9])[^\\r\\n]{0,80}))$",
   "noise_line_patterns": [
     "^[ \\t]*(?:Next|Previous|Prev)[ \\t]+Chapter(?:[ \\t]*[<>«»→←]+)?[ \\t]*$",
     "^[ \\t]*Table[ \\t]+of[ \\t]+Contents[ \\t]*$",
@@ -21,7 +21,7 @@
   "two_in_one_markers": ["Double Chapter", "Combined Chapter", "Mega Chapter", "Bonus Chapter"],
   "ocr_digit_map": {},
   "author_note_patterns": [
-    "^\\s*(?:Author'?s?\\s+Note|A/N|AN[:\\s]|Before\\s+the\\s+Chapter|After\\s+the\\s+Chapter|Editor'?s?\\s+Note)\\b"
+    "^\\s*(?:(?:Author|Editor)[’']?s?\\s+Notes?|A/N|(?:Before|After)\\s+the\\s+Chapter|(?-i:AN))\\s*(?:[:：\\-—–]|$)"
   ],
   "false_heading_hints": [
     "Dialogue mentioning a chapter or act: \"Chapter One was only the beginning.\"",
