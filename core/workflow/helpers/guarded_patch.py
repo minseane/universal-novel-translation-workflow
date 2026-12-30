@@ -19,7 +19,7 @@ from typing import Any
 from core.workflow.helpers import _common as cm
 from core.workflow.tests import validate_schemas as vs
 from core.workflow.helpers.review import changes, export_warnings, patch_signals, sample_hits
-from core.workflow.helpers.terms import DIMENSIONS, has_workflow_note, has_audit_log_remark, has_unresolved_remark, next_id, set_use, live_glossary, sync_name, validate_master, sparse, overlap, load_cast
+from core.workflow.helpers.terms import DIMENSIONS, has_workflow_note, has_audit_log_remark, has_unresolved_remark, w2_open_note, next_id, set_use, live_glossary, sync_name, validate_master, sparse, overlap, load_cast
 
 def _split_lines_keep_eol(text: str) -> list[tuple[str, str]]:
     """Split text into [(content_without_eol, eol)] strictly on ASCII CR/LF (matching bytes.splitlines)."""
@@ -321,6 +321,7 @@ def _meanings(term):
 
 
 _PROPOSAL_META_KEYS = frozenset({
+    "dropped_variants",
     "qa_id", "pack", "proposal_pack", "proposal_file", "proposal_source", "proposal_row",
     "decision", "resolution", "merged_into", "merge_into", "discard_reason",
     "override_target", "override_reason", "old_target", "current_target",
@@ -352,7 +353,7 @@ def _is_near_duplicate_target(a: str, b: str) -> bool:
     return False
 
 
-def _load_proposals(workspace, nd, proposal_paths):
+def _load_proposals(workspace, nd, proposal_paths, *, for_qa=False):
     by_key = {}
     by_qa = {}
     pack_aliases = {}
@@ -391,6 +392,10 @@ def _load_proposals(workspace, nd, proposal_paths):
                           for k in (*DIMENSIONS, "from_chapter", "through_chapter")
                           if (inner.get(k) if k in inner else prop.get(k)) is not None},
             }
+            if for_qa:
+                for field in ("anchor_quote", "chapters"):
+                    if field in inner or field in prop:
+                        entry[field] = inner.get(field, prop.get(field))
             by_key[key] = entry
             by_qa.setdefault(qa_id, []).append(key)
             for alias in (pack, path.name, path.stem):
@@ -496,6 +501,20 @@ def cmd_relation(workspace, args):
         doc["relations"] = list(by_id.values())
         errors = validate_master(workspace,nd,master,cast=doc)
         check(not errors,"INVALID_RELATION",str(errors[:3]))
+        touched = set(added_ids + updated_ids)
+        groups = {}
+        for edge in doc["relations"]:
+            pair = tuple(frozenset(edge[side].get(field, []))
+                         for side in ("from", "to") for field in ("ids", "triggers"))
+            key = (pair, edge.get("condition") or "", edge.get("edition_id") or "")
+            prior = groups.setdefault(key, [])
+            for other in prior:
+                if edge["id"] not in touched and other["id"] not in touched:
+                    continue
+                end = min(x["through_ch"] or float("inf") for x in (edge, other))
+                if end > max(edge["from_ch"], other["from_ch"]):
+                    rel_warnings.append(f"cast_interval_overlap: {other['id']} / {edge['id']}")
+            prior.append(edge)
         data = _dump_one_record_per_line_json_bytes(doc)
         if not args.check_only and not noop:
             cm.commit_files(nd,nd/"history",operation="relation",targets=[(path,data)],expected_before={path:sha})
@@ -601,6 +620,7 @@ def cmd_term(workspace, args):
         originals = {}
         variant_checks = []
         from core.workflow.helpers.terms import term_matches_in_text as present
+        removals, draft_names = {}, {}
         accounted, discarded_items, merged_items, skipped_items = {}, [], [], []
         existing_conflicts = set(_ambiguous_owners(terms))
         active_before = {t["canonical_id"] for t in terms if t.get("decision_status")!="deprecated"}
@@ -613,6 +633,9 @@ def cmd_term(workspace, args):
             merged_into = item.get("merged_into") or item.get("merge_into") or row.get("merged_into") or row.get("merge_into")
             override_target = bool(item.get("override_target") or row.get("override_target") or item.get("override_reason") or row.get("override_reason"))
             expected_old_target = item.get("old_target") or item.get("current_target") or row.get("old_target") or row.get("current_target")
+            removed = item.get("dropped_variants", row.get("dropped_variants", []))
+            check(isinstance(removed, list) and all(isinstance(x, str) and x.strip() for x in removed),
+                  "INVALID_PROPOSAL", f"Row {number}: invalid dropped_variants")
             for mk in _PROPOSAL_META_KEYS:
                 row.pop(mk, None)
             prop = None
@@ -632,8 +655,15 @@ def cmd_term(workspace, args):
                     check(len(found_keys) == 1, "PROPOSAL_AMBIGUOUS_QA_ID",
                           f"Row {number}: qa_id {qa_id!r} exists in multiple proposal packs {[proposals[k] for k in found_keys]}; specify 'pack'")
                     prop_key = found_keys[0]
+                check(prop_key not in accounted, "PROPOSAL_DUPLICATE_QA_ID",
+                      f"Row {number}: duplicate decision for {prop_key}")
                 prop = proposals[prop_key]
             raw_op = str(item.get("op") or row.get("op") or "").strip().lower()
+            if removed:
+                action = decision or raw_op
+                check(prop_key and action not in _NON_WRITE_DECISIONS - {"merge","merged"},
+                      "PROPOSAL_MISMATCH", f"Row {number}: dropped_variants requires an applied or merged proposal")
+                removals[prop_key] = set(removed)
             if raw_op in _NON_WRITE_DECISIONS or decision in _NON_WRITE_DECISIONS:
                 disp = decision or raw_op
                 patch_src = str(row.get("source") or item.get("source") or "").strip() or None
@@ -830,20 +860,22 @@ def cmd_term(workspace, args):
             if term.get("decision_status", "approved") == "approved":
                 check(not any(flags), "NEEDS_RESEARCH", f"Row {number} ({cid}): resolve research before approval")
                 touched = "remark" in row or "decision_status" in row or uses_changed or previous != term.get("target")
-                if touched and has_unresolved_remark(term.get("remark")):
+                if touched and w2_open_note(term.get("remark")):
                     warnings.append(f"{cid}: check possible open research in remark")
                 rem_txt = str(term.get("remark") or "")
                 if touched and rem_txt:
-                    if re.search(r"\b(?:deprecated|do not use|không dùng nữa|đã bỏ)\b", rem_txt, re.I):
+                    if re.search(r"\b(?:deprecated|do not use|không dùng nữa|đã bỏ(?!\s+chạy\b))\b", rem_txt, re.I):
                         warnings.append(f"{cid}: check conflicting remark vs approved status")
                     for dep in term.get("deprecated_targets") or []:
                         dep_str = dep.get("stale_target") if isinstance(dep, dict) else dep
                         if isinstance(dep_str, str) and dep_str.strip() and dep_str in rem_txt:
                             warnings.append(f"{cid}: remark still mentions deprecated target {dep_str!r}")
-            if proposed_target is not None and re.search(
+            if any(re.search(
                     r"[(（][^()（）]*(?:\bnick(?:name)?\b|source typo|biệt danh|tinh hồn|ghi chú|fan name)[^()（）]*[)）]",
-                    str(proposed_target), re.I):
-                warnings.append(f"{cid}: check possible editorial note in target")
+                    str(label), re.I) for label in (proposed_target, term.get("target"))):
+                warnings.append(f"{cid}: check possible editorial note in target (meta_in_target)")
+            if op == "add" and prop and isinstance(prop["target"], str) and prop["target"] and prop["target"] != term["target"]:
+                draft_names[cid, prop["target"]] = term
             if previous and previous != term["target"]:
                 renamed[cid,previous] = term
                 if "senses" not in row:
@@ -861,6 +893,7 @@ def cmd_term(workspace, args):
                   f"Unaccounted proposal item(s): {[(d['pack'], d['qa_id'], d['source']) for d in dropped]}")
             # Check the final state, including changes from later rows and cross-pack merges.
             by_id = {t["canonical_id"]: t for t in terms}
+            owners = None
             for key, result in accounted.items():
                 decision = result["decision"]
                 if decision not in ("applied", "merge", "merged"):
@@ -880,7 +913,23 @@ def cmd_term(workspace, args):
                 declared = proposals[key]["source_variants"]
                 check(isinstance(declared, list) and all(isinstance(x, str) for x in declared),
                       "INVALID_PROPOSAL", f"{key}: source_variants must be a list of strings")
-                missing = {proposals[key]["source"], *declared} - {dest["source"], *dest.get("source_variants", [])}
+                primary = proposals[key]["source"]
+                missing = {primary, *declared} - {dest["source"], *dest.get("source_variants", [])}
+                removed = removals.get(key, set())
+                check(removed <= missing - {primary}, "PROPOSAL_MISMATCH", f"{key}: invalid dropped_variants")
+                missing -= removed
+                if missing and owners is None:
+                    owners = {}
+                    for other in terms:
+                        if other.get("decision_status") != "deprecated":
+                            for form in {other["source"], *other.get("source_variants", [])}:
+                                owners.setdefault(form, []).append(other)
+                for form in sorted(missing - {primary}):
+                    matches = [t["canonical_id"] for t in owners.get(form, []) if overlap(t, dest)]
+                    if matches:
+                        missing.remove(form)
+                        if len(matches) > 1:
+                            warnings.append(f"{cid}: split variant {form!r} has multiple owners {matches}")
                 check(not missing, "PROPOSAL_MISMATCH", f"{key}: missing source forms on {cid}: {sorted(missing)}")
         check(len({t["canonical_id"] for t in terms})==len(terms),"DUPLICATE_ID",str(path))
         doc["updated_at"]=cm.utc_now_iso()
@@ -894,11 +943,12 @@ def cmd_term(workspace, args):
                 for side in ("from","to"):
                     for cid in sorted(retired.intersection(edge[side].get("ids",[]))):
                         warnings.append(f"{edge['id']} ({side}): CAST still references retired {cid}")
+        changed_ids = set(changed)
         stored = doc
         if v2:
             from core.workflow.helpers.batch import _dump_one_record_per_line_json_bytes
             stored = dict(doc,terms=[sparse(t) for t in terms])
-            current = set(changed)
+            current = changed_ids
             groups = {}
             active_list = [t for t in terms if t["decision_status"]!="deprecated"]
             for t in active_list:
@@ -916,17 +966,22 @@ def cmd_term(workspace, args):
         else:
             data = cm.dump_json_bytes(doc)
         related = _find_related_compound_review_candidates(terms,{t["source"] for t in terms if t["canonical_id"] in changed})
-        for (cid,old),owner in renamed.items():
+        edited = [t for t in terms if t["canonical_id"] in changed_ids] if draft_names else []
+        for (cid,old),owner in (draft_names | renamed).items():
+            draft_only = (cid, old) not in renamed
             target = owner["target"]
             if old==target and not owner.get("uses"):
                 continue
             def mentions(value):
                 value = str(value)
                 return old in value if old.casefold()==target.casefold() else old.casefold() in value.casefold()
-            for t in terms:
-                fields = [k for k in ("senses","remark","usage_note","source_context_short","target","uses")
+            keys = ("senses","remark","usage_note","uses")
+            if not draft_only:
+                keys += ("source_context_short","target")
+            for t in edited if draft_only else terms:
+                fields = [k for k in keys
                           if mentions(t.get(k,""))]
-                if t["canonical_id"]==cid and t.get("decision_status","").startswith("branch_"):
+                if not draft_only and t["canonical_id"]==cid and t.get("decision_status","").startswith("branch_"):
                     fields.append("decision_status")
                 if fields:
                     warnings.append(f"{cid} ({old}) → {t['canonical_id']} {t['source']}: check {', '.join(fields)}")
@@ -937,7 +992,6 @@ def cmd_term(workspace, args):
                 if (not required or required == edition) and not present(alias, source_text):
                     warnings.append(f"{cid}: source_variant 0-hit in this batch: {alias}")
         before_diff = {}
-        changed_ids = set(changed)
         for term in stored["terms"]:
             cid = term["canonical_id"]
             if cid not in changed_ids:

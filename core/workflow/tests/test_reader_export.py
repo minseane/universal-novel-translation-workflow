@@ -370,6 +370,19 @@ class TestAuthorNotesProcessing(unittest.TestCase):
         self.assertEqual(warnings[0]["reason"], "ambiguous_divider_kept")
         self.assertEqual(warnings[0]["chapter"], 2)
 
+    def test_2110_dividers(self):
+        for bar in ("―――","–––","———"):
+            for note in ([],["Lời tác giả: Cảm ơn.",bar]):
+                lines = ["Trước.", bar, *note, "Sau.", "– Thoại."]
+                cleaned = export.process_author_notes("\n".join(lines), {"strip_in_publish":True,
+                    "separator_patterns":["^"+bar+"$"]},chapter_num=1)[0]
+                self.assertIn("Trước.", cleaned)
+                self.assertIn("Sau.", cleaned)
+                self.assertIn("– Thoại.", cleaned)
+                self.assertNotIn("Cảm ơn.", cleaned)
+                if not note:
+                    self.assertIn(bar,cleaned)
+
     def test_enclosed_mid_chapter_author_note_keeps_following_prose(self) -> None:
         ch = (
             "Chương 3: Giữa dòng\n\n"

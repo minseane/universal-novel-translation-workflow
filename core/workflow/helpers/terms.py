@@ -14,6 +14,12 @@ def has_workflow_note(text):
         str(text or ""), re.I))
 
 
+def w2_open_note(text):
+    return has_unresolved_remark(text) or bool(re.search(
+        r"\bcần kiểm(?!\s+soát\b)\b|\bchờ duyệt\b|\[tạm đề xuất\]|^\s*ĐỀ XUẤT PHÂN BIỆT\b",
+        str(text or ""), re.I))
+
+
 def has_unresolved_remark(text):
     """Flag possible open research, including legacy Vietnamese notes. Never decide approval."""
     return bool(re.search(

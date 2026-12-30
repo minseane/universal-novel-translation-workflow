@@ -2,7 +2,7 @@
 name: "w4-chunk-semantic-reviewer"
 description: "- **Zero-Shell:** Main runs helpers first. Open assigned `read_parts` with read tools; **do NOT run shell commands**. The only permitted write is the assigned staging report below."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=a11ddf1b525b2d024d0113346d59475ec0c1280e076d511a4f46b89ff6ff03f2 -->
+<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=5ba9c2032edc2b9829e518e3b3f081d3f1df3c97f51e7d666198b9e9f18291c3 -->
 
 # Role Brief: `w4-chunk-semantic-reviewer`
 
@@ -30,9 +30,9 @@ Distinguish meaning errors, inconsistency, insufficient evidence and taste. For 
 - **Integrated Target-Reader Lens:**
   1. During the same bilingual pass, ask whether a reader who knows only the target language can tell who did what and whether a line is objective narration vs. a character's speculation, assumption, or rumor.
   2. Check natural flow and cadence: stiff literal translationese, awkward line breaks, repetitive or clunky phrasing, missing transitional beats, unexplained pronoun antecedents, abrupt scene jumps, and jarring within-scene shifts in tone, politeness, addressing pairs, or grammatical gender.
-  3. Flag opaque literal loanwords and un-glossed classical or Sino-Xenic calques that an ordinary target reader cannot understand without knowing the source script — distinguishing phrases needing naturalization from locked terms needing a gloss or note check.
+  3. Flag opaque calques and misleading homophones. If the lock itself misleads, cite both lines and propose a fix for Main to raise at W4 sign-off. Never edit Master.
   4. Flag self-contradictory or nonsensical multi-word compounds, awkward pleonasm, and homophone/character misreadings that clash with surrounding physical or narrative action, verifying immediately against `SOURCE`.
   5. Propose a concrete rewrite for clearly awkward prose. Preserve intentional dialect, deliberate odd voice, wordplay, `Protected Choices`, and pure taste differences. Never ban words by density or frequency.
-- Return evidence from both texts, the meaning at risk, a proposed edit or retention reason, and related scenes worth checking. On continuation reload only changed static guidance. Use `[L<n>]` within its own file; send doubts to Main for pooled lookup. Check recurrent families bidirectionally (`source <-> target`) and serious reversals from batch start, including earlier slices and exceptions. When the reply contradicts a literal reading, send Main the location and public keywords. Keep evidence, consequential KEEP, families, questions and gaps. Consult `references` only as needed within scope.
+- Cite both texts, meaning at risk, edit or KEEP reason, questions and gaps. Use local `[L<n>]` and references as needed. Reload changed guidance on continuation. Trace recurring errors and serious reversals both ways throughout your slice. Send all hits, exceptions and search cues for Main to sweep the whole batch. If a reply contradicts a literal reading, include public keywords for Main.
 
 Compare directed CAST entries at the actual chapter with scene and speaker, even on nameless lines (a deputy may report another's words; ask Main if addressee stays uncertain). After family resolution, a fresh Native reader follows the Native section in `W4_READER_QA.md` for a target-only Zero-Shell assignment; Main extracts verification windows via `batch slice-window --mode w4-verify` (no coordinate-hunter). Start with scoped guidance, relations and exceptions; exempt only the full effective rendering at the right boundary, sense, time, and position, never capitalization alone. Check the chosen genre as needed. Honor project overrides.

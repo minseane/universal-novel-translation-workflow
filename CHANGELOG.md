@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.10 (2026-12-30)
+
+- W2 QA reads final decisions across all branches. Use `reduce-staging --stage w2-qa` for long or sparse decisions and `web_root_count` to assign research. Track split and dropped aliases without editing originals.
+- Review misleading locks in context, surface CAST from both texts at W4, resume interrupted work and preserve scenes around horizontal bars during export. Core only.
+
 ## 2.1.9 (2026-12-30)
 
 - Added novel foundation generation tracking (`PROJECT_FOUNDATION_GEN = 1` and optional `NOVEL_PROFILE.json#foundation_gen` on v1/v2 schemas, recorded only after completing `NEW` or `Part 2B`), extended `diagnose` and `pending_upgrades` (`current_foundation_gen`, `foundation_review_novels`, `open_batches`, `master_version`, `foundation_gen`, `lifecycle_status`) using a single shared per-novel read pass without duplicate reads and lazy `_post_check` fallback.

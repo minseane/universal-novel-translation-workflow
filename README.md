@@ -211,11 +211,6 @@ Let the AI save your progress before switching chats. Wait for Drive to sync bef
 
 > “W1 The Last Archmage, chapters 11–50.”
 
-**Rate limit (429) or lost connection**  
-Wait until the indicated time, or let the AI know when you or your app confirms that quota has recovered on resumption. The AI resumes one unfinished session and stops if limited again. Completed work stays in place.
-
-> “Quota has recovered. Please continue.”
-
 **Four ways to save quota**  
 1. Choose the model and Effort for each stage from the table.  
 2. For quick questions, lower Effort on the same model to reuse the cache.  

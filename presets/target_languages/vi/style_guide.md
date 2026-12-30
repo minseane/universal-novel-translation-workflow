@@ -15,10 +15,7 @@ When choices conflict, preserve these in order.
 
 - **`[STYLE_OPTION]` Neutral Standard Vietnamese:** Default to standard literary Vietnamese accessible nationwide; lock regional flavoring (Northern vs Southern colloquial particles like `nhé/nhỉ/ạ` vs `nha/nè/hen`) ONLY when characterizing regional dialects or explicitly requested at `NEW`.
 - **Tone-Mark & Spelling Consistency (`[DEFAULT]`):** Lock modern vs classical spelling conventions once (`i/y` in `kỹ/kĩ`, `lý/lí`, `tỷ/tỉ`, `kỳ/kì`; NFC Unicode normalization mandatory so diacritics never break search or radar!).
-- **Sino-Vietnamese vs Native Vietnamese Balance by Genre:**
-  - *Xianxia / Historical / Court / Murim:* Retain authentic Sino-Vietnamese for cultivation realms, court ranks, martial techniques, and idioms, while keeping everyday narrative verbs/adjectives crisp natural Vietnamese.
-  - *Modern / Urban / Light Novel / Hunter / Sci-Fi:* Keep Sino-Vietnamese restrained to preserve crisp contemporary cadence, avoid unmotivated archaisms, and render dialogue in authentic modern Vietnamese.
-  - **Two-Sided Lexical Guardrail:** Avoid both opaque/homonym Sino-Vietnamese that misleads Vietnamese readers and flat/overly colloquial native downgrades that cheapen dignified titles or worldbuilding.
+- **Read the whole sentence.** What will a Vietnamese reader grasp at once? Check book locks, established community names and deliberate parody first. If a literal reading hides the joke, misleads by sound or gives a stiff calque, recast the phrase. Keep clear, resonant Sino-Vietnamese for titles, realms, ranks, established terms, shared roots, idioms or puns. Prefer everyday Vietnamese for ordinary actions and objects, even alongside formal titles. Avoid both casual downgrades of dignified titles and unmotivated archaisms in modern dialogue. Keep source brackets and approved notes. Never insert editorial glosses. Flag a conflicting lock for Main.
 
 ---
 
@@ -68,7 +65,7 @@ Read this guide and the resolved source guide in full. Apply only the subsection
 
 ### 6.1 From Chinese (zh -> vi)
 
-- Check surnames by Hanzi (`单` Thiện, `解` Giải, `查` Tra, `区` Âu, `乐` Nhạc). Keep established Western/IP spellings, dropping transcription dots between Western names.
+- Check names by Hanzi and context (单 Thiện, 解 Giải, 查 Tra, 区 Âu, 乐 Nhạc, 重 Trọng/Trùng). Keep established Western/IP spellings, drop transcription dots. For modern mainland 斤, use kg if “cân” misleads.
 - Choose by scene. `方便` tiện/đi vệ sinh, `对象` người yêu/đối tượng, `便宜` rẻ/kiếm hời, `到底` rốt cuộc, `小心` cẩn thận, `大方` hào phóng/tự nhiên. Distinguish `夫人/妇人` phu nhân/phụ nữ, `欣慰/安慰` an lòng/an ủi, `器官/机关` cơ quan cơ thể/cơ quan hoặc cơ cấu. `人均` can mean ai nấy đều or bình quân đầu người.
 - Use W2 senses and longest match for `深渊/影/有毒/高达`. Distinguish a name from a common sense (e.g. `高达` Gundam vs lên tới). For `祂` follow the book's Ngài rule. Choose Trẫm, Thần, Bản cung, bản tọa or lão phu by speaker. Follow profanity policy for slang and disguised words, never freeze them blindly.
 - `未必是他让她走的` leaves agency open. `差点没摔倒，幸好扶住了门框` means a near fall. Keep `不是…而是`, distinguish `都不是`/`不都是`, read `自己` by scene viewpoint, and render vocative `<Name>+你` as direct 2nd-person address.

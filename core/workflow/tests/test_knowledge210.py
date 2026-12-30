@@ -534,6 +534,141 @@ class TestKnowledge210UNTW(unittest.TestCase):
         self.assertIn(rule, tm._app_remark(stamp+"; "+rule, "雾", "Mist"))
         self.assertIn(rule, tm.reading_note("Migrated from historical milestones: "+rule,target="Mist"))
 
+    def test_w2_qa_legacy_and_proposal_resolution(self):
+        nd = _init_v2_novel(self.ws, "QaLookup")
+        st = nd/"batches"/"C1_3"/"staging"
+        st.mkdir(parents=True, exist_ok=True)
+        path = nd/"MASTER_GLOSSARY.json"
+        master = cm.read_json_file(path)
+        term = dict(source="甲", source_variants=["乙"], target="Sun", canonical_id="T1", decision_status="approved")
+        master["terms"] = [term, dict(term, canonical_id="T2", decision_status="deprecated")]
+        path.write_bytes(cm.dump_json_bytes(master))
+        inputs, orig = st/"final.jsonl", st/"orig.jsonl"
+
+        def inspect(label, row, source=None):
+            _write_jsonl(inputs, [row])
+            args = ["--workspace", str(self.ws), "--json", "reduce-staging", "--stage", "w2-qa",
+                    "--novel", nd.name, "--batch", "C1_3", "--inputs", str(inputs), "--out", str(st/label)]
+            if source:
+                _write_jsonl(orig, [dict(pack="p", qa_id="q", source=source)])
+                args.extend(["--proposal", str(orig)])
+            out = batch._dispatch(args)[-2]
+            self.assertEqual(out["status"], "OK", out["resolve_first"])
+            self.assertEqual(out["unaccounted_proposals"], [] if source else None)
+            return json.loads(Path(out["read_parts"][0]).read_text("utf8").splitlines()[1])
+
+        with self.subTest("legacy"):
+            inspect("legacy", dict(op="update", canonical_id="T1", remark="x"))
+        with self.subTest("merge by ID"):
+            view = inspect("merge", dict(op="merge", qa_id="q", canonical_id="T1"), "丙")
+            self.assertEqual(view["merged_label"], ["甲", "Sun"])
+        with self.subTest("update by alias"):
+            view = inspect("alias", dict(op="update", qa_id="q", source="乙", remark="x"), "乙")
+            self.assertEqual(view["before"]["canonical_id"], "T1")
+            self.assertEqual(view["kept_target"], "Sun")
+        with self.subTest("merge whitespace"):
+            view = inspect("space", dict(op="merge", qa_id="q", merged_into=" T1 "), "丙")
+            self.assertEqual(view["merged_label"], ["甲", "Sun"])
+        with self.subTest("ambiguous legacy alias"):
+            master["terms"][1]["decision_status"] = "approved"
+            path.write_bytes(cm.dump_json_bytes(master))
+            _write_jsonl(inputs, [dict(op="update", source="乙", target="Moon")])
+            out = batch._dispatch(["--workspace", str(self.ws), "--json", "reduce-staging", "--stage", "w2-qa",
+                "--novel", nd.name, "--batch", "C1_3", "--inputs", str(inputs), "--check-only"])[-2]
+            self.assertEqual(out["status"], "REVIEW")
+            self.assertEqual(len(out["resolve_first"]), 1)
+            self.assertIn("current entry", out["resolve_first"][0])
+        with self.subTest("open note"):
+            self.assertTrue(tm.w2_open_note("cần kiểm tên VN chính thức"))
+            self.assertFalse(tm.w2_open_note("cần kiểm soát tốc độ"))
+
+    def test_2110_final_decisions_and_coverage(self):
+        nd = _init_v2_novel(self.ws, "QaBook")
+        st = nd/"batches"/"C1_3"/"staging"
+        st.mkdir(parents=True,exist_ok=True)
+        inputs = st/"patch.jsonl"
+        orig = st/"proposals.jsonl"
+        args = ["--workspace",str(self.ws),"--json"]
+        proposals = [dict(pack="pack",qa_id=q,op="new_term",source=q,target=v)
+                     for q,v in (("甲","Sun"),("乙","Moon"))]
+        proposals[0].update(source_variants=["乙","甲君"], chapters=[1], anchor_quote="anchor")
+        _write_jsonl(orig,proposals)
+        rows = [dict(x,op="add") for x in proposals]
+        for k in ("source_variants","anchor_quote","chapters"):
+            rows[0].pop(k)
+        def patch_terms(data, *flags):
+            _write_jsonl(inputs,data)
+            return gp._dispatch([*args,"term","--novel","QaBook","--patch-file",str(inputs),
+                                 "--proposal",str(orig),*flags])[-2]
+        with self.assertRaises(cm.UNTWError):
+            patch_terms(rows,"--check-only")
+        with self.assertRaises(cm.UNTWError):
+            patch_terms([dict(rows[0],dropped_variants=["甲","甲君"]),rows[1]],"--check-only")
+        # A later discard cannot hide an applied decision that lost an alias.
+        with self.assertRaises(cm.UNTWError) as dup:
+            patch_terms([*rows,dict(rows[0],op="discard")],"--check-only")
+        self.assertEqual(dup.exception.code,"PROPOSAL_DUPLICATE_QA_ID")
+        rows[0]["dropped_variants"] = ["甲君"]
+        self.assertEqual(patch_terms(rows,"--check-only")["changed_count"],2)
+        def qa(data,*flags):
+            _write_jsonl(inputs,data)
+            return batch._dispatch([*args,"reduce-staging","--novel","QaBook","--batch","C1_3",
+                "--stage","w2-qa","--inputs",str(inputs),"--proposal",str(orig),*flags])[-2]
+        missing = qa([rows[0],rows[0]],"--check-only")
+        self.assertEqual(missing["unaccounted_proposals"][0]["source"],"乙")
+        self.assertEqual(missing["status"],"REVIEW")
+        merge = dict(pack="pack",qa_id="乙",op="merge",merged_into="pack:甲",discard_reason="SECRET")
+        with self.assertRaises(cm.UNTWError):
+            patch_terms([rows[0],merge],"--check-only")
+        target = dict(rows[0],source_variants=["乙"],override_reason="SECRET")
+        edges = [{"from":{"triggers":["乙"]},"to":{"triggers":["丁"]},"from_ch":1}]
+        pad = [dict(x,note="x"*320+"TAIL") for x in edges*200]
+        out = qa([merge,*pad,target],"--out",str(st/"parts"))
+        self.assertGreater(len(out["read_parts"]),1)
+        chunks = [Path(p).read_text("utf8") for p in out["read_parts"]]
+        self.assertIn("Sun",chunks[0])
+        self.assertIn("merged_label",chunks[0])
+        self.assertEqual("".join(chunks).count("TAIL"),200)
+        self.assertNotIn("SECRET","".join(chunks))
+        self.assertIn("dropped_variants",chunks[-1])
+        self.assertIn("anchor",chunks[-1])
+        patch_terms([target,merge])
+        self.assertNotIn("dropped_variants",(nd/"MASTER_GLOSSARY.json").read_text("utf8"))
+        cid = cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"][0]["canonical_id"]
+        _write_jsonl(orig,[dict(op="adjust_master",pack="p",qa_id="a",source="甲")])
+        sparse = qa([dict(op="update",canonical_id=cid,qa_id="a",remark="tail")],"--out",str(st/"update"))
+        self.assertIn("Sun",Path(sparse["read_parts"][0]).read_text("utf8"))
+        for count in (20,21,65,66):
+            data = [dict(op="new_term",source=f"R{i}",needs_research=i<count) for i in range(count+6)]
+            data += [dict(data[0],meaning="other"),dict(op="adjust_master",source="乙",target="Sun")]
+            _write_jsonl(inputs,data)
+            dest = st/f"out{count}.jsonl"
+            result = batch._dispatch([*args,"reduce-staging","--novel","QaBook","--batch","C1_3",
+                "--stage","w2","--emit-2b-packs","--inputs",str(inputs),"--out",str(dest)])[-2]
+            self.assertEqual(result["web_root_count"],count)
+            self.assertEqual(json.loads(dest.read_text("utf8").splitlines()[-1])["canonical_id"],cid)
+        for text in ("cần kiểm…","chờ duyệt","[tạm đề xuất]","ĐỀ XUẤT PHÂN BIỆT A"):
+            self.assertTrue(tm.w2_open_note(text))
+            self.assertFalse(tm.has_unresolved_remark(text))
+        self.assertFalse(tm.w2_open_note("cần kiểm soát"))
+        edge = dict(edges[0],id="a",call="you",through_ch=5)
+        for start,expected in ((4,True),(5,False)):
+            patch = st/"cast.json"
+            patch.write_text(json.dumps([edge,dict(edge,id="b",from_ch=start,through_ch=None)]),"utf8")
+            result = gp._dispatch([*args,"relation","--novel","QaBook","--patch-file",str(patch),"--check-only"])[-2]
+            self.assertEqual(any("cast_interval_overlap" in w for w in result["warnings"]),expected)
+        # Same spelling, distinct senses already valid on disk.
+        master = cm.read_json_file(nd/"MASTER_GLOSSARY.json")
+        master["terms"][0]["source_variants"] = []
+        template = master["terms"][0]
+        for i in range(2):
+            master["terms"].append(dict(template,canonical_id="T"+str(i),source="乙",target="Target"+str(i),
+                                        senses=[dict(meaning=str(i),sense_id="s1",usage_type="proper_noun")]))
+        cm.atomic_write_json(nd/"MASTER_GLOSSARY.json",master)
+        _write_jsonl(orig,[dict(op="adjust_master",pack="p",qa_id="a",source="甲",source_variants=["乙"])])
+        res = patch_terms([dict(op="update",canonical_id=cid,qa_id="a",remark="ok")],"--check-only")
+        self.assertTrue(any("multiple owners" in w for w in res["warnings"]))
+
     def test_patch_term_multi_proposal_verification_and_manual_ok(self):
         nd = _init_v2_novel(self.ws, "PropBook")
         _, manual_res, _ = gp._dispatch([

@@ -2,7 +2,7 @@
 name: "independent-qa-reviewer"
 description: "Read Shared + assigned section."
 ---
-<!-- GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=3762761f03c9590b1e2bb0cbb4f567a603aa9274375f6e55d025d874e1ba670d -->
+<!-- GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=0c9d55caeef3991d8699af65c4ed1f3072cb16d989e4aa4a946abeab209ef3f0 -->
 
 # `independent-qa-reviewer`
 
@@ -26,7 +26,7 @@ Read Shared + assigned section.
 
 ## Section `W2`
 
-- 1 risk-based round; exempt unchanged debt-free batches & verified unambiguous Branch A (0 collisions, no Master/CAST edits). Check full `(pack, qa_id, source)`, B/C, role/CAST cards, coordinates, old edits, new/changed CAST edges, uncertain names, `risky_old_hits`, secondary packs (machine catches ID mismatches; resolve disputed meanings pre-lock). Match write rows (removals, merges, conditions, aliases; target edits cite ID+source) vs `SOURCE`, `shared_terms`, `legacy_verify_ids` (even 0 new terms; ask Main to look up missing IDs by form), cross-pack source/target. Post-lock: Direct (`verify-w2-delivery`, `expired_scope_hits`, issued packs).
+- One round on all final A/B/C decisions, old edits, new/changed CAST, uncertain names, `risky_old_hits` and extra packs. Compare SOURCE, shared_terms and legacy_verify_ids even without new terms. Test names in sentences. Check removals, merges, dropped_variants and conditions. Ask Main for missing IDs. Report actual ranges, gaps and supported fixes. Post-lock check verify-w2-delivery, expired_scope_hits and issued packs.
 - Check reduced `(pack, qa_id, source)` by meaning and interval. Keep `watchlist` out of Master.
 
 ## Section `W3`
@@ -36,7 +36,7 @@ Read Shared + assigned section.
 ## Section `W4` · Before sign-off
 
 - `build-review-pkg --json`: 1 fresh context/group, whole chapters (250 items/320k B; `oversized_chapter` solo). Match `candidate_sha`, `review_groups`, `required_chapters`. Read all `read_parts` in order. Delta compares the prior mark, the report compares baseline. Unchanged KEEP stays in the mark only unless reopened. For gaps, `sliced_chapters`, `[ESTIMATED SOURCE]`, ask Main for source/target/RAW0 excerpts, lookup, `build-review-pkg --full-scenes` or `--debug-json` (terms index `shared_terms` from 0). Check remarks against source. One group per family; Main handles `unassigned_remaining_in_batch`.
-- Baseline vs draft: anchors, boundaries, inserts/deletes, shifted lines, mechanical edits (>=2 identical keep coords/exceptions). Deep-read full `FIX`/`KEEP` (even in changed lines): dropped speech vs break/wordplay, subjects, numbers/units, negation, modality, voice, plot, adjacent clauses, locks; **speaker -> group -> listener** through reply (allies may be excluded per target grammar). Clear editorial/OCR markers -> `NEEDS_FIX`; ambiguous tags -> check source (keep valid system boxes). 1-pass bidirectional family sweeps across scope (incl. unchanged) & `remaining_in_batch` (10-line samples != all); report baseline defects separately. Empty pack -> report no QA target, await sign-off. Check both missed old errors and misapplied replacements, including unchanged chapters.
+- Baseline vs draft: anchors, boundaries, inserts/deletes, shifted lines, mechanical edits (>=2 identical keep coords/exceptions). Deep-read full `FIX`/`KEEP` (even in changed lines): dropped speech vs break/wordplay, subjects, numbers/units, negation, modality, voice, plot, adjacent clauses, locks, misleading homophones, opaque calques, nonsensical compounds, IP names, memes and editorial notes leaked in `(...)`; **speaker -> group -> listener** through reply (allies may be excluded per target grammar). Clear editorial/OCR markers -> `NEEDS_FIX`; ambiguous tags -> check source (keep valid system boxes). 1-pass bidirectional family sweeps across scope (incl. unchanged) & `remaining_in_batch` (10-line samples != all); report baseline defects separately. Empty pack -> report no QA target, await sign-off. Check both missed old errors and misapplied replacements, including unchanged chapters.
 
 ## Section `W5`
 

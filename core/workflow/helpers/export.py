@@ -72,9 +72,9 @@ TOC_TITLE_BY_LANG = {
 
 SCENE_BREAK_RE = re.compile(r"^\s*(?:\*{3,}|-{3,}|\*\s+\*\s+\*|＊\s*＊\s*＊)\s*$")
 _DIVIDER_LINE_RE = re.compile(
-    r"^\s*(?:[-_=~*＊—–─━•·・]{3,}|(?:\*\s+){2,}\*|(?:\＊\s+){2,}\＊|(?:-\s+){2,}-)\s*$"
+    r"^\s*(?:[-_=~*＊—–―─━•·・]{3,}|(?:\*\s+){2,}\*|(?:\＊\s+){2,}\＊|(?:-\s+){2,}-)\s*$"
 )
-_DASH_RULE_DIVIDER_RE = re.compile(r"^\s*(?:[-_=~—–─━]{3,}|(?:-\s+){2,}-)\s*$")
+_DASH_RULE_DIVIDER_RE = re.compile(r"^\s*(?:[-_=~—–―─━]{3,}|(?:-\s+){2,}-)\s*$")
 _AUTHOR_NOTE_LABEL_RE = re.compile(
     r"^\s*(?:[\[(（【*]*\s*)?"
     r"(?:"
