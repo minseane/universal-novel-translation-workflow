@@ -391,12 +391,24 @@ def _schema_errors(workspace, kind, doc):
     return vs.validate_document(kind,doc)
 
 
+def master_schema_issues(workspace, nd, doc):
+    errors = _schema_errors(workspace, "MASTER_GLOSSARY", live_glossary(doc))
+    if not errors and doc.get("schema_version") == 2 and doc["novel_id"] != nd.name:
+        return ["Master belongs to another novel"]
+    return errors
+
+
 def cast_issues(workspace, doc, master, editions):
     errors = _schema_errors(workspace, "CAST_RELATIONS", doc)
     if errors:
         return errors
+    if type(doc["schema_version"]) is not int or doc["schema_version"] != 1:
+        return ["Invalid CAST schema version"]
     if doc["novel_id"] != master["novel_id"]:
         return ["CAST belongs to another novel"]
+    # An invalid Master or Profile cannot establish which CAST references are legal.
+    if editions is None:
+        return []
     ids = {t["canonical_id"] for t in master["terms"]}
     seen = set()
     for edge in doc["relations"]:
@@ -419,12 +431,11 @@ def cast_issues(workspace, doc, master, editions):
 
 def validate_master(workspace, nd, doc, *, cast=None):
     from core.workflow.helpers import _common as cm
-    errors = _schema_errors(workspace, "MASTER_GLOSSARY", live_glossary(doc))
-    if errors or doc.get("schema_version") != 2:
+    errors = master_schema_issues(workspace, nd, doc)
+    if errors or type(doc.get("schema_version")) is not int or doc.get("schema_version") != 2:
         return errors
-    if doc["novel_id"] != nd.name:
-        return ["Master belongs to another novel"]
-    editions = {e["edition_id"] for e in cm.load_novel_profile(workspace,nd)["editions"]}
+    profile = cm.load_novel_profile(workspace, nd)
+    editions = {e["edition_id"] for e in profile["editions"]}
     errors.extend(term_issues(doc, editions))
     if cast is None:
         path = cm.assert_no_junction_escape(nd/"CAST_RELATIONS.json",nd)

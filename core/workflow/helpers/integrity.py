@@ -904,59 +904,254 @@ def _download_release(workspace,folder):
     return target,tag,digest
 
 
-_RETIRED_CONFIG_KEYS = frozenset({
-    "default_w3_lane",
-    "default_w3_adapter",
-    "w3_lane",
-    "w3_adapter",
-    "no_ask_lane",
-})
+def _is_reparse_or_symlink(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        st = os.lstat(path)
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    except OSError:
+        return True
 
 
-def _scan_pending_upgrades(workspace: Path, novel_filter: str | None = None) -> dict[str, Any]:
-    """Read-only summary of active novels needing Master v2 or retired config cleanup."""
+def _is_ignorable_os_file(path: Path) -> bool:
+    if path.name.casefold() not in {".gitkeep", "desktop.ini"}:
+        return False
+    try:
+        if path.is_symlink():
+            return False
+        st = os.lstat(path)
+        return (
+            stat.S_ISREG(st.st_mode)
+            and st.st_nlink == 1
+            and not (getattr(st, "st_file_attributes", 0) & 0x400)
+        )
+    except OSError:
+        return False
+
+
+_VALID_BATCH_STAGES = frozenset({"W1", "W2", "W3", "W4", "W5", "W6", "CLOSED"})
+
+
+def _scan_open_batches(nd: Path) -> tuple[list[str], bool]:
+    """Scan open batches only for foundation-review candidates (hardened against links/corrupt state)."""
+    batches_dir = nd / "batches"
+    if not batches_dir.exists() and not batches_dir.is_symlink():
+        return [], False
+    if _is_reparse_or_symlink(batches_dir) or not batches_dir.is_dir():
+        return ["batches:UNKNOWN"], True
+    try:
+        c.assert_no_junction_escape(batches_dir, nd)
+        entries = sorted(batches_dir.iterdir())
+    except Exception:
+        return ["batches:UNKNOWN"], True
+    open_batches: list[str] = []
+    unreadable = False
+    for bdir in entries:
+        if _is_ignorable_os_file(bdir):
+            continue
+        if _is_reparse_or_symlink(bdir) or not bdir.is_dir():
+            open_batches.append(f"{bdir.name}:UNKNOWN")
+            unreadable = True
+            continue
+        bp = bdir / "BATCH_STATE.json"
+        try:
+            if _is_reparse_or_symlink(bp):
+                raise ValueError("unsafe_batch_state_link")
+            st = os.lstat(bp)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise ValueError("unsafe_batch_state_file")
+            c.assert_no_junction_escape(bp, nd)
+            state = c.read_json_file(bp)
+            if not isinstance(state, dict):
+                raise ValueError("non_dict_batch_state")
+            if state.get("novel_id") != nd.name:
+                raise ValueError("batch_novel_id_mismatch")
+            if state.get("batch_id") != bdir.name:
+                raise ValueError("batch_id_mismatch")
+            stage = state.get("stage")
+            if not isinstance(stage, str) or stage not in _VALID_BATCH_STAGES:
+                raise ValueError("invalid_batch_stage")
+            if stage != "CLOSED":
+                open_batches.append(f"{bdir.name}:{stage}")
+        except Exception:
+            open_batches.append(f"{bdir.name}:UNKNOWN")
+            unreadable = True
+    return open_batches, unreadable
+
+
+def _scan_pending_upgrades(
+    workspace: Path,
+    novel_filter: str | None = None,
+    preloaded: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Read-only summary of active novels needing Master v2, foundation review, or retired config cleanup."""
     root = workspace.resolve()
+    target_gen = c.PROJECT_FOUNDATION_GEN
     nf_fold = novel_filter.casefold() if isinstance(novel_filter, str) and novel_filter else None
     legacy_master: list[str] = []
     legacy_config: list[dict[str, Any]] = []
+    foundation_review: list[dict[str, Any]] = []
     archived_ids: set[str] = set()
     existing_ids: set[str] = set()
     novels_dir = root / "novels"
-    if novels_dir.is_dir() and not novels_dir.is_symlink():
+    if novels_dir.is_dir() and not _is_reparse_or_symlink(novels_dir):
         for nd in sorted(novels_dir.iterdir()):
-            if not nd.is_dir() or nd.name == "_template" or nd.is_symlink():
+            if _is_reparse_or_symlink(nd) or not nd.is_dir() or nd.name == "_template":
                 continue
             existing_ids.add(nd.name.casefold())
             if nf_fold and nd.name.casefold() != nf_fold:
                 continue
-            try:
-                pp = c.assert_no_junction_escape(nd / "NOVEL_PROFILE.json", nd)
-                prof = c.read_json_file(pp) if pp.is_file() else {}
-                if not isinstance(prof, dict):
-                    prof = {}
-            except Exception:
-                prof = {}
+            cached = preloaded.get(nd.name) if isinstance(preloaded, dict) else None
+            if isinstance(cached, dict) and "profile_ok" in cached and "master_ok" in cached:
+                prof_ok = bool(cached["profile_ok"])
+                prof = cached.get("profile") if prof_ok and isinstance(cached.get("profile"), dict) else None
+                master_ok = bool(cached["master_ok"])
+                master = cached.get("master") if master_ok and isinstance(cached.get("master"), dict) else None
+            else:
+                prof_ok = False
+                prof = None
+                try:
+                    pp = c.assert_no_junction_escape(nd / "NOVEL_PROFILE.json", nd)
+                    if pp.is_file() and not _is_reparse_or_symlink(pp):
+                        pdoc = c.read_json_file(pp)
+                        if isinstance(pdoc, dict):
+                            prof_ok = True
+                            prof = pdoc
+                except Exception:
+                    pass
+                master_ok = False
+                master = None
+                try:
+                    mp = c.assert_no_junction_escape(nd / "MASTER_GLOSSARY.json", nd)
+                    if mp.is_file() and not _is_reparse_or_symlink(mp):
+                        mdoc = c.read_json_file(mp)
+                        if isinstance(mdoc, dict):
+                            master_ok = True
+                            master = mdoc
+                except Exception:
+                    pass
+            display_title = (
+                prof.get("display_title")
+                if (prof_ok and isinstance(prof.get("display_title"), str) and prof.get("display_title").strip())
+                else nd.name
+            )
+            has_fgen = prof_ok and ("foundation_gen" in prof)
+            raw_fgen = prof.get("foundation_gen") if has_fgen else None
+            valid_fgen = has_fgen and (type(raw_fgen) is int and raw_fgen >= 1)
+            invalid_fgen = has_fgen and not valid_fgen
+            reported_fgen = raw_fgen if valid_fgen else None
+
+            base_reasons: list[str] = []
+            if not prof_ok:
+                base_reasons.append("unreadable_profile")
+            else:
+                if prof.get("novel_id") != nd.name:
+                    base_reasons.append("novel_id_mismatch")
+                psv = prof.get("schema_version")
+                if not (type(psv) is int and psv in (1, 2)):
+                    base_reasons.append("unreadable_profile")
+            if not master_ok:
+                base_reasons.append("unreadable_master")
+            elif master.get("novel_id") != nd.name:
+                if "novel_id_mismatch" not in base_reasons:
+                    base_reasons.append("novel_id_mismatch")
+            if base_reasons:
+                if invalid_fgen:
+                    base_reasons.append("invalid_foundation_gen")
+                open_batches, bad_batch = _scan_open_batches(nd)
+                if bad_batch:
+                    base_reasons.append("unreadable_batch_state")
+                foundation_review.append({
+                    "novel_id": nd.name,
+                    "display_title": display_title,
+                    "status": "unverified",
+                    "foundation_gen": reported_fgen,
+                    "open_batches": open_batches,
+                    "reasons": base_reasons,
+                })
+                continue
+
             if prof.get("lifecycle_status") in ("completed", "archived"):
                 archived_ids.add(nd.name.casefold())
                 continue
-            pkeys = sorted(k for k in _RETIRED_CONFIG_KEYS if k in prof)
+            pkeys = sorted(k for k in c.RETIRED_CONFIG_KEYS if k in prof)
             if pkeys:
                 legacy_config.append({"scope": "novel_profile", "novel_id": nd.name, "keys": pkeys})
-            try:
-                mp = c.assert_no_junction_escape(nd / "MASTER_GLOSSARY.json", nd)
-                if mp.is_file():
-                    master = c.read_json_file(mp)
-                    if isinstance(master, dict) and master.get("schema_version") == 1 and master.get("novel_id") == nd.name:
-                        legacy_master.append(nd.name)
-            except Exception:
-                pass
+
+            mver = master.get("schema_version")
+            if type(mver) is int and mver == 1:
+                legacy_master.append(nd.name)
+                if has_fgen:
+                    reasons = ["v1_with_foundation_gen"]
+                    if invalid_fgen:
+                        reasons.append("invalid_foundation_gen")
+                    open_batches, bad_batch = _scan_open_batches(nd)
+                    if bad_batch:
+                        reasons.append("unreadable_batch_state")
+                    foundation_review.append({
+                        "novel_id": nd.name,
+                        "display_title": display_title,
+                        "status": "unverified",
+                        "foundation_gen": reported_fgen,
+                        "open_batches": open_batches,
+                        "reasons": reasons,
+                    })
+                continue
+
+            if type(mver) is int and mver == 2:
+                problems = cached.get("tier2_problems") if isinstance(cached, dict) else None
+                if problems is None:
+                    problems = c.tier2_problems(nd, master, prof)
+                reasons = list(problems)
+                if invalid_fgen:
+                    reasons.append("invalid_foundation_gen")
+                if not (isinstance(prof.get("primary_genre"), str) and prof.get("primary_genre").strip()):
+                    reasons.append("missing_primary_genre")
+                if problems or invalid_fgen:
+                    fstatus = "unverified"
+                elif not has_fgen:
+                    fstatus = "untracked"
+                elif raw_fgen < target_gen:
+                    fstatus = "outdated"
+                elif raw_fgen > target_gen:
+                    fstatus = "ahead_of_core"
+                else:
+                    continue
+                open_batches, bad_batch = _scan_open_batches(nd)
+                if bad_batch:
+                    reasons.append("unreadable_batch_state")
+                foundation_review.append({
+                    "novel_id": nd.name,
+                    "display_title": display_title,
+                    "status": fstatus,
+                    "foundation_gen": reported_fgen,
+                    "open_batches": open_batches,
+                    "reasons": reasons,
+                })
+                continue
+
+            reasons = ["unreadable_master"]
+            if invalid_fgen:
+                reasons.append("invalid_foundation_gen")
+            open_batches, bad_batch = _scan_open_batches(nd)
+            if bad_batch:
+                reasons.append("unreadable_batch_state")
+            foundation_review.append({
+                "novel_id": nd.name,
+                "display_title": display_title,
+                "status": "unverified",
+                "foundation_gen": reported_fgen,
+                "open_batches": open_batches,
+                "reasons": reasons,
+            })
     try:
         prefs_path = c.assert_no_junction_escape(root / "user_config" / "USER_PREFERENCES.json", root)
         if prefs_path.is_file() and not prefs_path.is_symlink():
             prefs = c.read_json_file(prefs_path)
             if isinstance(prefs, dict):
                 if not nf_fold:
-                    gkeys = sorted(k for k in _RETIRED_CONFIG_KEYS if k in prefs)
+                    gkeys = sorted(k for k in c.RETIRED_CONFIG_KEYS if k in prefs)
                     if gkeys:
                         legacy_config.append({"scope": "user_prefs", "keys": gkeys})
                 nprefs = prefs.get("novel_prefs")
@@ -966,7 +1161,7 @@ def _scan_pending_upgrades(workspace: Path, novel_filter: str | None = None) -> 
                             continue
                         if nid.casefold() in archived_ids or not isinstance(entry, dict):
                             continue
-                        nkeys = sorted(k for k in _RETIRED_CONFIG_KEYS if k in entry)
+                        nkeys = sorted(k for k in c.RETIRED_CONFIG_KEYS if k in entry)
                         if nkeys:
                             row: dict[str, Any] = {"scope": "novel_prefs", "novel_id": nid, "keys": nkeys}
                             if nid.casefold() not in existing_ids:
@@ -991,6 +1186,8 @@ def _scan_pending_upgrades(workspace: Path, novel_filter: str | None = None) -> 
         "legacy_master_novels": legacy_master,
         "legacy_config": legacy_config,
         "suggested_action": suggested,
+        "current_foundation_gen": target_gen,
+        "foundation_review_novels": foundation_review,
     }
 
 
@@ -1000,7 +1197,25 @@ def _post_check(workspace, expected):
     root = workspace.resolve()
     launcher = root / "untw.py"
     env = dict(os.environ, UNTW_ROOT=str(root))
-    fallback_pending = _scan_pending_upgrades(root)
+    fallback_cache: list[tuple[dict[str, Any], bool]] = []
+
+    def _fallback_pending() -> tuple[dict[str, Any], bool]:
+        if not fallback_cache:
+            try:
+                fallback_cache.append((_scan_pending_upgrades(root), True))
+            except Exception:
+                fallback_cache.append((
+                    {
+                        "legacy_master_novels": [],
+                        "legacy_config": [],
+                        "suggested_action": None,
+                        "current_foundation_gen": None,
+                        "foundation_review_novels": [],
+                    },
+                    False,
+                ))
+        return fallback_cache[0]
+
     def invoke(*argv):
         return subprocess.run([sys.executable, "-X", "utf8", "-B", str(launcher), *argv],
                               cwd=root, env=env, capture_output=True, encoding="utf8", timeout=90)
@@ -1013,7 +1228,7 @@ def _post_check(workspace, expected):
                 or not info["workspace_valid"] or info["operation"] != "untw.diagnose"):
             raise ValueError("Target workspace or version mismatch")
         pending = [row["pending_wal_intents"] for row in info["novels"]]
-        issues = info["issues"]
+        issues = list(info["issues"])
         retained = sum(s.startswith("WAL_STAGE_RETAINED:") for s in issues)
         total = sum(pending) if all(type(n) is int for n in pending) else None
         status = info["status"]
@@ -1021,13 +1236,26 @@ def _post_check(workspace, expected):
             status = "ERROR"
         elif total != 0 or issues:
             status = "WARN"
-        pending_upgrades = info.get("pending_upgrades") if isinstance(info.get("pending_upgrades"), dict) else fallback_pending
+        pu = info.get("pending_upgrades")
+        if isinstance(pu, dict):
+            pending_upgrades = pu
+        else:
+            pending_upgrades, scan_ok = _fallback_pending()
+            if not scan_ok:
+                if "PENDING_UPGRADES_SCAN_UNAVAILABLE" not in issues:
+                    issues.append("PENDING_UPGRADES_SCAN_UNAVAILABLE")
+                if status == "OK":
+                    status = "WARN"
         return dict(status=status, version=expected, pending_wal_intents=total,
                     retained_wal_count=retained, issues=issues, legacy_novels=info.get("legacy_novels",[]),
                     pending_upgrades=pending_upgrades)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+        pending_upgrades, scan_ok = _fallback_pending()
+        err_issues = [f"Installed Core check incomplete: {exc}"]
+        if not scan_ok:
+            err_issues.append("PENDING_UPGRADES_SCAN_UNAVAILABLE")
         return dict(status="ERROR", pending_wal_intents=None, retained_wal_count=None,
-                    issues=[f"Installed Core check incomplete: {exc}"], pending_upgrades=fallback_pending)
+                    issues=err_issues, pending_upgrades=pending_upgrades)
 
 
 def _upgrade_entry(workspace,args):

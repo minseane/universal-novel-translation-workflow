@@ -13,7 +13,7 @@ Before setting rules, read names, forms of address, punctuation and layout in th
 
 ## Step 0 Triage (Zero Writes Before Classification)
 
-Verify actual host permissions and existing progress first:
+Check host permissions and progress first:
 1. **`Q&A` / Tool or Cleaning Request:** Handle directly (`0` unintended writes).
 2. **`BARE_/NEW_STOP`:** Ask concisely for the **4 minimum facts** (`Novel title / ID`, `Source & Target languages`, `Primary genre (+ optional <= 2 mixins)`, `Source file path`) and invite optional inputs (witnesses, translations, glossaries, style samples, lore notes).
 3. **Existing-Project Check:** Run `python -B untw.py batch --json init-novel --novel <id> --check-only` (and `batch resume --json` if a batch exists). Preserve existing projects; route to the next batch, edition, or scoped repair — never overwrite or reset.
@@ -55,8 +55,6 @@ Challenge consequential Pass-1 assumptions (edition, parser, genre/mixins, 3D pr
 
 ## Initialization, Adoption & Review Before W1
 
-For hard-to-reverse imports keep the proposed merge unwritten until reviewed.
-
 1. **Initialize & Verify Structure:**
    - Run `python -B untw.py batch init-novel --novel ID --source-lang ja --target-lang fr-FR --primary-genre generic_prose` once. When authorized to store the original, `--primary-source-file FILE` copies exact bytes; check `ORIGINAL` against profile path and edition. Keep witnesses separate from `CORRECTED`; split only for real host limits at chapter boundaries and verify reconstruction.
    - Verify novel ID in Master v2 and `CAST_RELATIONS.json` v1 (initially empty lists); preserve existing books and custom settings.
@@ -70,6 +68,6 @@ For hard-to-reverse imports keep the proposed merge unwritten until reviewed.
    - **Primary QA** needs a fresh independent reviewer distinct from the blind reader. Prefer a flagship such as Neon or Opus. Use `inherit` only if Main is also a flagship. Helium High is mid-tier. Send the agreed request, guides, source paths and access, probe results and corrected files including Master and CAST. QA opens an independent source scene before reading Canon.
    - **One pass** if only one tier or one call is available. Combine both tasks. The best available independent reviewer opens the scene first, then tries the profile. Disclose limits. Never add a compensating round. Empty defaults need only primary QA. Without independence keep a draft.
    - Main fixes factual or parser errors and rechecks affected scope. Ask again only to change an agreed choice.
-5. **Hand Off to `W1`:** Report setup, independent checks, remaining limits, and next [W1_SOURCE.md](W1_SOURCE.md) action (no second approval for unchanged choices).
+5. **Hand Off to `W1`:** After parser checks and foundation QA pass, record the current `foundation_gen` (from `diagnose --json`) in `NOVEL_PROFILE.json` (omit if still a draft). Report setup, independent checks, remaining limits, and next [W1_SOURCE.md](W1_SOURCE.md).
 
 Which chapters shall we prepare first?

@@ -512,6 +512,10 @@
         "completed",
         "archived"
       ]
+    },
+    "foundation_gen": {
+      "type": "integer",
+      "minimum": 1
     }
   }
 }

@@ -49,6 +49,15 @@ EXIT_LOCK_BUSY = 4
 EXIT_CONFLICT = 5
 EXIT_IO = 6
 
+PROJECT_FOUNDATION_GEN = 1
+RETIRED_CONFIG_KEYS = frozenset({
+    "default_w3_lane",
+    "default_w3_adapter",
+    "w3_lane",
+    "w3_adapter",
+    "no_ask_lane",
+})
+
 TIER2_FILES = (
     "MASTER_GLOSSARY.json",
     "CAST_RELATIONS.json",
@@ -2067,8 +2076,43 @@ def historical_chapters(nd, profile, chapters, edition):
     return result
 
 
-def drive_issues(folder, state=None):
-    """Check names only. Never select, rename or repair a Drive copy."""
+def tier2_problems(folder, master, profile):
+    """One read-only validation path for diagnose and the upgrade fallback (Master v2)."""
+    from core.workflow.helpers import terms
+    root = folder.parent.parent
+    problems = {}
+    editions = None
+    try:
+        # Retired settings are reported separately. Validate all other fields on a copy.
+        current = {k: v for k, v in profile.items() if k not in RETIRED_CONFIG_KEYS}
+        checked = validate_novel_profile_doc(root, folder, current)
+        editions = {e["edition_id"] for e in checked["editions"]}
+    except (UNTWError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        problems["unreadable_profile"] = str(exc)
+    errors = terms.master_schema_issues(root, folder, master)
+    if not errors and editions is not None:
+        errors = list(terms.term_issues(master, editions))
+    if errors:
+        problems["unreadable_master"] = errors[0]
+        editions = None
+    cp = folder / "CAST_RELATIONS.json"
+    try:
+        if not cp.exists() and not cp.is_symlink():
+            problems["missing_cast"] = "Missing CAST_RELATIONS.json"
+        elif cp.is_symlink() or getattr(cp.lstat(), "st_file_attributes", 0) & 1024 or not cp.is_file():
+            problems["invalid_cast"] = "Unsafe CAST_RELATIONS.json"
+        else:
+            cast = read_json_file(assert_no_junction_escape(cp, folder))
+            errors = terms.cast_issues(root, cast, master, editions)
+            if errors:
+                problems["invalid_cast"] = errors[0]
+    except (UNTWError, OSError, ValueError) as exc:
+        problems["invalid_cast"] = str(exc)
+    return problems
+
+
+def drive_issues(folder, state=None, preloaded=None):
+    """Check project files without selecting, renaming or repairing Drive copies."""
     history = folder/"history"
     if history.is_dir() and not history.is_symlink() and not getattr(history.lstat(),"st_file_attributes",0) & 1024:
         for item in history.glob(".intent_stage_*"):
@@ -2079,14 +2123,24 @@ def drive_issues(folder, state=None):
         expected = ["NOVEL_PROFILE.json", "MASTER_GLOSSARY.json", "CANON_STYLE.md"]
         if (folder/"MASTER_GLOSSARY.json").is_file():
             try:
-                master = read_json_file(assert_no_junction_escape(folder/"MASTER_GLOSSARY.json",folder))
-                if master.get("schema_version")==2:
+                master = preloaded["master"] if preloaded is not None else read_json_file(assert_no_junction_escape(folder/"MASTER_GLOSSARY.json",folder))
+                if type(master.get("schema_version")) is int and master.get("schema_version") == 2:
                     expected.append("CAST_RELATIONS.json")
-                    if (folder/"CAST_RELATIONS.json").is_file():
+                    if preloaded is None:
+                        # Normal batch validation remains strict, including retired fields.
                         from core.workflow.helpers.terms import validate_master
-                        errors = validate_master(folder.parent.parent,folder,master)
-                        if errors:
-                            yield f"INVALID_TIER2:{folder.name}/{errors[0]}"
+                        if (folder / "CAST_RELATIONS.json").is_file():
+                            errors = validate_master(folder.parent.parent, folder, master)
+                            if errors:
+                                yield f"INVALID_TIER2:{folder.name}/{errors[0]}"
+                    else:
+                        problems = tier2_problems(folder, master, preloaded["profile"])
+                        preloaded["tier2_problems"] = problems
+                        for reason, detail in problems.items():
+                            if reason == "unreadable_profile":
+                                yield f"CHECK_DRIVE_COPY:{folder.name}/Tier2"
+                            elif reason != "missing_cast":
+                                yield f"INVALID_TIER2:{folder.name}/{detail}"
             except (OSError,ValueError,AttributeError,UNTWError):
                 yield f"CHECK_DRIVE_COPY:{folder.name}/Tier2"
         known = set(expected) | {"CAST_RELATIONS.json", "NEGATIVE_KEEP.jsonl", "DOMAIN_ERRORS_AND_LORE.md", "ACTIVE_BATCHES.json"}
@@ -2245,8 +2299,25 @@ def dump_jsonl_bytes(rows):
     return b"".join((json.dumps(row, ensure_ascii=False, allow_nan=False)+"\n").encode() for row in rows)
 
 
+def validate_novel_profile_doc(workspace, nd, doc):
+    if not isinstance(doc, dict):
+        raise UNTWError(EXIT_USAGE, "SCHEMA_ERROR", f"NOVEL_PROFILE validation failed for {nd / 'NOVEL_PROFILE.json'}: root payload must be a JSON object")
+    data = vs.apply_legacy_defaults("NOVEL_PROFILE", doc)
+    errs = vs.validate_document("NOVEL_PROFILE", data)
+    if errs:
+        raise UNTWError(EXIT_USAGE, "SCHEMA_ERROR", f"NOVEL_PROFILE validation failed for {nd / 'NOVEL_PROFILE.json'}: {errs[0]}", {"errors": errs})
+    return data
+
+
 def load_novel_profile(workspace, nd):
-    return load_json_validated(assert_no_junction_escape(nd/"NOVEL_PROFILE.json",nd), "NOVEL_PROFILE")
+    path = assert_no_junction_escape(nd / "NOVEL_PROFILE.json", nd)
+    try:
+        raw = read_json_file(path)
+    except UNTWError:
+        raise
+    except Exception as exc:
+        raise UNTWError(EXIT_USAGE, "JSON_PARSE_ERROR", f"Malformed JSON in {path}: {exc}") from exc
+    return validate_novel_profile_doc(workspace, nd, raw)
 
 
 def load_batch_state(workspace, bd):

@@ -298,7 +298,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.8")
+        self.assertEqual(pyp["project"]["version"], "2.1.9")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
@@ -368,13 +368,15 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (_REPO_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.8"))
+        self.assertTrue(latest_cl.startswith("2.1.9"))
         self.assertIn("reopen the updated `UPGRADE.md`", latest_cl)
         self.assertIn("post-`REVIEW`", latest_cl)
         self.assertIn("**pre-write**", latest_cl)
 
         comm_up = comm.split("## During upgrades", 1)[1]
         self.assertIn("`UPGRADE.md` (`## After the upgrade`)", comm_up)
+        self.assertIn("foundation_gen", comm_up)
+        self.assertIn("NOOP", comm_up)
         self.assertNotIn("no v1 books", comm_up)
         self.assertIn("W1–W4", comm_up)
 
@@ -388,35 +390,62 @@ class TestReviewRoutes(unittest.TestCase):
         self.assertNotIn("only for v1 books", upgrade)
         self.assertNotIn("only for v1 books", tasks)
         self.assertNotIn("or `--clean-config`", tasks)
-        for token in ("Part 2A", "Part 2B", "`--clean-config` separately"):
+        for token in ("Part 2A", "Part 2B", "Part 2C", "foundation_gen", "`--clean-config` separately"):
             self.assertIn(token, tasks)
 
-        after = upgrade.split("## After the upgrade", 1)[1]
-        intro = after.split("### Part 1", 1)[0] if "### Part 1" in after else after.split("### Part 2", 1)[0]
-        for req in ("Single combined question for undecided books", "BATCH_STATE.json", "open `W2–W5` batch", "report as deferred", "never auto-close batches", "Ask **once in plain language**", "Keep Drive write consent separate"):
+        new_txt = (_REPO_ROOT / "core/workflow/stages/NEW.md").read_text("utf8")
+        self.assertIn("foundation_gen", new_txt)
+
+        after = upgrade.split("\n## After the upgrade\n", 1)[1]
+        intro = after.split("\n### Part 1", 1)[0] if "\n### Part 1" in after else after.split("\n### Part 2", 1)[0]
+        if "\n### Part 1 — Latest-Release Project Delta" not in after:
+            self.assertNotIn("an active **Latest-Release Project Delta** applies below", intro)
+        for req in (
+            "Single combined question for undecided books",
+            "current_foundation_gen",
+            "foundation_review_novels",
+            "PENDING_UPGRADES_SCAN_UNAVAILABLE",
+            "NOOP",
+            "BATCH_STATE.json",
+            "open `W2–W5` batch",
+            "report as deferred",
+            "never auto-close batches",
+            "Ask **once in plain language**",
+            "Keep Drive write consent separate",
+        ):
             self.assertIn(req, intro)
-        if "### Part 1 — Latest-Release Project Delta" in after:
-            delta = after.split("### Part 1 — Latest-Release Project Delta", 1)[1].split("### Part 2 — Permanent General Guide", 1)[0]
+        if "\n### Part 1 — Latest-Release Project Delta" in after:
+            delta = after.split("\n### Part 1 — Latest-Release Project Delta", 1)[1].split("\n### Part 2 — Permanent General Guide", 1)[0]
             self.assertIn("Delete this block cleanly on the next Core-only release", delta)
             self.assertIn("Do not equate the installed Core version", delta)
             self.assertIn("unclosed `W2–W5` batch", delta)
         general = after.split("### Part 2 — Permanent General Guide", 1)[1]
-        v1_part, v2_part = general.split("#### B. Older `v2` Foundation Profile Refresh", 1)
-        for req in ("batch migrate-novel", "--patch-file FILE", "CLI_INTERFACE.md", "after `REVIEW`", "never a Master migration"):
+        v1_part, rest_v2 = general.split("#### B. Older `v2` Foundation Profile Refresh", 1)
+        v2_part, v2c_part = rest_v2.split("#### C. Recovery & Rollback", 1)
+        for req in ("batch migrate-novel", "--patch-file FILE", "CLI_INTERFACE.md", "after `REVIEW`", "never a Master migration", "eligible `W2/W3` batches", "Chaining `2A → 2B`"):
             self.assertIn(req, v1_part)
         for req in (
             "Never scan `user_config/` or open Hako config or any other novel's files",
+            "Never edit `history/` manually",
             "discovering a defect outside these 3 files never grants write permission",
             "unclosed `W2–W5` batch",
+            "ahead_of_core",
+            "custom user guides under `user_config/presets/` take precedence over bundled",
             "only Main and primary QA may read the exact non-secret style guide resolved by this project",
             "real path stays under `user_config/presets/`",
             "receives the verified project guides",
             "compare a scene where it applies with one where it might fail in this book",
+            "Remove any legacy rule forbidding AI from reading plot secrets",
+            "separate consent required",
+            "`--id` filters preview output",
             "explicit separate user request",
             "only when explicitly requested by the user",
             "probe-source --novel ID` stops if `primary_genre` is missing",
             "Never add `legacy_source_inventory_ref`",
             "effective_config.preset_snapshot_sha256",
+            "Zero-content-edit fast path",
+            "write `NOVEL_PROFILE.json`",
+            "LAST",
             "diagnose --novel ID --json",
             "never hand the full `Upgrade` card",
             "marks external targets `unverified`",
@@ -431,6 +460,8 @@ class TestReviewRoutes(unittest.TestCase):
             "structural verification only",
         ):
             self.assertIn(req, v2_part)
+        self.assertIn("additionalProperties: false", v2c_part)
+        self.assertIn("foundation_gen", v2c_part)
         i_blind = v2_part.index("mid-tier High` blind read")
         i_main = v2_part.index("Main verifies external targets and fixes confirmed errors")
         i_flagship = v2_part.index("fresh `flagship` primary QA")

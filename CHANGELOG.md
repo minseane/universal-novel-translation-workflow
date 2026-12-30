@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.9 (2026-12-30)
+
+- Added novel foundation generation tracking (`PROJECT_FOUNDATION_GEN = 1` and optional `NOVEL_PROFILE.json#foundation_gen` on v1/v2 schemas, recorded only after completing `NEW` or `Part 2B`), extended `diagnose` and `pending_upgrades` (`current_foundation_gen`, `foundation_review_novels`, `open_batches`, `master_version`, `foundation_gen`, `lifecycle_status`) using a single shared per-novel read pass without duplicate reads and lazy `_post_check` fallback.
+- Upgraded the E2E private project refresh flow in `UPGRADE.md`: reopen the updated `UPGRADE.md` after real Core upgrades and on explicit upgrade/`NOOP` requests while pending novel work remains; aligned `Part 2B` with current craft standards (3-layer addressing, 3rd-person protagonist pronoun anchors, removing legacy no-spoiler rules, honoring `user_config/presets/` guide priority over bundled `presets/` with frozen `effective_config`, separate same-turn opt-in consent for selective `CAST_RELATIONS.json` fixes with the `--id` preview-only warning, zero-content-edit stamp fast path, crash-safe write order writing `NOVEL_PROFILE.json` last, `2A → 2B` chaining, and `Part 2C` copy-based rollback). Keeps post-`REVIEW` QA for interpretive `v1` migration and **pre-write** review for `v2` content edits.
+
 ## 2.1.8 (2026-12-30)
 
 - Clean a source before project creation. On PC `publish pull` downloads your own story via your signed-in Hako session, replacing public downloads. Resume downloads, publish inline notes, edit a specific occurrence and export EPUB with cover and author.

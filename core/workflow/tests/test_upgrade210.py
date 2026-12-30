@@ -247,7 +247,7 @@ class TestUpgrade210UNTW(unittest.TestCase):
                 if lifecycle is not None:
                     prof["lifecycle_status"] = lifecycle
                 (nd / "NOVEL_PROFILE.json").write_text(json.dumps(prof, indent=2) + "\n", encoding="utf-8")
-                master = {"schema_version": master_ver, "novel_id": nid, "terms": []}
+                master = {"schema_version": master_ver, "novel_id": nid, "updated_at": "2026-01-01T00:00:00Z", "terms": []}
                 (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(master, indent=2) + "\n", encoding="utf-8")
                 (nd / "CANON_STYLE.md").write_text("# Style\n", encoding="utf-8")
                 (nd / "DOMAIN_ERRORS_AND_LORE.md").write_text("# Lore\n", encoding="utf-8")
@@ -702,10 +702,467 @@ class TestCompatibility217(unittest.TestCase):
         from pathlib import Path
         w=Path(__file__).resolve().parents[1]
         d=w.parent if w.parent.name!="core" else w.parent.parent
-        self.assertIn("2.1.8",(d/"UPGRADE.md").read_text("utf8"))
+        self.assertIn("2.1.9",(d/"UPGRADE.md").read_text("utf8"))
         text=review.diff_report([dict(chapter_id=2,before_line=2,after_line=2,before="Old",after="New")],[1,2])
         for word in ("C1","C2","Old","New"):
             self.assertIn(word,text)
+
+
+class TestFoundationGen219(unittest.TestCase):
+    @staticmethod
+    def _seed_novel(
+        ws: Path,
+        nid: str,
+        *,
+        master_ver: int = 2,
+        profile_ver: int = 2,
+        display_title: str | None = None,
+        foundation_gen: object = ...,
+        lifecycle_status: str | None = "active",
+        with_cast: bool = True,
+        primary_genre: str | None = "generic_prose",
+        corrupt_profile: bool = False,
+    ) -> Path:
+        nd = ws / "novels" / nid
+        (nd / "history").mkdir(parents=True, exist_ok=True)
+        if corrupt_profile:
+            (nd / "NOVEL_PROFILE.json").write_text("{corrupt json", encoding="utf-8")
+        else:
+            prof: dict = json.loads((ws / "novels" / "_template" / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+            prof["schema_version"] = profile_ver
+            prof["novel_id"] = nid
+            prof["display_title"] = display_title or nid
+            if profile_ver == 1:
+                prof.update({"qa_mode": "full_mode", "review_scope": "all", "post_w4_mode": "full_w5_w6"})
+            if primary_genre is not None:
+                prof["primary_genre"] = primary_genre
+            if lifecycle_status is not None:
+                prof["lifecycle_status"] = lifecycle_status
+            if foundation_gen is not ...:
+                prof["foundation_gen"] = foundation_gen
+            (nd / "NOVEL_PROFILE.json").write_text(json.dumps(prof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        master = {"schema_version": master_ver, "novel_id": nid, "updated_at": "2026-01-01T00:00:00Z", "terms": []}
+        (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(master, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if with_cast:
+            (nd / "CAST_RELATIONS.json").write_text(
+                json.dumps({"schema_version": 1, "novel_id": nid, "relations": []}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        (nd / "CANON_STYLE.md").write_text("# Style\n", encoding="utf-8")
+        (nd / "DOMAIN_ERRORS_AND_LORE.md").write_text("# Lore\n", encoding="utf-8")
+        return nd
+
+    def test_foundation_gen_schema_template_init_and_rollback(self) -> None:
+        from core.workflow.tests import validate_schemas as vs
+
+        tpl = json.loads((REPO_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+        self.assertNotIn("foundation_gen", tpl)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            batch._dispatch([
+                "--workspace", str(ws), "init-novel",
+                "--novel", "FRESH_INIT", "--title", "Fresh Init",
+                "--source-lang", "ja", "--target-lang", "en", "--primary-genre", "generic_prose",
+            ])
+            init_prof = json.loads((ws / "novels" / "FRESH_INIT" / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+            self.assertNotIn("foundation_gen", init_prof)
+
+            # apply_legacy_defaults must never auto-stamp foundation_gen
+            legacy_copy = json.loads(json.dumps(init_prof))
+            legacy_copy["schema_version"] = 1
+            legacy_copy.update({"qa_mode": "full_mode", "review_scope": "all", "post_w4_mode": "full_w5_w6"})
+            migrated_defaults = vs.apply_legacy_defaults("NOVEL_PROFILE", legacy_copy)
+            self.assertNotIn("foundation_gen", migrated_defaults)
+
+            for sv, schema_name in ((1, "NOVEL_PROFILE"), (2, "NOVEL_PROFILE.v2")):
+                schema = vs.load_schema(schema_name)
+                base = json.loads(json.dumps(legacy_copy if sv == 1 else init_prof))
+                self.assertEqual(vs.validate_against_schema(base, schema), [])
+                for valid_val in (1, 5):
+                    doc = dict(base, foundation_gen=valid_val)
+                    self.assertEqual(vs.validate_against_schema(doc, schema), [], f"sv={sv} val={valid_val}")
+                for bad_val in (True, False, 0, -1, 1.5, "1", None):
+                    doc = dict(base, foundation_gen=bad_val)
+                    errs = vs.validate_against_schema(doc, schema)
+                    self.assertTrue(errs, f"Expected error for sv={sv} foundation_gen={bad_val!r}")
+
+            # Copy-based rollback: removing only foundation_gen preserves other edits and validates clean
+            stamped = dict(init_prof, foundation_gen=1, notes="kept note")
+            schema_v2 = vs.load_schema("NOVEL_PROFILE.v2")
+            self.assertEqual(vs.validate_against_schema(stamped, schema_v2), [])
+            rolled_copy = dict(stamped)
+            rolled_copy.pop("foundation_gen", None)
+            self.assertEqual(rolled_copy["notes"], "kept note")
+            self.assertEqual(vs.validate_against_schema(rolled_copy, schema_v2), [])
+
+    def test_scanner_in_process_with_patched_target_gen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            self._seed_novel(ws, "P1_M2", profile_ver=1, master_ver=2)
+            self._seed_novel(ws, "P2_M2", profile_ver=2, master_ver=2)
+            self._seed_novel(ws, "GEN_1", foundation_gen=1)
+            self._seed_novel(ws, "GEN_2", foundation_gen=2)
+            self._seed_novel(ws, "GEN_3", foundation_gen=3)
+
+            with mock.patch.object(c, "PROJECT_FOUNDATION_GEN", 2):
+                pu = integrity._scan_pending_upgrades(ws)
+            self.assertEqual(pu["current_foundation_gen"], 2)
+            by_id = {r["novel_id"]: r for r in pu["foundation_review_novels"]}
+            self.assertEqual(by_id["P1_M2"]["status"], "untracked")
+            self.assertIsNone(by_id["P1_M2"]["foundation_gen"])
+            self.assertEqual(by_id["P2_M2"]["status"], "untracked")
+            self.assertEqual(by_id["GEN_1"]["status"], "outdated")
+            self.assertEqual(by_id["GEN_1"]["foundation_gen"], 1)
+            self.assertNotIn("GEN_2", by_id)
+            self.assertEqual(by_id["GEN_3"]["status"], "ahead_of_core")
+            self.assertEqual(by_id["GEN_3"]["foundation_gen"], 3)
+
+    def test_launcher_diagnose_contract_edge_cases_shared_read_and_fallback(self) -> None:
+        import contextlib
+        import io
+        import subprocess as _sp
+        import untw as untw_cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            self._seed_novel(ws, "N_CURRENT", foundation_gen=1)
+            nd_un = self._seed_novel(ws, "N_UNTRACKED", display_title="Shared Title")
+            _seed_batch_state(nd_un, "C1_10", stage="CLOSED", completed="reader")
+            _seed_batch_state(nd_un, "C11_20", stage="W3", completed=None)
+            (nd_un / "batches" / "Desktop.ini").write_text("[.ShellClassInfo]\n", encoding="utf-8")
+
+            self._seed_novel(ws, "N_DUP_TITLE", display_title="Shared Title", foundation_gen=2)
+            self._seed_novel(ws, "N_BAD_GEN", foundation_gen=True)
+            self._seed_novel(ws, "N_NO_CAST", foundation_gen=1, with_cast=False)
+
+            for nid in ("N_RETIRED", "N_RETIRED_BAD"):
+                path = self._seed_novel(ws, nid) / "NOVEL_PROFILE.json"
+                profile = dict(json.loads(path.read_text("utf8")), w3_lane="external_tbl")
+                if nid == "N_RETIRED_BAD":
+                    del profile["display_title"]
+                path.write_text(json.dumps(profile), encoding="utf8")
+            path = self._seed_novel(ws, "N_DUP_ID", foundation_gen=1) / "MASTER_GLOSSARY.json"
+            term = dict(canonical_id="T1", source="One", target="Uno", category="entity.object",
+                        decision_status="branch_b_watchlist", usage_note="Name in this scene")
+            path.write_text(json.dumps(dict(json.loads(path.read_text("utf8")), terms=[term, term])), encoding="utf8")
+
+            nd_bb = self._seed_novel(ws, "N_BAD_BATCH")
+            b_corrupt = nd_bb / "batches" / "C1_5"
+            b_corrupt.mkdir(parents=True, exist_ok=True)
+            (b_corrupt / "BATCH_STATE.json").write_text("{bad", encoding="utf-8")
+            (nd_bb / "batches" / "C6_10").mkdir(parents=True, exist_ok=True)
+            b_hl = _seed_batch_state(nd_bb, "C11_12", stage="CLOSED", completed="reader")
+            hl_alias = nd_bb / "batches" / "hardlink_outside.json"
+            os.link(b_hl / "BATCH_STATE.json", hl_alias)
+            b_noid = nd_bb / "batches" / "C13_14"
+            b_noid.mkdir(parents=True, exist_ok=True)
+            (b_noid / "BATCH_STATE.json").write_text(json.dumps({"novel_id": "N_BAD_BATCH", "stage": "CLOSED"}), encoding="utf-8")
+            b_badstage = nd_bb / "batches" / "C15_16"
+            b_badstage.mkdir(parents=True, exist_ok=True)
+            (b_badstage / "BATCH_STATE.json").write_text(json.dumps({"novel_id": "N_BAD_BATCH", "batch_id": "C15_16", "stage": "W3 "}), encoding="utf-8")
+
+            nd_cc1 = self._seed_novel(ws, "N_CORRUPT_CAST_UNTRACKED")
+            (nd_cc1 / "CAST_RELATIONS.json").write_text("{corrupt cast", encoding="utf-8")
+            nd_cc2 = self._seed_novel(ws, "N_CORRUPT_CAST_STAMPED", foundation_gen=1)
+            (nd_cc2 / "CAST_RELATIONS.json").write_text("{corrupt cast", encoding="utf-8")
+
+            nd_wrong_done = self._seed_novel(ws, "N_WRONG_ID_DONE", lifecycle_status="completed")
+            wd_prof = json.loads((nd_wrong_done / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+            wd_prof["novel_id"] = "OTHER_BOOK"
+            (nd_wrong_done / "NOVEL_PROFILE.json").write_text(json.dumps(wd_prof, indent=2) + "\n", encoding="utf-8")
+
+            nd_bool_ver = self._seed_novel(ws, "N_BOOL_VER", with_cast=False)
+            (nd_bool_ver / "MASTER_GLOSSARY.json").write_text(
+                json.dumps({"schema_version": True, "novel_id": "N_BOOL_VER", "terms": []}) + "\n",
+                encoding="utf-8",
+            )
+
+            # Invalid Master v2 structures with valid CAST (must NOT crash cast_issues with KeyError/TypeError)
+            nd_m_noterms = self._seed_novel(ws, "N_MASTER_NO_TERMS", foundation_gen=1)
+            (nd_m_noterms / "MASTER_GLOSSARY.json").write_text(
+                json.dumps({"schema_version": 2, "novel_id": "N_MASTER_NO_TERMS", "updated_at": "2026-01-01T00:00:00Z"}) + "\n",
+                encoding="utf-8",
+            )
+            nd_m_nullterms = self._seed_novel(ws, "N_MASTER_NULL_TERMS", foundation_gen=1)
+            (nd_m_nullterms / "MASTER_GLOSSARY.json").write_text(
+                json.dumps({"schema_version": 2, "novel_id": "N_MASTER_NULL_TERMS", "updated_at": "2026-01-01T00:00:00Z", "terms": None}) + "\n",
+                encoding="utf-8",
+            )
+            nd_m_nocid = self._seed_novel(ws, "N_MASTER_NO_CID", foundation_gen=1)
+            (nd_m_nocid / "MASTER_GLOSSARY.json").write_text(
+                json.dumps({"schema_version": 2, "novel_id": "N_MASTER_NO_CID", "updated_at": "2026-01-01T00:00:00Z", "terms": [{"source": "a", "target": "b"}]}) + "\n",
+                encoding="utf-8",
+            )
+
+            # Invalid Profile schemas with foundation_gen=1 (must NOT return OK or empty foundation_review_novels)
+            nd_p_notitle = self._seed_novel(ws, "N_PROF_NO_TITLE", foundation_gen=1)
+            p_notitle = json.loads((nd_p_notitle / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+            p_notitle.pop("display_title", None)
+            (nd_p_notitle / "NOVEL_PROFILE.json").write_text(json.dumps(p_notitle, indent=2) + "\n", encoding="utf-8")
+
+            nd_p_baded = self._seed_novel(ws, "N_PROF_BAD_EDITION", foundation_gen=1)
+            p_baded = json.loads((nd_p_baded / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+            p_baded["editions"][0]["edition_id"] = "bad id!"
+            (nd_p_baded / "NOVEL_PROFILE.json").write_text(json.dumps(p_baded, indent=2) + "\n", encoding="utf-8")
+
+            nd_p_badsv = self._seed_novel(ws, "N_PROF_BAD_SV", foundation_gen=1)
+            p_badsv = json.loads((nd_p_badsv / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+            p_badsv["schema_version"] = 99
+            (nd_p_badsv / "NOVEL_PROFILE.json").write_text(json.dumps(p_badsv, indent=2) + "\n", encoding="utf-8")
+
+            self._seed_novel(ws, "N_V1_CLEAN", master_ver=1, profile_ver=1, with_cast=False)
+            self._seed_novel(ws, "N_V1_WITH_GEN", master_ver=1, profile_ver=1, foundation_gen=1, with_cast=False)
+            self._seed_novel(ws, "N_CORRUPT_PROF", corrupt_profile=True)
+            self._seed_novel(ws, "N_DONE", foundation_gen=1, lifecycle_status="completed")
+
+            run = _sp.run(
+                [sys.executable, "-X", "utf8", "-B", str(ws / "untw.py"), "diagnose", "--json"],
+                cwd=ws,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            doc = json.loads(run.stdout)
+            pu = doc["pending_upgrades"]
+            self.assertEqual(pu["current_foundation_gen"], 1)
+            self.assertEqual(pu["legacy_master_novels"], ["N_V1_CLEAN", "N_V1_WITH_GEN"])
+            rev = {r["novel_id"]: r for r in pu["foundation_review_novels"]}
+            self.assertNotIn("N_CURRENT", rev)
+            self.assertNotIn("N_V1_CLEAN", rev)
+            self.assertNotIn("N_DONE", rev)
+
+            self.assertEqual(rev["N_UNTRACKED"]["status"], "untracked")
+            self.assertEqual(rev["N_UNTRACKED"]["display_title"], "Shared Title")
+            self.assertEqual(rev["N_UNTRACKED"]["open_batches"], ["C11_20:W3"])
+            self.assertNotIn("unreadable_batch_state", rev["N_UNTRACKED"]["reasons"])
+
+            self.assertEqual(rev["N_DUP_TITLE"]["status"], "ahead_of_core")
+            self.assertEqual(rev["N_DUP_TITLE"]["foundation_gen"], 2)
+            self.assertEqual(rev["N_DUP_TITLE"]["display_title"], "Shared Title")
+
+            self.assertEqual(rev["N_BAD_GEN"]["status"], "unverified")
+            self.assertIsNone(rev["N_BAD_GEN"]["foundation_gen"])
+            self.assertIn("invalid_foundation_gen", rev["N_BAD_GEN"]["reasons"])
+
+            self.assertEqual(rev["N_NO_CAST"]["status"], "unverified")
+            self.assertIn("missing_cast", rev["N_NO_CAST"]["reasons"])
+
+            self.assertEqual(rev["N_BAD_BATCH"]["status"], "untracked")
+            self.assertIn("C1_5:UNKNOWN", rev["N_BAD_BATCH"]["open_batches"])
+            self.assertIn("C6_10:UNKNOWN", rev["N_BAD_BATCH"]["open_batches"])
+            self.assertIn("C11_12:UNKNOWN", rev["N_BAD_BATCH"]["open_batches"])
+            self.assertIn("C13_14:UNKNOWN", rev["N_BAD_BATCH"]["open_batches"])
+            self.assertIn("C15_16:UNKNOWN", rev["N_BAD_BATCH"]["open_batches"])
+            self.assertIn("unreadable_batch_state", rev["N_BAD_BATCH"]["reasons"])
+
+            # Corrupt CAST JSON -> unverified (both untracked and stamped foundation_gen=1), also standalone scanner
+            for cc_id in ("N_CORRUPT_CAST_UNTRACKED", "N_CORRUPT_CAST_STAMPED"):
+                self.assertEqual(rev[cc_id]["status"], "unverified")
+                self.assertIn("invalid_cast", rev[cc_id]["reasons"])
+            sa_rev = {r["novel_id"]: r for r in integrity._scan_pending_upgrades(ws)["foundation_review_novels"]}
+            self.assertEqual(rev, sa_rev)
+            self.assertEqual(rev["N_RETIRED"]["status"], "untracked")
+            self.assertIn("N_RETIRED", {entry.get("novel_id") for entry in pu["legacy_config"]})
+            self.assertEqual(rev["N_RETIRED_BAD"]["reasons"], ["unreadable_profile"])
+            self.assertEqual(rev["N_DUP_ID"]["reasons"], ["unreadable_master"])
+            self.assertTrue(any("N_DUP_ID/" in i and "duplicate ID" in i for i in doc["issues"]))
+            for cc_id in ("N_CORRUPT_CAST_UNTRACKED", "N_CORRUPT_CAST_STAMPED"):
+                self.assertEqual(sa_rev[cc_id]["status"], "unverified")
+                self.assertIn("invalid_cast", sa_rev[cc_id]["reasons"])
+
+            # Misplaced Profile with completed status must NOT be hidden; bool schema_version must NOT match v1
+            self.assertEqual(rev["N_WRONG_ID_DONE"]["status"], "unverified")
+            self.assertIn("novel_id_mismatch", rev["N_WRONG_ID_DONE"]["reasons"])
+            self.assertIn("CHECK_NOVEL_AUTHORITY:N_WRONG_ID_DONE", doc["issues"])
+            self.assertEqual(rev["N_BOOL_VER"]["status"], "unverified")
+            self.assertIn("unreadable_master", rev["N_BOOL_VER"]["reasons"])
+            self.assertNotIn("N_BOOL_VER", pu["legacy_master_novels"])
+            self.assertNotIn("N_BOOL_VER", doc["legacy_novels"])
+
+            self.assertEqual(rev["N_V1_WITH_GEN"]["status"], "unverified")
+            self.assertIn("v1_with_foundation_gen", rev["N_V1_WITH_GEN"]["reasons"])
+
+            self.assertEqual(rev["N_CORRUPT_PROF"]["status"], "unverified")
+            self.assertIn("unreadable_profile", rev["N_CORRUPT_PROF"]["reasons"])
+
+            # Invalid Master v2 structures: no KeyError/TypeError crash, flagged WARN + unverified/unreadable_master
+            for mid in ("N_MASTER_NO_TERMS", "N_MASTER_NULL_TERMS", "N_MASTER_NO_CID"):
+                self.assertEqual(rev[mid]["status"], "unverified", mid)
+                self.assertIn("unreadable_master", rev[mid]["reasons"], mid)
+                self.assertNotIn("invalid_cast", rev[mid]["reasons"], mid)
+                self.assertTrue(any(i.startswith(f"INVALID_TIER2:{mid}/") for i in doc["issues"]), mid)
+                self.assertEqual(sa_rev[mid]["status"], "unverified", mid)
+                self.assertIn("unreadable_master", sa_rev[mid]["reasons"], mid)
+
+            # Invalid Profile schemas with foundation_gen=1: scoped diagnose MUST NOT be OK and review MUST NOT be empty
+            for pid in ("N_PROF_NO_TITLE", "N_PROF_BAD_EDITION", "N_PROF_BAD_SV"):
+                self.assertEqual(rev[pid]["status"], "unverified", pid)
+                self.assertIn("unreadable_profile", rev[pid]["reasons"], pid)
+                self.assertEqual(sa_rev[pid]["status"], "unverified", pid)
+                self.assertIn("unreadable_profile", sa_rev[pid]["reasons"], pid)
+                sc_run = _sp.run(
+                    [sys.executable, "-X", "utf8", "-B", str(ws / "untw.py"), "diagnose", "--novel", pid, "--json"],
+                    cwd=ws,
+                    capture_output=True,
+                    encoding="utf-8",
+                    timeout=60,
+                )
+                self.assertEqual(sc_run.returncode, 0, sc_run.stderr)
+                sc_doc = json.loads(sc_run.stdout)
+                self.assertEqual(sc_doc["status"], "WARN", pid)
+                self.assertTrue(sc_doc["issues"], pid)
+                self.assertEqual(len(sc_doc["pending_upgrades"]["foundation_review_novels"]), 1, pid)
+                self.assertEqual(sc_doc["pending_upgrades"]["foundation_review_novels"][0]["status"], "unverified", pid)
+
+            # Clean stamped novel returns status=OK with empty foundation_review_novels
+            ok_run = _sp.run(
+                [sys.executable, "-X", "utf8", "-B", str(ws / "untw.py"), "diagnose", "--novel", "N_CURRENT", "--json"],
+                cwd=ws,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(ok_run.returncode, 0, ok_run.stderr)
+            ok_doc = json.loads(ok_run.stdout)
+            self.assertEqual(ok_doc["status"], "OK")
+            self.assertEqual(ok_doc["pending_upgrades"]["foundation_review_novels"], [])
+
+            novels_by_id = {n["novel_id"]: n for n in doc["novels"]}
+            self.assertEqual(novels_by_id["N_CURRENT"]["master_version"], 2)
+            self.assertEqual(novels_by_id["N_CURRENT"]["foundation_gen"], 1)
+            self.assertEqual(novels_by_id["N_CURRENT"]["lifecycle_status"], "active")
+            self.assertIsNone(novels_by_id["N_BAD_GEN"]["foundation_gen"])
+
+            # Scoped diagnose --novel N_DONE exposes foundation_gen & lifecycle_status even when completed
+            done_run = _sp.run(
+                [sys.executable, "-X", "utf8", "-B", str(ws / "untw.py"), "diagnose", "--novel", "N_DONE", "--json"],
+                cwd=ws,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(done_run.returncode, 0, done_run.stderr)
+            done_doc = json.loads(done_run.stdout)
+            self.assertEqual(len(done_doc["novels"]), 1)
+            self.assertEqual(done_doc["novels"][0]["master_version"], 2)
+            self.assertEqual(done_doc["novels"][0]["foundation_gen"], 1)
+            self.assertEqual(done_doc["novels"][0]["lifecycle_status"], "completed")
+            self.assertEqual(done_doc["pending_upgrades"]["foundation_review_novels"], [])
+
+            # Shared read proof on full schema-valid init-novel book (each file and schema once)
+            batch._dispatch([
+                "--workspace", str(ws), "init-novel",
+                "--novel", "REAL_SCHEMA_BOOK", "--title", "Real Schema",
+                "--source-lang", "ja", "--target-lang", "en", "--primary-genre", "generic_prose",
+            ])
+            from core.workflow.helpers import terms
+            read_counts: dict[str, int] = {}
+            orig_read = Path.read_bytes
+
+            def _counting_read(path: Path):
+                key = f"{path.parent.name}/{path.name}"
+                read_counts[key] = read_counts.get(key, 0) + 1
+                return orig_read(path)
+
+            buf = io.StringIO()
+            with mock.patch.object(Path, "read_bytes", _counting_read), \
+                 mock.patch.object(terms, "_schema_errors", wraps=terms._schema_errors) as checks, \
+                 contextlib.redirect_stdout(buf):
+                untw_cli._run_diagnose(["--workspace", str(ws), "--novel", "REAL_SCHEMA_BOOK", "--json"], None)
+            self.assertCountEqual([call.args[1] for call in checks.call_args_list], ["MASTER_GLOSSARY", "CAST_RELATIONS"])
+            self.assertEqual(read_counts.get("REAL_SCHEMA_BOOK/NOVEL_PROFILE.json"), 1)
+            self.assertEqual(read_counts.get("REAL_SCHEMA_BOOK/MASTER_GLOSSARY.json"), 1)
+            self.assertEqual(read_counts.get("REAL_SCHEMA_BOOK/CAST_RELATIONS.json"), 1)
+
+            # Fallback proof: scanner failure sets current_foundation_gen=None + PENDING_UPGRADES_SCAN_UNAVAILABLE
+            buf2 = io.StringIO()
+            with mock.patch.object(integrity, "_scan_pending_upgrades", side_effect=RuntimeError("scan down")), \
+                 contextlib.redirect_stdout(buf2):
+                untw_cli._run_diagnose(["--workspace", str(ws), "--novel", "N_CURRENT", "--json"], None)
+            fb_doc = json.loads(buf2.getvalue())
+            self.assertIsNone(fb_doc["pending_upgrades"]["current_foundation_gen"])
+            self.assertEqual(fb_doc["pending_upgrades"]["foundation_review_novels"], [])
+            self.assertIn("PENDING_UPGRADES_SCAN_UNAVAILABLE", fb_doc["issues"])
+
+    def test_post_check_lazy_fallback_and_noop_foundation_review(self) -> None:
+        import subprocess as _sp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            _reseal_ws(ws, rules_version=31)
+            self._seed_novel(ws, "N_UNTRACKED")
+            ver = json.loads(
+                _sp.check_output(
+                    [sys.executable, "-X", "utf8", "-B", str(ws / "untw.py"), "diagnose", "--json"],
+                    cwd=ws,
+                    encoding="utf-8",
+                )
+            )["untw_version"]
+
+            # 1. Lazy fallback: _scan_pending_upgrades is NOT called when new launcher diagnose returns pending_upgrades
+            with mock.patch.object(integrity, "_scan_pending_upgrades", wraps=integrity._scan_pending_upgrades) as spy:
+                pc = integrity._post_check(ws, ver)
+            self.assertEqual(spy.call_count, 0)
+            self.assertEqual(pc["pending_upgrades"]["current_foundation_gen"], 1)
+            self.assertEqual([r["novel_id"] for r in pc["pending_upgrades"]["foundation_review_novels"]], ["N_UNTRACKED"])
+
+            # 2. Fallback runs once when diagnose omits pending_upgrades (older launcher simulation)
+            fake_ver = mock.Mock(returncode=0, stdout=f"untw {ver}\n")
+            fake_diag = mock.Mock(
+                returncode=0,
+                stdout=json.dumps({
+                    "status": "OK",
+                    "untw_version": ver,
+                    "workspace_root": str(ws),
+                    "workspace_valid": True,
+                    "operation": "untw.diagnose",
+                    "novels": [],
+                    "issues": [],
+                    "legacy_novels": [],
+                }),
+            )
+            with mock.patch("subprocess.run", side_effect=[fake_ver, fake_diag]), \
+                 mock.patch.object(integrity, "_scan_pending_upgrades", wraps=integrity._scan_pending_upgrades) as spy2:
+                pc2 = integrity._post_check(ws, ver)
+            self.assertEqual(spy2.call_count, 1)
+            self.assertEqual([r["novel_id"] for r in pc2["pending_upgrades"]["foundation_review_novels"]], ["N_UNTRACKED"])
+
+            # 2b. Fallback PermissionError when diagnose omits pending_upgrades: called ONCE, never raises, preserves Core status
+            with mock.patch("subprocess.run", side_effect=[fake_ver, fake_diag]), \
+                 mock.patch.object(integrity, "_scan_pending_upgrades", side_effect=PermissionError("denied")) as spy_perm:
+                pc_perm = integrity._post_check(ws, ver)
+            self.assertEqual(spy_perm.call_count, 1)
+            self.assertEqual(pc_perm["version"], ver)
+            self.assertEqual(pc_perm["status"], "WARN")
+            self.assertIn("PENDING_UPGRADES_SCAN_UNAVAILABLE", pc_perm["issues"])
+            self.assertIsNone(pc_perm["pending_upgrades"]["current_foundation_gen"])
+            self.assertEqual(pc_perm["pending_upgrades"]["foundation_review_novels"], [])
+
+            # 3. Real NOOP upgrade still carries foundation_review_novels; check-only does not run post_check
+            zip_p = Path(tmp) / "same.zip"
+            _build_zip_from_ws(ws, zip_p, rules_version=31, version=ver)
+            # First run syncs workspace metadata if needed; second run on identical archive is guaranteed NOOP
+            integrity._upgrade_entry(ws, Namespace(
+                zip=str(zip_p), latest=False, check_only=False, allow_retire=False,
+                base_dir=None, check_reminder=False,
+            ))
+            prev = integrity._upgrade_entry(ws, Namespace(
+                zip=str(zip_p), latest=False, check_only=True, allow_retire=False,
+                base_dir=None, check_reminder=False,
+            ))
+            self.assertNotIn("post_check", prev)
+            noop = integrity._upgrade_entry(ws, Namespace(
+                zip=str(zip_p), latest=False, check_only=False, allow_retire=False,
+                base_dir=None, check_reminder=False,
+            ))
+            self.assertEqual(noop["status"], "NOOP")
+            self.assertEqual(noop["post_check"]["pending_upgrades"]["current_foundation_gen"], 1)
+            self.assertEqual(
+                [r["novel_id"] for r in noop["post_check"]["pending_upgrades"]["foundation_review_novels"]],
+                ["N_UNTRACKED"],
+            )
 
 if __name__ == "__main__":
     unittest.main()
