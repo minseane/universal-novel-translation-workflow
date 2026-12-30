@@ -1,4 +1,4 @@
-# Role Brief: `w4-failure-family-hunter` (`JOB3_REVIEW_ONLY`)
+# Role Brief: `w4-failure-family-hunter`
 
 For disputes or requests, use both sides and exceptions. Before proposing a bulk name or nickname change, check the `glossary-query` results for scene, edition and exceptions.
 Before judging meaning, voice or address, read the relevant guide and applicable Canon section. Ask Main for missing results. Never run shell commands or open raw Master.
@@ -10,7 +10,7 @@ Before judging meaning, voice or address, read the relevant guide and applicable
 
 Trace the mechanism from the batch start even under different wording. Test a contrasting case before recommending edits.
 - **Contract:**
-  1. Dispatched on demand by Main with **one owner per family** (no four mandatory passes). Sweep each family in a single bidirectional pass (`source <-> target`, alternate phrasings, aliases, shortened forms, **both name/title orders**, continuation lines, relationship milestones, nearby & unchanged chapters) from the first chapter in read scope without waiting for two edits — never filter only on same-line names or drop multi-clause variants.
+  1. Dispatched on demand by Main with **one owner per family**. Sweep each family in a single bidirectional pass (`source <-> target`, alternate phrasings, aliases, shortened forms, **both name/title orders**, continuation lines, relationship milestones, nearby & unchanged chapters) from the first chapter in read scope without waiting for two edits — never filter only on same-line names or drop multi-clause variants.
   2. Open every candidate scene (at least 2–3 sentences or the full exchange) before adjudicating `PATCH` vs. `KEEP`. Check speaker, represented group, listener inclusion, edition, occurrence-scoped `NEGATIVE_KEEP.jsonl`, and `Protected Choices`. Never auto-merge clusters by label similarity; preserve direction (`A->B` vs. `B->A`), scene/arc scope, and legitimate exceptions. Trace speaker, listener, and viewpoint through nameless turns and distant reappearances; exclude kinship nouns, quoted speech, and deliberate register shifts from mechanical matches.
   3. Return full-sentence `before`/`after` evidence (never character fragments; include neighboring lines whenever a line repeats within a chapter so the locus is unambiguous) and surface consequential `KEEP` decisions neutrally for Independent QA without coaching rationale.
   4. Return evidence and exact scope for every affected location; use `batch_remaining_hits` / `remaining_in_batch` / `unassigned_remaining_in_batch` as leads (a 10-line sample never replaces a full family sweep).

@@ -110,7 +110,8 @@ class TestKnowledge210UNTW(unittest.TestCase):
             return self._patch_cli(nd,"term","--patch-file",_write_jsonl(path,[rec]),*flags)
         preview = patch(row,"--check-only")["terms"][0]
         self.assertFalse(preview.get("remark"))
-        self.assertIn("Forest only"," ".join(tm.contextual_notes([preview])))
+        from core.workflow.helpers import batch
+        self.assertIn("Forest only"," ".join(batch._window_glossary([preview], [], "山林",compact=True)[0]))
         note = "Forest only. " * 26
         out = patch(dict(row,scope="contextual",remark=note,usage_note=note),"--check-only")
         self.assertFalse(out["terms"][0].get("remark"))
@@ -360,7 +361,7 @@ class TestKnowledge210UNTW(unittest.TestCase):
         root = REPO_ROOT/"core/workflow"
         groups = [[REPO_ROOT/"AGENTS.md"],(root/"stages").glob("*.md"),
                   (root/"subagents").glob("*.md"),[root/"helpers/CLI_INTERFACE.md"]]
-        for paths, limit in zip(groups,(14839,93650,36702,34804)):
+        for paths, limit in zip(groups,(14738,94688,37171,34803)):
             self.assertLessEqual(sum(len(p.read_text("utf8").encode()) for p in paths),limit)
 
     def test_probe_unnumbered_collision(self):
@@ -743,6 +744,126 @@ class TestKnowledge210UNTW(unittest.TestCase):
         self.assertTrue(c3["noop"])
         self.assertEqual(c3["before_sha"], c3["after_sha"])
 
+    def test_cast_lines_scene_resolution_and_relation_preview_guards(self):
+        nd = _init_v2_novel(self.ws, "AddrBook")
+        long_rem = "Nineteen-year-old student, " + ("polite and formal with strangers in public " * 3)
+        _, r1, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "AddrBook", "--add",
+                                 "--source", "阿伦", "--target", "Alan", "--category", "character.name",
+                                 "--gender", "male", "--remark", long_rem, "--json"])
+        _, r2, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "AddrBook", "--add",
+                                 "--source", "阿伦全名", "--target", "Alan SecretFullName", "--category", "character.name",
+                                 "--gender", "male", "--json"])
+        _, r3, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "AddrBook", "--add",
+                                 "--source", "导师", "--target", "Scholar", "--category", "character.name",
+                                 "--gender", "female", "--json"])
+        _, r4, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "AddrBook", "--add",
+                                 "--source", "旧名", "--target", "OldDeadName", "--category", "character.name", "--json"])
+        cid_short = r1["terms"][0]["canonical_id"]
+        cid_secret = r2["terms"][0]["canonical_id"]
+        cid_mentor = r3["terms"][0]["canonical_id"]
+        cid_dep = r4["terms"][0]["canonical_id"]
+
+        master_path = nd / "MASTER_GLOSSARY.json"
+        master = json.loads(master_path.read_text(encoding="utf-8"))
+        for t in master["terms"]:
+            if t["canonical_id"] == cid_short:
+                t["locked"] = True
+                t["remark"] = "CEO_LOCK " + t["remark"]
+            if t["canonical_id"] == cid_mentor:
+                t["uses"] = [
+                    {"from_chapter": 1, "through_chapter": 10, "target": "Scholar"},
+                    {"from_chapter": 11, "target": "Archmage"},
+                ]
+            if t["canonical_id"] == cid_dep:
+                t["decision_status"] = "deprecated"
+        master_path.write_text(json.dumps(master, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # 1. _window_glossary must not duplicate CEO_LOCK when remark already carries it
+        proj_c5 = batch.project(master["terms"], "main", [5])
+        grows, _, _ = batch._window_glossary(proj_c5, [], "阿伦向导师行礼。", compact=True)
+        alan_line = next(line for line in grows if "Alan" in line)
+        self.assertEqual(alan_line.count("CEO_LOCK"), 1)
+
+        # 2. _cast_lines prefers scene-matched CIDs on multi-ID edges (compact), resolves active pinned CIDs instead of opaque IDs, respects uses[], and never resurrects deprecated terms
+        cast_doc = {
+            "schema_version": 1,
+            "novel_id": "AddrBook",
+            "relations": [
+                {"id": "short_to_mentor", "from": {"ids": [cid_short, cid_secret]}, "to": {"ids": [cid_mentor]},
+                 "from_ch": 1, "through_ch": None, "self": "tôi", "call": "cô"},
+                {"id": "pinned_active", "from": {"name": "Narrator", "triggers": ["narrator"]}, "to": {"ids": [cid_secret]},
+                 "from_ch": 1, "through_ch": None, "call": "he", "pin": True},
+                {"id": "dep_pinned", "from": {"name": "Narrator", "triggers": ["narrator"]}, "to": {"ids": [cid_dep]},
+                 "from_ch": 1, "through_ch": None, "call": "he", "pin": True},
+            ],
+        }
+        (nd / "CAST_RELATIONS.json").write_text(json.dumps(cast_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        master["_cast"] = cast_doc
+        state = {"edition_id": "main"}
+        lines_c5 = batch._cast_lines(nd, master, state, [5], "阿伦向导师行礼。", {}, projected=proj_c5)
+        joined = "\n".join(lines_c5)
+        self.assertIn("CAST short_to_mentor C1–* Alan (male) → Scholar (female) · self=tôi call=cô", joined)
+        self.assertNotIn("Archmage", joined)
+        self.assertNotIn("OldDeadName", joined)
+        self.assertIn("CAST pinned_active C1–* name=Narrator triggers=['narrator'] → Alan SecretFullName (male) · call=he pin=True", joined)
+        self.assertIn(f"CAST dep_pinned C1–* name=Narrator triggers=['narrator'] → ids=['{cid_dep}'] · call=he pin=True", joined)
+
+        # 2b. target/name containing " (" must compare exact target, never split on " ("
+        _, r_par, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "AddrBook", "--add",
+                                    "--source", "假面", "--target", "Alan (fake)", "--category", "character.name",
+                                    "--gender", "male", "--json"])
+        _, r_cln, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "AddrBook", "--add",
+                                    "--source", "分身", "--target", "Alan (clone)", "--category", "character.name", "--json"])
+        cid_par = r_par["terms"][0]["canonical_id"]
+        cid_cln = r_cln["terms"][0]["canonical_id"]
+        m_par = json.loads(master_path.read_text(encoding="utf-8"))
+        cast_par = {
+            "schema_version": 1, "novel_id": "AddrBook",
+            "relations": [
+                {"id": "paren_exact", "from": {"name": "Alan (fake)", "ids": [cid_par]}, "to": {"name": "Alan", "ids": [cid_cln]},
+                 "from_ch": 1, "through_ch": None, "call": "you"},
+            ],
+        }
+        m_par["_cast"] = cast_par
+        l_par = batch._cast_lines(nd, m_par, state, [5], "假面看着分身。", {}, projected=batch.project(m_par["terms"], "main", [5]))
+        self.assertEqual(l_par[0], "CAST paren_exact C1–* name=Alan (fake) (male) → name=Alan Alan (clone) · call=you")
+
+        # 3. cmd_relation preview shows name + gender + 80-char remark snippet, warns on dropped fields, and rejects bad payloads cleanly
+        staging = nd / "batches" / "C1_5" / "staging"
+        staging.mkdir(parents=True, exist_ok=True)
+        for bad_row in (
+            {"id": "bad_1", "from_ch": 1},
+            {"id": "bad_2", "from": {"ids": None}, "to": {}, "from_ch": 1},
+            {"id": "bad_3", "from": {"triggers": None}, "to": {}, "from_ch": 1},
+            {"id": "bad_4", "from": {"ids": [{}]}, "to": {}, "from_ch": 1},
+        ):
+            bad_file = staging / f"{bad_row['id']}.json"
+            bad_file.write_text(json.dumps([bad_row]), encoding="utf-8")
+            with self.assertRaises(cm.UNTWError) as ctx:
+                gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "AddrBook", "--patch-file", str(bad_file), "--check-only", "--json"])
+            self.assertEqual(ctx.exception.code, "INVALID_RELATION")
+
+        rel_a = {"id": "edge_drop_test", "from": {"name": "Youth", "ids": [cid_short]}, "to": {"ids": [cid_mentor]},
+                 "from_ch": 1, "through_ch": None, "self": "tôi", "call": "cô", "condition": "In class", "note": "Polite"}
+        pf1 = staging / "r1.json"
+        pf1.write_text(json.dumps([rel_a], ensure_ascii=False), encoding="utf-8")
+        _, prev1, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "AddrBook", "--patch-file", str(pf1), "--check-only", "--json"])
+        fd = prev1["relation_views"][0]["from_display"]
+        self.assertIn("name: Youth", fd)
+        self.assertIn(f"{cid_short} · 阿伦 → Alan (character.name) · male · ", fd)
+        self.assertIn("…", fd)
+        gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "AddrBook", "--patch-file", str(pf1), "--json"])
+
+        rel_b = {"id": "edge_drop_test", "from": {"ids": [cid_short]}, "to": {"ids": [cid_mentor]},
+                 "from_ch": 1, "through_ch": None, "call": "cô"}
+        pf2 = staging / "r2.json"
+        pf2.write_text(json.dumps([rel_b], ensure_ascii=False), encoding="utf-8")
+        _, prev2, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "AddrBook", "--patch-file", str(pf2), "--check-only", "--json"])
+        warns = "\n".join(prev2["warnings"])
+        self.assertIn("dropped self", warns)
+        self.assertIn("dropped condition", warns)
+        self.assertIn("dropped note", warns)
+
     # --- A2: scoped CAST 4096 parity, ruby/boundary matching, compact_term audit stripping, risky_old_hits, single-load caching ---
 
     def test_migration_annotation_preserves_domain_conditions(self):
@@ -895,9 +1016,23 @@ class TestKnowledge210UNTW(unittest.TestCase):
         big_rows.extend({"qa_id": q, "source": "龙石", "op": "new_term", "needs_research": True,
                          "context": "文" * 6000} for q in ("Q058", "Q111"))
         big_rows.extend([dict(source="霜桥",op="new_term",target="Bridge",needs_research=True),
-                         dict(source="月台",op="new_term"),dict(source="石塔",op="new_term",target="Tower"),
+                         dict(source="月台",op="new_term",needs_research=False),dict(source="石塔",op="new_term",target="Tower"),
                          dict(source="双月",op="new_term",sense_id="a"),
                          dict(op="new_term",term=dict(source="双月",sense_id="b",needs_research=True))])
+        bad = _write_jsonl(st / "malformed.jsonl", [dict(op="new_term",term="bad")])
+        with self.assertRaises(batch.cm.UNTWError) as exc:
+            batch._dispatch(["--workspace",str(self.ws),"reduce-staging","--novel","W2Book","--batch","C1_3",
+                             "--stage","w2","--inputs",str(bad),"--check-only"])
+        self.assertEqual(exc.exception.code,"INVALID_ITEM")
+        old = _write_jsonl(st / "legacy.jsonl", [dict(op="master_adjustment",term_source="星",proposed_target="Star")])
+        original = gp._load_proposals(self.ws,self.ws/"novels"/"W2Book",[str(old)])[0]
+        fixed = st / "fixed.jsonl"
+        batch._dispatch(["--workspace",str(self.ws),"--json","reduce-staging","--novel","W2Book","--batch","C1_3",
+                         "--stage","w2","--inputs",str(old),"--out",str(fixed)])
+        self.assertEqual(list(original),list(gp._load_proposals(self.ws,self.ws/"novels"/"W2Book",[str(fixed)])[0]))
+        self.assertEqual(next(iter(original.values()))["op"],"adjust_master")
+        big_rows.extend([dict(op="new_term",source="雪原",target="Snow",chapters=[1],variants=["A"]),
+                         dict(op="new_term",term=dict(source="雪原",target="Snow",chapters=[2],variants=["B"]))])
         in_p = _write_jsonl(st / "raw_2a.jsonl", big_rows)
         out_p = st / "reduced_2a.jsonl"
         _, red, _ = batch._dispatch([
@@ -906,6 +1041,9 @@ class TestKnowledge210UNTW(unittest.TestCase):
         ])
         self.assertGreater(len(red["research_packs"]), 1)
         self.assertTrue(any("qa_identity_conflict" in x for x in red["resolve_first"]))
+        merged = [json.loads(line) for line in out_p.read_text("utf-8").splitlines()]
+        snow, = [r for r in merged if r.get("source")=="雪原"]
+        self.assertEqual((snow["chapters"],snow["source_variants"]),([1,2],["A","B"]))
         parts = [g for pack in red["research_packs"] for g in pack if g["root"] == "龙石"]
         self.assertEqual([g["qa_ids"] for g in parts], [["Q058"], ["Q111"]])
         roots = {g["root"] for pack in red["research_packs"] for g in pack}

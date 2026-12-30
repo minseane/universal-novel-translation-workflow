@@ -26,8 +26,8 @@ def export_warnings(nd, changed):
     def present(root):
         try:
             folder = cm.assert_no_junction_escape(root/"exports", root)
-            return folder.is_dir() and any(p.name.lower() not in {".gitkeep", "desktop.ini", ".ds_store"}
-                                           for p in folder.iterdir())
+            return folder.is_dir() and any(p.suffix.lower() in {".txt",".epub",".zip",".md"} and p.is_file()
+                                           for p in folder.rglob("*"))
         except (OSError, cm.UNTWError):
             return True  # A committed edit must not fail on unreadable export metadata.
     from itertools import groupby
@@ -141,7 +141,7 @@ def review_text(packet, sources=None):
     from collections import Counter
     mech_counts = Counter((item["before"], item["after"]) for item in packet["items"]
                           if "keep" not in item and "before" in item and "after" in item)
-    mech_grouped = {k: [] for k, cnt in mech_counts.items() if cnt >= 5}
+    mech_grouped = {k: [] for k, cnt in mech_counts.items() if cnt >= 2}
     rows, rendered_keeps, shown = [], [], set()
     estimated = {}
     if re.fullmatch(r"[0-9a-f]{64}", str(packet.get("baseline",""))):
@@ -694,7 +694,7 @@ def _reason_index(rows, doc):
                 require(all(isinstance(note.get(k),str) for k in ("before","after")),
                         "Group notes require the exact before/after text")
                 keys = pairs.get((note["before"],note["after"]),[])
-                require(len(keys)>=5, "Mechanical group requires at least five identical edits")
+                require(len(keys)>=2, "Mechanical group requires at least two identical edits")
             else:
                 keys = [_report_key(note)]
             for key in keys:
@@ -782,12 +782,14 @@ def diff_report(items, scope, reasons=None):
         lines+=["","## Decisions and KEEP"]
     lines+=kept or (["—"] if not short else [])
     details=defaultdict(list)
+    if not total:
+        return "\n".join(lines)+"\n"
     if short:
         lines+=["","| Chapter | Before | After | Reason |","|---|---|---|---|"]
     for (a,b,label),chapters in groups.items():
         old,new = _display_pair(a,b)
         reason = _markdown(" · ".join(label)) if label else "—"
-        grouped = label and len(chapters)>=5
+        grouped = label and len(chapters)>=2
         for n in chapters[:1] if grouped else chapters:
             ref=", ".join(f"C{k}" for k in sorted(set(chapters)))+f" × {len(chapters)}" if grouped else f"C{n}"
             if short:
@@ -1023,6 +1025,8 @@ def process(workspace, args, nd, bd):
         alerts = export_warnings(nd, {bd: {i["chapter_id"] for i in items if "after" in i}})
     if report:
         alerts["diff_report"] = str(report)
+        if candidate != original:
+            alerts.setdefault("warnings", []).append("Fallback diff lacks reasons. Share the reasoned report for the accepted SHA.")
     if getattr(args, "reason", None):
         alerts.setdefault("warnings", []).append("--reason ignored. Only the reviewed draft SHA was accepted.")
     return {"reader":str(cur), "chapters":scope, "changes":len(items), **alerts}

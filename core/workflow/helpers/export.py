@@ -431,9 +431,26 @@ def process_author_notes(
     return "\n".join(cleaned_lines).rstrip() + "\n", stripped_blocks, warnings
 
 
-def _strip_author_notes(text: str, policy: dict[str, Any] | None) -> str:
-    cleaned, _stripped, _warnings = process_author_notes(text, policy)
-    return cleaned
+def cover_options(args, novel_dir):
+    """Read an optional local cover once. Detect media type from bytes."""
+    author = getattr(args,"author",None)
+    if author is not None and (not author.strip() or re.search(r"[\x00-\x1f]",author)):
+        raise c.UNTWError(c.EXIT_USAGE,"INVALID_AUTHOR","Provide a non-empty name")
+    cover = None
+    if getattr(args,"cover",None):
+        root = c.assert_no_junction_escape(novel_dir/"assets",novel_dir)
+        source = Path(args.cover)
+        if not source.is_absolute():
+            source = source.absolute() if source.is_file() else root/source
+        path = c.assert_no_junction_escape(source,root)
+        data = c.read_bytes_strict(path)
+        if data.startswith(b"\x89PNG\r\n\x1a\n") and path.suffix.lower()==".png":
+            cover = ("png","image/png",data)
+        elif data.startswith(b"\xff\xd8\xff") and path.suffix.lower() in {".jpg",".jpeg"}:
+            cover = ("jpg","image/jpeg",data)
+        else:
+            raise c.UNTWError(c.EXIT_USAGE,"INVALID_COVER","Use a PNG or JPEG file matching its extension")
+    return dict(cover=cover,author=author)
 
 
 def _build_epub3_bytes(
@@ -445,6 +462,8 @@ def _build_epub3_bytes(
     toc_title: str | None = None,
     rtl: bool = False,
     note_mode: str = "keep",
+    cover: tuple[str,str,bytes] | None = None,
+    author: str | None = None,
 ) -> bytes:
     """Build valid EPUB 3 archive (uncompressed mimetype first, OPF, nav.xhtml, toc.ncx, EPUB 3 footnotes, RTL support, dark-safe CSS)."""
     resolved_toc = (toc_title or "").strip() or TOC_TITLE_BY_LANG.get(lang.split("-", 1)[0].lower(), "Table of Contents")
@@ -474,6 +493,13 @@ def _build_epub3_bytes(
             '    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
             '    <item id="css" href="style.css" media-type="text/css"/>',
         ]
+        extra_metadata = f'    <dc:creator>{html.escape(author)}</dc:creator>\n' if author else ""
+        if cover:
+            ext,media,content = cover
+            filename = f"cover.{ext}"
+            zf.writestr("OEBPS/"+filename,content)
+            manifest_items.append(f'    <item id="cover-image" href="{filename}" media-type="{media}" properties="cover-image"/>')
+            extra_metadata += '    <meta name="cover" content="cover-image"/>\n'
         spine_items: list[str] = []
         nav_lis: list[str] = []
         ncx_points: list[str] = []
@@ -562,7 +588,7 @@ def _build_epub3_bytes(
             f'    <dc:title>{html.escape(title)}</dc:title>\n'
             f'    <dc:language>{html.escape(lang)}</dc:language>\n'
             f'    <meta property="dcterms:modified">{c.utc_now_iso()}</meta>\n'
-            '  </metadata>\n'
+            f'{extra_metadata}  </metadata>\n'
             '  <manifest>\n'
             + "\n".join(manifest_items)
             + "\n  </manifest>\n"
@@ -1097,6 +1123,7 @@ def _display_chapters(parts, rows, edition):
 
 def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
     nd = c.get_novel_dir(workspace, args.novel)
+    epub_options = cover_options(args,nd)
     batch_id = getattr(args, "batch", None)
     edition_arg = getattr(args, "edition", None)
     if edition_arg is not None:
@@ -1361,6 +1388,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     toc_title=toc_title,
                     rtl=rtl,
                     note_mode=note_mode,
+                    **epub_options,
                 )
                 verify_epub3_export_gate(
                     epub_bytes,
@@ -1501,6 +1529,10 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
             # In reader_only mode, emit ONLY the requested reader format; in both mode, keep plain FULL_Reader.txt + companion format.
             if rdr_fmt == "plain_txt" or not reader_only:
                 full_rdr_bytes = _stitch_reader_bytes(ordered_spans, profile.get("blank_line_policy","preserve"))
+                txt_mode = note_mode if reader_only else "keep"
+                if txt_mode != "keep":
+                    full_rdr_bytes = "\n\n".join(inline_notes.render_notes_for_text(
+                        raw, mode=txt_mode)[0].rstrip("\r\n") for _,_,raw in reader_norm_tuples).encode("utf-8")+b"\n"
                 _stage_write(
                     "FULL_Reader.txt",
                     full_rdr_bytes,
@@ -1508,12 +1540,12 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                         "kind": "txt",
                         "chapters": [sp.chapter_num for sp in ordered_spans],
                         "headings": [sp.heading_line for sp in ordered_spans],
-                        "note_mode": "keep",
+                        "note_mode": txt_mode,
                         "note_count": total_reader_notes,
                     },
                 )
             if rdr_fmt == "markdown":
-                md_note_mode = note_mode if reader_only else "keep"
+                md_note_mode = note_mode
                 md_tuples: list[tuple[int, str, str]] = []
                 for ch, heading, norm_txt in reader_norm_tuples:
                     rendered_md, _ = inline_notes.render_notes_for_text(norm_txt, mode=md_note_mode)
@@ -1539,6 +1571,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     toc_title=toc_title,
                     rtl=rtl,
                     note_mode=note_mode,
+                    **epub_options,
                 )
                 verify_epub3_export_gate(
                     f_epub,
@@ -1708,7 +1741,9 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_exp.add_argument("--out-zip", default=None)
     p_exp.add_argument("--publish-format", default=None, choices=["plain_txt", "markdown", "epub", "custom"])
     p_exp.add_argument("--reader-format", default=None, choices=["plain_txt", "markdown", "epub"])
-    p_exp.add_argument("--note-mode", default=None, choices=["keep", "endnotes", "strip"], help="How to render [[note: ...]] (default: keep)")
+    p_exp.add_argument("--cover", help="EPUB cover PNG or JPEG in this novel’s assets directory")
+    p_exp.add_argument("--author", help="EPUB author name")
+    p_exp.add_argument("--note-mode", default=None, choices=["keep", "endnotes", "strip"], help="Render requested formats. Dual export retains the underlying Reader TXT. EPUB uses linked notes unless stripped.")
     p_exp.add_argument("--author-notes", default=None, choices=["keep", "strip"], help="Override author-note policy for publish output")
     p_exp.add_argument("--custom-template", default=None)
 

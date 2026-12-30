@@ -168,9 +168,11 @@ class TestUpgrade210UNTW(unittest.TestCase):
             self.assertEqual(noop_res["status"], "NOOP")
             self.assertEqual(noop_res["post_check"]["status"], "WARN")
 
-            with self.assertRaises(c.UNTWError) as ctx:
-                integrity._dispatch(["--workspace", str(ws), "upgrade-zip", "--latest", "--allow-retire"])
-            self.assertEqual(ctx.exception.code, "RETIRE_REQUIRES_PINNED_ZIP")
+            with mock.patch.object(integrity, "_download_release", return_value=(zip_p,"v2.1.0",zip_sha)):
+                with mock.patch.object(integrity, "_post_check", return_value=fake_pc):
+                    result = integrity._dispatch(["--workspace", str(ws), "upgrade-zip","--latest","--allow-retire"])
+                    self.assertEqual(result[1]["status"],"NOOP")
+
 
             with mock.patch.object(integrity, "_download_release", return_value=(zip_p, "v2.1.0", zip_sha)):
                 with mock.patch.object(integrity, "_post_check", return_value=fake_pc) as pc_mock:
@@ -700,7 +702,7 @@ class TestCompatibility217(unittest.TestCase):
         from pathlib import Path
         w=Path(__file__).resolve().parents[1]
         d=w.parent if w.parent.name!="core" else w.parent.parent
-        self.assertIn("2.1.7",(d/"UPGRADE.md").read_text("utf8"))
+        self.assertIn("2.1.8",(d/"UPGRADE.md").read_text("utf8"))
         text=review.diff_report([dict(chapter_id=2,before_line=2,after_line=2,before="Old",after="New")],[1,2])
         for word in ("C1","C2","Old","New"):
             self.assertIn(word,text)

@@ -429,11 +429,11 @@ class TestMultilangAndAdapters(unittest.TestCase):
             for i in range(1, 101)
         ]
         batch_src = "第1章\n角色095和角色098走进大殿。\n"
-        cast_md = terms.always_inject_cast_gender_block(big_cast, limit=80, source_text=batch_src)
-        self.assertIn("Char 95 (角色095): female", cast_md)
-        self.assertIn("Char 98 (角色098): male", cast_md)
-        self.assertNotIn("Char 1 (角色001)", cast_md)
-        self.assertEqual(len([ln for ln in cast_md.splitlines() if ln.startswith("- ")]), 2)
+        from core.workflow.helpers.batch import _window_glossary
+        rows, hits, _ = _window_glossary(big_cast, [], batch_src)
+        self.assertEqual(hits, 2)
+        for name, gender in (("Char 95", "female"), ("Char 98", "male")):
+            self.assertTrue(any(name in row and gender in row for row in rows))
 
         # Aozora ruby readings are transparent to plain base lookup while explicit ruby keys stay exact
         ruby_line = "彼は｜怪物《ともだち》と｜聖剣《エクスカリバー》を見つめた。"

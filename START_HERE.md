@@ -65,11 +65,11 @@ If the chat has no image tool, ask for a prompt and the order of the reference i
 
 > “Post chapters 150–169 into volume 2 using this Hako story link. Chapter 155 has two saved images — place them at their anchors and verify.”
 
-Just **send the Hako story page link** (accepts both story pages like `/truyen/...`, `/ai-dich/...`, `/sang-tac/...` and management links like `/action/series/{id}/manage`, inferring the public section from same-ID chapter links on the same page with no extra GET) plus your range and goal. When the target and range are clear, the assistant runs directly through **Fast Hako** (4 commands: `publish map`, `publish push`, `publish edit`, `publish admin` and one ledger `publish/hako_ledger.json`). If you ask for a preview or anything is ambiguous, it stops right there.
+On PC, share your own Hako story link, range and goal. For example, “Save chapters 10–25 of my story as an EPUB with notes.” Sign in yourself if prompted. The assistant proceeds when your request is clear.
 
 **Illustrations & ImgBB.** When an explicit publish request includes images, the assistant reuses direct HTTPS URLs you paste (including `LINK_ANH_IMGBB*.txt` files) or URLs cached in the Hako ledger first. It asks for an ImgBB key (`IMGBB_API_KEY` or `user_config/hako_config.json["imgbb_api_key"]`) only when uploading local uncached images — never for text-only books, direct links, previews, or text-only edits. If missing, it shows a 2-step guide:
 > “1. Sign in to [ImgBB](https://imgbb.com). 2. Open the [API page](https://api.imgbb.com) and click **Get API key**. You can paste the key in this private chat so I can save it and continue posting, or upload the images yourself and send the direct links.”
-On success it replies only “ImgBB key saved” without echoing the key. Text edits keep existing images locked; explicit image additions/changes use `--allow-image-change`. Manual ImgBB upload and web image editing remain available as fallbacks.
+On success it replies only “ImgBB key saved” without echoing the key. Text edits keep existing images locked; explicit image additions/changes require your request. Manual ImgBB upload and web image editing remain available as fallbacks.
 
 | Goal | What the assistant does |
 | --- | --- |
@@ -91,7 +91,7 @@ All novel commands accept `--novel <id>` (and `--batch <id>` where batch-scoped)
 - **W3:** `batch w3-next --chunk-id <ID> --chapters <spec>` · `batch w3-record --chunk-id <ID> --output <F>` · `integrity merge-w3-direct` · `integrity intake-raw0 --raw0 <F> --origin w3_direct`
 - **W4 Review & sign-off:** `batch begin-w4` · `radar scan --draft` · `batch slice-window --mode w4-semantic|w4-native` · `batch slice-window --mode w4-verify --chapters N --lines 101,120 --draft-sha <sha> --out-dir <DIR>` · `patch apply-reader --draft` · `batch build-review-pkg --out-dir <DIR> [--delta-from <sha>] [--keep <F>] [--debug-json]` *(omit `--chapters` with `--delta-from`)* · `batch accept-w4 --accept <draft_sha256>` · Review W6 before `batch close [--keep-staging]`
 - **W5 and W6:** `patch apply-reader` · `export w5-export` (`--publish-range`, `--author-notes keep|strip`; for Hako TXT use `--publish-format custom --custom-template FILE`, `split_mode=every_n_chapters`, `split_chapters=20` and target-language headings). Review W6 even if skipping W5.
-- **Optional Fast Hako:** `publish map --novel N --series URL [--apply]` · `publish push --novel N --series URL --chapters 150-169 --book ID --file PATH [--apply]` · `publish edit --novel N --series URL --id ID --before TEXT --after TEXT [--allow-image-change] [--apply]` · `publish admin doctor` · `publish admin delete --novel N --series URL --id ID [--apply]`
+- **Optional Fast Hako:** `publish map --novel N --series URL [--apply]` · `publish push --novel N --series URL --chapters 150-169 --book ID --file PATH [--apply]` · `publish edit --novel N --series URL --id ID --before TEXT --after TEXT [--apply]` · `publish admin doctor` · `publish admin delete --novel N --series URL --id ID [--apply]`
 
 </details>
 

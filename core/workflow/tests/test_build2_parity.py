@@ -298,7 +298,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.7")
+        self.assertEqual(pyp["project"]["version"], "2.1.8")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
@@ -368,7 +368,7 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (_REPO_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.7"))
+        self.assertTrue(latest_cl.startswith("2.1.8"))
         self.assertIn("reopen the updated `UPGRADE.md`", latest_cl)
         self.assertIn("post-`REVIEW`", latest_cl)
         self.assertIn("**pre-write**", latest_cl)
@@ -405,11 +405,12 @@ class TestReviewRoutes(unittest.TestCase):
         for req in ("batch migrate-novel", "--patch-file FILE", "CLI_INTERFACE.md", "after `REVIEW`", "never a Master migration"):
             self.assertIn(req, v1_part)
         for req in (
-            "Never open `user_config/`, Hako config, or any other novel's files",
+            "Never scan `user_config/` or open Hako config or any other novel's files",
             "discovering a defect outside these 3 files never grants write permission",
             "unclosed `W2–W5` batch",
-            "neither Main nor QA opens `user_config/` guides via Part 2B",
-            "receives bundled `presets/` craft guides",
+            "only Main and primary QA may read the exact non-secret style guide resolved by this project",
+            "real path stays under `user_config/presets/`",
+            "receives the verified project guides",
             "compare a scene where it applies with one where it might fail in this book",
             "explicit separate user request",
             "only when explicitly requested by the user",

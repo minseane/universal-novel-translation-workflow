@@ -404,8 +404,9 @@ class TestBuild1WP0WP2Regressions(unittest.TestCase):
         spans_dec = c.parse_chapters_from_bytes(raw_dec, c.UNIVERSAL_TARGET_HEADING_REGEX)
         self.assertEqual([s.chapter_num for s in spans_dec], [98, 99])
         self.assertIn("Chương 98.5: Ngoại truyện", spans_dec[0].normalized_text)
-        dhits = c.detect_decimal_subchapter_headings(raw_dec.decode("utf-8") + "\n第101.5章 番外\n")
-        self.assertEqual([(h["major_num"], h["sub_part"]) for h in dhits], [(98, "5"), (101, "5")])
+        mixed = "第101章 正文\n文\n第101.5章 番外\n外\n第102章 尾\n尾\n"
+        parsed = c.parse_chapters_from_bytes(mixed.encode(), r"^第[\d.]+章")
+        self.assertEqual([sp.chapter_num for sp in parsed],[101,102])
 
         with tempfile.TemporaryDirectory() as tmp:
             ws = _make_ws(Path(tmp).resolve())

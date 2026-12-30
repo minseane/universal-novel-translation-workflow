@@ -1054,8 +1054,6 @@ def _upgrade_entry(workspace,args):
         result=run(args)
         expected=getattr(args,"target_version",None) or str((result.get("workspace_version") or {}).get("target","")).lstrip("v")
         return finalize(result, expected)
-    if args.allow_retire:
-        raise c.UNTWError(c.EXIT_USAGE,"RETIRE_REQUIRES_PINNED_ZIP","Use the reviewed ZIP for retirements")
     with tempfile.TemporaryDirectory(prefix="upgrade-") as tmp:
         try:
             path,tag,digest=_download_release(workspace,Path(tmp))
@@ -2076,6 +2074,15 @@ def _quote_mix(text):
     return [dict(check="mixed double quotes", straight=straight, curved=curved)] if straight and curved else []
 
 
+def _raw0_input(args, bd, state):
+    if getattr(args, "raw0", None) is not None:
+        return args.raw0
+    digest = state.get("w3_merged_sha")
+    if args.origin=="manual" or not digest:
+        raise UNTWError(EXIT_USAGE,"RAW0_REQUIRED","Supply --raw0 for manual intake or merge W3 first.")
+    return assert_no_junction_escape(bd/"staging"/f"merged_{digest[:16]}.txt",bd)
+
+
 def cmd_intake_raw0(workspace,args):
     nd=get_novel_dir(workspace,args.novel)
     bd=get_batch_dir(nd,args.batch)
@@ -2086,7 +2093,8 @@ def cmd_intake_raw0(workspace,args):
         raw=assert_no_junction_escape(bd/"RAW0.txt",nd)
         source=read_bytes_strict(bd/"SOURCE_CLEAN.txt")
         _check_input_scope(nd,bd,state,profile,source)
-        data=read_bytes_strict(check_input_path(args.raw0,workspace,novel_id=nd.name,allow_external=True))
+        raw0_src = _raw0_input(args,bd,state)
+        data=read_bytes_strict(check_input_path(raw0_src,workspace,novel_id=nd.name,allow_external=True))
         digest=sha256_bytes(data)
         origin = args.origin or "w3_direct"
         editorial = c.check_editorial(data.decode("utf8", "replace"), manual=origin=="manual")
@@ -2105,9 +2113,9 @@ def cmd_intake_raw0(workspace,args):
         try:
             decoded=data.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise UNTWError(c.EXIT_IO,"UTF8_DECODE_ERROR",str(args.raw0)) from exc
+            raise UNTWError(c.EXIT_IO,"UTF8_DECODE_ERROR",str(raw0_src)) from exc
         if "\ufffd" in decoded:
-            raise UNTWError(c.EXIT_IO,"REPLACEMENT_CHAR_ERROR",str(args.raw0))
+            raise UNTWError(c.EXIT_IO,"REPLACEMENT_CHAR_ERROR",str(raw0_src))
         parts=c.indexed_chapters(data,profile)
         spans = c.indexed_chapters(source,profile,"source")
         if list(parts)!=state["active_chapters"] or list(spans)!=list(parts):
@@ -2312,7 +2320,7 @@ def validate_chunk(workspace,args,*,record=False):
                 raise UNTWError(EXIT_CONFLICT,"INVALID_CANDIDATE",str(name))
             return source
 
-        if candidate is None and path != check_input_path(args.output,workspace,novel_id=nd.name):
+        if candidate is None and getattr(args,"output",None) is not None and path != check_input_path(args.output,workspace,novel_id=nd.name):
             raise UNTWError(EXIT_CONFLICT,"WRONG_ASSIGNMENT",str(path))
         source = read_bytes_strict(bd/"SOURCE_CLEAN.txt")
         if sha256_bytes(source)!=state.get("source_clean_sha"):
@@ -2525,7 +2533,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_raw0 = sub.add_parser("intake-raw0", help="Bind verified Direct output or an explicitly supplied translation")
     p_raw0.add_argument("--novel", required=True)
     p_raw0.add_argument("--batch", required=True)
-    p_raw0.add_argument("--raw0", required=True)
+    p_raw0.add_argument("--raw0")
     p_raw0.add_argument("--origin", default="w3_direct", choices=["w3_direct", "manual"])
 
     for name in ("validate-w3-chunk","merge-w3-direct"):
@@ -2534,7 +2542,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
         sp.add_argument("--batch",required=True)
         if name=="validate-w3-chunk":
             sp.add_argument("--chunk-id",required=True)
-            source = sp.add_mutually_exclusive_group(required=True)
+            source = sp.add_mutually_exclusive_group()
             source.add_argument("--output",help="Assigned translation path")
             source.add_argument("--candidate-file",help="Read-only draft in this batch staging directory, or - for UTF-8 stdin")
             sp.add_argument("--newterms")

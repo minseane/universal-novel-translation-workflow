@@ -366,10 +366,8 @@ def _load_proposals(workspace, nd, proposal_paths):
         check(isinstance(rows, list) and rows and all(isinstance(r, dict) for r in rows),
               "INVALID_PROPOSAL", f"{path.name}: expected non-empty JSON/JSONL objects")
         for idx, prop in enumerate(rows, 1):
-            inner = prop.get("term") if isinstance(prop.get("term"), dict) else prop
-            qa_id = str(prop.get("qa_id") or inner.get("qa_id") or "").strip()
-            check(qa_id, "INVALID_PROPOSAL", f"{path.name} row {idx}: missing qa_id")
-            pack = str(prop.get("pack") or prop.get("proposal_pack") or path.name).strip()
+            inner = cm.normalize_proposal(prop, path.name)
+            pack, qa_id = prop["pack"], prop["qa_id"]
             src = str(inner.get("source") or inner.get("term_source") or inner.get("term_cn")
                       or prop.get("source") or prop.get("term_source") or prop.get("term_cn") or "").strip()
             check(src, "INVALID_PROPOSAL", f"{pack} {qa_id}: missing source")
@@ -402,10 +400,20 @@ def _load_proposals(workspace, nd, proposal_paths):
 
 def _fmt_relation_side(who, by_cid, edge_id):
     parts = []
+    name = str(who.get("name") or "").strip()
+    if name:
+        parts.append(f"name: {name}")
     for cid in who.get("ids", []):
         t = by_cid.get(cid)
         if t:
-            parts.append(f"{cid} · {t['source']} → {t['target']} ({t.get('category', '')})")
+            entry = f"{cid} · {t['source']} → {t['target']} ({t.get('category', '')})"
+            gender = str(t.get("gender") or "").strip()
+            if gender and gender not in ("unknown", "not_applicable"):
+                entry += f" · {gender}"
+            rem = " ".join(str(t.get("remark") or "").split())
+            if rem:
+                entry += " · " + (rem[:79].rstrip() + "…" if len(rem) > 80 else rem)
+            parts.append(entry)
         else:
             parts.append(cid)
     triggers = [str(x).strip() for x in who.get("triggers", []) if str(x).strip()]
@@ -423,6 +431,14 @@ def cmd_relation(workspace, args):
     rows = payload if isinstance(payload,list) else [payload]
     check(rows and all(isinstance(r,dict) and isinstance(r.get("id"),str) for r in rows)
           and len({r["id"] for r in rows})==len(rows),"INVALID_RELATION","Supply unique relation IDs")
+    check(all(isinstance(r.get("from"),dict) and isinstance(r.get("to"),dict)
+              and isinstance(r.get("from_ch"),int) and not isinstance(r.get("from_ch"),bool)
+              for r in rows),"INVALID_RELATION","Each relation requires dict from/to and integer from_ch")
+    def _valid_side(side):
+        return (("ids" not in side or (isinstance(side["ids"], list) and all(isinstance(x, str) for x in side["ids"])))
+                and ("triggers" not in side or (isinstance(side["triggers"], list) and all(isinstance(x, str) for x in side["triggers"]))))
+    check(all(_valid_side(r["from"]) and _valid_side(r["to"]) for r in rows),
+          "INVALID_RELATION","Relation ids and triggers must be string lists")
     filter_ids = set(getattr(args, "filter_ids", None) or [])
     with cm.novel_commit_lock(nd):
         path = cm.assert_no_junction_escape(nd/"CAST_RELATIONS.json",nd)
@@ -450,8 +466,12 @@ def cmd_relation(workspace, args):
                 for side in ("from", "to"):
                     lost = set(before[side].get("ids", [])) - set(row[side].get("ids", []))
                     for cid in sorted(lost):
-                        t = by_cid[cid]
-                        rel_warnings.append(f"{row['id']} ({side}): removed {cid} · {t['source']} → {t['target']}")
+                        t = by_cid.get(cid)
+                        label = f"{cid} · {t['source']} → {t['target']}" if t else cid
+                        rel_warnings.append(f"{row['id']} ({side}): removed {label}")
+                for field in ("self", "call", "condition", "note", "pin"):
+                    if before.get(field) and not row.get(field):
+                        rel_warnings.append(f"{row['id']}: dropped {field} (was {before[field]!r})")
             from_disp = _fmt_relation_side(row["from"], by_cid, row["id"])
             to_disp = _fmt_relation_side(row["to"], by_cid, row["id"])
             milestone = f"C{row['from_ch']}–{row.get('through_ch') or '∞'}"
@@ -586,7 +606,7 @@ def cmd_term(workspace, args):
         active_before = {t["canonical_id"] for t in terms if t.get("decision_status")!="deprecated"}
         for number,item in enumerate(rows,1):
             check(isinstance(item.get("term",item),dict),"INVALID_TERMS",f"Row {number}")
-            row = item.get("term",item).copy()
+            row = cm.normalize_term_fields(item).copy()
             qa_id = str(item.get("qa_id") or row.get("qa_id") or "").strip() or None
             pack_ref = str(item.get("pack") or item.get("proposal_pack") or row.get("pack") or row.get("proposal_pack") or "").strip() or None
             decision = str(item.get("decision") or item.get("resolution") or row.get("decision") or row.get("resolution") or "").strip().lower()
@@ -712,7 +732,10 @@ def cmd_term(workspace, args):
                 if scope and v2:
                     check("uses" not in row and row.get("target"),"INVALID_SCOPE","Supply one interval or uses")
                     scope.setdefault("from_chapter", 1)
+                    check("senses" not in row,"INVALID_SCOPE","Do not replace senses with a scoped change")
                     row["uses"] = [dict(scope,target=row["target"])]
+                    if "usage_note" in row:
+                        row["uses"][0]["usage_note"] = row.pop("usage_note")
                     row.setdefault("scope","chapter" if scope.get("from_chapter") and scope.get("from_chapter")==scope.get("through_chapter") else "arc")
                 else:
                     check(not scope, "SCOPE_NOT_ALLOWED_ON_ADD", f"Row {number}: add first, then update the interval by ID")
@@ -747,11 +770,12 @@ def cmd_term(workspace, args):
                     check(term.get("target") == check_old, "OLD_TARGET_MISMATCH",
                           f"Row {number} ({term['canonical_id']}): current target {term.get('target')!r} != expected old_target {check_old!r}")
                 if scope:
-                    check(set(row)=={"target"} or v2 and set(row)=={"target","usage_note"},
-                          "SCOPED_TARGET","Supply the scoped target and optionally its v2 usage_note")
+                    allowed = {"target","usage_note","remark","source_variants"} if v2 else {"target"}
+                    check("target" in row and set(row)<=allowed and not replace,
+                          "SCOPED_TARGET","Scope target/usage_note. Only remark and merged aliases are global.")
+                    change = {k:row.pop(k) for k in ("target","usage_note") if k in row}
                     previous_uses = term.get("uses", [])
-                    set_use(term,dict(scope,**row))
-                    row.clear()
+                    set_use(term,dict(scope,**change))
                     uses_changed = previous_uses != term["uses"]
                     if uses_changed:
                         for u in previous_uses:
@@ -1010,10 +1034,10 @@ def cmd_apply_reader(workspace,args):
                 check(isinstance(row,dict),"INVALID_EDIT_ITEM","Expected object")
                 if "abs_line" in row:
                     row["line"]=row["abs_line"]
-                if "after" in row:
-                    row.setdefault("replacement",row["after"])
-                if "before" in row:
-                    row.update(expected_before=row["before"],replacement=row.get("after"))
+                for key,alias in (("expected_before","before"),("replacement","after")):
+                    if alias in row:
+                        check(key not in row or row[key]==row[alias],"INVALID_EDIT_ITEM",f"Conflicting {key}/{alias}")
+                        row[key] = row[alias]
                 num=row.get("chapter_id",row.get("chapter"))
                 check(type(num) is int or num is None and args.batch,"CHAPTER_REQUIRED","Specify the chapter")
                 row["chapter_id"]=num

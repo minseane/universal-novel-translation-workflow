@@ -206,6 +206,13 @@ class TestTargetLanguagePresets(unittest.TestCase):
                 with self.subTest(src=src,dst=dst,old=old):
                     checks = [f["check"] for f in scan(src,dst,lang=lang,old=old)]
                     self.assertEqual("cjk_magnitude_mismatch" in checks,problem)
+        for sign in "*-=_":
+            self.assertFalse(any(f["check"]=="runaway_repeated_char" for f in scan("文", sign*25)))
+            self.assertTrue(any(f["check"]=="runaway_repeated_char" for f in scan("文", sign*25 + "\n" + "a"*21)))
+        self.assertFalse(any(f["check"]=="em_dash_overuse" for f in scan("文","— A\n— B\n— C")))
+        self.assertTrue(any(f["check"]=="em_dash_overuse" for f in scan("文","A—B")))
+        self.assertFalse(radar._find_lowercase_sentence_start("Xem tr. sau","vi"))
+        self.assertTrue(radar._find_lowercase_sentence_start("Hết. sau","vi"))
         for dst in ("“Dừng—”","“Dừng—’”"):
             self.assertNotIn("em_dash_overuse", [f["check"] for f in scan("中断",dst)])
         term = dict(source="春城",target="Thành phố An Bình",canonical_id="T1", decision_status="approved")

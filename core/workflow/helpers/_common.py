@@ -1313,7 +1313,6 @@ class ChapterSpan:
         return self.normalized_text.partition("\n")[2]
 
 
-
 _UNI_DIGITS = r"0-9\uff10-\uff19\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\u0e50-\u0e59"
 
 UNIVERSAL_TARGET_HEADING_REGEX = (
@@ -1461,26 +1460,6 @@ def extract_chapter_number(
     return fallback_idx
 
 
-def detect_decimal_subchapter_headings(text: str) -> list[dict[str, Any]]:
-    """Detect decimal sub-chapter headings (e.g. 'Chương 98.5', '第98.5章') without truncating to integer chapter."""
-    hits: list[dict[str, Any]] = []
-    for idx, line in enumerate(text.splitlines(), 1):
-        s = line.lstrip("\ufeff").strip()
-        if not s:
-            continue
-        meta = parse_heading_metadata(s)
-        if meta is not None and meta.get("kind") == "subchapter":
-            hits.append(
-                {
-                    "line": idx,
-                    "heading": s,
-                    "major_num": meta["major_num"],
-                    "sub_part": meta["sub_part"],
-                }
-            )
-    return hits
-
-
 def parse_chapters_from_bytes(
     raw_bytes: bytes,
     heading_regex: str,
@@ -1514,15 +1493,18 @@ def parse_chapters_from_bytes(
             elif stride == 4 and raw_bytes.startswith(b"\x00\x00\xfe\xff"):
                 be = True
         dec_enc = f"utf-{8 * stride}-{'be' if be else 'le'}"
-        lf_unit = "\n".encode(dec_enc)
+        cr_unit, lf_unit = "\r".encode(dec_enc), "\n".encode(dec_enc)
         line_start = 0
         pos_b = 0
         n_b = len(raw_bytes)
         while pos_b + stride <= n_b:
-            if raw_bytes[pos_b : pos_b + stride] == lf_unit:
-                raw_lines.append(raw_bytes[line_start : pos_b + stride])
-                line_start = pos_b + stride
+            unit = raw_bytes[pos_b : pos_b + stride]
             pos_b += stride
+            if unit in (cr_unit, lf_unit):
+                if unit == cr_unit and raw_bytes[pos_b : pos_b + stride] == lf_unit:
+                    pos_b += stride
+                raw_lines.append(raw_bytes[line_start:pos_b])
+                line_start = pos_b
         if line_start < n_b:
             raw_lines.append(raw_bytes[line_start:])
     else:
@@ -1651,18 +1633,6 @@ def load_chapter_map(novel_dir: Path) -> list[dict[str, str]]:
     if errs:
         raise UNTWError(EXIT_USAGE, "CHAPTER_MAP_INVALID", errs[0], {"errors": errs})
     return rows
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def scene_page(rows, args):
@@ -2037,9 +2007,6 @@ def read_negative_keep(workspace: Path, novel_dir: Path) -> list[dict[str, Any]]
     return records
 
 
-
-
-
 def indexed_chapters(data, profile, mode="reader", *, source=False):
     from dataclasses import replace
     if isinstance(data, Path):
@@ -2262,7 +2229,6 @@ def protected_spans(records, chapter, *, uncertain=False):
     return spans
 
 
-
 def pending_intents(nd):
     return list(_pending_wal(nd))
 
@@ -2432,7 +2398,6 @@ def unique_link(path):
         if now.st_nlink <= 1:
             return now.st_nlink == 1
     return False
-
 
 
 def read_parts(folder, data, *, direct=False, verify=False):
@@ -2674,17 +2639,23 @@ def pinned_delivery(state):
     return bool(state.get("delivery_files") or (state.get("delivery_id") and not state.get("w2_verified")))
 
 
-def trim_orphan_scene(body: str) -> str:
-    """Only at a whole chapter boundary, before any scene normalization."""
+def trim_scene_edges(body: str, *, head=True, tail=True) -> tuple[str,int]:
+    """Return trimmed text and the shift in nonempty-line image anchors."""
     lines = body.splitlines(keepends=True)
     used = [i for i,line in enumerate(lines) if line.strip()]
-    if len(used) < 2 or not re.fullmatch(r"(?:[*＊]\s*){3}|-{3,}|─{3,}|={3,}", lines[used[-1]].strip()):
-        return body
-    prev = lines[used[-2]].strip()
-    if ("[[note:" in prev.lower() or not any(c.isalnum() for c in prev) or re.search(r"(?im)^\s*(?:```|~~~|>|!\[|\[.*?\]:)|<img\b", body)
-            or body.count("“") != body.count("”") or body.count('"') % 2):
-        return body
-    return "".join(lines[:used[-1]])
+    if len(used)<2 or re.search(r"(?im)^\s*(?:```|~~~|>|!\[|\[.*?\]:)|<img\b", body) or body.count("“")!=body.count("”") or body.count('"')%2:
+        return body,0
+    def orphan(i,j):
+        adjacent = lines[used[j]]
+        return (re.fullmatch(r"(?:[*＊]\s*){3}|-{3,}|─{3,}|={3,}",lines[used[i]].strip())
+                and "[[note:" not in adjacent.lower() and any(ch.isalnum() for ch in adjacent))
+    first = bool(head and orphan(0,1))
+    last = bool(tail and orphan(-1,-2))
+    return "".join(lines[used[0]+1 if first else 0:used[-1] if last else None]),int(first)
+
+
+def trim_orphan_scene(body: str) -> str:
+    return trim_scene_edges(body)[0]
 
 
 def format_hako_body(text: str) -> str:
@@ -2700,3 +2671,34 @@ def format_hako_body(text: str) -> str:
             return "* * *"
         return {"“‘":"“ ‘","’”":"’ ”"}.get(match[0],match[0])
     return pattern.sub(render,text)
+
+def normalize_term_fields(item):
+    """Resolve legacy names before comparing proposals or applying an edit."""
+    term = item["term"] if isinstance(item.get("term"), dict) else item
+    for key, aliases in (("source", ("term_source", "term_cn")), ("target", ("proposed_target",)),
+                         ("source_variants", ("variants",))):
+        for obj in ([item,term] if item is not term else [term]):
+            for alias in (key,*aliases):
+                if obj is not term and alias=="target" and obj.get(alias)=="MASTER_GLOSSARY.json":
+                    continue
+                if alias not in obj:
+                    continue
+                value = obj.pop(alias)
+                if key in term and term[key] != value:
+                    raise UNTWError(EXIT_USAGE,"CONFLICTING_TERM_FIELDS",f"Conflicting {key} and {alias}")
+                term[key] = value
+    return term
+
+
+def normalize_proposal(row, filename):
+    if row.get("op") == "master_adjustment":
+        row["op"] = "adjust_master"
+    term = normalize_term_fields(row)
+    pack = str(row.get("pack") or row.get("proposal_pack") or filename).strip()
+    qa = str(row.get("qa_id") or term.get("qa_id") or "").strip()
+    if not qa:
+        identity = {k:v for k,v in {**row,**term}.items()
+                    if k not in {"term","proposal_pack","pack","qa_id","chapters","source_variants"}}
+        qa = "q-" + sha256_bytes(json.dumps(identity,sort_keys=True,ensure_ascii=False).encode())[:16]
+    row.update(pack=pack, qa_id=qa)
+    return term

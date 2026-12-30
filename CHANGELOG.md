@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.8 (2026-12-30)
+
+- Clean a source before project creation. On PC `publish pull` downloads your own story via your signed-in Hako session, replacing public downloads. Resume downloads, publish inline notes, edit a specific occurrence and export EPUB with cover and author.
+- Align W2 proposals, resume W3 merges and refine W4 warnings and grouped edits. Resolve CAST edge IDs to active names/genders (preferring scene matches), deduplicate `CEO_LOCK`, show name/gender/`remark` snippets and dropped-field warnings in `patch relation` previews, and refine Vietnamese addressing craft and stage rules. Core only. After updating, reopen the updated `UPGRADE.md`. Keep migration opt-in and post-`REVIEW`. Profile refresh retains **pre-write** review.
+
 ## 2.1.7 (2026-12-29)
 
 - Attach reasons to the reader report after blind review with `batch render-report`. Group recurring hits without losing locations.

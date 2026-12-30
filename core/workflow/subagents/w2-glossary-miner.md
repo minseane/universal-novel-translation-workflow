@@ -1,4 +1,4 @@
-# Role Brief: `w2-glossary-miner` (`JOB2_TERMINOLOGY`)
+# Role Brief: `w2-glossary-miner`
 
 > Extract consequential proper nouns, titles, nicknames, character genders, directed address forms, polysemous terms, and continuity milestones from assigned source windows without omitting chapter-title or scene-level nuance.
 
@@ -12,7 +12,8 @@
 - **Allowed Writes:** Assigned disjoint staging JSONL ONLY inside `staging/<window_id>/`.
 
 ## Standardized Staging JSONL Format (Direct Input to `batch reduce-staging --stage w2`)
-Emit compact 1-line JSON records using ONLY `"op": "new_term"` or `"op": "adjust_master"` with `"term_source"` (NEVER invent ad-hoc keys like `target_vi`, `target_en`, or `translation`; keep `variants` as `list[str]` and `needs_research` as boolean). Existing proposals may use source or term_cn for the same key. Example pair: zh → vi.
+Emit compact 1-line JSON records using ONLY `"op": "new_term"`, `"op": "adjust_master"` or `"op": "watchlist"` with `"term_source"` (NEVER invent ad-hoc keys like `target_vi`, `target_en`, or `translation`; keep `variants` as `list[str]` and `needs_research` as boolean). Existing proposals may use source or term_cn for the same key. Example pair: zh → vi.
+Keep every return and direction of address even in a short report. The reducer supplies missing `qa_id`. Leave `proposed_target` empty if undecided. Set `needs_research` only for web checks.
 
 ```jsonl
 {"op":"new_term","term_source":"落星","proposed_target":"<character name>","branch":"B","chapters":[12,15],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Keep literal 'falling star' outside the character's name.","evidence":"..."}

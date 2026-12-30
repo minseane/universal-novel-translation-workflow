@@ -104,7 +104,7 @@ def _print_help() -> None:
     try:
         from core import __version__ as _ver
     except Exception:
-        _ver = "2.1.7"
+        _ver = "2.1.8"
     sys.stdout.write(
         f"Universal Novel Translation Workflow (UNTW v{_ver})\n"
         "Zero-dependency Python 3.11-3.15 stdlib CLI launcher.\n\n"
@@ -116,8 +116,7 @@ def _print_help() -> None:
         "  patch      term, relation, apply-reader, bulk-replace\n"
         "  export     W5 multi-format & EPUB 3 export\n"
         "  radar      Deterministic Layer-1 multilang radar & Layer-3 family sweep\n"
-        "  crawl      Optional pluggable crawler / pull adapter (--source hako|doctor; resume, offline --rebuild)\n"
-        "  publish    Fast Hako (map | push | edit | admin; optional Playwright)\n"
+        "  publish    Fast Hako (map | push | edit | pull | admin; optional Playwright)\n"
         "  hydrate    Verify an external manifest and extract Core into a clean folder\n"
         "  diagnose   Read-only workspace, Python, helper-import, WAL/lock & upgrade health check (0 writes)\n"
         "  lint       Run harness integrity & leak sensor (tools/lint_harness.py)\n"
@@ -208,7 +207,6 @@ def _run_diagnose(rest: list[str], env_val: str | None) -> int:
         "patch": "core.workflow.helpers.guarded_patch",
         "export": "core.workflow.helpers.export",
         "radar": "core.workflow.helpers.radar",
-        "crawl": "core.workflow.crawlers.hako",
         "publish": "core.workflow.publishers.hako",
     }
     helper_imports: dict[str, str] = {}
@@ -520,7 +518,6 @@ def main(argv: list[str] | None = None) -> int:
         "patch": "core.workflow.helpers.guarded_patch",
         "export": "core.workflow.helpers.export",
         "radar": "core.workflow.helpers.radar",
-        "crawl": "core.workflow.crawlers.hako",
         "publish": "core.workflow.publishers.hako",
     }
     if group not in {"lint", "bridges", "upgrade"} and group not in helper_map:

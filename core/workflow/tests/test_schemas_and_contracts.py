@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.workflow.helpers.terms import always_inject_cast_gender_block
+from core.workflow.helpers.batch import _window_glossary
 from core.workflow.tests import validate_schemas as vs
 from tools import lint_harness
 
@@ -134,9 +134,8 @@ class TestSchemasAndContracts(unittest.TestCase):
             }
             for i in range(95)
         ]
-        block = always_inject_cast_gender_block(terms, limit=80)
-        lines = [ln for ln in block.splitlines() if ln.startswith("- ")]
-        self.assertEqual(len(lines), 80)
+        rows, hits, _ = _window_glossary(terms, [], " ".join(t["source"] for t in terms))
+        self.assertEqual((len(rows),hits), (95,95))
 
     def test_untw_launcher_foreign_cwd_unicode_path_and_bad_env_root(self) -> None:
         with tempfile.TemporaryDirectory(prefix="untw_thử_nghiệm_") as tmp:

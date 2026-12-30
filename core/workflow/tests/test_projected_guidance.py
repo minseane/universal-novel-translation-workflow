@@ -18,14 +18,10 @@ if str(REPO_ROOT) not in sys.path:
 from core.workflow.helpers import batch, integrity
 from core.workflow.helpers.terms import (
     active_projected_terms,
-    always_inject_cast_gender_block,
-    build_cast_block,
     build_target_language_guidance,
     compact_term,
-    contextual_notes,
     reading_note,
     relations_for,
-    scene_readable_terms,
     term_matches_in_text,
 )
 from core.workflow.tests import validate_schemas as vs
@@ -248,13 +244,13 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         src = "The Artist met Akmanmon in the courtyard."
         projected = active_projected_terms(terms, source_text=src)
         self.assertEqual([t["canonical_id"] for t in projected], ["T_AK"])
-        cast_md = build_cast_block(terms, source_text=src)
-        self.assertIn("Akmanmon (Akmanmon): male", cast_md)
-        self.assertNotIn("Manmon (Manmon)", cast_md)
-        self.assertNotIn("Art (Art)", cast_md)
+        rows, hits, _ = batch._window_glossary(terms, [], src)
+        self.assertEqual(hits,1)
+        self.assertIn("Akmanmon",rows[0])
+        self.assertIn("male", rows[0])
 
     def test_cast_block_keeps_unknown_gender_branch_c_and_no_silent_drop(self) -> None:
-        # Tiêu (Branch C + unknown gender) must NOT be dropped; >80 speakers preserved by build_cast_block
+        # Tiêu (Branch C + unknown gender) must NOT be dropped; >80 speakers preserved in scene windows
         t_tieu = _make_term(
             "C_TIEU",
             "肖",
@@ -272,21 +268,11 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         all_terms = [t_tieu, *many_chars]
         src = "肖笑了笑。\n" + "".join(f"角色{i:03d}开口。" for i in range(1, 91))
 
-        # Default build_cast_block has NO 80-item truncation -> all 91 speakers kept
-        full_cast = build_cast_block(all_terms, source_text=src)
-        bullets = [ln for ln in full_cast.splitlines() if ln.startswith("- ")]
-        self.assertEqual(len(bullets), 91)
-        self.assertIn("Tiêu (肖): unknown", full_cast)
-        self.assertIn("aliases: 老肖", full_cast)
-        self.assertIn("nicknames: Lão Tiêu", full_cast)
-        self.assertIn("pronouns: A->B: huynh / đệ", full_cast)
-        self.assertIn("context-only (do not force-replace)", full_cast)
-
-        # Explicit app cap via always_inject_cast_gender_block(limit=80) keeps 80 bullets + overflow note
-        capped_cast = always_inject_cast_gender_block(all_terms, limit=80, source_text=src)
-        capped_bullets = [ln for ln in capped_cast.splitlines() if ln.startswith("- ")]
-        self.assertEqual(len(capped_bullets), 80)
-        self.assertIn("11 additional speaker(s) exceeded app cap (80)", capped_cast)
+        rows, hits, _ = batch._window_glossary(all_terms, [], src+" 老肖")
+        self.assertEqual((len(rows),hits), (91,91))
+        row = next(r for r in rows if "Tiêu" in r)
+        for value in ("unknown","老肖","Lão Tiêu","huynh / đệ","only in the intended sense"):
+            self.assertIn(value,row)
 
     def test_multilingual_target_language_guidance_no_vi_projection_leak(self) -> None:
         # 1. ja -> en (with ruby_policy)
@@ -398,6 +384,7 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
                     "canonical_id": "T2",
                     "source": "肖",
                     "target": "Tiêu",
+                    "gender": "unknown",
                     "category": "character.side",
                     "decision_status": "branch_c_watchlist",
                     "usage_note": "chỉ dịch họ Tiêu khi gọi tên ở tửu quán",
@@ -471,10 +458,7 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
             self.assertIn("CEO_LOCK", input_txt)
             self.assertNotIn("Art → Art", input_txt)
 
-            # Cast block carries unknown-gender Branch C Tiêu and excludes Art
-            cast_md = build_cast_block(mg["terms"], source_text=src_text)
-            self.assertIn("Tiêu (肖): unknown", cast_md)
-            self.assertNotIn("Art (Art)", cast_md)
+            self.assertIn("unknown",input_txt)
 
     def test_ja_en_ruby_branch_c_projection_and_direct_pack(self) -> None:
         """Direct projection preserves JA ruby lookup, Branch C contextual notes, cast gender, and ja->en guidance."""
@@ -513,12 +497,8 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         flat = active_projected_terms(all_terms, source_text=src_text)
         self.assertEqual({t["canonical_id"] for t in flat}, {"T_A", "T_R"})
 
-        # Scene readable + contextual_notes keep Branch C, nicknames, pronouns, guards, scene cues
-        readable = scene_readable_terms(all_terms, source_text=src_text)
-        self.assertEqual({t["canonical_id"] for t in readable}, {"T_A", "T_R", "T_C"})
-        notes_text = "\n".join(contextual_notes(readable))
-        self.assertIn("影 → Shadow", notes_text)
-        self.assertIn("Branch C (context-only, do not force-replace", notes_text)
+        notes_text = "\n".join(batch._window_glossary(all_terms, [], src_text)[0])
+        self.assertIn("only in the intended sense → Shadow", notes_text)
         self.assertIn("Kuro", notes_text)
         self.assertIn("I/you informal with allies", notes_text)
         self.assertIn("ordinary shadow cast on the floor", notes_text)
@@ -530,11 +510,8 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         self.assertIn("Ruby/furigana policy (keep_paren):", guidance)
         self.assertNotIn("sino_vietnamese", guidance)
 
-        # Cast block carries Kurosaki and unknown-gender Branch C Shadow, without Art
-        cast_text = build_cast_block(all_terms, source_text=src_text)
-        self.assertIn("Kurosaki (黒崎): male", cast_text)
-        self.assertIn("Shadow (影): unknown", cast_text)
-        self.assertNotIn("Art (Art)", cast_text)
+        for item in ("Kurosaki","male","Shadow","unknown"):
+            self.assertIn(item,notes_text)
 
         # Scene window rows preserve Branch C and ruby match without false substring Art
         rows, hits, _ = batch._window_glossary(all_terms, [{"term_source": "影", "branch": "C"}], src_text)
@@ -552,11 +529,10 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
         ]
         src = "김독자는 화산파의 검을 들었다."
         flat = active_projected_terms(terms, source_text=src)
-        readable = scene_readable_terms(terms, source_text=src)
+        rows,hits,_ = batch._window_glossary(terms,[],src)
         self.assertEqual([t["canonical_id"] for t in flat], ["T1"])
-        self.assertEqual([t["canonical_id"] for t in readable], ["T1", "T2"])
-        notes = list(contextual_notes(readable))
-        self.assertTrue(any("검 → 劍" in n and "Branch C" in n for n in notes), notes)
+        self.assertEqual(hits,2)
+        self.assertTrue(any("劍" in n and "branch_c_watchlist" in n for n in rows), rows)
 
     def test_direct_preserves_bcp47_and_null_variants(self) -> None:
         """Direct projection and guidance preserve BCP-47 subtags (ko -> zh-Hant) and handle null source_variants."""
@@ -697,8 +673,10 @@ class TestProjectedGuidanceAndAdapters(unittest.TestCase):
             rc2, p2, _ = batch._dispatch([*prefix, "w3-next", *flags, "--chapters", "2", "--chunk-id", "c2"])
             self.assertEqual(rc2, 0, p2)
             txt2 = Path(p2["pack"]).read_text(encoding="utf-8")
-            for clue in ("Moon", "A safehouse", "A surname", 'CAST R1 C2–*', "ids=['T1'] → ids=['T2']", "call=Captain"):
+            for clue in ("Moon", "A safehouse", "A surname", 'CAST R1 C2–*', "Warden (female) → Snow (neutral)", "call=Captain"):
                 self.assertIn(clue, txt2)
+            self.assertNotIn("CEO_LOCK · CEO_LOCK", txt1)
+            self.assertEqual(txt1.count("CEO_LOCK"), 1)
             self.assertNotIn('CAST R_OFF ', txt2)
 
             # Audit-stamp stripping preserves mixed craft rules while dropping standalone audit fragments

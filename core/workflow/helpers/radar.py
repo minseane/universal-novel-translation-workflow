@@ -148,9 +148,11 @@ def _check_yi_pair(src_span: str, dst_low: str, yi_ff: list[str], word_spaced: b
     return dst_ff > src_ten_plus
 
 
-def _find_lowercase_sentence_start(line: str) -> str | None:
+def _find_lowercase_sentence_start(line: str, lang="") -> str | None:
     for m in _SENTENCE_BOUNDARY_RE.finditer(line):
         if line[:m.start()+1].endswith(("...", "…")) or re.search(r"\b(?:Mr|Mrs|Ms|Dr|St|Prof)$",line[:m.start()]):
+            continue
+        if lang=="vi" and line[m.start()]=="." and re.search(r"(?i)\b(?:tp|q|p|tr|vd|v\.v)$",line[:m.start()]):
             continue
         ch = m.group(1)
         if ch.islower() and ch.upper() != ch:
@@ -163,7 +165,7 @@ def _get_arinashi_pairs(punct: dict[str, Any], eff: dict[str, Any], dst_base: st
     use_german_quotes = (
         (isinstance(cldr, dict) and cldr.get("quotation_start") == "„" and cldr.get("quotation_end") == "“")
         or (dst_base == "de" and "„" in dst_body)
-        or punct.get("dialogue_quote_style") in {"german_low_high", "low_high_double"}
+        or punct.get("dialogue_quote_style") in {"german_low_high_quotes", "german_low_high", "low_high_double"}
     )
     quote_pair = ("„", "“") if use_german_quotes else ("“", "”")
     return (quote_pair, ("«", "»"), ("「", "」"), ("『", "』"), ("【", "】"), ("[", "]"), ("(", ")"))
@@ -191,6 +193,7 @@ def scan_chapter_pair(
     master_terms: list[dict[str, Any]],
     watchlist: list[dict[str, Any]],
     workspace: Path | None = None,
+    protected=(),
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     eff = profile["effective_config"]
@@ -242,7 +245,9 @@ def scan_chapter_pair(
             _add("length_ratio_too_long", "warning", f"ratio={ratio:.2f} > {2.20*expected:.2f} (expected ~{expected:.2f})")
 
     # 2. Runaway repeated char > 20x
-    m_run = RUNAWAY_RE.search(dst_body)
+    m_run = next((hit for line in dst_body.splitlines()
+                  if not re.fullmatch(r"(?:\*{3,}|-{3,}|={3,}|─{3,}|＊{3,}|_{3,})",line.strip())
+                  if (hit := RUNAWAY_RE.search(line))), None)
     if m_run:
         _add("runaway_repeated_char", "blocking", "Character repeated >20x", m_run.group(0)[:40])
 
@@ -302,8 +307,16 @@ def scan_chapter_pair(
 
     if punct.get("soft_em_dash_warning", True):
         src_dashes = len(re.findall(r"——?|--",src_body))
-        dst_em = dst_body.count("—")
-        if EM_DASH_NESTED_RE.search(dst_body) or EM_DASH_GLUED_RE.search(dst_body) or dst_em > src_dashes + 2:
+        lines = reader_text.splitlines()
+        for idx, text in protected:
+            if 0 < idx < len(lines):
+                lines[idx] = lines[idx].replace(text," " * len(text))
+        dash_text = without_note_markup("\n".join(lines[1:]))
+        styles = [punct.get("dialogue_quote_style"), *(punct.get("dialogue_quote_styles") or [])]
+        if any("dash" in str(style) for style in styles):
+            dash_text = re.sub(r"(?m)^[ \t]*—(?=[ \t])","",dash_text)
+        dst_em = dash_text.count("—")
+        if EM_DASH_NESTED_RE.search(dash_text) or EM_DASH_GLUED_RE.search(dash_text) or dst_em > src_dashes + 2:
             _add("em_dash_overuse", "info", f"Soft em-dash warning (count={dst_em}, src_double_dash={src_dashes})")
 
     # Policy-driven language-specific orthographic checks (never unconditional when [STYLE_OPTION] applies)
@@ -345,7 +358,7 @@ def scan_chapter_pair(
                 s = ln.strip()
                 if not s:
                     continue
-                bad_tok = _find_lowercase_sentence_start(s)
+                bad_tok = _find_lowercase_sentence_start(s,dst_base)
                 if bad_tok is not None:
                     _add("latin_capitalization_check", "warning", f"Lowercase start after sentence/quote boundary: {bad_tok!r}", s)
                     break
@@ -717,10 +730,12 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
             all_findings.append({"chapter_id": ch, "check": "chapter_missing", "severity": "blocking", "detail": f"Chapter {ch} missing in source or reader", "snippet": ""})
             continue
         current = list(review_terms(mg.get("terms", []), bstate.get("edition_id"), ch))
+        protected=c.protected_spans(keep_records,rdr_spans[ch])
         start=len(all_findings)
         all_findings.extend(
             scan_chapter_pair(
                 chapter_id=ch,
+                protected=[(line-rdr_spans[ch].start_line,text) for line,text in protected],
                 source_text=src_spans[ch].normalized_text,
                 reader_text=rdr_spans[ch].normalized_text,
                 raw0_text=r0_spans[ch].normalized_text if ch in r0_spans else None,
@@ -733,7 +748,6 @@ def cmd_scan(args: Any, workspace: Path) -> dict[str, Any]:
 
         # Chapter-level counts cannot establish alignment. Keep findings visible
         # and identify only the exact protected passages for the person checking.
-        protected=c.protected_spans(keep_records,rdr_spans[ch])
         if protected:
             for finding in all_findings[start:]:
                 if finding["check"] in {"locked_glossary_term_missing","glossary_longest_match","reverse_glossary_leak","w4_watchlist_hit","deprecated_target_resurfaced"}:

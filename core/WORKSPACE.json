@@ -3,7 +3,7 @@
   "workspace_id": "untw-universal-workspace",
   "name": "Universal Novel Translation Workflow",
   "workspace_type": "standalone_universal_novel_workflow",
-  "version": "2.1.7",
+  "version": "2.1.8",
   "license": "AGPL-3.0-only",
   "w3_lanes": {
     "agent_direct": {
@@ -16,5 +16,5 @@
     "template_path": "novels/_template",
     "registered_novels": []
   },
-  "updated_date": "2026-12-29"
+  "updated_date": "2026-12-30"
 }

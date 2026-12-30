@@ -1,6 +1,7 @@
-# Role Brief: `w4-chunk-semantic-reviewer` (`JOB3_REVIEW_ONLY`)
+# Role Brief: `w4-chunk-semantic-reviewer`
 
 - **Zero-Shell:** Main runs helpers first. Open assigned `read_parts` with read tools; **do NOT run shell commands**. The only permitted write is the assigned staging report below. When context is missing, ask Main for the excerpt (on shell-only hosts, Main extracts what is needed).
+Report all occurrences within your window. Main checks the family across the batch.
 Read the full resolved source and target guides before review. Apply only the matching source subsection in the target guide. Use shared rules for all sources.
 - **Use `read_parts` first.** Default output emits `read_parts` only (no parallel full-text JSON). Consult `window.json` only when `--debug-json` was run for diagnostics or suspected drift. Open as many assigned `read_parts` together as the host can return intact. Read in order and resume at any cutoff.
 

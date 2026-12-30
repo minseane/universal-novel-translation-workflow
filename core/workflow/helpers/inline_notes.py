@@ -317,14 +317,19 @@ def render_notes_for_text(
     parts: list[str] = []
     last = 0
     for sp in spans:
-        parts.append(text[last : sp.start])
+        segment = text[last:sp.start]
+        if mode=="strip" and parts and parts[-1].endswith((" ", "\t")):
+            segment = segment.lstrip(" \t")
+        if segment:
+            parts.append(segment)
         if mode == "endnotes":
             parts.append(f"[{sp.index}]")
         last = sp.end
-    parts.append(text[last:])
-    body = "".join(parts)
+    tail = text[last:]
+    if mode=="strip" and parts and parts[-1].endswith((" ", "\t")):
+        tail = tail.lstrip(" \t")
+    body = "".join(parts)+tail
     if mode == "strip":
-        body = re.sub(r"[ \t]{2,}", " ", body)
         return body, spans
 
     note_lines = [f"[{sp.index}] {sp.plain_text}" for sp in spans]

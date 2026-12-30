@@ -1633,7 +1633,7 @@ class TestEditRenameNoteProtectionAndFourBugFixes(_HakoDeltaTestBase):
         self.assertEqual(srv.chapters[cid]["content"], "<p>Đầu cũ.</p><p>Giữa mới.</p>")
         entry = self.read_ledger()["chapters"]["1"]
         self.assertNotIn("remote_sha256", entry)
-        self.assertEqual(entry["sync_status"], "submitted")
+        self.assertEqual(entry["sync_status"], "mapped")
 
     def test_note_crud_and_delete_protection(self):
         srv = _FakeHakoServer()
@@ -1838,11 +1838,10 @@ class TestImageChanges(_HakoDeltaTestBase):
             '<p>Đoạn A.</p><p><img src="https://i.ibb.co/old.png"></p><p>Đoạn B [note1].</p>',
             notes={"1": "Ghi chú"},
         )
-        with self.assertRaises(hako_pub.HakoPublishError) as ctx:
-            self.run_cmd(["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--id", cid,
-                          "--image", "https://i.ibb.co/new.png", "--left", "Đoạn A.", "--right", "Đoạn B", "--apply"], srv)
-        self.assertEqual(ctx.exception.code, "HAKO_IMAGE_LOCK")
-
+        preview,_ = self.run_cmd(["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--id", cid,
+                                  "--image", "https://i.ibb.co/new.png", "--left", "Đoạn A.", "--right", "Đoạn B"], srv)
+        self.assertFalse(preview["noop"])
+        srv.calls.clear()
         with mock.patch.object(hako_pub, "upload_imgbb", side_effect=AssertionError("must not upload")):
             self.run_cmd(["edit", "--novel", self.novel_id, "--series", SERIES_ID, "--id", cid,
                           "--allow-image-change", "--image", "https://i.ibb.co/new.png",
@@ -2644,10 +2643,13 @@ class TestVerifiedInventory(_HakoDeltaTestBase):
         self.assertEqual(sum(x["method"]=="POST" for x in srv.calls),2)
 
     def test_lost_first_response(self):
-        ledger=dict(chapters={},pending_admin=dict(op="create-book",prior=[]))
+        ledger=dict(chapters={},pending_admin=dict(op="create-book",prior=[],title="Volume"))
         with self.assertRaises(hako_pub.HakoPublishError):
             hako_pub._recheck_admin(None,SITE,dict(books=["1","2"]),ledger)
-        hako_pub._recheck_admin(None,SITE,dict(books=["1"]),ledger)
+        with self.assertRaises(hako_pub.HakoPublishError):
+            hako_pub._recheck_admin(None,SITE,dict(books=["1"],titles={"1":"Other"}),ledger)
+        outcome=hako_pub._recheck_admin(None,SITE,dict(books=["1"],titles={"1":"Volume"}),ledger)
+        self.assertEqual(outcome["book_id"],"1")
         self.assertNotIn("pending_admin",ledger)
         ledger["pending_admin"]=dict(op="create-book",prior=["4"])
         with self.assertRaises(hako_pub.HakoPublishError):
@@ -2683,3 +2685,214 @@ class TestVerifiedInventory(_HakoDeltaTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOwnedSeries218(_HakoDeltaTestBase):
+    def command(self, op, *flags):
+        return [op, "--novel", self.novel_id, "--series", f"{SITE}/truyen/{SERIES_ID}", *flags]
+
+    def test_qa218_dirty_notes_epub(self):
+        srv = _FakeHakoServer()
+        for i,text in enumerate(["   ","(page 3","[abc","abc)","ok"],1):
+            body = "<p>Text[note42]</p>" if i!=5 else "<p>Text [[note: unclosed</p>"
+            notes = {"42":text} if i!=5 else {}
+            restored, issues = hako_pub._pull_text({"row":{"content":body},"notes":notes})
+            self.assertTrue(issues)
+            if i!=5:
+                self.assertIn("[note42]",restored)
+            srv.seed_chapter("101",f"Chương {i}: Test",body,notes=notes)
+        srv.seed_chapter("101","Chương 6: OK","<p>Valid[note42]</p>",notes={"42":"OK (see [3])"})
+        result,_ = self.run_cmd(self.command("pull","--all","--apply","--format","epub"),srv)
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["issue_count"],5)
+        import zipfile
+        with zipfile.ZipFile(result["output"]) as z:
+            pages = b"".join(z.read(p) for p in z.namelist() if p.endswith(".xhtml"))
+        for token in (b"[note42]",b"unclosed",b"OK (see [3])"):
+            self.assertIn(token,pages)
+        self.assertEqual(srv.post_count,0)
+
+    def test_qa218_main_login_rebuild(self):
+        self.write_json(self.ws/"core"/"WORKSPACE.json",{"schema_version":1})
+        import io
+        from contextlib import redirect_stdout
+        def run(argv):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = hako_pub.main([*argv,"--workspace",str(self.ws),"--site",SITE,"--json"])
+            self.assertEqual(rc,0,out.getvalue())
+            return json.loads(out.getvalue())
+        cfg = dict(self.cfg,browser_profile_dir=str(self.ws/"browser"))
+        with mock.patch.object(hako_pub,"load_hako_config",return_value=cfg), \
+             mock.patch.object(hako_pub,"require_playwright_or_fail"), \
+             mock.patch.object(hako_pub,"_profile_lock"), \
+             mock.patch.object(hako_pub.importlib,"import_module") as api:
+            self.assertEqual(run(["admin","login"])["op"],"login")
+            ctx = api.return_value.sync_playwright.return_value.__enter__.return_value.chromium.launch_persistent_context.return_value
+            ctx.close.assert_called_once()
+        srv = _FakeHakoServer()
+        cid = srv.seed_chapter("101","Chương 1: X","<p>Test.</p>")
+        cmd = self.command("pull","--all","--apply")
+        self.run_cmd(cmd,srv)
+        with mock.patch.object(hako_pub,"load_hako_config",return_value=cfg), \
+             mock.patch.object(hako_pub,"require_playwright_or_fail",side_effect=AssertionError):
+            result = run([*cmd,"--rebuild"])
+        self.assertEqual((result["ids"],result["requests"]),([cid],[]))
+
+    def test_pull_cache_scope_offline_refresh(self):
+        srv = _FakeHakoServer()
+        cid = srv.seed_chapter("101","Chương 1: Mở",'<p>A &amp; B[note1]<br>C</p><p><img src="https://i.test/a" alt="A"></p>',notes={"1":"Lời ghi"})
+        extra = srv.seed_chapter("101","Ngoại truyện","<p>Cuối.</p>")
+        cmd = self.command("pull","--book",f"{SITE}/action/book/101/edit","--apply")
+        a,_ = self.run_cmd(cmd,srv)
+        self.assertEqual(a["ids"],[cid, extra])
+        text = Path(a["output"]).read_text("utf-8")
+        for piece in ["A & B","Lời ghi","https://i.test/a","Ngoại truyện"]:
+            self.assertIn(piece,text)
+        self.assertFalse((self.nd/"publish/hako_ledger.json").exists())
+        srv.calls.clear()
+        b,_ = self.run_cmd(cmd+["--rebuild","--format","epub"],srv)
+        self.assertFalse(srv.calls)
+        self.assertTrue(Path(b["output"]).read_bytes().startswith(b"PK"))
+        srv.eye_icon_only = True
+        self.run_cmd(cmd,srv)
+        self.assertFalse(any("/edit" in c["path"] for c in srv.calls))
+        srv.calls.clear()
+        cached,_ = self.run_cmd(self.command("pull","--chapters","1","--rebuild","--apply"),srv)
+        self.assertEqual(cached["ids"],[cid])
+        self.assertFalse(srv.calls)
+        srv.eye_icon_only = False
+        srv.chapters[cid]["content"] = "<p>Thay đổi.</p>"
+        result,_ = self.run_cmd(self.command("pull","--chapters","1","--refresh","--apply"),srv)
+        self.assertIn("Thay đổi", Path(result["output"]).read_text("utf-8"))
+        self.assertFalse(result["complete"])  # orphaned note
+        self.assertEqual(srv.post_count,0)
+
+    def test_no_post_if_last_note_or_image_invalid(self):
+        for text in ["[[note: "+"x"*501+"]]", "[[note: hỏng", "[note17]", "[[note: chỉ ghi chú]]"]:
+            srv = _FakeHakoServer()
+            f = self.write_hako_txt([("Chương 1: A","Một."),("Chương 2: B",("Hai." if "chỉ" not in text else "")+text)])
+            cmd = self.command("push","--book","101","--chapters","1-2","--file",str(f))
+            for flags in ([],["--apply"]):
+                with self.assertRaises(hako_pub.HakoPublishError):
+                    self.run_cmd(cmd+flags,srv)
+            self.assertEqual(srv.post_count,0)
+        self.write_hako_txt([("Chương 1: A","Một."),("Chương 2: B","Hai.")])
+        path=self.write_json(self.nd/"publish/illustrations.json",{"2":[dict(after="",before="Hai.",source="missing.png")]})
+        with self.assertRaises(hako_pub.HakoPublishError):
+            self.run_cmd(cmd+["--images",str(path),"--apply"],srv)
+        self.assertEqual(srv.post_count,0)
+
+    def test_attach_notes_recovery_each_write(self):
+        for stop, nth in [("chapter/store",1),("note/store",2),("note/store",3),("chapter/update",1)]:
+            srv=_FakeHakoServer()
+            self.write_ledger()
+            f=self.write_hako_txt([("Chương 1: Tên","A[[note: x]] B[[note: x]] C[[note: "+"y"*500+"]].")])
+            cmd=self.command("push","--book","101","--chapters","1","--file",str(f),"--apply")
+            original=srv.post
+            hit=0
+            def post(url,**kw):
+                nonlocal hit
+                result=original(url,**kw)
+                if url.endswith(stop):
+                    hit+=1
+                    if hit==nth:
+                        raise TimeoutError("lost response")
+                return result
+            with mock.patch.object(srv,"post",post):
+                with self.assertRaises((TimeoutError,hako_pub.HakoPublishError)):
+                    self.run_cmd(cmd,srv)
+            self.run_cmd(self.command("map","--apply"),srv)
+            self.run_cmd(cmd,srv)
+            self.assertEqual(len(srv.chapters),1)
+            cid=next(iter(srv.chapters))
+            self.assertEqual(len(srv.notes[cid]),3)
+            self.assertEqual(srv.chapters[cid]["content"].count("[note"),3)
+            self.assertEqual(srv.post_count,5)
+            self.assertNotIn("pending_notes",self.read_ledger()["chapters"]["1"])
+
+    def test_pull_interruption_repeated_note_and_corrupt_cache(self):
+        srv = _FakeHakoServer()
+        first = srv.seed_chapter("101","Chương 1: A","<p>A[note1] B[note1]</p>",notes={"1":"Lặp"})
+        second = srv.seed_chapter("101","Chương 2: B","<p>C</p>")
+        cmd = self.command("pull","--all","--apply")
+        get = srv.get
+        def interrupt(url, **kwargs):
+            if url.endswith(f"/{second}/edit"):
+                raise TimeoutError
+            return get(url, **kwargs)
+        with mock.patch.object(srv,"get",interrupt):
+            with self.assertRaises(hako_pub.HakoPublishError) as caught:
+                self.run_cmd(cmd,srv)
+            self.assertEqual(caught.exception.details["id"],second)
+        result,_ = self.run_cmd(cmd,srv)
+        self.assertEqual((result["cached"],result["read"]),(1,1))
+        out = Path(result["output"])
+        self.assertEqual(out.read_text("utf8").count("[[note: Lặp]]"),2)
+        (out.parent / (first+".json")).write_bytes(b"bad")
+        with self.assertRaises(hako_pub.HakoPublishError):
+            self.run_cmd(cmd+["--rebuild"],srv)
+        result,_ = self.run_cmd(cmd,srv)
+        self.assertEqual((result["cached"],result["read"]),(1,1))
+        self.assertFalse((self.nd/"publish/hako_ledger.json").exists())
+        self.assertEqual(srv.post_count,0)
+
+    def test_pull_across_books_and_stale_map(self):
+        srv = _FakeHakoServer(books={"101":"Tập 1","102":"Tập 2"})
+        srv.eye_icon_only = True
+        cid = srv.seed_chapter("101","Chương 1: A","<p>A</p>")
+        srv.seed_chapter("102","Chương 2: B","<p>B</p>")
+        for bid in ("101","102"):
+            self.run_cmd(self.command("pull","--book",bid,"--apply"),srv)
+        self.write_ledger({"1":dict(chapter_id="999",sync_status="deleted",book_id="101")})
+        before = self.read_ledger()
+        srv.calls.clear()
+        result,_ = self.run_cmd(self.command("pull","--chapters","1","--rebuild","--apply"),srv)
+        self.assertEqual(result["ids"],[cid])
+        self.assertFalse(srv.calls)
+        self.assertEqual(before,self.read_ledger())
+
+    def test_refused_note_writes_resume(self):
+        for endpoint,status in (("note/store",429),("chapter/update",302)):
+            srv = _FakeHakoServer()
+            self.write_ledger()
+            f = self.write_hako_txt([("Chương 1: Tên","A[[note: x]] B.")])
+            cmd = self.command("push","--book","101","--chapters","1","--file",str(f),"--apply")
+            original = srv.post
+            def reject(url,**kw):
+                if url.endswith(endpoint):
+                    return _FakeResponse(url,status=status,headers={"Location":"/login"})
+                return original(url,**kw)
+            with mock.patch.object(srv,"post",reject):
+                with self.assertRaises(hako_pub.HakoPublishError) as e:
+                    self.run_cmd(cmd,srv)
+            self.assertEqual(e.exception.code,"HAKO_RATE_LIMIT" if status==429 else "HAKO_AUTH")
+            self.run_cmd(cmd,srv)
+            self.assertEqual(len(srv.chapters),1)
+            cid = next(iter(srv.chapters))
+            self.assertEqual(len(srv.notes[cid]),1)
+            self.assertEqual(srv.chapters[cid]["content"].count("[note"),1)
+
+    def test_edge_and_occurrence(self):
+        content='<p id="1">* * *</p><p>A</p><p>* * *</p><p>A</p>'
+        f=hako_pub._apply_literal
+        self.assertEqual(f("<p>a &amp; a</p>","a","b",occurrence=2)[0],"<p>a &amp; b</p>")
+        self.assertEqual(f("<p>&amp;</p>","&","b",occurrence=1)[0],"<p>b</p>")
+        after,n=f(content,"* * *","",drop_paragraph=True,edge="first")
+        self.assertEqual((after,n),("<p>A</p><p>* * *</p><p>A</p>",1))
+        self.assertEqual(f(after,"* * *","",drop_paragraph=True,edge="first",if_present=True),(after,0))
+        self.assertEqual(f(after,"A","B",occurrence=2)[0],"<p>A</p><p>* * *</p><p>B</p>")
+        for val in [0, True, -1]:
+            with self.assertRaises(hako_pub.HakoPublishError):
+                f(after,"A","B",occurrence=val)
+
+    def test_identity_and_new_volume(self):
+        srv=_FakeHakoServer()
+        result,_=self.run_cmd(self.command("admin","create-book","--title","Book Two","--apply"),srv)
+        self.assertEqual(srv.books[result["book_id"]],"Book Two")
+        cid=srv.seed_chapter("101","Chương 1: Mở","<p>foo</p>")
+        self.write_ledger({"1":dict(chapter_id=cid,book_id="101",sync_status="submitted")})
+        self.run_cmd(self.command("map","--apply"),srv)
+        self.assertEqual(self.read_ledger()["chapters"]["1"]["sync_status"],"mapped")
+        self.run_cmd(self.command("edit","--id",cid,"--before","foo","--after","bar","--apply"),srv)
+        self.assertEqual(self.read_ledger()["chapters"]["1"]["sync_status"],"mapped")

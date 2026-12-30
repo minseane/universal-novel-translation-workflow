@@ -129,7 +129,7 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
 
     def test_prerelease_blind_qa_round2_regressions(self) -> None:
         """Regression proofs for all Round-2 pre-release Blind QA fixes (r2a + r2b + r2c) under Direct/manual v2.1."""
-        from core.workflow.helpers.terms import always_inject_cast_gender_block
+        from core.workflow.helpers import batch
 
         # 1. validate_schemas: 400-digit int & trailing newline rejection
         self.assertTrue(vs.is_strict_number(10 ** 400))
@@ -164,10 +164,10 @@ class TestE2ELifecycleAndParity(unittest.TestCase):
         self.assertTrue(any(f["check"] == "cjk_magnitude_mismatch" and f["severity"] == "blocking" for f in r_f))
 
         # 4. Cast block retains both Branch C and approved speakers
-        cast_md = always_inject_cast_gender_block([
+        cast_md = " ".join(batch._window_glossary([
             {"canonical_id": "C1", "source": "林", "target": "Lin", "category": "character", "gender": "male", "decision_status": "branch_c_watchlist"},
             {"canonical_id": "C2", "source": "苏晴", "target": "Su Qing", "category": "character", "gender": "female", "decision_status": "approved"},
-        ])
+        ], [], "林和苏晴")[0])
         self.assertIn("Lin", cast_md)
         self.assertIn("Su Qing", cast_md)
 
@@ -282,7 +282,6 @@ class TestDecisionContext(unittest.TestCase):
                     negative_guards=["not starlight"], target_lock="ceo_lock")
         long = dict(source="星港", target="Cảng Sao", canonical_id="t02")
         item = dict(term_source="星", branch="C", expected_target="Tinh", ordinary_senses_note="a star in the sky")
-        self.assertEqual(batch._compact_master_term(term)["remark"], term["remark"])
         rows, hits, checks = batch._window_glossary([term, long], [item, item], "星港看星")
         self.assertEqual((hits, checks), (2, 1))
         self.assertIn("Cảng Sao", rows[0])

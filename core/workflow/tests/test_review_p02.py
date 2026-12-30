@@ -543,7 +543,10 @@ class TestUserReport(unittest.TestCase):
             self.assertIn(r"\|",report)
         note=dict(group_notes=[dict(before="a|b",after="a|c",group="Case",reason="Standardize")])
         with self.assertRaises(cm.UNTWError):
-            review._reason_index(dict(list(rows.items())[:4]),note)
+            review._reason_index(dict(list(rows.items())[:1]),note)
+        pair = dict(list(rows.items())[:2])
+        self.assertIn("× 2",review.diff_report(pair.values(),[1,2],review._reason_index(pair,note)))
+        self.assertNotIn("|---|",review.diff_report([],[]))
         five=dict(list(rows.items())[:5])
         idx=review._reason_index(five,note)
         self.assertIn("× 5",review.diff_report(five.values(),range(1,6),idx))

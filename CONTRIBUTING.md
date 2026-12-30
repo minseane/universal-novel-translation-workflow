@@ -13,7 +13,7 @@ Every PR must pass all checks in `.github/workflows/ci.yml`:
    - Zero unapproved nested `LICENSE*`/`COPYING*`/`NOTICE*` files; every bundled component must declare a compatible SPDX license (`MIT | Apache-2.0 | BSD-2-Clause | BSD-3-Clause | GPL-3.0-only | AGPL-3.0-only`) in `THIRD_PARTY_NOTICES.json`.
 2. **5-ADE Bridge Sync (`python -B tools/sync_agent_bridges.py --check`):**
    - If you edit any canonical brief in `core/workflow/subagents/`, regenerate all 5 ADE wrappers via `python -B tools/sync_agent_bridges.py --apply`.
-   - Keep `AGENTS.md <= 120` lines (`< 24,000` bytes) and thin root bridges (`CLAUDE.md`, `.cursor/rules/untw-core.mdc`, `.github/copilot-instructions.md`) `<= 20` lines.
+   - Check root instructions and thin bridges with `python -B tools/lint_harness.py --strict`.
 3. **Zero Third-Party Runtime Dependencies (`Python 3.11–3.15` Stdlib Only):**
    - Keep `pyproject.toml#dependencies = []`, avoid Python `3.12+`-only APIs (such as `Path.is_junction()`), and avoid APIs deprecated in Python `3.12+` (such as `datetime.utcnow()` and `datetime.utcfromtimestamp()`) because CI runs with `-W error::DeprecationWarning`.
 4. **Preset Hygiene & Budget:**

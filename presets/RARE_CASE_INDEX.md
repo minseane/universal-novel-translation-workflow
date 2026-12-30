@@ -59,5 +59,5 @@ Keep these protections active even when no rare case applies:
 3. Zero blind `Replace All` (read context; honor `NEGATIVE_KEEP.jsonl`, `Protected Choices`, and deliberate user edits).
 4. No fake passing states (`FORMAT_PASS != SEMANTIC_PASS`, `SELF_REVIEW != INDEPENDENT`, `BLIND_READER != INDEPENDENT`; never self-grade a translation in the same session/context).
 5. Preserve earlier deliveries, historical `POSTED` evidence (`posted_reader_relpath`), and settled choices; verify any live remote destination independently before writing.
-6. Guard canonical writes, enforce path containment (`F14`), inspect before/after diffs, and reconcile interrupted intents (`batch resume` read-only / `recover --novel X --intent filename`) before retrying.
+6. Guard canonical writes, enforce path containment, inspect before/after diffs, and reconcile interrupted intents (`batch resume` read-only / follow the reported recovery command) before retrying.
 7. Keep project decisions local. Share only a sanitized reproduction of a general tool defect.
