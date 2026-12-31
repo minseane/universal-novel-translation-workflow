@@ -570,6 +570,43 @@ class TestTargetLanguagePresets(unittest.TestCase):
         self.assertEqual(len(locked_hits), 1)
         self.assertEqual(locked_hits[0]["severity"], "info")
 
+    def test_dialogue_direction_and_ruby_locus(self):
+        def scan(lang, body, *, style=None, terms=(), src="空", flag=None, protected=()):
+            eff,_ = batch.build_effective_config(REPO_ROOT,source_lang="ja",target_lang=lang,
+                                                  primary_genre="generic_prose",secondary_mixins=[])
+            policy = eff["punctuation_policy"]
+            if style:
+                policy["dialogue_quote_style"] = style
+            if flag is not None:
+                policy["flag_fullwidth_cjk_punct"] = flag
+            return radar.scan_chapter_pair(chapter_id=1,source_text="第1章 A\n"+src,
+                reader_text="1 “\n"+body,raw0_text=None,watchlist=[],master_terms=terms,protected=protected,
+                profile=dict(source_language="ja",target_language=lang,effective_config=eff))
+        for lang,style,op,cl,inner in [("de",None,"„","“",""),("de","inward_guillemets","»","«",""),
+                                        ("ru",None,"«","»","„A“"),("fr",None,"«","»","“B”"),
+                                        ("vi",None,"“","”",""),("en",None,"“","”","")]:
+            text=f"{op}A\n\n{op}B {inner}{cl}\nX [[note: {op}]]\n{op}D\nX\nE{cl}"
+            alerts=[f for f in scan(lang,text,style=style) if f["check"]=="unbalanced_dialogue_quote"]
+            self.assertEqual([x["snippet"] for x in alerts],[op+"D","E"+cl],lang)
+            self.assertTrue(all(a["severity"]=="warning" for a in alerts))
+        for form in ("NFD","NFC"):
+            quote = unicodedata.normalize(form,"“Giữ ê")
+            found = scan("vi",quote+"\nX\n"+quote,protected=[(1,quote)])
+            alerts = [f for f in found if f["check"] == "unbalanced_dialogue_quote"]
+            self.assertEqual(len(alerts),1)
+            self.assertIn("Reader line 4:",alerts[0]["detail"])
+        for middle, span in [("Giữ ê","Giữ ê"), ("Nhãn: “A","Nhãn:")]:
+            found = scan("vi",f"“A\n{middle}\n“B”",protected=[(2,span)])
+            self.assertTrue(any(f["check"]=="unbalanced_dialogue_quote" and "Reader line 2:" in f["detail"] for f in found))
+        for lang,flag,want in [("vi",None,True),("vi",False,False),("ja",None,False),("ja",True,True)]:
+            for symbol in "￥％":
+                self.assertEqual(any(f["check"]=="fullwidth_cjk_punct" for f in scan(lang,symbol,flag=flag)),want)
+        for token,src,line in [("山","山道\n\n｜山《やま》",4),("山","山《やま》",2),("山《やま》","庭\n山《やま》",3)]:
+            found=scan("vi","Lối",src=src,terms=[dict(source="山道",target="Lối"),dict(source=token,target="Núi")])
+            row=next(f for f in found if f["check"]=="glossary_longest_match")
+            self.assertIn(f"chapter {row['chapter_id']}, source line {line}",row["detail"])
+            self.assertIn(token,row["snippet"])
+
     def test_05_epub3_rtl_arabic_16_toc_titles(self) -> None:
         # All 16 target presets expose localized toc_title matching export.TOC_TITLE_BY_LANG
         for lang in TARGET_LANGS:

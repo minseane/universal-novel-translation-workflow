@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.11 (2026-12-31)
+
+- W3 picks up `newterms.tsv` beside the assigned translation. Merge highlights rare signals and points to the full list.
+- Fix `glossary-query --text-file`. W4 locates missing terms, flags dialogue by quote style and shortens frequent word samples while keeping a real location.
+- W6 checks evidence by ID and scene. Refresh the Gemini Tasks Saved Skill for isolated writes and missing callbacks.
+
 ## 2.1.10 (2026-12-30)
 
 - W2 QA reads final decisions across all branches. Use `reduce-staging --stage w2-qa` for long or sparse decisions and `web_root_count` to assign research. Track split and dropped aliases without editing originals.

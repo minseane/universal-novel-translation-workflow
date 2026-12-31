@@ -21,7 +21,7 @@ from core.workflow.helpers import _common as c  # noqa: E402
 from core.workflow.tests import validate_schemas as vs  # noqa: E402
 
 RUNAWAY_RE = re.compile(r"(.)\1{20,}")
-FW_CJK_PUNCT_RE = re.compile(r"[，。！？；：、]")
+FW_CJK_PUNCT_RE = re.compile(r"[，。！？；：、￥％]")
 FW_BRACKET_ONLY_SPACE_RE = re.compile(r"(?:[【「『\[]\s+|\s+[】」』\]])")
 FW_BRACKET_AND_PUNCT_SPACE_RE = re.compile(r"(?:[【「『\[]\s+|\s+[】」』\]]|[ \t]+[!?！？])")
 FW_ELLIPSIS_RE = re.compile(r"……")
@@ -160,6 +160,38 @@ def _find_lowercase_sentence_start(line: str, lang="") -> str | None:
     return None
 
 
+def _dialogue_alerts(lines, pairs):
+    """Body only. A continued speech may start a new paragraph without closing."""
+    nonblank = ((i, s.lstrip()) for i, s in enumerate(lines) if s.strip())
+    current = next(nonblank, None)
+    while current:
+        i, text = current
+        current = next(nonblank, None)
+        following = current[1] if current else ""
+        for op, cl in pairs:
+            diff = text.count(op) - text.count(cl)
+            if diff < 0:
+                yield i, "dangling_close", op + cl
+            elif diff > 0 and not following.startswith(op) and cl not in following:
+                yield i, "unclosed_open_orphan", op + cl
+
+
+def _dialogue_pairs(punct, eff):
+    marks = punct.get("cldr_delimiters") or eff.get("target_cldr_delimiters") or {}
+    style = punct.get("dialogue_quote_style")
+    preferred = {"inward_guillemets":"»«", "guillemets":"«»", "double_quotes":"“”",
+                 "german_low_high_quotes":"„“", "german_low_high":"„“", "low_high_double":"„“"}.get(style)
+    pairs = []
+    for pair in (preferred, (marks.get("quotation_start"),marks.get("quotation_end")),
+                 (marks.get("alt_start"),marks.get("alt_end"))):
+        if not pair or not all(pair):
+            continue
+        op, cl = pair
+        if op + cl in {"“”","„“","«»","»«"} and not any(op in p or cl in p for p in pairs):
+            pairs.append((op,cl))
+    return pairs
+
+
 def _get_arinashi_pairs(punct: dict[str, Any], eff: dict[str, Any], dst_base: str, dst_body: str) -> tuple[tuple[str, str], ...]:
     cldr = punct.get("cldr_delimiters") or eff.get("target_cldr_delimiters") or {}
     use_german_quotes = (
@@ -250,6 +282,16 @@ def scan_chapter_pair(
                   if (hit := RUNAWAY_RE.search(line))), None)
     if m_run:
         _add("runaway_repeated_char", "blocking", "Character repeated >20x", m_run.group(0)[:40])
+
+    # Mask note bodies for the line advisory only. Protected offsets include the heading.
+    dialogue = without_note_markup("\n".join(rdr_nfc.splitlines()[1:]), body=True).split("\n")
+    for idx, text in protected:
+        if 0 < idx <= len(dialogue):
+            text = unicodedata.normalize("NFC", text)
+            # A protected paragraph still separates two turns.
+            dialogue[idx-1] = dialogue[idx-1].replace(text, "·" * len(text))
+    for i, reason, pair in _dialogue_alerts(dialogue, _dialogue_pairs(punct, eff)):
+        _add("unbalanced_dialogue_quote","warning",f"Reader line {i+2}: {reason} {pair}",dialogue[i].strip())
 
     # 3. Arinashi bracket/quote parity & control chars (German „...“ and French/Russian «...» aware)
     if CONTROL_CHAR_RE.search(dst_body):
@@ -583,19 +625,21 @@ def scan_chapter_pair(
     for al, dst_t in active_alias_specs:
         view = term_text(al, raw_body)
         covered_spans = spans_by_view[view is raw_body]
-        uncovered_hit = False
+        first_hit = None
         for idx, end_idx in _valid_spans(al, view):
             if not any(cs <= idx and end_idx <= ce and ce-cs > len(al) for cs, ce in covered_spans):
                 covered_spans.append((idx, end_idx))
-                uncovered_hit = True
-        if uncovered_hit and not term_matches_in_text(_fold_for_lang(dst_t, dst_lang),dst_body_folded):
+                if first_hit is None:
+                    first_hit = idx
+        if first_hit is not None and not term_matches_in_text(_fold_for_lang(dst_t, dst_lang),dst_body_folded):
             key = (al, dst_t)
             if key not in seen_lm_missing:
                 seen_lm_missing.add(key)
                 _add(
                     "glossary_longest_match",
                     "info",
-                    f"{al!r} → {dst_t!r} absent",
+                    f"{al!r} → {dst_t!r} absent (chapter {chapter_id}, source line {2 + view.count(chr(10), 0, first_hit)})",
+                    view[max(0,first_hit-50):first_hit+130],
                 )
 
     # 11b. Reverse glossary leak (target proper term appears in Reader while NO source variant appears in Source)

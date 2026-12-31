@@ -298,7 +298,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.10")
+        self.assertEqual(pyp["project"]["version"], "2.1.11")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
@@ -368,8 +368,10 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (_REPO_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.10"))
-        self.assertIn("w2-qa", latest_cl)
+        self.assertTrue(latest_cl.startswith("2.1.11"))
+        self.assertIn("newterms.tsv", latest_cl)
+        history_2110 = changelog.split("## 2.1.10 ", 1)[1].split("## ",1)[0]
+        self.assertIn("w2-qa", history_2110)
         history_219 = changelog.split("## 2.1.9 ", 1)[1].split("## ",1)[0]
         self.assertIn("reopen the updated `UPGRADE.md`", history_219)
         self.assertIn("post-`REVIEW`", history_219)

@@ -6,7 +6,7 @@ Ask your assistant to update UNTW.
 
 ## Updates initiated from v2 (including v2.1.9)
 
-**2.1.10 updates Core only.** Keep existing novels, frozen presets, `foundation_gen` and issued W3 packets. Check for input drift before resuming. The 2.1.9 foundation review still applies to older books that need it.
+**2.1.11 updates Core only**, preserving existing novels, frozen presets, `foundation_gen` and issued W3 packets while keeping input checks on resume and the 2.1.9 foundation review for older books that need it.
 
 For a requested update, `upgrade --latest` can retire a formerly managed file only when the verified release no longer contains it and its bytes match the previous manifest. Backups, lock, journal and conflict checks still apply. Leave untracked files alone. A manually supplied ZIP still needs explicit authority and the pinned path when retiring files (`--allow-retire`). Use `--check-only` for previews.
 

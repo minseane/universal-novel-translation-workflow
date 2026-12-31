@@ -702,7 +702,7 @@ class TestCompatibility217(unittest.TestCase):
         from pathlib import Path
         w=Path(__file__).resolve().parents[1]
         d=w.parent if w.parent.name!="core" else w.parent.parent
-        self.assertIn("2.1.10",(d/"UPGRADE.md").read_text("utf8"))
+        self.assertIn("2.1.11",(d/"UPGRADE.md").read_text("utf8"))
         text=review.diff_report([dict(chapter_id=2,before_line=2,after_line=2,before="Old",after="New")],[1,2])
         for word in ("C1","C2","Old","New"):
             self.assertIn(word,text)

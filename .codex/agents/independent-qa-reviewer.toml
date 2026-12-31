@@ -1,11 +1,11 @@
-# GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=0c9d55caeef3991d8699af65c4ed1f3072cb16d989e4aa4a946abeab209ef3f0
+# GENERATED FROM core/workflow/subagents/independent-qa-reviewer.md sha256=ff70e86a7dcff211f7670b0a81e60e89fc385ca2518c696c8151bb233f0620e2
 name = "independent-qa-reviewer"
-description = "Read Shared + assigned section."
+description = "Independently review the assigned translation, project knowledge or upgrade. Report concrete findings. Read Shared + assigned section."
 source = "core/workflow/subagents/independent-qa-reviewer.md"
 instructions = '''
 # `independent-qa-reviewer`
 
-Read Shared + assigned section.
+Independently review the assigned translation, project knowledge or upgrade. Report concrete findings. Read Shared + assigned section.
 
 ## Shared
 
@@ -34,8 +34,8 @@ Read Shared + assigned section.
 
 ## Section `W4` · Before sign-off
 
-- `build-review-pkg --json`: 1 fresh context/group, whole chapters (250 items/320k B; `oversized_chapter` solo). Match `candidate_sha`, `review_groups`, `required_chapters`. Read all `read_parts` in order. Delta compares the prior mark, the report compares baseline. Unchanged KEEP stays in the mark only unless reopened. For gaps, `sliced_chapters`, `[ESTIMATED SOURCE]`, ask Main for source/target/RAW0 excerpts, lookup, `build-review-pkg --full-scenes` or `--debug-json` (terms index `shared_terms` from 0). Check remarks against source. One group per family; Main handles `unassigned_remaining_in_batch`.
-- Baseline vs draft: anchors, boundaries, inserts/deletes, shifted lines, mechanical edits (>=2 identical keep coords/exceptions). Deep-read full `FIX`/`KEEP` (even in changed lines): dropped speech vs break/wordplay, subjects, numbers/units, negation, modality, voice, plot, adjacent clauses, locks, misleading homophones, opaque calques, nonsensical compounds, IP names, memes and editorial notes leaked in `(...)`; **speaker -> group -> listener** through reply (allies may be excluded per target grammar). Clear editorial/OCR markers -> `NEEDS_FIX`; ambiguous tags -> check source (keep valid system boxes). 1-pass bidirectional family sweeps across scope (incl. unchanged) & `remaining_in_batch` (10-line samples != all); report baseline defects separately. Empty pack -> report no QA target, await sign-off. Check both missed old errors and misapplied replacements, including unchanged chapters.
+- `build-review-pkg --json`: 1 fresh context/group, whole chapters (250 items/320k B; `oversized_chapter` solo). Match `candidate_sha`, `review_groups`, `required_chapters`. Read all `read_parts` in order. Delta compares the prior mark, the report compares baseline. Unchanged KEEP stays in the mark only unless reopened. Use `[ESTIMATED SOURCE]` if complete and aligned. For gaps, mismatches or `sliced_chapters`, ask Main for source/target/RAW0 excerpts, lookup, `build-review-pkg --full-scenes` or `--debug-json` (terms index `shared_terms` from 0). Check remarks against source. One group per family; Main handles `unassigned_remaining_in_batch`.
+- Baseline vs draft: anchors, boundaries, inserts/deletes, shifted lines, mechanical edits (>=2 identical keep coords/exceptions). Deep-read full `FIX`/`KEEP` (even in changed lines): dropped speech vs break/wordplay, subjects, numbers/units, negation, modality, voice, plot, adjacent clauses, locks, misleading homophones, opaque calques, nonsensical compounds, IP names, memes and editorial notes leaked in `(...)`; **speaker -> group -> listener** through reply (allies may be excluded per target grammar). Clear editorial/OCR markers -> `NEEDS_FIX`; ambiguous tags -> check source (keep valid system boxes). 1-pass bidirectional family sweeps across scope (incl. unchanged) & `remaining_in_batch` (scan the family beyond the sample); report baseline defects separately. Empty pack -> report no QA target, await sign-off. Check both missed old errors and misapplied replacements, including unchanged chapters.
 
 ## Section `W5`
 
@@ -43,7 +43,7 @@ Read Shared + assigned section.
 
 ## Section `W6 & Knowledge`
 
-- Exempt no change or narrow user-worded notes with no effect on behavior. Impactful rules take one pass after Main checks hits. Check previews, source and Reader scenes, cause, both directions, milestones and missed lessons. For `preview_omitted` compare CAST by ID.
+- Exempt no change or narrow user-worded notes with no effect on behavior. Impactful rules take one pass after Main checks hits. Verify added, changed and supporting IDs. Match source meaning to the final Reader. Check previews, cause, both directions, milestones and missed lessons. For `preview_omitted` compare CAST by ID.
 - If Profile, Canon or Domain changes, read all three current files and mentally apply the diff. Follow old paths, IDs and instructions into the next batch. For every change, test one scene that must change and one that must stay. Mark external targets unverified for Main. For Master, CAST or KEEP alone use ID slices and scenes. Main keeps unresolved proposals unwritten, verifies writes and the next occurrence, and never edits Core. No ceremonial close block.
 
 ## Section `Upgrade`

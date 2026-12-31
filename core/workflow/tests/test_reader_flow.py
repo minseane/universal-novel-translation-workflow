@@ -794,12 +794,41 @@ class ReaderFlow(unittest.TestCase):
             self.assertFalse(checked["recorded"])
             self.assertEqual(before,state.read_bytes())
             self.assertIn("updated_at",json.loads(before))
+            if num == 1:
+                sibling = output.with_name("newterms.tsv")
+                def invoke(record=False, *opts, **kw):
+                    action = "batch w3-record" if record else "integrity validate-w3-chunk"
+                    return self.cli(action, "--chunk-id", "p1", *opts, **kw)
+                sibling.write_bytes(b"\tA\tB\tother\n")
+                invoke(False, error="MALFORMED_NEWTERMS_TSV")
+                self.assertEqual(invoke(False,"--candidate-file",candidate)["newterms"],[])
+                sibling.write_bytes(b"\xff")
+                invoke(True, error="NEWTERMS_INVALID_UTF8")
+                self.assertEqual(state.read_bytes(),before)
+                sibling.write_bytes(b"\n  \n")
+                self.assertEqual(invoke()["newterms"],[])
+                sibling.write_bytes("ALT\tTest\tother\n".encode())
+                self.assertEqual(invoke()["newterms"][0]["source"],"ALT")
+                self.assertEqual(state.read_bytes(),before)
+                explicit = candidate.with_suffix(".tsv")
+                explicit.write_bytes(b"Other\tHint\tother\n")
+                self.assertEqual(invoke(False,"--newterms",explicit)["newterms"][0]["source"],"Other")
+                self.assertEqual(invoke(True)["newterms"][0]["source"],"ALT")
+                recorded=state.read_bytes()
+                invoke(True)
+                self.assertEqual(state.read_bytes(),recorded)
             self.cli("batch w3-record","--chunk-id","p"+str(num),"--output",output,*extra)
         part = self.cli("batch w3-next","--chunk-id","p1","--chapters","1","--reissue")
         self.cli("batch w3-record","--chunk-id","p1","--output",outputs[0],error="WRONG_ASSIGNMENT")
         Path(part["output"]).write_bytes(texts[0].replace("Stars","Star").encode())
         self.cli("batch w3-record","--chunk-id","p1","--output",part["output"])
         merged = self.cli("integrity merge-w3-direct")
+        self.assertEqual(merged["newterms"],[])
+        plain=subprocess.run([sys.executable,"-B","untw.py","integrity","merge-w3-direct","--novel",self.nd.name,
+                              "--batch",self.bd.name],cwd=self.ws,env={**os.environ,"UNTW_ROOT":str(self.ws)},
+                              capture_output=True,encoding="utf8",check=True)
+        self.assertIn("check_summary",plain.stdout)
+        self.assertEqual("notes_path" in plain.stdout,(self.stage/"w3_newterms_merged.json").is_file())
         self.assertIn(outputs[1].read_bytes(),Path(merged["output"]).read_bytes())
         self.cli("integrity intake-raw0","--raw0",merged["output"])
         raw = (self.bd/"RAW0.txt").read_bytes()
@@ -897,6 +926,31 @@ class TestAnnotatedSource(unittest.TestCase):
             self.assertNotRegex(line,rx)
 
 class TestReviewSignals(unittest.TestCase):
+    def test_merge_retains_rare_signals_in_mixed_rows(self):
+        from core.workflow.helpers.integrity import _merge_checks
+        seam = {"chapters":[2], "lines":[3,7], "signals":[{"check":"join"}]}
+        rare = [{"check":"Occurrence unresolved"}, {"check":"unbalanced quotes","side":"target"},
+                {"check":"unbalanced quotes"}, {"check":"unknown"}]
+        mixed = {"chapters":[1],"signals":[{"check":"dialogue"},{"check":"dialogue by paragraph"},
+                                         {"check":"unbalanced quotes","side":"source"}, *rare]}
+        issues=[seam,mixed,{"signals":[{"check":"paragraphs"},{"check":"paragraph spacing"}]}]
+        original=json.dumps(issues)
+        check,summary=_merge_checks(issues,"join")
+        self.assertEqual(check,[dict(mixed,signals=rare),seam])
+        self.assertEqual((summary["total"],summary["shown"]),(10,5))
+        self.assertEqual(sum(summary["by_check"].values()),10)
+        self.assertEqual(json.dumps(issues),original)
+        self.assertEqual(_merge_checks([],"join"),([] ,dict(total=0,shown=0,by_check={})))
+        forms = [{"chapter":1, "paragraphs":{"joined dialogue":[2]}}]
+        for noise in ({}, {"spacing_review":{"missing":1}}):
+            signal = dict(check="paragraph spacing", form_review=forms, **noise)
+            rows = [seam, dict(chapters=[1], signals=[signal])]
+            before = json.dumps(rows)
+            visible, counts = _merge_checks(rows,"join")
+            self.assertEqual(visible, [dict(chapters=[1], signals=[dict(check="paragraph spacing", form_review=forms)]),seam])
+            self.assertEqual((counts["total"],counts["shown"]),(2,2))
+            self.assertEqual(json.dumps(rows),before)
+
     def test_slices_and_patterns(self):
         from core.workflow.helpers import review, radar
         self.assertEqual(review._sliced_chapters({1:{}, 2:dict(source_sliced=True),

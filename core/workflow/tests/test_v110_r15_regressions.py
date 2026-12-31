@@ -158,6 +158,17 @@ class TestV110R15Regressions(unittest.TestCase):
                 _term("T2", "青云宗长老", "Trưởng Lão Thanh Vân Tông", lock="ceo_lock", variants=["青云长老"]),
             ]
             c.atomic_write_json(nd / "MASTER_GLOSSARY.json", mg, allowed_root=nd)
+            probe = nd / "lookup.txt"
+            for text, expected in (("青云","T1"),("空",None)):
+                with self.subTest(text=text):
+                    probe.write_text(text,encoding="utf8")
+                    result = subprocess.run([sys.executable, "-B", "untw.py", "batch", "glossary-query",
+                        "--novel", nd.name, "--text-file", str(probe), "--json"], cwd=ws,
+                        env={**os.environ,"UNTW_ROOT":str(ws)},capture_output=True,encoding="utf8")
+                    self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                    data=json.loads(result.stdout)
+                    self.assertEqual((data["matched"],data["total_matches"]),(int(bool(expected)),)*2)
+                    self.assertEqual([row["canonical_id"] for row in data["terms"]],[expected] if expected else [])
             live_msha = c.sha256_file(nd / "MASTER_GLOSSARY.json")
 
             # F04 + D12: paginated query, full metadata, cursor binding to filter+SHA

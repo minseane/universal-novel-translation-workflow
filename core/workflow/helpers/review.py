@@ -232,7 +232,12 @@ def review_text(packet, sources=None):
                 r"[A-Za-zÀ-ÖØ-öø-ÿĀ-žƠơƯưẠ-ỹ]+",unicodedata.normalize("NFC",hit["before"])))
         for hit in sorted(grouped.values(),key=common_word):
             targets=hit["after"]
-            hit = sample_hits(dict(hit,after=targets[0] if len(targets)==1 else targets))
+            after = targets[0] if len(targets)==1 else targets
+            if common_word(hit):
+                hit = dict(before=hit["before"], after=after, total_hits=len(hit["lines"]),
+                           sample_lines=hit["lines"][:1])
+            else:
+                hit = sample_hits(dict(hit,after=after))
             rows.append(json.dumps({k:v for k,v in hit.items() if k!="first_chapter"},ensure_ascii=False,separators=(",",":")))
     return "\n".join(rows)+"\n"+cm.scene_text(packet)
 

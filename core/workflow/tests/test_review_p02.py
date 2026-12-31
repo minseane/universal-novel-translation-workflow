@@ -577,6 +577,17 @@ class TestUserReport(unittest.TestCase):
         for word in ("như","Nơi","nhu\u031b"):
             self.assertLess(out.index("một nơi"),out.index(word))
         self.assertEqual(len(rows[0]["lines"]),51)
+        import json
+        def samples(word, n, *targets):
+            pkt=dict(packet,remaining_in_batch=[family(word,t,n) for t in targets])
+            line=next(x for x in review.review_text(pkt).splitlines() if x.startswith('{"before":'))
+            return json.loads(line)
+        self.assertEqual(samples("old",51,"A","B"),dict(before="old",after=["A","B"],total_hits=51,sample_lines=[[1,0]]))
+        self.assertEqual(samples("nhu\u031b",51,"")["after"],"")
+        self.assertEqual(len(samples("nhu\u031b",51,"")["sample_lines"]),1)
+        self.assertEqual(len(samples("old",25,"a")["lines"]),25)
+        for word,size in [("old",26),("old",50),("雪",51),("a b",51)]:
+            self.assertEqual(len(samples(word,size,"Y")["sample_lines"]),10)
         for size in (26,51):
             sliced=rows[:2]
             sliced[0]=family("old","A",size)

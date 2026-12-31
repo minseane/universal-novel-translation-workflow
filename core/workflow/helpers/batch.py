@@ -2423,7 +2423,7 @@ def cmd_glossary_query(args: Any, workspace: Path) -> dict[str, Any]:
         candidates = [str(t.get("source", ""))] + [str(v) for v in t.get("source_variants", [])] + [str(t.get("target", ""))] + [r["target"] for r in t.get("uses",[])]
         hit = False
         if text_haystack is not None:
-            from core.workflow.helpers.terms import forms, term_matches_in_text as matches, term_text
+            from core.workflow.helpers.terms import term_text
             if any(cand and cand in term_text(cand, text_haystack) for cand in candidates):
                 hit = True
         elif query_str:
@@ -3397,7 +3397,7 @@ def cmd_slice_window(workspace,args):
         return write_window(review.verify_slice(src,target,wanted[0],cm.parse_chapter_selection(args.lines)),wanted)
     if args.mode=="w4-native":
         order = [n for n in target if n in set(wanted)]
-        pack = dict(guidance='Read all target text in order. Open parts together. Resume cutoffs. Report last continuous part and line, gaps. Cite chapter, line and quote for awkward wording, repetition, address, gender or logic. Explain how odd terms, jokes, units or editorial residue read. Never edit or invent IP names.',
+        pack = dict(guidance='Read all target text in order. Open parts together. Resume cutoffs. Report last continuous part and line, gaps. Cite chapter, line and quote for awkward wording, repetition, address, gender or logic. Explain how odd terms, jokes, units or editorial residue read. Do not edit or invent names.',
                     chapters={n:dict(target=target[n].raw_bytes.decode(),target_line=target[n].start_line) for n in order})
         return write_window(pack,order)
     master = _authority(nd)

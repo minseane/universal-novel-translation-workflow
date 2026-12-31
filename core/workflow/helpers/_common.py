@@ -1802,7 +1802,7 @@ def emit_result(payload: dict[str, Any], *, as_json: bool) -> None:
         msg = payload.get("message", "")
         sys.stdout.write(f"[{status}] {msg}\n" if msg else f"[{status}]\n")
         for key in ("sha256","estimated_source_tokens","estimated_target_tokens","modes","recommendation","required_chapters","included_chapters","remaining_chapters","batch_id", "stage", "existing", "held", "pending", "pack", "prefix", "out",
-                    "out_path", "draft", "output", "raw0", "reader", "target_path", "candidate_sha",
+                    "out_path", "draft", "output", "notes_path", "check_summary", "raw0", "reader", "target_path", "candidate_sha",
                     "affected_chapters", "delta_id", "warnings", "resolve_first"):
             value = payload.get(key)
             if value and not isinstance(value, bool):
