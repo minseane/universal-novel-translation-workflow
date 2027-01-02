@@ -8,7 +8,7 @@ No prose QA; narrow user edits use machine check, reusable rules follow [indepen
 
 After W1 and W2, translate the agreed scope in parallel. Preserve meaning, voice, relationships and continuity. Hand immutable `RAW0` to a fresh [W4](W4_READER_QA.md) chat.
 
-- **Sizing & Scaling:** `5–8k` source chars/chunk; cluster target `18–24k` Chinese (`zh`), `21.6–28.8k` Japanese (`ja`), `36–48k` English (`en`) scaled by `source_density_factor / 0.5` (~70% on 200k window or after truncation/compaction/error rise). Parallelize independent clusters; translate sequentially inside each with a fresh worker per new cluster.
+- **Sizing & Scaling:** `5–8k` source chars/chunk; cluster target `18–24k` Chinese (`zh`), `21.6–28.8k` Japanese (`ja`), `25.2–33.6k` Korean (`ko`, factor 0.7), `36–48k` English (`en`) scaled by `source_density_factor / 0.5` (~70% on 200k window or after truncation/compaction/error rise). Parallelize independent clusters; translate sequentially inside each with a fresh worker per new cluster.
 
 ---
 
@@ -62,3 +62,5 @@ Check both ends, every seam, address and terms. A rename needs no reread if the 
 2. **Pre-Intake Seam & Mark Check:** Read **two nonblank lines each side of every merge seam** (expanding for speaker changes); check `\n{3,}`, straight quotes, `——`, and opening/closing marks by chapter against source and project conventions. Repair, record, and re-merge affected chunks.
 3. **Lock `RAW0` (`integrity intake-raw0`):** Preserve accepted text. Read opening, joins, ending and `staging/w3_newterms_merged.json` if present. Quote merged headings; compare recurring address across clusters. Main logs both conflicting forms (chapter, sentence, condition), `check_seam` (incl. splits), provisional terms, doubts, exceptions and suspect anchors in `staging/W3_HANDOFF.md` (no QA coaching) and cleans only authorized, unreferenced `temp_merged_files` from this run.
 4. **Fresh Independent `W4`:** Open a fresh `W4` session (`batch begin-w4` + `radar scan --draft`; translating and self-grading in the same context is forbidden). At handoff, state what was checked, quote **1–2 short excerpts**, and recommend a fresh `W4` session.
+
+Give the role path or full text with relevant Canon. Append chunk notes to `staging/W3_HANDOFF.md` as they arrive. Reopen it on recovery. For a consequential contradiction in a relay, record C<n> L<m>, a short exact quote, scope and evidence. Forward it to affected translators now. Leave CANON_STYLE.md and the issued inputs untouched. Do not rerun verify-w2-delivery after issuance. Persist settled rules at W2/W6 only.

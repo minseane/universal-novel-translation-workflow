@@ -55,3 +55,4 @@ Fantasy and cultivation novels fail primarily through **entity & tier drift acro
 - [ ] `0` `万/亿/억` numeric scale errors (`10×` / `10,000×`) across auction bids, lifespans, and battle counts.
 - [ ] Seniority and elder/disciple register (`A -> B` ≠ `B -> A`) match target archaic/honorific conventions (`0` corporate politeness leaks).
 - [ ] Transmigrator modern inner voice (if present) kept distinct from native archaic dialogue (`[EXCEPTION]`).
+- [ ] Check rank, spell tier and suspected OCR digits against the established scale.

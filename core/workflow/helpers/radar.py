@@ -28,8 +28,6 @@ FW_ELLIPSIS_RE = re.compile(r"……")
 UNUSUAL_WS_NO_NBSP_RE = re.compile(r"(?:[\u3000\u2003\u00a0\u200b\u200c\u200d\ufeff]|  +)")
 UNUSUAL_WS_ALLOW_NBSP_RE = re.compile(r"(?:[\u3000\u2003\u200b\u200c\u200d\ufeff]|  +)")
 EMPTY_PARENS_RE = re.compile(r"(?:(?<!\w)\(\s*\)|（\s*）|(?<!\w)\[\s*\])")
-EM_DASH_NESTED_RE = re.compile(r"—[^—\n]{2,120}—")
-EM_DASH_GLUED_RE = re.compile(r"[^\s—]—[^\s—”\"’'」』】\])]")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 MARKUP_RE = re.compile(r"(?:<[^>]+>|\[[^\]\n]{1,120}\])")
 HAN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]+")
@@ -75,7 +73,7 @@ _VI_THOUSANDS = re.compile(
     rf"(?P<tenk>[1-9]\d(?:[.,]\d+)?|(?:mười|mươi|chục)(?:\s+{_VI_ONES})?)|"
     rf"\d{{3,}}(?:[.,]\d+)?|trăm(?:\s+(?:linh|lẻ|mười|mươi|{_VI_ONES})){{0,3}})"
     r"\s*(?P<unit>nghìn|ngàn|vạn)\b|(?P<bare>vạn)\b)")
-_CLAUSE_SPLIT_RE = re.compile(r"[，,；;。\n]+")
+_CLAUSE_SPLIT_RE = re.compile(r"[，；;。\n]+|(?<!\d),|,(?!\d)")
 
 _CASELESS_SCRIPTS = frozenset({"cjk_han", "japanese", "hangul", "thai", "arabic", "devanagari"})
 _SENTENCE_BOUNDARY_RE = re.compile(
@@ -135,8 +133,46 @@ def _count_terms(low_text: str, terms: list[str], word_spaced: bool) -> int:
     return len(rx.findall(low_text))
 
 
+_YI_VALUES = re.compile(r"(\d+(?:[.,]\d+)?|[零〇一二两兩三四五六七八九十百千]+(?:[点點][零〇一二三四五六七八九]+)?)\s*[亿億억]")
+_YI_DIGITS = str.maketrans("零〇一二两兩三四五六七八九点點,", "0012223456789...")
+
+
+def _yi_millions(token):
+    whole,_,fraction = token.translate(_YI_DIGITS).partition(".")
+    value = pending = 0
+    for ch in whole:
+        if ch.isdigit():
+            pending = 10*pending + int(ch)
+        else:
+            value += (pending or 1)*{"十":10,"百":100,"千":1000}[ch]
+            pending = 0
+    return round(float(f"{value+pending}.{fraction}")*100,6)
+
+
+def _yi_mismatch(source,target,vi=True):
+    """Compare aligned numeric quantities. Leave unaligned prose to the lexical check."""
+    values = [_yi_millions(t) for t in _YI_VALUES.findall(source)]
+    if not values:
+        return None
+    units = r"triệu|tỷ|tỉ" if vi else r"millions?|billions?"
+    hits = re.findall(r"(?<![\w.,])(\d+(?:[.,]\d+)?)\s*("+units+r")\b",target)
+    if len(hits)!=len(values):
+        return None
+    for src,(num,unit) in zip(values,hits):
+        if len(num.partition("," if vi else ".")[2])==0 and re.search(r"[.,]\d{3}$",num):
+            num = num.replace(".","").replace(",","")
+        scale = 1000 if unit.startswith(("tỷ","tỉ","b")) else 1
+        if round(float(num.replace(",","."))*scale,6)!=src:
+            return True
+    return False
+
+
 def _check_yi_pair(src_span: str, dst_low: str, yi_ff: list[str], word_spaced: bool, vi=False) -> bool:
-    src_sub = len(_SUB_BILLION_YI_RE.findall(src_span))
+    if vi or "billion" in yi_ff:
+        compared = _yi_mismatch(src_span,dst_low,vi)
+        if compared is not None:
+            return compared
+    src_sub = len(_SUB_BILLION_YI_RE.findall(re.sub(r"[十百千][几幾]\s*[亿億]","",src_span)))
     if src_sub <= 0:
         return False
     src_ten_plus = len(_TEN_PLUS_YI_RE.findall(src_span))
@@ -348,18 +384,14 @@ def scan_chapter_pair(
         _add("empty_parens_artifact", "warning", "Empty parentheses artifact '()'/'（）'/'[]' detected")
 
     if punct.get("soft_em_dash_warning", True):
-        src_dashes = len(re.findall(r"——?|--",src_body))
         lines = reader_text.splitlines()
         for idx, text in protected:
             if 0 < idx < len(lines):
                 lines[idx] = lines[idx].replace(text," " * len(text))
         dash_text = without_note_markup("\n".join(lines[1:]))
-        styles = [punct.get("dialogue_quote_style"), *(punct.get("dialogue_quote_styles") or [])]
-        if any("dash" in str(style) for style in styles):
-            dash_text = re.sub(r"(?m)^[ \t]*—(?=[ \t])","",dash_text)
-        dst_em = dash_text.count("—")
-        if EM_DASH_NESTED_RE.search(dash_text) or EM_DASH_GLUED_RE.search(dash_text) or dst_em > src_dashes + 2:
-            _add("em_dash_overuse", "info", f"Soft em-dash warning (count={dst_em}, src_double_dash={src_dashes})")
+        if signal := c.dash_review(src_body, dash_text, dst_base):
+            _add("em_dash_overuse", "info", f"Soft em-dash warning {signal['reasons']} "
+                 f"(count={signal['target']}, source={signal['source']})", signal["example"])
 
     # Policy-driven language-specific orthographic checks (never unconditional when [STYLE_OPTION] applies)
     if dst_base == "ja" and punct.get("omit_period_before_closing_bracket", False) and "。」" in dst_body:
@@ -490,7 +522,7 @@ def scan_chapter_pair(
                     _add(
                         "cjk_magnitude_mismatch",
                         "blocking",
-                        f"Source uses 亿/億/억 (100M) with insufficient >=10x count, but target uses magnitude false friend ({yi_ff[:3]})",
+                        f"Check 亿/億/억 (100M) against the target amount and unit ({yi_ff[:3]})",
                         seg_dst,
                     )
                     yi_flagged = True
@@ -632,6 +664,9 @@ def scan_chapter_pair(
                 if first_hit is None:
                     first_hit = idx
         if first_hit is not None and not term_matches_in_text(_fold_for_lang(dst_t, dst_lang),dst_body_folded):
+            inner = c.unquoted_term(dst_t)
+            if inner != dst_t and term_matches_in_text(_fold_for_lang(inner, dst_lang), dst_body_folded):
+                continue
             key = (al, dst_t)
             if key not in seen_lm_missing:
                 seen_lm_missing.add(key)
@@ -651,8 +686,10 @@ def scan_chapter_pair(
         dst_t = unicodedata.normalize("NFC", str(term.get("target", "")).strip())
         if len(dst_t) < 4:
             continue
-        dst_f = _fold_for_lang(dst_t, dst_lang)
-        if dst_f in seen_rev_leak or not term_matches_in_text(dst_f,dst_body_folded):
+        matched = dst_t
+        if not term_matches_in_text(dst_t, dst_body):
+            matched = c.unquoted_term(dst_t)
+        if matched in seen_rev_leak or not term_matches_in_text(matched, dst_body):
             continue
         aliases = [
             unicodedata.normalize("NFC", str(x or "").strip())
@@ -663,16 +700,18 @@ def scan_chapter_pair(
             if grounded_phrases is None:
                 grounded_phrases = []
                 for longer in master_terms:
-                    phrase = _fold_for_lang(str(longer.get("target") or ""),dst_lang)
-                    if (phrase and phrase in dst_body_folded and longer.get("decision_status","approved")=="approved"
+                    phrase = unicodedata.normalize("NFC", str(longer.get("target") or ""))
+                    if phrase and not term_matches_in_text(phrase, dst_body):
+                        phrase = c.unquoted_term(phrase)
+                    if (phrase and phrase in dst_body and longer.get("decision_status","approved")=="approved"
                         and any(v and term_matches_in_text(v,raw_source) for v in [longer.get("source"),*longer.get("source_variants",[])])):
                         grounded_phrases.append(phrase)
-            covered = [span for phrase in grounded_phrases if dst_f in phrase
-                       for span in _valid_spans(phrase, dst_body_folded)]
+            covered = [span for phrase in grounded_phrases if matched in phrase
+                       for span in _valid_spans(phrase, dst_body)]
             if not any(not any(a <= i and j <= b for a,b in covered)
-                       for i,j in _valid_spans(dst_f, dst_body_folded)):
+                       for i,j in _valid_spans(matched, dst_body)):
                 continue
-            seen_rev_leak.add(dst_f)
+            seen_rev_leak.add(matched)
             _add(
                 "reverse_glossary_leak",
                 "info",

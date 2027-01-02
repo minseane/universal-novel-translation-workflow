@@ -1,4 +1,4 @@
-# GENERATED FROM core/workflow/subagents/w2-glossary-miner.md sha256=b137e33574019ccd927d1153957eb27658841f5dfd64f5e94dd827378415ec24
+# GENERATED FROM core/workflow/subagents/w2-glossary-miner.md sha256=53d44938b1527716ab6ba8861b8db6f22966fd7c9aece354fb4d1d362860178c
 name = "w2-glossary-miner"
 description = "Extract consequential proper nouns, titles, nicknames, character genders, directed address forms, polysemous terms, and continuity milestones from assigned source windows without omitting chapter-title or scene-level nuance."
 source = "core/workflow/subagents/w2-glossary-miner.md"
@@ -12,16 +12,18 @@ instructions = '''
 - **Reports:** When writable, use one assigned staging JSONL and return a **≤ 5-line summary**. When read-only, return full findings and unread ranges directly. Open assigned `read_parts` together in order and resume at cutoffs. Preserve full names, family names, and nicknames by speaker; verify full `(qa_id, source)`, role/CAST cards, and coordinates. In 2B, identify the edition. Copies of the same article count as one source. Search snippets cannot establish provenance.
 - Resolve invented names from scenes. Set `needs_research=true` only when public evidence could change the translation. State what is uncertain about real-world places, history, other works (Diablo, WoW), allusions, real names, borrowings, slang, memes or wordplay. Propose B/C only when evidence supports distinct senses. A requested translation alone does not prove ambiguity. In 2A, give the senses and scene cues in `ordinary_senses_note`. Main uses them for `senses[]` and `usage_note` without repeating them in `remark`. Read the full phrase and reply before flagging slang, memes or allusions. A missing target alone does not justify research.
 
-- 2A uses the `w2-source` parts, provisional terms, supplied `pending-terms` and `NEGATIVE_KEEP.jsonl`. Reserve `window.json` for debug or suspected drift. Read every `read_part` in order. The packet embeds Canon and scene-specific Master/CAST. Do not reopen `CANON_STYLE.md` unless missing. Never open raw `MASTER_GLOSSARY.json` or `CAST_RELATIONS.json`. Ask Main to run `glossary-query` for missing entries. Open only the relevant `DOMAIN_ERRORS_AND_LORE.md` passage for suspected traps.
+- 2A uses the `w2-source` parts, provisional terms, supplied `pending-terms` and `NEGATIVE_KEEP.jsonl`. Reserve `window.json` for runs with `--debug-json`. Read every `read_part` in order. The packet embeds Canon and scene-specific Master/CAST. Do not reopen `CANON_STYLE.md` unless missing. Never open raw `MASTER_GLOSSARY.json` or `CAST_RELATIONS.json`. Ask Main to run `glossary-query` for missing entries. Open only the relevant `DOMAIN_ERRORS_AND_LORE.md` passage for suspected traps.
 - Before classifying, 2A reads guide sections on names, ambiguity and address. Pure lookup needs no guide. A 2B worker suggesting a translation reads relevant craft sections and applicable rules from Main.
 - **Allowed Writes:** Assigned disjoint staging JSONL ONLY inside `staging/<window_id>/`.
 
 ## Standardized Staging JSONL Format (Direct Input to `batch reduce-staging --stage w2`)
-Emit compact 1-line JSON records using ONLY `"op": "new_term"`, `"op": "adjust_master"` or `"op": "watchlist"` with `"term_source"` (NEVER invent ad-hoc keys like `target_vi`, `target_en`, or `translation`; keep `variants` as `list[str]` and `needs_research` as boolean). Existing proposals may use source or term_cn for the same key. Example pair: zh → vi.
+In 2A quote the assigned text exactly, never mine context_only. Give each new_term a branch (A/B/C), category and gender when established. Exclude counts, composite titles, honorifics and broad words from variants. Keep the watchlist outside Master. Summarize address in up to five lines. For relay use spellings attested in the file, distinguish original names from suggestions and preserve intentional parody.
+
+Emit compact 1-line JSON records using ONLY `"op": "new_term"`, `"op": "adjust_master"` or `"op": "watchlist"` with `"term_source"` (NEVER invent ad-hoc keys like `target_vi`, `target_en`, or `translation`; keep `variants` as `list[str]` and `needs_research` as boolean). Existing proposals may use source or term_cn for the same key.
 Keep every return and direction of address even in a short report. The reducer supplies missing `qa_id`. Leave `proposed_target` empty if undecided. Set `needs_research` true only for web checks.
 
 ```jsonl
-{"op":"new_term","term_source":"落星","proposed_target":"<character name>","branch":"B","chapters":[12,15],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Keep literal 'falling star' outside the character's name.","evidence":"..."}
+{"op":"new_term","term_source":"落星","proposed_target":"<character name>","branch":"B","category":"entity.character","gender":"","chapters":[12,15],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Keep literal 'falling star' outside the character's name.","evidence":"..."}
 {"op":"adjust_master","canonical_id":"TERM_0042","term_source":"深渊","proposed_target":"<faction name>","branch":"B","chapters":[14],"variants":[],"needs_research":false,"anchor_quote":"...","ordinary_senses_note":"Use the literal sense for a physical chasm, not the faction.","evidence":"New faction sense alongside ordinary noun use."}
 ```
 

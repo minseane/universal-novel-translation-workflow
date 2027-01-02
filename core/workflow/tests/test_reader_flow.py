@@ -1109,9 +1109,11 @@ class TestRevision13(unittest.TestCase):
         packet = dict(chapters={1:scene},items=[keep,keep])
         base = {1:SimpleNamespace(raw_bytes=b"A\nB\nC",start_line=21)}
         snippets = review._reading_sources(packet["items"],packet["chapters"],base)
-        self.assertEqual(snippets, ["Source [L8]: b"]*2)
+        self.assertEqual(snippets, ["Source [L8]: b\nContext: [L7] a [L9] c"]*2)
+        packet["candidate_sha"] = "d"*64
         flat = review.review_text(packet,snippets)
-        self.assertEqual(flat.count("[KEEP C1 L22]\nB\nSource [L8]: b"),2)
+        self.assertEqual(flat.count("[KEEP C1 L22]\nB\nSource [L8]: b\nContext: [L7] a [L9] c"),2)
+        self.assertTrue(flat.startswith("candidate_sha: " + "d"*64))
         self.assertIn("[L22] B",c.scene_text(packet,numbered=True))
         changes = [dict(chapter_id=1,before="A",after="",before_line=21,after_line=21),
                    dict(chapter_id=1,before="",after="C",before_line=23,after_line=23)]

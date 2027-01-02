@@ -16,7 +16,7 @@
    - **Kindle / Commercial EPUBs & Wattpad:**
      - Non-body front/back matter (`Copyright`, `Dedication`, `Also by the Author`, `Table of Contents`, `Acknowledgments`, `About the Author`) must be separated cleanly from story chapters during `W1`.
      - Scene dividers (`<hr/>`, `* * *`, `~ ~ ~`, ornamental glyphs) mark crucial POV/time jumps; never collapse them into ordinary paragraph breaks.
-   - **Relay-Translation Warning (`[HARD]`):** If an English source is itself a fan-translation of a `zh`/`ja`/`ko` original, flag it at `NEW` — avoid propagating relay distortions (e.g., an English relay mistranslating `一亿` as "1 billion") into a third language!
+   - **Relay [HARD]:** When translation history is supported, compare names, honorifics in narration, casing, quantities, pronouns, negation, sounds and corrections across conflicting passages. Preserve deliberate misdirection. Do not reconstruct a lost unit by guessing.
 
 ---
 
@@ -51,7 +51,7 @@
 ## 4. Register, Voice, Regional Variants & Subtext
 
 - **Regional Source Variants (`en-US`, `en-GB`, `en-AU`, Regional Dialects):**
-  - Watch lexical false traps between US and UK English: `first floor` (ground floor in US vs 2nd floor in UK!), `chips` (fries vs crisps), `pants` (trousers vs underwear!), `torch` (flashlight in UK vs flaming torch in fantasy!), `rubber` (eraser in UK vs condom in US!), `boot` (car trunk vs footwear), `pissed` (angry in US vs drunk in UK!).
+  - Check US/UK usage in context (floor numbering, chips, torch, boot). Keep the physical layout coherent. Resolve cider, service, sweet potato and chuckle from events, not presumed nationality.
 - **Dialogue Register Markers Hidden in English Syntax:**
   - Contractions (`cannot` vs `can't` vs `ain't`), Latinate vs Anglo-Saxon diction (*"commence"* vs *"start"*), politeness hedges (*"Would you mind..."* vs *"Move."*), and profanity intensity are the **primary clues** for choosing target formality/pronoun tiers!
 - **Understatement & Deadpan Irony:** British and dry literary English frequently understate massive emotions (*"That was rather unfortunate," he said, staring at his severed arm*). Do NOT inflate understated irony into melodrama, and do NOT flatten dry sarcasm into literal sincerity!
@@ -75,7 +75,7 @@
   - **NEVER convert numbers silently if precision or era matters** (e.g., medieval fantasy *"six feet tall"*, *"ten leagues"* -> preserve traditional unit or round naturally only if Operator locks metric localization; NEVER turn *"he stood six feet tall"* into an absurd *"he stood 1.8288 meters tall"*!).
   - **English Large Numbers:** `1 billion` = `10^9` (`十亿` in `zh`/`ja`, `10억` in `ko`, `1 tỷ` in `vi`, `mil millones` in `es`, `100 करोड़` in `hi`!). `1 trillion` = `10^12`. (Note: archaic British *billion* = `10^12` is obsolete in modern webnovels, but watch pre-1970s texts!).
 - **Phrasal Verbs & Idiomatic Expressions (`[HARD]`):**
-  - English phrasal verbs (`give up`, `put off`, `break down`, `turn out`, `pull off`, `take after`, `call out`, `go through with`) CANNOT be translated compositionally (`verb + preposition`).
+  - Distinguish pull off a trick from removing a glove. Not all differs from none, almost did from did, and they may be singular. Preserve physical details such as tendons across a creature’s back rather than replacing anatomy with a species label.
   - Watch **false-friend idioms & dead metaphors**: *"break a leg"*, *"bite the bullet"*, *"spill the beans"*, *"cold feet"*, *"out of the blue"*, *"on the fence"*, *"read the room"*, *"a chip on his shoulder"*. Translate the idiomatic meaning and tone, never word-for-word!
 
 ---

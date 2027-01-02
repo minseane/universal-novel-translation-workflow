@@ -62,3 +62,4 @@
 - [ ] `0` accidental modern corporate buzzwords in native historical dialogue; transmigrator tech-uplift contrast preserved intentionally (`[EXCEPTION]`).
 - [ ] `0` errors on historical units (`石` grain, `时辰` 2h, `三更`, `里` by source language), troop counts (`万/亿`), and metallurgy/chemistry terms.
 - [ ] Court/household politeness registers and veiled subtext intact without losing peasant/camp contrast.
+- [ ] Match office, title and authority to the institution and action, not just an apparent rank.

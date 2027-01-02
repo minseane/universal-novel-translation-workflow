@@ -352,6 +352,9 @@ class TestMultilangAndAdapters(unittest.TestCase):
             # Radar checks: magnitude 亿->tỷ, punctuation+cap+empty_parens+em_dash, deprecated_targets vs SOURCE-EXPLICIT EXCEPTION, short_para exemption
             zh_vi_prof = c.load_json_validated(ws / "novels" / "zh_fix" / "NOVEL_PROFILE.json", "NOVEL_PROFILE")
             zh_vi = pairs["zh_vi"]
+            for src,dst,expected in (("零点五亿","50 triệu",False),("一点零亿","100 triệu",False),
+                                     ("3,5 亿","350 triệu",False),("三亿","0,03 tỷ",True)):
+                self.assertEqual(radar._check_yi_pair(src,dst,["tỷ"],True,True),expected)
             f_mag = radar.scan_chapter_pair(
                 chapter_id=1,
                 source_text=zh_vi["source"],

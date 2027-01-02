@@ -97,6 +97,8 @@ def _reading_sources(items, scenes, before, evidence=None, *, verify=False):
         src, dst = (scene[k].splitlines() for k in ("source","target"))
         a,b = ([i for i,x in enumerate(ls) if x.strip()] for ls in (src,dst))
         views[n] = src, a, b, len(src)==len(dst) and a==b and len(dst)==len(before[n].raw_bytes.splitlines())
+    from collections import Counter
+    repeats = Counter((x["before"],x["after"]) for x in items if "before" in x)
     out = []
     for item in items:
         n = item["chapter_id"]
@@ -113,9 +115,16 @@ def _reading_sources(items, scenes, before, evidence=None, *, verify=False):
                 excerpt = context_lines(src, [(k,width)], scene["source_line"], 2)
                 out.append("Source " + " ".join(f"[L{i}] {v}" for i,v in excerpt))
                 continue
+            excerpt = context_lines(src, [(k,width)], scene["source_line"], 2)
             if evidence is not None:
-                evidence.setdefault(n, []).extend(v for _, v in context_lines(src, [(k, width)], scene["source_line"], 2))
-            out.append("Source [L%d]: "%(scene["source_line"]+k)+"\n".join(src[k:k+width]))
+                evidence.setdefault(n, []).extend(v for _, v in excerpt)
+            start = scene["source_line"]+k
+            anchor = f"Source [L{start}]: " + "\n".join(src[k:k+width])
+            if "keep" in item or repeats[item["before"],item["after"]] == 1:
+                nearby = " ".join(f"[L{i}] {v}" for i,v in excerpt if not start <= i < start+width)
+                if nearby:
+                    anchor += "\nContext: " + nearby
+            out.append(anchor)
         else:
             rank = int(bisect.bisect_left(b,k)*len(a)/max(1,len(b)))
             near = a[max(0,rank-5):rank+width+5]
@@ -143,6 +152,9 @@ def review_text(packet, sources=None):
                           if "keep" not in item and "before" in item and "after" in item)
     mech_grouped = {k: [] for k, cnt in mech_counts.items() if cnt >= 2}
     rows, rendered_keeps, shown = [], [], set()
+    if "candidate_sha" in packet:
+        packet = packet.copy()
+        rows.append("candidate_sha: " + packet.pop("candidate_sha"))
     estimated = {}
     if re.fullmatch(r"[0-9a-f]{64}", str(packet.get("baseline",""))):
         rows.append("Delta baseline = prior candidate SHA. Net report and mark use original text. "
@@ -229,7 +241,7 @@ def review_text(packet, sources=None):
                 row["after"].append(hit["after"])
         def common_word(hit):
             return len(hit["lines"])>50 and bool(re.fullmatch(
-                r"[A-Za-zÀ-ÖØ-öø-ÿĀ-žƠơƯưẠ-ỹ]+",unicodedata.normalize("NFC",hit["before"])))
+                r"[A-Za-zÀ-ÖØ-öø-ÿĀ-žƠơƯưẠ-ỹ]+",unicodedata.normalize("NFC",hit["before"]).strip(" \t.,!?;:…“”‘’«»()[]\"\'")))
         for hit in sorted(grouped.values(),key=common_word):
             targets=hit["after"]
             after = targets[0] if len(targets)==1 else targets
@@ -704,7 +716,8 @@ def _reason_index(rows, doc):
                 keys = [_report_key(note)]
             for key in keys:
                 require(key in rows and key not in reasons, "Unknown or repeated report key")
-                reasons[key] = (note["group"].strip(),note["reason"].strip())
+                require(type(note.get("heavy",False)) is bool, "heavy must be true or false")
+                reasons[key] = (note["group"].strip(),note["reason"].strip(),note.get("heavy",False))
     return reasons
 
 
@@ -765,60 +778,99 @@ def _display_pair(before, after):
     return render(left,1),render(right,3)
 
 
-def diff_report(items, scope, reasons=None):
+def _keep_index(items, notes):
+    require(isinstance(notes, list), "keep_notes must be a list")
+    anchors = {(x["chapter_id"], x["line"]) for x in items if "keep" in x}
+    reasons = {}
+    for note in notes:
+        require(isinstance(note, dict) and isinstance(note.get("reason"), str) and note["reason"].strip(),
+                "Supply a KEEP reason")
+        key = note.get("chapter_id"), note.get("line")
+        require(all(type(n) is int for n in key) and key in anchors and key not in reasons,
+                f"Unknown, moved or repeated KEEP {key}")
+        reasons[key] = note["reason"].strip()
+    return reasons
+
+
+def diff_report(items, scope, reasons=None, *, keeps=None, labels=None, vi=False):
     from collections import Counter, defaultdict
-    reasons = reasons or {}
+    reasons, keeps = reasons or {}, keeps or {}
+    require(labels is None or (isinstance(labels, dict) and all(isinstance(s,str) and s.strip()
+            for s in labels.values())), "Expected text labels")
+    def label(key, vn, en):
+        return (labels or {}).get(key, vn if vi else en)
     groups, counts, kept = defaultdict(list), Counter(), []
+    heavy = 0
     for item in items:
         n = item["chapter_id"]
         if "keep" in item:
-            kept.append(f"- KEEP C{n} · "+_markdown(item["keep"].rstrip("\r\n")))
+            why = keeps.get((n, item["line"]))
+            kept.append(f"- KEEP C{n} · " + _markdown(item["keep"].rstrip("\r\n")) +
+                        f" (L{item['line']})" + (" · " + _markdown(why) if why else ""))
             continue
-        counts[n]+=1
-        label = reasons.get(_report_key(item))
-        groups[item["before"],item["after"],label].append(n)
+        counts[n] += 1
+        note = reasons.get(_report_key(item))
+        if note and len(note) > 2 and note[2]:
+            heavy += 1
+        groups[item["before"],item["after"],note].append((n,item["before_line"],item["after_line"]))
     unchanged = ", ".join(f"C{n}" for n in sorted(set(scope)-counts.keys())) or "—"
-    total=sum(counts.values())
-    short=total+len(kept)<=25 and all(len(s.replace("\r","").replace("\n",""))<120 for a,b,_ in groups for s in (a,b))
-    lines=["# W4 · Review",f"Net edits · {total} · Chapters · {len(counts)}", "Unchanged chapters · "+unchanged,""]
+    total = sum(counts.values())
+    short = total+len(kept)<=25 and all(len(s.replace("\r","").replace("\n","")) < 120
+                                        for a,b,_ in groups for s in (a,b))
+    chapter = label("chapter","Chương","Chapter")
+    headline = (f"Khối sửa ròng · {total} · Số chương sửa · {len(counts)}" if vi else
+                f"Net edits · {total} · Chapters · {len(counts)}")
+    lines = ["# "+label("title","Bản soát","Review"), "", headline,
+             label("reply","Anh có thể nói “đồng ý” hoặc ghi chương và chỗ muốn đổi.",
+                   "Approve or name the chapter and the change you want.")]
+    if heavy:
+        lines.append("⚠️ " + label("heavy","Nặng","Major") + f" · {heavy}")
     if not short:
-        lines.extend(f"- {_markdown(label)} · {count}" for label,count in
-                     Counter(reasons[key][0] for key in reasons).items())
-        lines+=["","## Decisions and KEEP"]
-    lines+=kept or (["—"] if not short else [])
-    details=defaultdict(list)
+        lines.extend(f"- {_markdown(name)} · {count}" for name,count in
+                     Counter(v[0] for v in reasons.values()).items())
+        lines += ["", "## "+label("decisions","Quyết định và KEEP","Decisions and KEEP")]
+    lines += kept
+    lines += ["", label("unchanged","Chương không đổi","Unchanged chapters")+" · "+unchanged, ""]
     if not total:
         return "\n".join(lines)+"\n"
+    before, after = label("before","Trước","Before"), label("after","Sau","After")
     if short:
-        lines+=["","| Chapter | Before | After | Reason |","|---|---|---|---|"]
-    for (a,b,label),chapters in groups.items():
+        why = label("reason","Lý do","Reason")
+        lines += [f"| {chapter} | {before} | {after} | {why} |","|---|---|---|---|"]
+    details = defaultdict(list)
+    for (a,b,note),coords in groups.items():
         old,new = _display_pair(a,b)
-        reason = _markdown(" · ".join(label)) if label else "—"
-        grouped = label and len(chapters)>=2
-        for n in chapters[:1] if grouped else chapters:
-            ref=", ".join(f"C{k}" for k in sorted(set(chapters)))+f" × {len(chapters)}" if grouped else f"C{n}"
+        reason = _markdown(" · ".join(note[:2])) if note else "—"
+        if note and len(note)>2 and note[2]:
+            reason = "**⚠️ "+label("heavy","Nặng","Major")+"** · "+reason
+        for batch in [coords] if note else ([xyz] for xyz in coords):
+            n = batch[0][0]
+            ref = ", ".join(f"C{c} L{i}→{j}" for c,i,j in batch)
+            if len(batch)>1:
+                ref += f" × {len(batch)}"
             if short:
                 lines.append(f"| {ref} | {old} | {new} | {reason} |")
             else:
-                details[n].append(f"- {ref} · {reason}\n  - Before · {old}\n  - After · {new}")
-                if grouped:
-                    for k in sorted(set(chapters)-{n}):
-                        details[k].append(f"- [Shared edit · C{n}](#chapter-{n})")
+                details[n].append(f"- {ref} · {reason}\n  - {before} · {old}\n  - {after} · {new}")
+                for k in sorted({c for c,_,_ in batch}-{n}):
+                    details[k].append(f"- [C{k} → C{n}](#{chapter.lower()}-{n})")
     if not short:
-        lines+=["","## Contents",*(f"- [C{n} · {counts[n]}](#chapter-{n})" for n in sorted(counts)),
-                "","## Details"]
+        lines += ["","## "+label("contents","Mục lục","Contents"),
+                  *(f"- [C{n} · {counts[n]}](#{chapter.lower()}-{n})" for n in sorted(counts)),
+                  "","## "+label("details","Chi tiết","Details")]
         for n in sorted(counts):
-            lines+=["",f"### Chapter {n}",*details[n]]
+            lines += ["",f"### {chapter} {n}",*details[n]]
     return "\n".join(lines)+"\n"
 
 
-def _render_report(workspace,args,nd,bd,items,scope,basis,digest,paths):
+def _render_report(workspace,args,nd,bd,items,scope,basis,digest,paths,vi):
     rows={_report_key(x):x for x in items if "after" in x}
     require(len(rows)==sum("after" in x for x in items),"Ambiguous report coordinates")
     result=dict(basis_sha=basis["sha"],candidate_sha=digest,changes=len(rows))
     require(bool(args.report_notes)==bool(args.out_dir),"Supply both --report-notes and --out-dir")
     if not args.report_notes:
-        return dict(result,keys=[{k:row[k] for k in (*_REPORT_FIELDS,"before","after")} for row in rows.values()])
+        return dict(result, keys=[{k:row[k] for k in (*_REPORT_FIELDS,"before","after")} for row in rows.values()],
+                    keep_keys=[dict(chapter_id=x["chapter_id"],line=x["line"]) for x in items if "keep" in x])
     stage=cm.assert_no_junction_escape(bd/"staging",bd)
     note=cm.check_input_path(args.report_notes,workspace,novel_id=nd.name,allowed_root=stage)
     require(note.is_relative_to(stage),"Notes must be in this batch staging area")
@@ -835,7 +887,8 @@ def _render_report(workspace,args,nd,bd,items,scope,basis,digest,paths):
             "Wrong report baseline or draft")
     reasons=_reason_index(rows,doc)
     missing=[dict(zip(_REPORT_FIELDS,key)) for key in rows if key not in reasons]
-    data=diff_report(items,scope,reasons).encode()
+    keeps = _keep_index(items, doc.get("keep_notes", []))
+    data = diff_report(items, scope, reasons, keeps=keeps, labels=doc.get("labels"), vi=vi).encode()
     require(all(cm.sha256_file(p)==sha for p,sha in paths),"Review files changed during render")
     report=out/"w4_diff_report.md"
     out.mkdir(parents=True)
@@ -855,6 +908,7 @@ def process(workspace, args, nd, bd):
         return cm.assert_no_junction_escape(bd / name, nd)
 
     profile = cm.load_novel_profile(workspace, nd)
+    vi = profile.get("target_language", "").lower().split("-")[0] == "vi"
     bp = path("BATCH_STATE.json")
     state_sha = cm.sha256_file(bp) if bp.exists() else None
     state = cm.read_json_file(bp) if state_sha else {}
@@ -909,7 +963,7 @@ def process(workspace, args, nd, bd):
             prior = _reconstruct(original,info,mark["sha"],profile)
             items.extend(_carry_keeps(prior,after,mark.get("keep",[])).values())
         return _render_report(workspace,args,nd,bd,items,scope,basis,digest,
-            [(meta,meta_sha),(draft,digest),(base,basis["sha"]),(src,basis["source_sha"])])
+            [(meta,meta_sha),(draft,digest),(base,basis["sha"]),(src,basis["source_sha"])], vi)
     if args.subcommand == "build-review-pkg":
         from core.workflow.helpers.batch import resolve_guide_paths
         guide_warnings = []
@@ -967,6 +1021,7 @@ def process(workspace, args, nd, bd):
             packet["remaining_in_batch"] = remaining
         if raw.exists():
             packet["raw0"] = str(raw)
+        packet["candidate_sha"] = digest
         text = json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False) if debug else ""
         data = text.encode()
         out.mkdir(parents=True)
@@ -974,7 +1029,7 @@ def process(workspace, args, nd, bd):
             cm.atomic_write_bytes(out / "independent.json", data, expected_before=None)
         files, groups = _write_review(out, packet, sources)
         report = out / "w4_diff_report.md"
-        cm.atomic_write_bytes(report,diff_report(final_items,scope).encode(),expected_before=None)
+        cm.atomic_write_bytes(report,diff_report(final_items,scope,vi=vi).encode(),expected_before=None)
         if not debug and not getattr(args,"chapters",None):
             info["review_mark"] = dict(sha=digest,hunks=[{k:v for k,v in x.items() if k!="checks"} for x in final_items if "after" in x],
                 keep=[dict(chapter_id=x["chapter_id"],line=x["line"],text=x["keep"].rstrip("\r\n")) for x in final_items if "keep" in x])
@@ -1019,7 +1074,7 @@ def process(workspace, args, nd, bd):
         prior = _reconstruct(original, info, mark.get("sha"), profile)
         kept = _carry_keeps(prior, after, mark.get("keep", []))
         report = path(f"staging/accepted_{uuid4().hex}/w4_diff_report.md")
-        targets.append((report, diff_report(items + list(kept.values()), scope).encode()))
+        targets.append((report, diff_report(items + list(kept.values()), scope, vi=vi).encode()))
     targets.extend([(draft, None), (meta, None)])
     cm.commit_files(nd, bd/"history", operation="accept-w4", batch_id=bd.name,
         targets=targets, expected_before={bp:state_sha, meta:meta_sha, cur:basis["sha"] if base==cur else None, base:basis["sha"],

@@ -62,3 +62,4 @@ Modern game/system novels weave **distinct text channels** inside the same chapt
 - [ ] System UI, forum/chat banter, internal thoughts, and main narration visually and tonally distinct.
 - [ ] Locked skill/item/class/IP names consistent (`0` drift); intentional nicknames and parodies preserved.
 - [ ] Dual-meaning ruby (`ja`), `'...'` thoughts (`ko`), and attested slang/nickname/literal polysemy verified in context per `W2` (no blind global locks, no invented extra senses).
+- [ ] Separate system panels, letters and nested channels before reformatting.

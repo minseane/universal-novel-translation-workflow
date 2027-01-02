@@ -378,6 +378,11 @@ class _FakeHakoServer:
 
         if path == "/action/book/destroy":
             bid = kwargs["form"]["book_id"]
+            if self.delete_stays_pending:
+                return self._manage_redirect(url)
+            for child in self.chapter_order.get(bid, []):
+                self.chapters.pop(child, None)
+                self.notes.pop(child, None)
             self.books.pop(bid, None)
             self.book_order = [x for x in self.book_order if x != bid]
             self.chapter_order.pop(bid, None)
@@ -485,6 +490,130 @@ class _HakoDeltaTestBase(unittest.TestCase):
             result = hako_pub.execute(self.ws, args, session, events)
         return result, events
 
+
+
+class TestStudio(_HakoDeltaTestBase):
+    def test_local_bridge_and_key_without_browser(self):
+        self.write_json(self.ws/"core"/"WORKSPACE.json",{})
+        def cli(*args):
+            return hako_pub._dispatch(["--workspace",str(self.ws),"--json",*args])[-2]
+        with mock.patch("sys.stdin",io.StringIO(FAKE_IMGBB_KEY+"\r\n")):
+            reply = cli("admin","set-imgbb-key","--stdin")
+            self.assertNotIn(FAKE_IMGBB_KEY,str(reply))
+        file = self.write_hako_txt([("Chapter 1","ABC"),("Chapter 2","DEF")])
+        books = self.write_json(self.nd/"publish"/"books.json",{"1-2":"3"})
+        result = cli("pack","--novel",self.novel_id,"--series","101","--chapters","1-2",
+                     "--file",str(file),"--books-file",str(books))
+        pack = json.loads(Path(result["output"]).read_text(encoding="utf-8"))
+        self.assertEqual([x["book_id"] for x in pack["chapters"]],["3","3"])
+        self.assertFalse(hako_pub.get_hako_ledger_path(self.nd).exists())
+        chapters = [dict(chapter_id=str(i),title=f"Chapter {num}",url=f"{SITE}/truyen/101-s/c{i}-t")
+                    for i,num in enumerate((1,2,2),start=10)]
+        external = tempfile.TemporaryDirectory()
+        self.addCleanup(external.cleanup)
+        inv = self.write_json(Path(external.name)/"inventory.json",dict(series_id="101",domain=SITE[8:],section="truyen",
+                              books=[dict(book_id="3",chapters=chapters)]))
+        reply = cli("map","--novel",self.novel_id,"--chapters","1-3","--import-inventory",str(inv))
+        self.assertEqual((reply["mapping"],reply["ambiguous"],reply["missing"]),({"1":"10"},[2],[3]))
+        self.assertEqual(list(self.read_ledger()["chapters"]),["1"])
+
+    def test_studio_pack_missing_picture_and_single_resolution(self):
+        self.write_json(self.ws/"core"/"WORKSPACE.json",{})
+        text = self.write_hako_txt([("Chapter 1","ABC"),("Chapter 2","DEF")])
+        def pack(name):
+            pictures = self.write_json(self.nd/"publish"/"pic.json",{
+                str(i): [dict(source=name,after=line,before="")] for i,line in enumerate(("ABC","DEF"),1)})
+            return hako_pub._dispatch(["--workspace",str(self.ws),"--json","pack","--novel",self.novel_id,
+                "--series","101","--chapters","1-2","--file",str(text),"--images",str(pictures)])[-2]
+        for name in ("cover.png","assets/art/cover.png"):
+            with mock.patch.object(hako_pub,"resolve_image",wraps=hako_pub.resolve_image) as resolve:
+                result = pack(name)
+                self.assertEqual(resolve.call_count,1)
+            self.assertIn("cover.png",result["warnings"][0])
+            rows = json.loads(Path(result["output"]).read_text("utf-8"))["chapters"]
+            self.assertEqual([r["images"][0]["source"] for r in rows],["cover.png"]*2)
+        server = _FakeHakoServer()
+        args = ["push","--novel",self.novel_id,"--series",f"{SITE}/truyen/{SERIES_ID}-{SERIES_SLUG}",
+                "--book","101","--chapters","1-2","--file",str(text),"--images",str(self.nd/"publish"/"pic.json")]
+        preview,_ = self.run_cmd(args,server)
+        self.assertIn("cover.png",preview["warnings"][0])
+        with self.assertRaises(hako_pub.HakoPublishError) as missing:
+            self.run_cmd(args+["--apply"],server)
+        self.assertEqual(missing.exception.code,"IMGBB_IMAGE_NOT_FOUND")
+        self.assertEqual(server.post_count,0)
+        (self.nd/"assets"/"cover.png").write_bytes(b"test")
+        self.assertNotIn("warnings",pack("cover.png"))
+        self.assertNotIn("warnings",pack("https://img.test/cover.png"))
+        for invalid in ("assets/../secret.png","bad.exe","http://img.test/art.png","assets/LINK_ANH_IMGBB.txt"):
+            with self.assertRaises(hako_pub.HakoPublishError):
+                pack(invalid)
+
+    def test_image_attributes_and_replacement(self):
+        body = "<p><img SRC='https://img.test/Art.png'></p>"
+        added = body.replace("<p>",'<p id="13">').replace("<img ","<img alt='Art.png' ")
+        same = hako_pub._same_created_html
+        self.assertTrue(same(added,body))
+        self.assertFalse(same(added.replace("alt='Art","alt='art"),body))
+        self.assertFalse(same(body,added))
+        row = dict(content=added,title="Title")
+        job = dict(allow_image_change=True,image="https://img.test/Y",replace_url="https://img.test/Art.png")
+        self.assertEqual(hako_pub._edit(row,{},job)["content"],added.replace("test/Art.png","test/Y"))
+
+    def test_image_alt_gt_comment_and_uppercase_p(self):
+        same = hako_pub._same_created_html
+        self.assertTrue(same('<P id="13">Hi</P>', '<P>Hi</P>'))
+        self.assertTrue(same('<P class="x" id="13">Hi</P>', '<P class="x">Hi</P>'))
+        self.assertFalse(same('<P id="13">Hi</P>', '<P id="99">Hi</P>'))
+        self.assertFalse(same('<P>Hi</P>', '<P id="13">Hi</P>'))
+        self.assertTrue(same('<P id="13">Hi</P>', '<P id="13">Hi</P>'))
+        self.assertFalse(same('<P id="abc">Hi</P>', '<P>Hi</P>'))
+
+        commented = '<!-- <img src="https://img.test/Art.png"> -->'
+        img = '<img alt="a > b" src="https://img.test/Art.png">'
+        body = f'<p>First</p>{commented}<p>{img}</p><p>Second</p>'
+        row = dict(content=body, title="Title")
+
+        # URL replacement finds real img after alt="a > b" and ignores commented img
+        rep = hako_pub._edit(row, {}, dict(allow_image_change=True, image="https://img.test/New.png",
+                                           replace_url="https://img.test/Art.png"))
+        self.assertEqual(rep["content"], f'<p>First</p>{commented}<p><img alt="a > b" src="https://img.test/New.png"></p><p>Second</p>')
+
+        # Image paragraph between First and Second is not treated as fake text; duplicate is detected
+        with self.assertRaises(hako_pub.HakoPublishError) as dup_err:
+            hako_pub._edit(row, {}, dict(allow_image_change=True,
+                                         images=[dict(url="https://img.test/Art.png", after="First", before="Second")]))
+        self.assertEqual(dup_err.exception.code, "HAKO_IMAGE_DUPLICATE")
+
+        # Inserting a distinct image between First and Second succeeds
+        ins = hako_pub._edit(row, {}, dict(allow_image_change=True,
+                                           images=[dict(url="https://img.test/Other.png", after="First", before="Second")]))
+        self.assertIn('<p><img src="https://img.test/Other.png"></p><p>Second</p>', ins["content"])
+
+        # Commented image alone does not block inserting the same URL
+        comment_only = dict(content=f'<p>First</p>{commented}<p>Second</p>', title="Title")
+        ins_c = hako_pub._edit(comment_only, {}, dict(allow_image_change=True,
+                                                      images=[dict(url="https://img.test/Art.png", after="First", before="Second")]))
+        self.assertIn('<p><img src="https://img.test/Art.png"></p><p>Second</p>', ins_c["content"])
+
+        # Image lock preserves img during text edit and catches mutation of src after alt="a > b"
+        kept = hako_pub._edit(row, {}, dict(before="First", after="First!"))
+        self.assertIn(img, kept["content"])
+        mutated = body.replace(img, '<img alt="a > b" src="https://img.test/Hacked.png">')
+        with mock.patch.object(hako_pub, "_apply_literal", return_value=(mutated, 1)):
+            with self.assertRaises(hako_pub.HakoPublishError) as lock_err:
+                hako_pub._edit(row, {}, dict(before="First", after="First!"))
+        self.assertEqual(lock_err.exception.code, "HAKO_IMAGE_LOCK")
+        self.assertEqual([m[0] for m in hako_pub._img_tags(body)], [img])
+
+    def test_get_429_combines_reset_deadlines(self):
+        srv = _FakeHakoServer()
+        srv.get_429_queue = [{"Retry-After":"2","X-RateLimit-Reset":"1011"}]
+        events = []
+        session = hako_pub.Session(srv,self.cfg,events)
+        with mock.patch.object(hako_pub.time,"time",return_value=1000), mock.patch.object(hako_pub.time,"sleep") as sleep:
+            session.get(SITE+"/action/series/"+SERIES_ID+"/manage")
+        self.assertEqual([e["status"] for e in events],[429,200])
+        self.assertAlmostEqual(sleep.call_args.args[0],12,delta=.1)
 
 
 class TestField213(_HakoDeltaTestBase):
@@ -749,7 +878,7 @@ class TestField213(_HakoDeltaTestBase):
             self.assertTrue(self.read_ledger()["pending_admin"])
             recover = ["map","--novel",self.novel_id,"--apply"]
             for wrong in (self.good_body.replace("[note1]",""), self.good_body.replace("amp;amp;","amp;"),
-                          self.good_body.replace("<p>A",'<p id="99">A')):
+                          self.good_body.replace("<p>A",'<p id="renamed">A')):
                 srv.chapters[cid]["content"] = wrong
                 with self.assertRaises(hako_pub.HakoPublishError):
                     self.run_cmd(recover,srv)
@@ -2077,8 +2206,73 @@ class TestOrderAndDuplicates(_HakoDeltaTestBase):
 
         with self.assertRaises(hako_pub.HakoPublishError) as ctx:
             self.run_cmd(["admin", "delete-book", "--novel", self.novel_id, "--series", SERIES_ID,
-                          "--book", "101", "--title", "Tập Một", "--apply"], srv)
-        self.assertEqual(ctx.exception.code, "HAKO_BOOK_NOT_EMPTY")
+                          "--book", "101", "--title", "Wrong", "--apply"], srv)
+        self.assertEqual(ctx.exception.code, "HAKO_WRONG_BOOK")
+
+    def test_book_missing_title_is_reported_before_post(self):
+        srv = _FakeHakoServer(books={"101": "One"})
+        render = srv._render_manage
+        srv._render_manage = lambda: "<h3>Extra</h3>" + render()
+        for op, title, code in [("delete-book", "One", "HAKO_WRONG_BOOK"),
+                                ("rename-book", "Two", "HAKO_BOOK_DRIFT")]:
+            with self.subTest(op=op):
+                with self.assertRaises(hako_pub.HakoPublishError) as error:
+                    self.run_cmd(["admin", op, "--book", "101", "--title", title,
+                                  "--novel", self.novel_id, "--series", SERIES_ID, "--apply"], srv)
+                self.assertEqual(error.exception.code, code)
+        self.assertFalse(any(c["method"] == "POST" for c in srv.calls))
+
+    def test_uppercase_generated_paragraph_id(self):
+        same = hako_pub._same_created_html
+        self.assertTrue(same('<P ID="13">Hi</P>', '<P>Hi</P>'))
+        self.assertFalse(same('<P ID="13">Bye</P>', '<P>Hi</P>'))
+        self.assertFalse(same('<P ID="abc">Hi</P>', '<P>Hi</P>'))
+
+    def test_delete_whole_volume_one_request_and_ledger(self):
+        srv = _FakeHakoServer(books={"101":"One", "102":"Two"})
+        ids = [srv.seed_chapter("101", f"Chapter {i}") for i in range(1,26)]
+        keep = srv.seed_chapter("102","Chapter 26")
+        self.write_ledger({str(i):dict(chapter_id=cid,book_id="102" if cid==keep else "101",
+                                      sync_status="mapped",remote_verified=True)
+                           for i,cid in enumerate(ids+[keep],1)})
+        args = ["admin","delete-book","--book","101","--title","One",
+                "--novel",self.novel_id,"--series",SERIES_ID]
+        preview,_ = self.run_cmd(args,srv)
+        self.assertEqual(preview["chapter_count"],25)
+        self.assertFalse(any(c["method"]=="POST" for c in srv.calls))
+        result,_ = self.run_cmd(args+["--apply"],srv)
+        self.assertEqual(result["state"],"deleted")
+        posts=[c for c in srv.calls if c["method"]=="POST"]
+        self.assertEqual([c["path"] for c in posts],["/action/book/destroy"])
+        self.assertEqual(posts[0]["kwargs"]["form"]["delete_reason"],"N/A")
+        self.assertEqual(list(srv.chapters),[keep])
+        ledger=self.read_ledger()["chapters"]
+        self.assertTrue(all(ledger[str(i)]["sync_status"]=="deleted" and
+                            "remote_verified" not in ledger[str(i)] for i in range(1,26)))
+        self.assertTrue(ledger["26"]["remote_verified"])
+
+    def test_delete_whole_volume_pending_and_recheck(self):
+        srv = _FakeHakoServer(books={"101":"One","102":"Two"})
+        cid = srv.seed_chapter("101","Chapter 1")
+        self.write_ledger({"1":dict(chapter_id=cid,book_id="101",sync_status="mapped")})
+        srv.delete_stays_pending=True
+        args=["--novel",self.novel_id,"--series",SERIES_ID,"--apply"]
+        result,_=self.run_cmd(["admin","delete-book","--book","101","--title","One","--reason","Wrong volume",*args],srv)
+        self.assertEqual(result["state"],"pending_delete")
+        self.assertEqual(self.read_ledger()["chapters"]["1"]["sync_status"],"pending_delete")
+        srv.books.pop("101")
+        srv.book_order.remove("101")
+        srv.chapter_order.pop("101")
+        del srv.chapters[cid]
+        self.run_cmd(["map",*args],srv)
+        self.assertEqual(self.read_ledger()["chapters"]["1"]["sync_status"],"deleted")
+        posts=[c for c in srv.calls if c["method"]=="POST"]
+        self.assertEqual(len(posts),1)
+        self.assertEqual(posts[0]["kwargs"]["form"]["delete_reason"],"Wrong volume")
+        prior=dict(chapters={"1":dict(chapter_id=cid,sync_status="mapped")},
+                   pending_admin=dict(op="delete-book",book="101",prior=["101"],ids=[cid]))
+        hako_pub._recheck_admin(None,SITE,dict(books=[],parents={}),prior)
+        self.assertEqual(prior["chapters"]["1"]["sync_status"],"deleted")
 
 
 class TestBatchLimits20vs21And5MBWireSize(_HakoDeltaTestBase):
@@ -2171,10 +2365,14 @@ class TestRealScopesAndCliSurface(_HakoDeltaTestBase):
         srv = _FakeHakoServer()
         ok_txt = self.write_hako_txt([("Chương 1: Ok", "Body")])
         bad_imgs = self.write_json(self.nd / "publish" / "bad_imgs.json", {"2": []})
-        with self.assertRaises(hako_pub.HakoPublishError) as ctx:
-            self.run_cmd(["push", "--novel", self.novel_id, "--series", f"{SITE}/truyen/{SERIES_ID}-{SERIES_SLUG}", "--book", "101",
-                          "--chapters", "1", "--file", str(ok_txt), "--images", str(bad_imgs)], srv)
-        self.assertEqual(ctx.exception.code, "HAKO_RANGE")
+        args = hako_pub.build_parser().parse_args(["push","--novel",self.novel_id,"--series",SERIES_ID,
+                "--book","101","--chapters","1","--file",str(ok_txt),"--images",str(bad_imgs)])
+        args.site = SITE
+        self.assertEqual(hako_pub._preflight(self.ws,args)[6],{})
+        self.write_json(bad_imgs,{"2":[{"source":"bad"}]})
+        with self.assertRaises(hako_pub.HakoPublishError):
+            hako_pub._preflight(self.ws,args)
+
 
     def test_cli_parser_only_exposes_four_commands_and_doctor_no_network(self):
         parser = hako_pub.build_parser()

@@ -1,6 +1,6 @@
 # Role Brief: `w4-failure-family-hunter`
 
-For disputes or requests, use both sides and exceptions. Before proposing a bulk name or nickname change, check the `glossary-query` results for scene, edition and exceptions.
+Take sole ownership of each assigned family. Report misses and false corrections, including exceptions. Before proposing a bulk name or nickname change, check the `glossary-query` results for scene, edition and exceptions.
 Before judging meaning, voice or address, read the relevant guide and applicable Canon section. Ask Main for missing results. Never run shell commands or open raw Master.
 
 > Receive **only the specific error families** to investigate (never re-read the entire batch). Sweep each family in a single pass from the first chapter in read scope (including unchanged chapters, without waiting for two edits) across source and target phrasings using full scene context (zero blind Replace All).

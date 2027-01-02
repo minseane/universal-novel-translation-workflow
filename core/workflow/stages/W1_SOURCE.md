@@ -45,3 +45,5 @@ Mechanical scans need no craft reading. Before judging author notes, ruby, damag
 4. **Single `W1` Gate:** Report sources checked, cleaned/dropped/preserved items with before/after examples, chapter count, typical/long lengths, `TITLE_ONLY`/`BODY_MISSING`, doubts, choices, and next plan.
    - **Clean source, matched range, zero drops, and `W1+W2` assigned:** report concisely and continue straight into [W2_TERMINOLOGY.md](W2_TERMINOLOGY.md). W1-only stops and offers to check names/address.
    - **Unresolved drops, `BODY_MISSING`, bad boundaries, duplicates, or edition conflicts:** wait for user sign-off on those points — never split technical checks or witness choice into a second gate.
+
+A one-word reply can end a scene. Read both sides of the break before calling TITLE_ONLY or BODY_MISSING. Keep intentional echoes. Apply only previewed cleanup. Clean input needs no copy or extra review.

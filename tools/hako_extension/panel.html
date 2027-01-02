@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Hako Studio</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <header>
+    <img src="icons/icon48.png" width="26" height="26" alt="Hako Studio">
+    <button id="story" disabled aria-expanded="false" aria-controls="identity"><span>Hako Studio</span><i data-icon="down"></i></button>
+    <button id="guideOpen" data-help="top" aria-label="Sổ tay hướng dẫn" title="Sổ tay hướng dẫn" aria-haspopup="dialog"><i data-icon="book"></i></button>
+    <button id="settings" aria-label="Cài đặt" title="Cài đặt" aria-expanded="false" aria-controls="preferences"><i data-icon="gear"></i></button>
+  </header>
+  <div id="identity" hidden></div>
+  <div id="preferences" hidden>
+    <label>Giao diện <select id="theme"><option value="auto">Theo máy</option><option value="light">Sáng</option><option value="dark">Tối</option></select></label>
+    <label>Nhịp gửi <select id="pace"><option value="auto">Tự động</option><option value="2">2 giây</option><option value="4">4 giây</option><option value="8">8 giây</option><option value="custom">Tự nhập</option></select></label>
+    <div id="customPace" hidden>
+      <label>Số giây <input id="seconds" type="text" inputmode="decimal" aria-describedby="paceHint" placeholder="Ví dụ 0,5"></label>
+      <small id="paceHint" role="status" hidden>Nhập số từ 0 trở lên, ví dụ 0,5 hoặc 0.5.</small>
+    </div>
+    <section>
+      <label for="settingsKey">Khóa ImgBB <small id="keyState" class="keyState" role="status"></small></label>
+      <div class="keyRow"><input id="settingsKey" type="password" autocomplete="off" placeholder="Dán khóa">
+        <button id="saveKey" class="secondary">Lưu</button><button id="forgetKey">Xóa</button></div>
+    </section>
+    <section>
+      <div class="line"><span id="version"></span><button id="checkVersion">Kiểm tra bản mới</button></div>
+      <div id="updateInfo" role="status"></div>
+    </section>
+  </div>
+  <nav aria-label="Công việc">
+    <button aria-current="page" aria-controls="publish"><i data-icon="upload"></i>Đăng</button>
+    <button aria-controls="edit"><i data-icon="pen"></i>Quản lý</button>
+    <button aria-controls="backup"><i data-icon="download"></i>Sao lưu</button>
+  </nav>
+  <main>
+    <section id="publish">
+      <div id="intro">
+        <h1>Mở truyện trên Hako</h1>
+        <p>Vào trang quản lý truyện hoặc dán liên kết truyện vào đây.</p>
+        <label>Liên kết truyện<input type="url" placeholder="https://ln.hako.vn/…"></label>
+        <button id="manage" class="secondary">Mở quản lý truyện</button>
+        <button data-help="top">Hướng dẫn sử dụng và câu mẫu</button>
+      </div>
+      <div id="intake" class="padded" hidden>
+        <button id="emptyCreate" hidden>+ Tạo tập mới</button>
+        <div id="drop"><strong>Thả tệp vào đây</strong><small>Thả tệp TXT, dán chữ hoặc dùng gói đăng do AI xuất.</small><button data-help="howPost">Xem cách dùng và câu mẫu</button>
+          <input hidden id="files" type="file" multiple accept=".txt,.json">
+          <button class="secondary" id="browse">Chọn tệp</button>
+        </div>
+        <button id="paste" aria-expanded="false" aria-controls="clipboard">Dán chương</button>
+        <div id="clipboard" hidden>
+          <label>Nội dung<textarea id="draft" rows="7" placeholder="Chương 1: Khởi đầu"></textarea></label>
+          <button class="secondary" id="parse">Đọc chương</button>
+        </div>
+        <button id="cancelLoad" hidden>Giữ tệp hiện tại</button>
+      </div>
+      <div id="workspace" hidden>
+        <div id="source">
+          <i data-icon="file"></i>
+          <div><strong id="filename"></strong><small id="total"></small></div>
+          <button id="change">Đổi tệp</button>
+        </div>
+        <div id="missing" hidden>
+          <strong></strong>
+          <input id="photoLink" type="url" placeholder="Dán liên kết HTTPS" aria-label="Liên kết ảnh chương">
+          <button id="linkImage">Dùng liên kết</button>
+          <details><summary>Tải tệp ảnh lên ImgBB</summary>
+            <input id="localImage" type="file" accept="image/*">
+            <label>Khóa ImgBB <small class="keyState" role="status"></small><input id="localKey" type="password" autocomplete="off" placeholder="Dán khóa"></label>
+            <button class="secondary" id="hostImage">Tải ảnh này</button>
+          </details>
+        </div>
+        <div class="tools">
+          <label class="volume">Tập mặc định<select id="volume"></select></label>
+          <button id="pick" class="secondary" aria-expanded="false" aria-controls="range"><i data-icon="range"></i>Chọn dải</button>
+        </div>
+        <details id="moveGroup" hidden>
+          <summary>Đổi tập cho nhóm đang chọn</summary>
+          <select id="destination" aria-label="Tập mới cho nhóm"></select>
+          <button id="moveVisible" class="secondary"></button>
+        </details>
+        <form id="create" hidden>
+          <label>Tên tập mới<input id="newVolume" required></label>
+          <button>Tạo tập</button><button type="button" id="cancelCreate">Hủy</button>
+        </form>
+        <div id="range" hidden>
+          <form>
+            <label>Từ<input id="from" type="number" min="0" required></label>
+            <label>Đến<input id="to" type="number" min="0" required></label>
+            <button id="add" class="secondary">Chọn</button>
+          </form>
+          <small id="estimate" aria-live="polite"></small>
+          <button id="all">Chọn tất cả chương chưa đăng</button>
+        </div>
+        <div class="bar">
+          <label><i data-icon="filter"></i><select id="filter" aria-label="Lọc chương">
+            <option value="all">Tất cả</option><option value="todo">Chưa đăng</option>
+            <option value="issues">Cần xử lý</option><option value="selected">Đã chọn</option>
+          </select></label>
+          <button id="clear">Bỏ chọn tất cả</button>
+        </div>
+        <div id="rows" aria-label="Danh sách chương" role="group"></div>
+      </div>
+    </section>
+    <section id="edit" class="padded" hidden>
+      <div id="manager">
+        <div class="line"><select id="editVolume" aria-label="Tập"></select><button id="books" class="secondary">Các tập</button></div>
+        <div class="line"><input id="lookup" type="search" placeholder="Tìm số hoặc tên chương" aria-label="Tìm chương"><button id="rangePick">Chọn dải</button></div>
+        <div class="line" id="choices"></div>
+        <div id="chapList"></div>
+      </div>
+      <div id="drawer" hidden></div>
+      <details id="amend"><summary>Nhập tệp chỉnh sửa</summary>
+        <p class="hint">Có bản dịch với AI? Dùng gói sửa để chỉ mở những chương cần đổi. <button data-help="sample2">Lấy câu mẫu nhắn AI</button></p>
+        <input type="file" id="edits" accept=".json">
+        <div id="changes"></div>
+        <button class="secondary" id="saveChanges" hidden></button>
+      </details>
+      <div id="editor" hidden>
+        <button id="back">← Danh sách chương</button>
+        <label>Tiêu đề chương<input id="editTitle" type="text"></label>
+        <div class="pair">
+          <button id="image" class="secondary" aria-expanded="false" aria-controls="insert"><i data-icon="image"></i>Chèn ảnh</button>
+          <button id="find" class="secondary" aria-expanded="false" aria-controls="replace">Tìm và thay</button>
+        </div>
+        <div id="insert" hidden>
+          <label>Vị trí ảnh<select id="gap"></select></label>
+          <div id="context"><p id="above"></p><img id="preview" alt="Ảnh mới" hidden><small id="slot">Vị trí chèn ảnh</small><p id="below"></p></div>
+          <label>Liên kết ảnh HTTPS<input id="address" type="url" placeholder="https://…"></label>
+          <details id="imgbb"><summary>Hoặc tải ảnh lên ImgBB</summary>
+            <label id="keyBox">Khóa ImgBB <small class="keyState" role="status"></small><input type="password" id="key" autocomplete="off" placeholder="Dán khóa"></label>
+            <input type="file" id="picture" accept="image/*">
+            <button id="upload">Tải ảnh lên ImgBB</button>
+          </details>
+          <button class="secondary" id="dropImage" hidden>Gỡ ảnh khỏi bản sửa</button>
+          <button id="applyImage" disabled>Chèn vào bản sửa</button>
+        </div>
+        <div id="replace" hidden>
+          <label>Tìm<input id="query" type="text"></label>
+          <label>Thay bằng<input id="replacement" type="text"></label>
+          <div class="pair"><small id="hits" aria-live="polite"></small><button id="markAll">Chọn tất cả</button></div>
+          <div id="examples"></div>
+          <button class="secondary" id="applyText" disabled>Thay trong bản sửa</button>
+        </div>
+        <div class="line"><strong>Nội dung</strong><button id="noteList">Chú thích</button></div>
+        <small>Bấm chữ để sửa hoặc gắn chú thích. Bấm ảnh để đổi hoặc gỡ.</small><div id="inline" hidden></div>
+        <div id="body"></div>
+        <button id="remove" aria-expanded="false" aria-controls="deletion">Xóa chương</button>
+        <div id="deletion" hidden>
+          <p id="deleteQuestion"></p><small id="oneNotice"></small><label>Lý do xóa<input id="oneReason" maxlength="250" value="N/A"></label><div class="pair"><button id="cancelDelete">Giữ lại</button><button id="destroy">Xóa chương này</button></div>
+        </div>
+      </div>
+    </section>
+    <section id="backup" class="padded" hidden>
+      <h1>Chọn tập sao lưu</h1>
+      <p>Các chương được xếp theo tập trong một tệp TXT, giữ cả chú thích.</p>
+      <label><input type="checkbox" id="every">Tất cả các tập</label>
+      <div id="volumes"></div>
+      <button id="toc"><i data-icon="file"></i>Xuất mục lục cho AI</button>
+      <p class="hint">Dùng TXT riêng thì không cần. Sau khi đăng, chuyển hoặc xóa chương, bạn có thể gửi mục lục mới cho AI. <button data-help="sample3">Xem câu mẫu</button></p>
+    </section>
+  </main>
+  <footer hidden>
+    <div id="notice" role="status" hidden></div><a id="download" hidden>Tải lại tệp</a>
+    <div id="selection" hidden></div><div id="progress" role="status" hidden><span></span><button id="resume">Kiểm tra lại</button><button id="retry" hidden></button><button id="abandon" hidden>Đóng việc dở</button></div>
+    <div id="summary">
+      <div class="pair"><button id="selected" title="Xem chương đã chọn"></button><small id="intervals"></small><button id="hiddenCount" hidden></button></div>
+      <button id="waiting" hidden><i data-icon="warning"></i><span></span><strong>Xem</strong><i data-icon="next"></i></button>
+      <small id="destinations"></small>
+    </div>
+    <button id="primary"></button>
+  </footer>
+  <dialog id="guide" aria-labelledby="guideTitle">
+    <div class="guideTop"><h1 id="guideTitle">Hướng dẫn sử dụng</h1><button id="guideClose" autofocus>Đóng</button></div>
+    <div id="guideBody">
+      <h2>Ba tab dùng để làm gì?</h2>
+      <table aria-label="Công việc theo tab"><tbody>
+        <tr><th scope="row">Đăng</th><td>Thả tệp TXT, dán chữ hoặc mở gói đăng do AI chuẩn bị. Chọn tập và các chương muốn đăng.</td></tr>
+        <tr><th scope="row">Quản lý</th><td>Sửa chữ, ảnh và chú thích. Tìm và thay trong nhiều chương, chuyển chương, sắp xếp, xóa chương hoặc cả tập.</td></tr>
+        <tr><th scope="row">Sao lưu</th><td>Tải các tập về một tệp TXT có chú thích và liên kết ảnh. Bạn cũng có thể lấy mục lục để gửi cho AI.</td></tr>
+      </tbody></table>
+      <h2>Hướng dẫn từng bước</h2>
+      <details id="howPost"><summary>Đăng từ tệp TXT hoặc dán chữ</summary>
+        <ol>
+          <li>Đăng nhập Hako, mở truyện của bạn và bấm biểu tượng Hako Studio. Nếu cần, dán liên kết truyện rồi bấm <b>Mở quản lý truyện</b>.</li>
+          <li>Ở <b>Đăng</b>, thả một hay nhiều tệp TXT, bấm <b>Chọn tệp</b> hoặc chọn <b>Dán chương</b> rồi <b>Đọc chương</b>.</li>
+          <li>Đặt mỗi tiêu đề trên một dòng riêng. Ví dụ <b>Chương 1: Khởi đầu</b>. Viết nội dung từ dòng kế tiếp. Bạn cũng có thể thêm ba dấu sao và một dấu cách trước mỗi tiêu đề.</li>
+          <li>Chọn <b>Tập mặc định</b> hoặc <b>+ Tạo tập mới</b>. Bấm <b>Chọn dải</b> để thêm chương. Bỏ tích những chương muốn để dành. Lọc danh sách vẫn giữ các chương đã tích.</li>
+          <li>Kiểm tra số chương rồi bấm <b>Đăng</b> ở cuối bảng. Khi đã bắt đầu gửi, bạn có thể đóng bảng bên phải nhưng hãy giữ tab quản lý mở.</li>
+          <li>Nếu mất mạng, mở lại đúng trang quản lý rồi bấm <b>Kiểm tra lại</b> trước khi đăng tiếp. Chỉ chọn lại tệp gốc khi được nhắc.</li>
+        </ol>
+        <button data-help="sample1">Xem câu mẫu nhờ AI đóng gói</button>
+      </details>
+      <details><summary>Xóa, chuyển và sắp xếp</summary>
+        <p><b>Xóa một chương.</b> Trong Quản lý, mở tên chương rồi bấm <b>Xóa chương</b> ở cuối bài.</p>
+        <p><b>Xóa nhiều chương.</b> Tích từng chương, dùng <b>Chọn dải</b> hoặc <b>Chọn cả tập</b>. Lọc tên để bỏ tích chương muốn giữ. Bấm <b>Xóa</b>, xem cả số chương đang ẩn, sửa lý do nếu cần rồi xác nhận một lần.</p>
+        <p><b>Xóa cả tập.</b> Vào <b>Các tập</b>, bấm <b>Xóa</b> ở tập đó rồi chọn <b>Xóa cả tập</b>. Hako Studio gửi một yêu cầu cho cả tập. Nếu dùng <b>Chọn cả tập</b> trong danh sách chương rồi xóa, mỗi chương được gửi riêng và tập vẫn còn.</p>
+        <p><b>Chuyển chương.</b> Tích các chương, bấm <b>Chuyển tập</b> rồi chọn hoặc tạo tập đích. Trong khung xóa tập cũng có lựa chọn chuyển toàn bộ chương rồi xóa tập.</p>
+        <p><b>Sắp xếp.</b> Mở riêng một tập và bấm <b>Sắp xếp</b> hoặc vào <b>Các tập</b> rồi chọn <b>Sắp xếp tập</b>. Kéo thả, dùng mũi tên hoặc nhập vị trí. Với chương, bạn có thể chọn <b>Theo số chương</b>. Bấm <b>Lưu thứ tự</b>.</p>
+      </details>
+      <details><summary>Sửa chữ, ảnh và chú thích</summary>
+        <p>Trong <b>Quản lý</b>, mở chương cần sửa. Khi sửa xong, bấm <b>Lưu thay đổi</b> ở cuối bảng.</p>
+        <p><b>Sửa chữ.</b> Bấm vào phần chữ cần sửa, gõ lại rồi bấm <b>Áp dụng chữ</b>. Các liên kết, ảnh và phần in nghiêng xung quanh vẫn được giữ.</p>
+        <p><b>Chèn ảnh.</b> Bấm <b>Chèn ảnh</b>, chọn khoảng giữa hai đoạn, dán liên kết ảnh bắt đầu bằng https:// và xem trước rồi bấm <b>Chèn vào bản sửa</b>.</p>
+        <p><b>Ảnh trên máy.</b> Bạn có thể dùng ImgBB miễn phí.</p>
+        <ol><li>Đăng nhập <a href="https://imgbb.com/" target="_blank" rel="noopener">ImgBB</a>. Mở <a href="https://api.imgbb.com/" target="_blank" rel="noopener">trang lấy khóa</a>, bấm <b>Get API key</b> và sao chép khóa.</li>
+        <li>Mở <b>Hoặc tải ảnh lên ImgBB</b>. Dán khóa nếu chưa lưu. Chọn ảnh rồi bấm <b>Tải ảnh lên ImgBB</b>.</li></ol>
+        <p><b>Thay hoặc gỡ ảnh.</b> Bấm ảnh trong bài để thay hoặc chọn <b>Gỡ ảnh khỏi bản sửa</b>. Nếu gỡ nhầm, bấm <b>Hoàn tác</b> ngay.</p>
+        <p><b>Chú thích.</b> Bấm vào đoạn chữ, đặt con trỏ ở chỗ cần gắn, chọn chú thích có sẵn hoặc viết mới rồi bấm <b>Gắn chú thích</b>. Bấm thẻ như <b>CT 1</b> để sửa mọi chỗ dùng chung, gỡ riêng tại đây hoặc xóa hẳn.</p>
+      </details>
+      <details><summary>Tìm và thay trong nhiều chương</summary>
+        <ol><li>Trong <b>Quản lý</b>, chọn một tập hoặc <b>Tất cả các tập</b>. Tích chương cần sửa và bấm <b>Tìm và thay</b>.</li>
+        <li>Nhập chữ cũ và chữ mới. Tích <b>Cả tiêu đề</b> nếu cần. Bấm <b>Xem trước</b> rồi bỏ tích chỗ muốn giữ. Những chỗ đã khớp chữ mới được bỏ tích sẵn.</li>
+        <li>Bấm <b>Lưu các thay đổi đã chọn</b>. Nếu cụm từ bị tách bởi phần in đậm hoặc in nghiêng, mở riêng chương để sửa tại đoạn.</li></ol>
+        <p>Với vài trăm chương, xem trước có thể lâu vì phải mở từng chương. Nếu AI đã có bản dịch trên máy, hãy nhờ AI chuẩn bị gói sửa để chỉ mở những chương cần đổi.</p>
+        <button data-help="sample2">Lấy câu mẫu nhờ AI sửa</button>
+      </details>
+      <details><summary>Sao lưu truyện về máy</summary>
+        <p>Ở <b>Sao lưu</b>, tích từng tập hoặc <b>Tất cả các tập</b> rồi bấm nút tải bên dưới. Tệp TXT xếp chương theo tập. Bạn có thể thả lại tệp vào <b>Đăng</b>.</p>
+        <p>Ảnh được lưu bằng liên kết. Chú thích chưa gắn nằm riêng dưới chương. Nếu bảng báo chú thích đã lưu dạng chữ, hãy gắn lại trước khi đăng.</p>
+      </details>
+      <h2>Câu mẫu nhắn AI</h2>
+      <p>Thay [Tên truyện], số chương và chữ cần đổi trước khi gửi.</p>
+      <table id="samples" aria-label="Câu mẫu và cách dùng"><tbody>
+        <tr id="sample1"><td><h3>1. Đóng gói chương đăng</h3><p>Đóng gói chương 1 đến 50 của truyện [Tên truyện] để mình đăng bằng Hako Studio.</p><button class="copy">Sao chép</button><small role="status"></small><p>Vào <b>Đăng</b> và thả gói đăng vào bảng. Nếu thiếu ảnh, chọn ảnh từ máy hoặc dán liên kết.</p></td></tr>
+        <tr id="sample2"><td><h3>2. Sửa nhiều chương</h3><p>Xuất gói sửa cho Hako Studio để đổi "chữ cũ" thành "chữ mới" ở truyện [Tên truyện] (chương 1 đến 500).</p><button class="copy">Sao chép</button><small role="status"></small><p>Vào <b>Quản lý</b>, mở <b>Nhập tệp chỉnh sửa</b>, chọn tệp, xem trước rồi bấm <b>Lưu</b>.</p></td></tr>
+        <tr id="sample3"><td><h3>3. Đồng bộ mục lục</h3><p>Đồng bộ mục lục Hako Studio cho truyện [Tên truyện] từ tệp mình vừa gửi.</p><button class="copy">Sao chép</button><small role="status"></small><p>Vào <b>Sao lưu</b>, bấm <b>Xuất mục lục cho AI</b> rồi gửi tệp kèm câu này.</p></td></tr>
+      </tbody></table>
+      <h3>Có cần xuất mục lục cho AI không?</h3>
+      <p>Dùng TXT riêng thì không cần. Nếu làm cùng AI, hãy gửi mục lục mới sau khi đăng, chuyển tập, đổi tên hoặc xóa chương. AI có thể đối chiếu để tránh đăng trùng và tìm đúng chương cần sửa. Mục lục chỉ có danh sách, không có nội dung chương.</p>
+      <h3>Cập nhật Hako Studio</h3>
+      <p>Vào <b>Cài đặt</b>, bấm <b>Kiểm tra bản mới</b>.</p>
+      <div id="updateSteps">
+        <p>Chrome đọc tiện ích từ thư mục trên máy. Cập nhật đúng thư mục để giữ khóa ImgBB và cài đặt.</p>
+        <p><b>Dùng thư mục tools/hako_extension.</b> Nâng cấp bộ dịch rồi làm bước cuối bên dưới.</p>
+        <p data-standalone><b>Tải riêng hoặc vẫn thấy bản cũ.</b> Tải gói mới, giải nén vào <b>đúng thư mục cũ</b> và chọn <b>Thay thế</b>. Đừng xóa thư mục cũ hoặc tạo thêm thư mục con bên trong.</p>
+        <p><b>Bước cuối.</b> Gõ <b>chrome://extensions</b> vào thanh địa chỉ Chrome, nhấn Enter. Bấm <b>Tải lại (↻)</b> ở Hako Studio rồi tải lại tab quản lý Hako một lần.</p>
+      </div>
+      <div class="guideWarn"><h2>Lưu ý quan trọng</h2>
+      <p>Với chương đã đăng hơn một ngày, Hako sẽ gửi yêu cầu xóa đến Ban Quản Trị và yêu cầu có thể hiện công khai. Tránh xóa lẻ quá nhiều chương vì mỗi chương có thể tạo một yêu cầu riêng. Muốn xóa hết tập, vào <b>Các tập</b>, chọn <b>Xóa</b> rồi <b>Xóa cả tập</b>.</p>
+      <p>Giữ tab quản lý mở khi đang gửi. Khi xem trước tìm và thay, giữ cả bảng Hako Studio mở đến lúc lưu.</p>
+      <p><b>Đóng việc dở</b> chỉ bỏ theo dõi trên máy. Các yêu cầu đã gửi vẫn còn trên Hako.</p>
+      <p>Bấm <b>Lưu</b> trong <b>Cài đặt</b> để gửi riêng khóa cho ImgBB kiểm tra. Nếu bạn dán khóa khi tải ảnh, Chrome chỉ nhớ khóa mới sau khi tải thành công. Bạn có thể đổi hoặc xóa khóa trong <b>Cài đặt</b>.</p>
+      <p>Trong <b>Cài đặt</b>, để <b>Nhịp gửi</b> ở <b>Tự động</b> cho tiện ích điều chỉnh theo Hako, hoặc chọn số giây giữa hai lần gửi. Chrome nhớ lựa chọn của bạn.</p>
+      <p>Khi nhập tệp chỉnh sửa, mở <b>Bỏ qua</b> để xem những chương cần kiểm tra riêng. Bạn vẫn có thể lưu các chương đã khớp.</p></div>
+    </div>
+  </dialog>
+</body>
+</html>

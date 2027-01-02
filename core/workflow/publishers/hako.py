@@ -153,7 +153,7 @@ def save_hako_ledger(novel_dir: Path, ledger: dict[str, Any]) -> str:
     lp = cm.assert_no_junction_escape(get_hako_ledger_path(novel_dir), novel_dir)
     lp.parent.mkdir(parents=True, exist_ok=True)
     ledger["updated_at"] = cm.utc_now_iso()
-    return (cm.atomic_write_json(lp, ledger, allowed_root=novel_dir), cm.sha256_file(lp))[1]
+    return cm.atomic_write_json(lp, ledger, allowed_root=novel_dir)
 
 def _require(
     ok: Any,
@@ -244,6 +244,8 @@ def _checked_response(response):
         _require(not target.path.rstrip("/").endswith("/login"),"HAKO_AUTH")
     if response.status == 200 and re.search(r"""<form\b[^>]*action=["'][^"']*/login""", response.text(), re.I):
         _require(False,"HAKO_AUTH")
+    if response.status == 200 and re.search(r"<title[^>]*>\s*(?:Just a moment|Attention Required)|/cdn-cgi/challenge-platform/",response.text(),re.I):
+        _require(False,"HAKO_CHALLENGE","Complete the browser check before continuing.")
     if response.status != 429:
         return response
     from datetime import timedelta
@@ -296,23 +298,52 @@ def _admin_editor(request, site, cid):
     _require(len(by_id) == len(notes) and all(re.fullmatch("[1-9][0-9]*", x) for x in by_id), "HAKO_NOTES")
     return {"row": row, "notes": by_id}, form.one("_token")
 
+_EDITOR_TAG = re.compile(r"""(<!--.*?-->|<(?:[^<>"']|"[^"]*"|'[^']*')*>)""",re.S)
+_IMG_OPEN = re.compile(r"<img(?=[\s/>])",re.I)
+_SRC = re.compile(r"""\ssrc\s*=\s*(['"])(.*?)\1""",re.I)
+_ALT = re.compile(r"""\salt\s*=\s*(['"])(.*?)\1""",re.I)
+
+
+def _img_tags(body):
+    return [m for m in _EDITOR_TAG.finditer(body) if _IMG_OPEN.match(m[0])]
+
+
+def _author_attrs(body):
+    # Only tolerate additions where the input had no corresponding attribute.
+    return [i for i,tag in enumerate(_EDITOR_TAG.findall(body))
+            if (tag.lower().startswith("<p ") and re.search(r"\sid\s*=",tag,re.I)) or
+               (tag.lower().startswith("<img ") and _ALT.search(tag))]
+
+
+def _editor_html(value,protected):
+    parts = _EDITOR_TAG.split(value)
+    for i in range(0,len(parts),2):
+        parts[i] = re.sub(r"&(?:apos|quot|#0*3[49]|#[xX]0*2[27]);",
+                          lambda m:html.unescape(m.group()),parts[i])
+    for i in range(1,len(parts),2):
+        if i//2 in protected:
+            continue
+        tag = parts[i]
+        if tag.lower().startswith("<p "):
+            parts[i] = re.sub(r""" id=(["'])[0-9]+\1(?=[ >])""","",tag,count=1,flags=re.I)
+        elif tag.lower().startswith("<img "):
+            src,alt = _SRC.search(tag),_ALT.search(tag)
+            if src and alt and alt[2] and html.unescape(alt[2])==urllib.parse.urlsplit(html.unescape(src[2])).path.split("/")[-1]:
+                parts[i] = tag[:alt.start()]+tag[alt.end():]
+    return "".join(parts)
+
+
 def _same_created_html(actual, expected):
-    """Allow editor paragraph IDs and one layer of text quote entities only."""
-    def normalize(value):
-        # Keep tag spelling, quoted attributes (including >), and comments byte-exact.
-        parts = re.split(r"""(<!--.*?-->|<(?:[^<>"']|"[^"]*"|'[^']*')*>)""", value, flags=re.S)
-        for i in range(0, len(parts), 2):
-            parts[i] = re.sub(r"&(?:apos|quot|#0*3[49]|#[xX]0*2[27]);",
-                              lambda match: html.unescape(match.group()), parts[i])
-        return "".join(parts)
-    tags = iter(re.findall(r'<p(?=[ >])[^<>]*>',expected))
-    def restore(match):
-        original = next(tags,"")
-        tag = match.group()
-        if tag == original or re.search(r'\sid=',original):
-            return tag
-        return re.sub(r' id="[0-9]+"(?=[ >])', "", tag, count=1)
-    return normalize(re.sub(r'<p(?=[ >])[^<>]*>',restore,actual)) == normalize(expected)
+    protected = set(_author_attrs(expected))
+    return _editor_html(actual,protected)==_editor_html(expected,protected)
+
+
+def _pending_edit(plan):
+    row = {k:plan["fields"][k] for k in plan["before"]["row"]}
+    protected = _author_attrs(row["content"])
+    row["content"] = _editor_html(row["content"],set(protected))
+    return dict(expected=_fingerprint(row),author_attrs=protected)
+
 
 @contextmanager
 def _profile_lock(profile,args):
@@ -614,6 +645,8 @@ def resolve_image(
     """Resolve a direct HTTPS URL, single-img HTML snippet, or novel-relative assets/ image."""
     raw = source.strip() if isinstance(source,str) else ""
     _require(raw and "\x00" not in raw,"IMGBB_INVALID_SOURCE","Missing image source.")
+    if raw.lower().startswith("assets\\"):
+        raw = raw.replace("\\","/")
     if raw.lower().startswith("assets/") and raw.lower().endswith(".txt"):
         _,_,link_bytes,_ = _imgbb_resolve_local_asset(Path(novel_dir),raw)
         raw = link_bytes.decode("utf-8-sig").strip()
@@ -880,7 +913,13 @@ class Session:
                                         limits=headers))
             if response.status == 429 and method=="get" and not attempt:
                 delay = _retry_seconds(headers.get("retry-after",""))
-                if delay is not None and delay <= 120:
+                reset = headers.get("x-ratelimit-reset","")
+                if reset.isdigit() and len(reset) <= 11:
+                    wait = math.ceil(int(reset)-time.time())
+                    if wait >= 0:
+                        delay = max(delay or 0,wait)
+                if delay is not None and 0 <= delay < 120:
+                    delay += 1
                     self.next_at = time.monotonic()+delay
                     continue
             low,high = self.cfg["delay_min_sec"],self.cfg["delay_max_sec"]
@@ -926,11 +965,130 @@ def input_rows(ws, nd, args):
         _require([_number(r["title"]) for r in rows]==nums,"HAKO_FILE_RANGE")
     else:
         rows = _load_chapters_from_reader(ws,args.novel,args.batch,args.chapters,edition_id=args.edition)
+        from core.workflow.helpers import export
+        policy = cm.load_novel_profile(ws,nd).get("author_note_policy")
         for row in rows:
             row["title"] = re.sub(r"^\*{3}[ \t]+", "", row["title"].removeprefix("\ufeff"), count=1)
             row["text"] = "\n".join(row["text"].splitlines()[1:]).strip("\n")
+            kept,removed,_ = export.process_author_notes(row["title"]+"\n"+row["text"],policy,chapter_num=row["chapter_num"])
+            kept = kept.partition("\n")[2].strip("\n")
+            if removed:
+                row["original_text"],row["text"] = row["text"],kept
     _require([r["chapter_num"] for r in rows]==nums and all(r["text"].strip() for r in rows),"HAKO_RANGE")
     return rows
+
+
+def _prepare_body(row,images):
+    _require(not cm.find_editorial_placeholders(row["title"]+"\n"+row["text"]), "EDITORIAL_PLACEHOLDER")
+    _require(not re.search(r"\[+note",row["title"],re.I),"HAKO_TITLE")
+    try:
+        row["text"] = inline_notes.normalize_multiline_inline_notes(row["text"])
+    except inline_notes.InlineNoteError as exc:
+        raise HakoPublishError(cm.EXIT_USAGE,exc.code,"Check inline notes.") from None
+    if "original_text" in row:
+        for item in images:
+            try:
+                for key in ("original_text","text"):
+                    _anchor([x for x in row[key].splitlines() if x.strip()],item["after"],item["before"])
+            except HakoPublishError:
+                raise HakoPublishError(cm.EXIT_CONFLICT,"HAKO_IMAGE_ANCHOR","Check the image after author note removal.",
+                                       dict(chapter=row["chapter_num"],image=item["source"])) from None
+
+
+def _preview_picture(ws,nd,ledger,source,missing):
+    try:
+        return resolve_image(ws,nd,ledger,source,apply=False)
+    except HakoPublishError as exc:
+        if (missing is None or exc.code!="IMGBB_IMAGE_NOT_FOUND"
+                or Path(source).suffix.lower() not in _IMGBB_ALLOWED_EXTS
+                or _imgbb_is_link_or_reparse(nd/"assets")):
+            raise
+        missing.append(Path(source.replace("\\","/")).name)
+        return IMGBB_PREVIEW_URL_PREFIX
+
+
+def _pack(ws,args):
+    args.site = validate_hako_base_url(args.site or DEFAULT_HAKO_SITE)
+    nd,ledger,sid,_,_,books,images,_ = _preflight(ws,args)
+    rows = input_rows(ws,nd,args)
+    resolved, missing = {}, []
+    removed = []
+    for row in rows:
+        num = str(row["chapter_num"])
+        items = images.get(num,[])
+        _prepare_body(row,items)
+        if row.pop("original_text",None) is not None:
+            removed.append(row["chapter_num"])
+        row["book_id"] = books.get(num,args.book)
+        row["images"] = []
+        for item in items:
+            source = item["source"]
+            if source not in resolved:
+                resolved[source] = _preview_picture(ws,nd,ledger,source,missing)
+            url = resolved[source]
+            if url.startswith(IMGBB_PREVIEW_URL_PREFIX):
+                url = Path(source.replace("\\","/")).name
+            row["images"].append(dict(source=url,after=item["after"],before=item["before"]))
+        if not items:
+            row["text"] = cm.format_hako_body(cm.trim_orphan_scene(row["text"]))
+        _split_notes(_render(row["text"],items,resolved.__getitem__))
+    out = Path(args.out).absolute() if args.out else nd/"publish"/"hako_job.json"
+    out = cm.assert_no_junction_escape(out,nd)
+    _require(out.suffix.lower()==".json" and out!=get_hako_ledger_path(nd) and
+             (not out.exists() or out.name=="hako_job.json"),"HAKO_SCOPE")
+    cm.atomic_write_json(out,dict(series_id=sid,chapters=rows,ps_removed=removed))
+    result = dict(output=str(out),chapters=len(rows),ps_removed=removed)
+    if missing:
+        result["warnings"] = ["Choose missing images in Hako Studio: "+", ".join(missing)]
+    return result
+
+
+def _import_inventory(ws,args):
+    nd = cm.get_novel_dir(ws,args.novel)
+    path = cm.check_input_path(args.import_inventory,ws,novel_id=args.novel,allow_external=True)
+    doc = strict_json_loads(path.read_text(encoding="utf-8-sig"))
+    _require(isinstance(doc,dict) and isinstance(doc.get("books"),list) and not args.release_missing,"HAKO_INVENTORY")
+    site = validate_hako_base_url("https://"+str(doc.get("domain")))
+    sid,section = str(doc.get("series_id")),doc.get("section")
+    _require(section in ("truyen","ai-dich","sang-tac") and re.fullmatch("[1-9][0-9]*",sid),"HAKO_INVENTORY")
+    if args.series:
+        target,kind = series_ref(args.series)
+        _require(target==sid and kind in (None,section),"HAKO_LEDGER_SCOPE")
+    ledger = load_hako_ledger(nd,novel_id=args.novel,base_url=site)
+    _require(ledger.get("novel_id")==args.novel and (not ledger.get("series_id") or
+             (str(ledger["series_id"])==sid and ledger.get("section") in (None,section))),"HAKO_LEDGER_SCOPE")
+    labels,parents,urls,books = {},{},{},set()
+    for book in doc["books"]:
+        _require(isinstance(book,dict) and isinstance(book.get("chapters"),list),"HAKO_INVENTORY")
+        bid = str(book.get("book_id"))
+        _require(re.fullmatch("[1-9][0-9]*",bid) and bid not in books,"HAKO_INVENTORY")
+        books.add(bid)
+        for ch in book["chapters"]:
+            _require(isinstance(ch,dict) and isinstance(ch.get("title"),str),"HAKO_INVENTORY")
+            cid = str(ch.get("chapter_id"))
+            _require(re.fullmatch("[1-9][0-9]*",cid) and cid not in parents,"HAKO_INVENTORY")
+            link = str(ch.get("url",""))
+            _require(re.fullmatch(re.escape(site)+f"/{section}/{sid}(?:-[^/]*)?/c{cid}(?:-[^/]*)?/?",link),"HAKO_INVENTORY")
+            labels[cid],parents[cid],urls[cid] = ch["title"],bid,link
+    target = book_ref(args.book) if args.book else None
+    _require(not target or target in books,"HAKO_WRONG_BOOK")
+    state = dict(labels=labels,parents=parents,urls=urls)
+    found = {_number(t) for cid,t in labels.items() if not target or parents[cid]==target} - {None}
+    wanted = selected(args.chapters) if args.chapters else sorted(found)
+    matched,ambiguous,missing = {},[],[]
+    for num in wanted:
+        if num not in found:
+            missing.append(num)
+            continue
+        try:
+            matched.update(_map(ledger,state,[num],target))
+        except HakoPublishError:
+            ambiguous.append(num)
+    if matched:
+        ledger.update(series_id=sid,section=section)
+        save_hako_ledger(nd,ledger)
+    return dict(mapping=matched,ambiguous=ambiguous,missing=missing,
+                unnumbered=[cid for cid,t in labels.items() if _number(t) is None])
 
 
 def _anchor(lines,left,right):
@@ -1203,21 +1361,24 @@ def _edit_with_count(row, notes, job):
             occurrence=job.get("occurrence"), drop_paragraph=job.get("drop_paragraph",False), edge=job.get("edge"),
             if_present=bool(job.get("if_present")), samples=job.get("samples"),
         )
-    if job.get("images"):
+    images = job.get("images")
+    if job.get("image") and not job.get("replace_url"):
+        images = [dict(url=job["image"],after=job.get("left"),before=job.get("right"))]
+    if images:
         _require(job.get("allow_image_change"),"HAKO_IMAGE_LOCK")
-        ps = list(re.finditer(r"<p\b[^>]*>(.*?)</p>",body,re.S|re.I))
-        ps = [p for p in ps if html.unescape(re.sub("<[^>]+>","",p[1])).strip()]
-        lines = [html.unescape(re.sub("<[^>]+>","",p[1])) for p in ps]
+        ps = list(re.finditer(r"""<p\b(?:[^<>"']|"[^"]*"|'[^']*')*>(.*?)</p>""",body,re.S|re.I))
+        ps = [p for p in ps if html.unescape(_EDITOR_TAG.sub("",p[1])).strip()]
+        lines = [html.unescape(_EDITOR_TAG.sub("",p[1])) for p in ps]
         insertions = []
-        for item in job["images"]:
+        for item in images:
             i = _anchor(lines,item["after"],item["before"])
             a = ps[i-1].end() if i else 0
             b = ps[i].start() if i<len(ps) else len(body)
             url = item["url"]
-            present = re.findall(r"""<img\b[^>]*?\bsrc=["']([^"']+)["']""",body[a:b],re.I)
-            _require(url not in map(html.unescape,present) and (b,url) not in insertions,"HAKO_IMAGE_DUPLICATE")
+            present = [m[2] for tag in _img_tags(body[a:b]) if (m:=_SRC.search(tag[0]))]
+            _require(url not in map(html.unescape,present) and (b if i<len(ps) else a,url) not in insertions,"HAKO_IMAGE_DUPLICATE")
             _require(not insertions or b>=insertions[-1][0],"HAKO_IMAGE_ORDER")
-            insertions.append((b,url))
+            insertions.append((b if i<len(ps) else a,url))
         # Remember only the new paragraph offsets, never the text or URLs.
         chunks, start, added = [], 0, 0
         job["image_offsets"] = []
@@ -1229,23 +1390,16 @@ def _edit_with_count(row, notes, job):
         body = "".join(chunks)+body[start:]
     elif job.get("image"):
         _require(job.get("allow_image_change"),"HAKO_IMAGE_LOCK")
-        tag = '<img src="'+html.escape(job["image"],quote=True)+'">'
-        if job.get("replace_url"):
-            href = html.escape(job["replace_url"],quote=True)
-            tags = list(re.finditer(r'<img\b[^>]*?\bsrc="'+re.escape(href)+r'"[^>]*>',body,re.I))
-            _require(len(tags)==1,"HAKO_IMAGE_ANCHOR")
-            i,j = tags[0].span()
-            body = body[:i]+tags[0][0].replace('src="'+href+'"','src="'+html.escape(job["image"],quote=True)+'"')+body[j:]
-        else:
-            ps = list(re.finditer(r"<p\b[^>]*>(.*?)</p>",body,re.S|re.I))
-            ps = [m for m in ps if not re.fullmatch(r"\s*<img\b[^>]*>\s*",m[1],re.I)
-                  and html.unescape(re.sub("<[^>]+>","",m[1])).strip()]
-            i = _anchor([html.unescape(re.sub("<[^>]+>","",m[1])) for m in ps],job.get("left"),job.get("right"))
-            pos = ps[i].start() if i < len(ps) else ps[-1].end()
-            body = body[:pos]+"<p>"+tag+"</p>"+body[pos:]
+        spans = []
+        for tag in _img_tags(body):
+            match = _SRC.search(tag[0])
+            if match and html.unescape(match[2])==job["replace_url"]:
+                spans.append((tag.start()+match.start(2),tag.start()+match.end(2)))
+        _require(len(spans)==1,"HAKO_IMAGE_ANCHOR")
+        i,j = spans[0]
+        body = body[:i]+html.escape(job["image"],quote=True)+body[j:]
     else:
-        image = re.compile(r"<img\b[^>]*>",re.I)
-        _require(image.findall(old)==image.findall(body),"HAKO_IMAGE_LOCK")
+        _require([t[0] for t in _img_tags(old)]==[t[0] for t in _img_tags(body)],"HAKO_IMAGE_LOCK")
     note = re.compile(r"\[note(\d+)\]",re.I)
     _require(note.findall(old)==note.findall(body),"HAKO_NOTE_DRIFT")
     if job.get("attach") or job.get("detach"):
@@ -1380,7 +1534,7 @@ def _admin_form(request, job, state, page, cid):
     elif op == "delete-book" or op == "delete":
         kind, target = ("book", book) if op == "delete-book" else ("chapter", cid)
         if kind == "book":
-            _require(not chapters[book] and _nfc(job.get("title")) == _nfc(state["titles"][book]), "HAKO_BOOK_NOT_EMPTY")
+            _require(job.get("title") and _nfc(job["title"]) == _nfc(state["titles"].get(book)), "HAKO_WRONG_BOOK")
         else:
             _require(cid in chapters[book], "HAKO_WRONG_BOOK")
             if "expected_order" in job:
@@ -1394,7 +1548,7 @@ def _admin_form(request, job, state, page, cid):
         _require(response.status == 200 and response.url == site + path, "HAKO_DELETE_FORM")
         modal = response.text()
         _require(re.search(r"""name=["']delete_reason["']""", modal), "HAKO_DELETE_FORM")
-        fields = {kind + "_id": target, "delete_reason": job.get("reason") or "N/a"}
+        fields = {kind + "_id": target, "delete_reason": (job.get("reason") or "").strip() or "N/A"}
         _require(len(fields["delete_reason"]) <= 250, "HAKO_DELETE_REASON")
     elif op == "move":
         dest, ids = job["destination"], job["ids"]
@@ -1440,7 +1594,7 @@ def _admin_form(request, job, state, page, cid):
             if key in fields:
                 _require(form.one(key) == fields[key], "HAKO_WRONG_ID")
         if op == "rename-book":
-            _require(_nfc(form.one("title")) == _nfc(state["titles"][book]), "HAKO_BOOK_DRIFT")
+            _require(_nfc(form.one("title")) == _nfc(state["titles"].get(book)), "HAKO_BOOK_DRIFT")
             _require(len(form.fields.get("download",[])) == 1, "HAKO_BOOK_DRIFT")
             fields["download"] = form.fields["download"][0]
         if op.startswith("order-"):
@@ -1638,7 +1792,11 @@ def _recheck_admin(request,site,state,ledger):
         current,_ = _admin_editor(request,site,cid)
         if op=="edit":
             row = current["row"]
-            if pending.get("image_offsets"):
+            if "author_attrs" in pending:
+                if "notes_sha" in pending:
+                    _require(_fingerprint(current["notes"])==pending["notes_sha"],"HAKO_PENDING")
+                row = dict(row,content=_editor_html(row["content"],set(pending["author_attrs"])))
+            elif pending.get("image_offsets"):
                 _require(_fingerprint(current["notes"])==pending.get("notes_sha"),"HAKO_PENDING")
                 # Accept numeric IDs assigned by the editor only at new image paragraphs.
                 body = row["content"]
@@ -1660,6 +1818,8 @@ def _recheck_admin(request,site,state,ledger):
         order = state["books"] if op=="order-books" else state["chapters"].get(book)
         _require(order and _fingerprint(order)==pending.get("expected"),"HAKO_PENDING")
     elif op=="delete-book":
+        ids = set(pending.get("ids", []))
+        _require(ids.isdisjoint(state["parents"]), "HAKO_PENDING")
         _require(book not in state["books"] and (state["books"] or pending.get("prior")==[book]),"HAKO_PENDING")
     elif op=="create-book":
         pending["book_id"] = _new_book(state,pending)
@@ -1668,7 +1828,7 @@ def _recheck_admin(request,site,state,ledger):
     for e in ledger["chapters"].values():
         if str(e.get("chapter_id")) in ids:
             _invalidate(e)
-            e["sync_status"]="deleted" if op=="delete" else "mapped"
+            e["sync_status"]="deleted" if op in ("delete","delete-book") else "mapped"
             if op=="move":
                 e["book_id"]=pending["destination"]
             if op=="edit":
@@ -1682,7 +1842,7 @@ def _read_map(value, path, code):
         doc = strict_json_loads(Path(path).read_text(encoding="utf-8-sig") if path else value)
     except (OSError,ValueError,TypeError):
         raise HakoPublishError(cm.EXIT_USAGE,code,"Invalid JSON mapping.") from None
-    _require(isinstance(doc,dict) and all(re.fullmatch("[1-9][0-9]*",x) for x in doc),code)
+    _require(isinstance(doc,dict) and all(re.fullmatch("[1-9][0-9]*(?:-[1-9][0-9]*)?" if code=="HAKO_BOOKS" else "[1-9][0-9]*",x) for x in doc),code)
     return doc
 
 
@@ -1693,8 +1853,8 @@ def _books(value, path, chapters):
     allowed = set(map(str,chapters))
     if path is not None or value.lstrip().startswith("{"):
         doc = _read_map(value,path,"HAKO_BOOKS")
-        _require(doc and doc.keys()<=allowed and all(re.fullmatch("[1-9][0-9]*",str(x)) for x in doc.values()),"HAKO_BOOKS")
-        return {k:str(v) for k,v in doc.items()}
+        _require(doc and all(re.fullmatch("[1-9][0-9]*",str(x)) for x in doc.values()),"HAKO_BOOKS")
+        value = ",".join(f"{k}={v}" for k,v in doc.items())
     result = {}
     for item in value.split(","):
         m = re.fullmatch(r"([1-9]\d{0,17})(?:-([1-9]\d{0,17}))?=([1-9]\d*)",item.strip())
@@ -1712,10 +1872,12 @@ def _preflight(ws,args):
     nd = cm.get_novel_dir(ws,args.novel)
     site = args.site
     ledger = load_hako_ledger(nd,novel_id=args.novel,base_url=site)
-    sid,section = series_ref(args.series or str(ledger.get("series_id") or ""))
+    ref = args.series or str(ledger.get("series_id") or "")
+    sid,section = series_ref(ref) if ref or args.subcommand!="pack" else ("",None)
     _require(ledger.get("novel_id")==args.novel and not ledger.get("series_id") or
-             (ledger.get("novel_id")==args.novel and str(ledger["series_id"])==sid
-              and ledger["base_url"]==site),"HAKO_LEDGER_SCOPE")
+             (ledger.get("novel_id")==args.novel and str(ledger["series_id"])==sid),"HAKO_LEDGER_SCOPE")
+    if ledger.get("series_id") and ledger["base_url"]!=site and args.subcommand!="pack":
+        _require(urllib.parse.urlsplit(args.series or "").netloc.lower()==urllib.parse.urlsplit(site).netloc.lower(),"HAKO_LEDGER_SCOPE")
     saved = ledger.get("section") if ledger.get("series_id") else None
     _require(not saved or not section or saved==section,"HAKO_SECTION_DRIFT")
     section = section or saved
@@ -1740,9 +1902,9 @@ def _preflight(ws,args):
         _require(action=="map" and not (chapters or args.book or args.category),"HAKO_RANGE")
         selected(args.release_missing)
         _require(ledger.get("pending_push"),"HAKO_PENDING")
-    if action=="push":
+    if action in ("push","pack"):
         books = _books(args.books,map_path(args.books_file),chapters)
-        _require(re.fullmatch("[1-9][0-9]*",args.book) if args.book is not None else len(books)==len(chapters),
+        _require(re.fullmatch("[1-9][0-9]*",args.book) if args.book is not None else action=="pack" or len(books)==len(chapters),
                  "HAKO_BOOKS")
         if args.file is not None:
             _require(not args.batch and args.file.strip(),"HAKO_RANGE")
@@ -1756,8 +1918,14 @@ def _preflight(ws,args):
                      all(isinstance(item.get(key),str) for key in ("source","after","before"))
                      and item["source"].strip() and (item["before"].strip() or item["after"].strip())
                      for item in items),"HAKO_IMAGE_ANCHOR")
-        if action=="push":
-            _require(illustrations.keys()<=set(map(str,chapters)),"HAKO_RANGE")
+        if action in ("push","pack"):
+            illustrations = {str(k):illustrations[str(k)] for k in chapters if str(k) in illustrations}
+            for items in illustrations.values():
+                for item in items:
+                    raw = item["source"].strip()
+                    if re.fullmatch(r'[^\\/:<>*?"|\x00-\x1f]+',raw) and Path(raw).suffix.lower() in _IMGBB_ALLOWED_EXTS:
+                        raw = "assets/"+raw
+                    item["source"] = raw
         else:
             _require(args.allow_image_change and args.id and not any(getattr(args,k,None) is not None
                      for k in ("edits_file","image","replace_url","before","after","left","right","title","note_id","attach","detach"))
@@ -1946,8 +2114,9 @@ def execute(ws,args,request,events,prepared=None):
         _require(load_hako_ledger(nd,novel_id=args.novel,base_url=site)==ledger,"HAKO_LEDGER_DRIFT")
     if action=="pull":
         return _pull(request,nd,sid,section,args)
+    mirror = bool(ledger.get("series_id") and ledger["base_url"]!=site)
     if batch_items is not None:
-        can_cache = bool(ledger.get("series_id") and ledger.get("section") and not ledger.get("pending_push") and not ledger.get("pending_admin"))
+        can_cache = bool(not mirror and ledger.get("series_id") and ledger.get("section") and not ledger.get("pending_push") and not ledger.get("pending_admin"))
         parents_map: dict[str, str] = {}
         chapters_map: dict[str, list[str]] = {}
         if can_cache:
@@ -1968,7 +2137,7 @@ def execute(ws,args,request,events,prepared=None):
             state, page = _list(request, site, sid, section, False)
     else:
         cached = [e for e in ledger["chapters"].values() if args.id and str(e.get("chapter_id"))==args.id]
-        if (action=="edit" and len(cached)==1 and cached[0].get("book_id") and ledger.get("series_id")
+        if (not mirror and action=="edit" and len(cached)==1 and cached[0].get("book_id") and ledger.get("series_id")
                 and ledger.get("section") and not ledger.get("pending_push")):
             target = str(cached[0]["book_id"])
             _require(not section or section==ledger["section"],"HAKO_SECTION_DRIFT")
@@ -1981,10 +2150,15 @@ def execute(ws,args,request,events,prepared=None):
     section = state["section"] or section
     if state.get("books")==[]:
         _require(not (ledger.get("pending_push") or args.release_missing or
-                      any(e.get("sync_status")=="pending_delete" for e in ledger["chapters"].values())) and
+                      (action!="map" and any(e.get("sync_status")=="pending_delete" for e in ledger["chapters"].values()))) and
                  (not ledger.get("pending_admin") or ledger["pending_admin"]["op"]=="delete-book"), "HAKO_PENDING")
     _require(section or action=="map" or (action=="admin" and args.op in
              ("create-book","rename-book","delete-book","order-books")),"HAKO_SECTION_UNKNOWN")
+    if mirror:
+        _require(section and state.get("section")==section and all(
+            state["parents"].get(str(e["chapter_id"]))==str(e["book_id"])
+            for e in ledger["chapters"].values() if e.get("chapter_id") and e.get("book_id")
+            and e.get("sync_status") not in ("deleted","pending_delete")), "HAKO_LEDGER_SCOPE")
     ledger.update(series_id=sid,base_url=site,section=section)
     if args.category:
         _require(not ledger.get("category") or args.category==ledger["category"],"HAKO_CATEGORY")
@@ -2040,20 +2214,16 @@ def execute(ws,args,request,events,prepared=None):
     base = dict(site=site,series=sid,book=book)
     if action=="push":
         original = input_rows(ws,nd,args)
+        missing = []
         resume = []
         rows = [dict(row) for row in original]
         keys = {str(r["chapter_num"]) for r in rows}
         _require(set(illustrations)<=keys and set(books)<=keys,"HAKO_RANGE")
         for row in rows:
             n = str(row["chapter_num"])
-            _require(not cm.find_editorial_placeholders(row["title"]+"\n"+row["text"]), "EDITORIAL_PLACEHOLDER")
             row["book"] = books.get(n,book)
             _require(row["book"] in state["chapters"],"HAKO_WRONG_BOOK")
-            _require(not re.search(r"\[+note",row["title"],re.I),"HAKO_TITLE")
-            try:
-                row["text"] = inline_notes.normalize_multiline_inline_notes(row["text"])
-            except inline_notes.InlineNoteError as exc:
-                raise HakoPublishError(cm.EXIT_USAGE,exc.code,"Check inline notes.") from None
+            _prepare_body(row,illustrations.get(n,[]))
             old = ledger["chapters"].get(n)
             if old and old.get("pending_notes"):
                 _require(old["book_id"]==row["book"] and state["parents"].get(old["chapter_id"])==row["book"]
@@ -2066,7 +2236,7 @@ def execute(ws,args,request,events,prepared=None):
             if not row["images"]:
                 row["text"] = cm.format_hako_body(cm.trim_orphan_scene(row["text"]))
             def preview(src):
-                url = resolve_image(ws,nd,ledger,src,apply=False)
+                url = _preview_picture(ws,nd,ledger,src,None if write else missing)
                 if write and url.startswith(IMGBB_PREVIEW_URL_PREFIX):
                     imgbb_key(ws)
                 return url
@@ -2144,10 +2314,18 @@ def execute(ws,args,request,events,prepared=None):
                 except HakoPublishError as exc:
                     exc.details = dict(exc.details or {},unsent_chapters=unsent)
                     raise
+            elif op=="create" and row["images"]:
+                entry = ledger["chapters"][str(row["chapter_num"])]
+                created,_ = _admin_editor(request,site,entry["chapter_id"])
+                _require(created["row"]["title"]==row["title"] and
+                         _same_created_html(created["row"]["content"],body),"HAKO_EDITOR_DRIFT")
             if unsent:
                 _check_new_chapters((row for _,later in chunks[ix+1:] for row in later),state)
-        return dict(groups=summary, mapped={str(r["chapter_num"]):ledger["chapters"][str(r["chapter_num"])]["chapter_id"]
+        result = dict(groups=summary, ps_removed=[r["chapter_num"] for r in original if "original_text" in r], mapped={str(r["chapter_num"]):ledger["chapters"][str(r["chapter_num"])]["chapter_id"]
                                            for r in all_rows} if write else {})
+        if missing:
+            result["warnings"] = ["Add missing images before publishing: "+", ".join(missing)]
+        return result
     if batch_items is not None:
         _require(not ledger.get("pending_admin"), "HAKO_PENDING")
         resolved_items = []
@@ -2186,7 +2364,7 @@ def execute(ws,args,request,events,prepared=None):
                     continue
                 ledger["pending_admin"] = dict(
                     op="edit", book=tbook, id=icid,
-                    expected=_fingerprint({k: plan["fields"][k] for k in plan["before"]["row"]}),
+                    **_pending_edit(plan),
                 )
                 save()
                 _submit_admin(request, job, plan, token, upload)
@@ -2235,7 +2413,8 @@ def execute(ws,args,request,events,prepared=None):
     if illustrations:
         job["images"] = [dict(item,url=resolve_image(ws,nd,ledger,item["source"],apply=False))
                          for item in next(iter(illustrations.values()))]
-    entries = [e for e in ledger["chapters"].values() if str(e.get("chapter_id")) in (move_ids or [cid])]
+    targets = set(state["chapters"].get(book, [])) if op=="delete-book" else set(move_ids or [cid])
+    entries = [e for e in ledger["chapters"].values() if str(e.get("chapter_id")) in targets]
     _require(not any(e.get("sync_status") in ("pending","deleted","pending_delete") or e.get("pending") or e.get("pending_notes") for e in entries),
              "HAKO_PENDING")
     if not write and op=="edit":
@@ -2243,6 +2422,8 @@ def execute(ws,args,request,events,prepared=None):
     plan,token,upload = _admin_form(request,job,state,page,cid)
     if plan.get("noop") or not write:
         out = dict(op=op,noop=bool(plan.get("noop")))
+        if op=="delete-book":
+            out.update(book_id=book,chapter_count=len(targets))
         if op == "edit":
             out["replacements"] = int(plan.get("replacements") or 0)
             if not write:
@@ -2259,9 +2440,9 @@ def execute(ws,args,request,events,prepared=None):
     _require(not ledger.get("pending_admin"),"HAKO_PENDING")
     pending = ledger["pending_admin"] = dict(op=op,book=book,id=cid)
     if op=="edit":
-        pending["expected"]=_fingerprint({k:plan["fields"][k] for k in plan["before"]["row"]})
-        if illustrations:
-            pending.update(image_offsets=job["image_offsets"],notes_sha=_fingerprint(plan["before"]["notes"]))
+        pending.update(_pending_edit(plan))
+        if illustrations or args.image:
+            pending.update(notes_sha=_fingerprint(plan["before"]["notes"]))
     elif op.startswith("note-"):
         pending.update(note_id=args.note_id,expected=_fingerprint(args.content),prior=list(plan["before"]["notes"]))
     elif op.startswith("order-"):
@@ -2270,6 +2451,8 @@ def execute(ws,args,request,events,prepared=None):
         pending.update(destination=args.destination,ids=move_ids)
     elif op in ("create-book","delete-book"):
         pending["prior"]=state["books"]
+        if op=="delete-book":
+            pending["ids"]=state["chapters"][book]
         if op=="create-book":
             pending["title"]=args.title
     elif op=="rename-book":
@@ -2279,7 +2462,7 @@ def execute(ws,args,request,events,prepared=None):
     result = dict(op=op,id=cid,state="submitted")
     if op == "edit":
         result["replacements"] = int(plan.get("replacements") or 0)
-    if move_ids or illustrations:
+    if move_ids or illustrations or args.image:
         end = _list(request,site,sid,section,False)[0] if move_ids else state
         _recheck_admin(request,site,end,ledger)
         save()
@@ -2292,7 +2475,12 @@ def execute(ws,args,request,events,prepared=None):
         elif op.startswith("order-"):
             _require((end["books"] if op=="order-books" else end["chapters"][book])==job["order"],"HAKO_ORDER_DRIFT")
         elif op=="delete-book":
-            _require(book not in end["books"],"HAKO_PENDING")
+            result.update(book_id=book,chapter_count=len(targets))
+            if book not in end["books"]:
+                _recheck_admin(request,site,end,ledger)
+                save()
+                return dict(result,state="deleted")
+            result["state"]="pending_delete"
         elif op=="rename-book":
             _require(end["titles"].get(book)==args.title,"HAKO_PENDING")
         else:
@@ -2308,7 +2496,7 @@ def execute(ws,args,request,events,prepared=None):
                  current["notes"].get(nid)==args.content,"HAKO_NOTE_DRIFT")
     for entry in entries:
         _invalidate(entry)
-        if op=="delete" or entry.get("sync_status")!="mapped":
+        if op in ("delete","delete-book") or entry.get("sync_status")!="mapped":
             entry["sync_status"]=result["state"]
         if op=="edit":
             entry["title"]=plan["fields"]["title"]
@@ -2323,7 +2511,7 @@ def build_parser():
     p.add_argument("--workspace",default=".")
     p.add_argument("--json",action="store_true")
     subs = p.add_subparsers(dest="subcommand",required=True)
-    for name in ("map","push","edit","pull","admin"):
+    for name in ("map","push","pack","edit","pull","admin"):
         sub = subs.add_parser(name)
         sub.add_argument("--workspace",default=argparse.SUPPRESS)
         sub.add_argument("--json",action="store_true",default=argparse.SUPPRESS)
@@ -2332,9 +2520,12 @@ def build_parser():
         sub.add_argument("--site")
         sub.add_argument("--category",choices=("convert","translation","original"))
         sub.add_argument("--book")
-        sub.add_argument("--apply",action="store_true")
-        if name in ("push","map","pull"):
-            sub.add_argument("--chapters",required=name=="push")
+        if name=="pack":
+            sub.add_argument("--out",help="JSON destination under the novel directory")
+        else:
+            sub.add_argument("--apply",action="store_true")
+        if name in ("push","pack","map","pull"):
+            sub.add_argument("--chapters",required=name in ("push","pack"))
         if name=="pull":
             sub.add_argument("--all",action="store_true")
             sub.add_argument("--format",choices=("txt","markdown","epub"),default="txt")
@@ -2345,17 +2536,19 @@ def build_parser():
             mode.add_argument("--rebuild",action="store_true",help="Use saved chapters offline")
         if name=="map":
             sub.add_argument("--release-missing",metavar="CHAPTERS")
-        if name=="push":
+            sub.add_argument("--import-inventory",metavar="FILE")
+        if name in ("push","pack"):
             sub.add_argument("--books-file")
             sub.add_argument("--file",help="Hako TXT from the selected novel")
             sub.add_argument("--batch")
             sub.add_argument("--edition")
             sub.add_argument("--images",help="JSON file: chapter to list of source, after, before")
             sub.add_argument("--books",help="JSON mapping or 249=49794,250-252=49795")
-            sub.add_argument("--repost",action="store_true")
+            if name=="push":
+                sub.add_argument("--repost",action="store_true")
         if name in ("edit","admin"):
             sub.add_argument("--id")
-            sub.add_argument("--reason",default="Correction")
+            sub.add_argument("--reason",default="Correction" if name=="edit" else "N/A")
             sub.add_argument("--title")
             sub.add_argument("--note-id")
         if name=="edit":
@@ -2376,7 +2569,8 @@ def build_parser():
             sub.add_argument("--image")
             sub.add_argument("--replace-url")
         if name=="admin":
-            sub.add_argument("op",choices=("doctor","login","delete","create-book","rename-book","delete-book",
+            sub.add_argument("--stdin",action="store_true")
+            sub.add_argument("op",choices=("set-imgbb-key","doctor","login","delete","create-book","rename-book","delete-book",
                 "note-create","note-edit","note-delete","order-books","order-chapters","move"))
             sub.add_argument("--content")
             sub.add_argument("--order")
@@ -2393,6 +2587,13 @@ def _dispatch(argv):
     events = []
     start = time.monotonic()
     try:
+        if getattr(args,"op",None)=="set-imgbb-key":
+            _require(args.stdin,"IMGBB_STDIN_REQUIRED")
+            save_imgbb_key(ws,sys.stdin.read().rstrip("\r\n"))
+            return cm.EXIT_OK, dict(status="OK",op=args.op),args.json
+        if args.subcommand=="pack" or getattr(args,"import_inventory",None):
+            data = _pack(ws,args) if args.subcommand=="pack" else _import_inventory(ws,args)
+            return cm.EXIT_OK, dict(status="OK",**data),args.json
         if getattr(args,"op",None)=="doctor":
             try:
                 cfg = load_hako_config(ws)
@@ -2414,13 +2615,18 @@ def _dispatch(argv):
                 raise HakoPublishError(cm.EXIT_USAGE,"INVALID_HAKO_CONFIG","Check Hako settings.") from None
         else:
             cfg = load_hako_config(ws)
-            args.site = validate_hako_base_url(args.site or cfg["base_url"])
+            host = urllib.parse.urlsplit(args.series or "").netloc
+            if host:
+                series_ref(args.series)
+            args.site = validate_hako_base_url(args.site or ("https://"+host if host else cfg["base_url"]))
+            _require(not host or urllib.parse.urlsplit(args.site).netloc.lower()==host.lower(),"HAKO_LEDGER_SCOPE")
+            options = {"channel":cfg["browser_channel"]} if cfg.get("browser_channel") else {}
             if getattr(args,"op",None)=="login":
                 profile = Path(cfg["browser_profile_dir"])
                 _require(args.site.startswith("https://"),"HAKO_PROFILE")
                 require_playwright_or_fail()
                 with _profile_lock(profile,args), importlib.import_module("playwright.sync_api").sync_playwright() as pw:
-                    ctx = pw.chromium.launch_persistent_context(str(profile),headless=False)
+                    ctx = pw.chromium.launch_persistent_context(str(profile),headless=False,**options)
                     try:
                         tab = ctx.pages[0] if ctx.pages else ctx.new_page()
                         tab.goto(args.site+"/login")
@@ -2438,7 +2644,7 @@ def _dispatch(argv):
             _require(profile.is_dir() and args.site.startswith("https://"),"HAKO_PROFILE")
             require_playwright_or_fail()
             with _profile_lock(profile,args), importlib.import_module("playwright.sync_api").sync_playwright() as pw:
-                ctx = pw.chromium.launch_persistent_context(str(profile),headless=True,service_workers="block")
+                ctx = pw.chromium.launch_persistent_context(str(profile),headless=cfg.get("headless",True),service_workers="block",**options)
                 try:
                     data = execute(ws,args,Session(ctx.request,cfg,events),events,prepared)
                 finally:

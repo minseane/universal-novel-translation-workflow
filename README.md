@@ -1,5 +1,9 @@
 <div align="center">
 
+**Đăng truyện trên Hako bằng Chrome.** Trong thư mục UNTW, mở **tools** rồi chọn **hako_extension** khi [thêm Hako Studio vào Chrome](tools/hako_extension/README.md). Nếu chỉ cần tiện ích, tải riêng [hako_extension_v2.1.12.zip](https://github.com/minseane/universal-novel-translation-workflow/releases) rồi giải nén. Bạn có thể đăng, sửa, chèn ảnh và sao lưu từ tệp TXT mà không cần AI hay hồ sơ truyện.
+
+**Publishing in Vietnamese.** [Hako Studio](tools/hako_extension/README.md) is included in UNTW. You can also [download just the extension](https://github.com/minseane/universal-novel-translation-workflow/releases). Use TXT files on their own, ask your AI to prepare chapters for you to post, or let it publish in the background on your PC. To sync posted chapters, send the AI the chapter list from **Sao lưu**.
+
 <p align="center">
   <img alt="Universal Novel Translation Workflow. AI translation &amp; editing for long-running novels across languages." src="assets/untw-cover-banner.png" width="100%" />
 </p>
@@ -18,7 +22,7 @@
 
 [Why Translators Use UNTW](#-why-translators-use-untw) · [Quick Start](#-quick-start) · [What Makes UNTW Different](#-what-makes-untw-different) · [Model settings](#choosing-a-model-and-managing-long-chats) · [Chat Commands](#-everyday-chat-commands) · [Genres and languages](#-language-and-genre-presets) · [FAQ](#-faq) · [The 6-Stage Workflow](#-the-6-stage-translation-workflow) · [Quick Start PDF (EN)](docs/QUICK_START_EN.pdf) · [PDF (VI)](docs/QUICK_START_VI.pdf) · [Operator Guide](START_HERE.md)
 
-> 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly on GitHub or download and drop into your AI editor chat.
+> 📘 **Quick start** · [English](docs/QUICK_START_EN.pdf) · [Tiếng Việt](docs/QUICK_START_VI.pdf). Read on GitHub or send the PDF to your AI for help getting started.
 
 </div>
 
@@ -40,7 +44,7 @@ Translating 5 chapters with AI is easy. Translating a 500-chapter webnovel or li
 
 ## ⚡ Quick Start
 
-> 📘 **Quick Start Guide (PDF):** [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) · [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) — read directly or drop into your AI editor chat anytime.
+> 📘 **Quick start** · [English](docs/QUICK_START_EN.pdf) · [Tiếng Việt](docs/QUICK_START_VI.pdf). Read on GitHub or send the PDF to your AI for help getting started.
 
 ### Set up on a computer
 
@@ -143,8 +147,8 @@ Enable **Remote Control** in Antigravity **Settings** on the computer. On your p
 - **Illustrations & ImgBB:** Paste direct HTTPS image links if you already have them, no API key needed. The assistant asks for an **ImgBB API key** only when uploading local images that do not have links yet (never for text-only books, direct links, previews, or text-only edits):
   > “1. Sign in to [ImgBB](https://imgbb.com). 2. Open the [API page](https://api.imgbb.com), click **Get API key**, and send the key in this private chat so I can save it and continue posting, or upload the images yourself and send the direct links.”
   Text edits keep existing images and footnotes intact; images are added or changed only when you ask explicitly. Manual ImgBB upload and web editing remain available whenever you prefer.
-- **Manage chapters:** Edit the title, text or completion status, move chapters between volumes, reorder or delete them. Select several chapters within one volume for deletion. Hako handles each separately and may refer older ones to a moderator.
-- **Manage volumes and notes:** Create, rename or reorder volumes, or delete an empty volume. Add, edit, move or remove notes. Prepare publication files in Gemini Tasks and upload them to your reading platform yourself, or switch to a computer and ask your AI agent to post to Hako.
+- **Manage chapters:** Edit the title and text (preserving the chapter's existing completion status), move one or more chapters between volumes, reorder them, or delete one chapter at a time via CLI (to select multiple chapters and delete them one by one, use Hako Studio in Chrome). Older chapters may be referred to a moderator.
+- **Manage volumes and notes:** Create, rename or reorder volumes, or request deletion of a volume and all its chapters in one operation. Add, edit, move or remove notes. Prepare publication files in Gemini Tasks and upload them to your reading platform yourself, or switch to a computer and ask your AI agent to post to Hako.
 
 ---
 

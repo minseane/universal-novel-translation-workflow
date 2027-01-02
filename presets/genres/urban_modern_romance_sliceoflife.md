@@ -54,3 +54,4 @@ In romance and character-driven contemporary fiction, **the exact moment two cha
 - [ ] `0` genre-tag gender/role stereotypes; `Cast Gender Block` matches gendered target languages (`es/pt/fr/de/it/ru/ar/hi`) 100%.
 - [ ] Slang era matches story timeline (`0` *Temporal Effect* anachronisms); setting geography/currency preserved authentically.
 - [ ] Subtext, pauses (`...`), digital chat channels, and embedded drama/poem quotes (`[EXCEPTION]`) kept distinct and un-overexplained.
+- [ ] Preserve comic force, swearing, intimacy and deliberate restraint as the relationship shifts.

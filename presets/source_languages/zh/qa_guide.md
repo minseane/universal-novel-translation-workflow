@@ -6,6 +6,9 @@
 ---
 
 ## 1. Raw Platform Ecosystem & Real-World Scraping Traps
+- 差点 indicates a near miss. Test 差点没 against the actual outcome and speaker's hopes. 两头巨怪 counts two creatures, 双头 describes two heads. 张三等四人 includes the named person in four. 亿点点 exaggerates, 三亿 counts.
+- Test ordinary meaning against intent. Never assume every occurrence is internet slang or a meme. 中二 may tease or parody, 贤者时间 can imply intimacy (distinct from a literal sage), 社死 may exaggerate embarrassment, 闷骚 denotes outwardly reserved yet inwardly bold (distinct from 傲娇, outwardly prickly yet inwardly fond), and 当托 involves a shill. Render 子弹时间 as the slow-motion "bullet time" effect rather than literal bullet-clock time. Check physical action before treating 三板斧 or 降维打击 as figurative, and literal context before reading 碰瓷 as a staged-accident scam or 肥羊 as an easy mark rather than a fat sheep. Check context before reading 出生 (birth) as a jab at 畜生, 豹 (leopard) or 诗人 (poet) as sound play, or 拉矢 and 翔 as toilet humor. 翔 can also mean soaring or be part of a name. Preserve the image in 光阴岁月长河 without stacking synonyms.
+
 
 1. **Platform Fingerprints (`[HARD]` inspect during `NEW` R1 probe):**
    - **Qidian (起点) / Zongheng (纵横) / Faloo (飞卢):** Frequent `二合一` / `大章` (merged 2-in-1 chapters of 4k–12k CJK), VIP anti-theft placeholder chapters (`防盗章` — duplicate/nonsense text meant to be refreshed later!), `求月票 / 求追读 / 感谢盟主打赏` author tails, and chapter-level `本章说` comment artifacts in scraped exports.
@@ -105,7 +108,7 @@
 | 1 | **Polarity Flip on `差点没`** | `他差点没摔下悬崖。` vs `他差点没赶上火车。` | Reverses whether the event happened | Unwanted event (`摔下`): *"almost fell (did not fall)"*; Desired event (`赶上`): *"almost missed (barely caught it)"*. |
 | 2 | **`不是…而是…` Collapse** | `这并非善意，而是试探。` | Renders as *"not only... but also..."* | Keep strict contrast: *"not goodwill, but a test"*. |
 | 3 | **`亿 / W` 10× Error** | `三亿金币` / `5W人` | *"3 billion gold"* / *"5,000 people"* | **`300 million gold`** / **`50,000 people`**. |
-| 4 | **Hedge / Uncertainty Erasure** | `据传 / 或许 / 未必 / 似乎 / 差点` | Turns speculation into narrator fact (documented Danmei-EPV & detective hazard) | Preserve exact epistemic degree (`reportedly`, `perhaps`, `not necessarily`, `seemed`). |
+| 4 | **Hedge / Uncertainty Erasure** | `据传 / 或许 / 未必 / 似乎` | Turns speculation into narrator fact (documented Danmei-EPV & detective hazard) | Preserve exact epistemic degree (`reportedly`, `perhaps`, `not necessarily`, `seemed`). |
 | 5 | **Gender Stereotyping on `他`** | Early chapter with ambiguous/neutral `他` | Assigns `he` to assertive characters, `she` to gentle ones | Consult confirmed cast cues; keep deliberately ambiguous phrasing until canon reveals. |
 | 6 | **Literal Idiom / Meme Calque** | `画蛇添足`, `破防`, `吃独食`, `楼主`, `卧槽`, `草` | Translates `草` as *"grass"*, `楼主` as *"building owner"*, `破防` as *"broke defense"* in chat | Translate pragmatic meaning per scene register (`[EXCEPTION]`: keep combat meaning of `破防` in battle logs, and never blindly decode single-char/homophone censor substitutes like `草` when they appear as literal nouns or inside surnames/place names!). |
 | 7 | **Ordinal Scope Mismatch** | `第一百颗宝石的献祭仪式` | *"The 100th sacrifice ceremony of gems"* | *"The sacrifice ceremony for the 100th gem"*. |

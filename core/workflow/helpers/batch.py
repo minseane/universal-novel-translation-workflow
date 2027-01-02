@@ -200,24 +200,6 @@ def _dump_one_record_per_line_json_bytes(doc):
 
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-def _assert_no_path_alias(target_paths: list[Path], input_paths: list[Path]) -> None:
-    """Fail-closed check that no planned output or stale-cleanup target aliases any input path (resolved path or samefile/hardlink)."""
-    in_resolved: list[tuple[str, Path]] = []
-    for ip in input_paths:
-        in_resolved.append((os.path.normcase(os.fspath(ip.resolve())), ip))
-    for tp in target_paths:
-        tp_key = os.path.normcase(os.fspath(tp.resolve()))
-        for ikey, ip in in_resolved:
-            if tp_key == ikey:
-                raise c.UNTWError(c.EXIT_CONFLICT, "PATH_ALIAS_CONFLICT", f"Output target {tp.name!r} aliases input file {ip.name!r}.")
-            if tp.exists() and ip.exists():
-                try:
-                    if os.path.samefile(tp, ip):
-                        raise c.UNTWError(c.EXIT_CONFLICT, "PATH_ALIAS_CONFLICT", f"Output target {tp.name!r} aliases input file {ip.name!r} (samefile).")
-                except OSError:
-                    pass
-
-
 DEFAULT_FALLBACKS_BY_LANG = {
     "zh": ["utf-8-sig", "utf-8", "gb18030", "big5"],
     "ja": ["utf-8-sig", "utf-8", "cp932", "euc_jp"],
@@ -1516,7 +1498,7 @@ def _paragraph_spacing(lines: list[str]) -> str:
     # Ignore sparse breaks at chapter boundaries when inferring paragraph spacing.
     blanks = sum(1 for line in lines if not line.strip())
     paragraphs = len(lines) - blanks
-    return "single_blank_between_paragraphs" if blanks and 2 * blanks >= max(1, paragraphs - 1) else "zero_blank_lines"
+    return "single_blank_between_paragraphs" if blanks and 2 * blanks >= max(1, paragraphs - 1) else "compact"
 
 
 def cmd_probe_source(args: Any, workspace: Path) -> dict[str, Any]:
@@ -2175,8 +2157,8 @@ def cmd_clean_source(args: Any, workspace: Path) -> dict[str, Any]:
     posted = set() if standalone else {int(r["canonical_chapter"]) for r in c.load_chapter_map(nd)
               if r["edition_id"].casefold() == edition_id.casefold() and c.already_posted(r)}
     skipped = [sp.chapter_num for sp in spans if sp.chapter_num in posted]
-    if skipped:
-        if not getattr(args,"allow_above_posted_only",False):
+    if skipped and (args.apply or getattr(args, "allow_above_posted_only", False)):
+        if not getattr(args, "allow_above_posted_only", False):
             raise c.UNTWError(c.EXIT_CONFLICT,"POSTED_CLEAN_GUARD",f"{edition_id}: {skipped}")
         spans = [sp for sp in spans if sp.chapter_num not in posted]
         if not spans:
@@ -2286,7 +2268,7 @@ def cmd_clean_source(args: Any, workspace: Path) -> dict[str, Any]:
         "source_sha256": source_sha256,
         "plan_sha256": plan_sha256,
         "chapters": len(spans),
-        "skipped_posted_chapters": skipped,
+        "skipped_posted_chapters": skipped if getattr(args, "allow_above_posted_only", False) else [],
         "removed_lines": len(removed_items),
         "removals_to_check": retention_violations,
         "removed_preview": removed_items[:preview_cap],
@@ -2302,14 +2284,14 @@ def cmd_clean_source(args: Any, workspace: Path) -> dict[str, Any]:
         result["watermarks_to_check"] = [r for r in removed_items if r["reason"] == "watermark" and r["chapter"] in flagged]
     if args.apply:
         expected_plan_sha = str(getattr(args, "plan_sha", None) or "").strip().lower()
-        if not expected_plan_sha:
+        if not expected_plan_sha and (not standalone or retention_violations):
             raise c.UNTWError(
                 c.EXIT_GATE_BLOCKED,
                 "CLEAN_APPROVAL_REQUIRED",
                 "clean-source --apply requires --plan-sha <64-hex> returned by --dry-run preview approval.",
                 {"plan_sha256": plan_sha256, "source_sha256": source_sha256, "removed_lines": len(removed_items)},
             )
-        if not vs.HEX64_RE.fullmatch(expected_plan_sha) or expected_plan_sha != plan_sha256:
+        if expected_plan_sha and (not vs.HEX64_RE.fullmatch(expected_plan_sha) or expected_plan_sha != plan_sha256):
             raise c.UNTWError(
                 c.EXIT_GATE_BLOCKED,
                 "CLEAN_PLAN_SHA_MISMATCH",
@@ -2503,6 +2485,8 @@ def cmd_start(workspace, args):
         bd = cm.get_batch_dir(nd, bid, must_exist=False)
         if bd.exists():
             raise cm.UNTWError(cm.EXIT_CONFLICT,"BATCH_DIR_ALREADY_EXISTS",bid)
+        warnings = []
+        guides = resolve_guide_paths(workspace, profile, warnings)
         entry = dict(batch_id=bid, edition_id=edition, chapter_range=dict(start=r["start"],end=r["end"]))
         state = dict(schema_version=3, novel_id=nd.name, **entry, stage="W1", updated_at=cm.utc_now_iso(),
                      active_chapters=list(range(r["start"],r["end"]+1)),
@@ -2512,13 +2496,8 @@ def cmd_start(workspace, args):
              expected_before={bd/"BATCH_STATE.json":None})
         for name in ("history","staging","exports","deliveries"):
             cm.assert_no_junction_escape(bd/name,nd).mkdir(exist_ok=True)
-        return dict(batch_id=bid,edition_id=edition,batch_dir=str(bd),
+        return dict(batch_id=bid,edition_id=edition,batch_dir=str(bd), guide_paths=guides, warnings=warnings,
                     must_read=[str(nd/"NOVEL_PROFILE.json"),str(bd/"BATCH_STATE.json")])
-
-
-def _require_batch_dir_inside_lock(bd):
-    if not bd.is_dir():
-        raise cm.UNTWError(cm.EXIT_IO,"BATCH_NOT_FOUND",str(bd))
 
 
 def cmd_recover(workspace,args):
@@ -3062,7 +3041,7 @@ def cmd_pending_terms(args: Any, workspace: Path) -> dict[str, Any]:
 
     counts: Counter[str] = Counter()
     # Non-CJK proper-noun/term extraction (Latin Title Case with horizontal spaces only, Korean Hangul, Japanese Katakana)
-    for m in re.finditer(r"(?:[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2}|[\uac00-\ud7af]{2,}|[\u30a1-\u30faー]+(?:・[\u30a1-\u30faー]+)*)", non_cjk_masked):
+    for m in re.finditer(r"(?:[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2}|[\uac00-\ud7af]{2,}|[\u30a1-\u30faー]+(?:[・＝=·][\u30a1-\u30faー]+)*)", non_cjk_masked):
         tok = m.group(0)
         if tok not in known:
             counts[tok] += 1
@@ -3120,7 +3099,7 @@ def active_style_lines(text: str):
         yield line
 
 
-def _previous(nd, profile, state, first):
+def _previous(nd, profile, state, first, *, whole_lines=False):
     if first <= 1:
         return ""
     try:
@@ -3129,7 +3108,8 @@ def _previous(nd, profile, state, first):
         if exc.code not in {"READER_MISSING", "CHAPTER_ON_HOLD", "READER_DRAFT"}:
             raise
         return f"No verified previous reader for C{first-1}. Check this seam later."
-    return piece.raw_bytes.decode()[-1600:]
+    text = piece.raw_bytes.decode()
+    return _context_tail(text) if whole_lines else text[-1600:]
 
 
 def _radar_rows(path):
@@ -3264,7 +3244,10 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,l
             meta.append("CEO_LOCK")
         meta = list(dict.fromkeys(v.strip() for v in [*meta,*sense_notes(term)]))
         lead = "only in the intended sense →" if conditional else "→"
-        rows.append(f"- {label} {lead} {term['target']}"+"".join(" · "+x for x in [mode,*meta] if x))
+        if risky is not None and cid and not conditional and not mode:
+            rows.append(f"{cid} {label}→{term['target']}" + "".join(" · "+x for x in meta if x != cid))
+        else:
+            rows.append(f"- {label} {lead} {term['target']}"+"".join(" · "+x for x in [mode,*meta] if x))
     for i,item in enumerate(watches):
         matched = [s for s in forms(item) if present(s,text)]
         if i not in seen and matched:
@@ -3843,10 +3826,86 @@ def _active_source_ids(terms):
     return owners
 
 
+def _reader_preview(entries, issues, missing, vi=True):
+    """Render the decisions, not the QA packet or the final Master."""
+    def label(vn, en):
+        return vn if vi else en
+
+    def show(value):
+        if isinstance(value, list):
+            return ", ".join(map(show, value))
+        if isinstance(value, dict):
+            return " · ".join(f"{key} {show(v)}" for key, v in value.items())
+        return str(value).replace("\n", " ").strip()
+
+    groups = {}
+    title = None
+    for view, extra in entries:
+        title = title or extra.get("preview_title")
+        if "relation" in view:
+            edge = view["relation"]
+            def end(side):
+                obj = edge[side]
+                if not isinstance(obj, dict):
+                    return "?"
+                labels = [" / ".join(view["names"].get(k, [k])) for k in obj.get("ids", []) if isinstance(k, str)]
+                return show(labels + (obj.get("triggers") or []))
+            heading = label("Quan hệ và xưng hô", "Relationships and address")
+            details = {k: v for k, v in edge.items() if k not in ("from", "to", "id", "op")}
+            line = f"**{end('from')} → {end('to')}** · {show(details)}"
+        else:
+            row = view["decision"]
+            proposal = view["proposal"]
+            term = {**view.get("before", {}), **proposal, **extra, **row}
+            action = row.get("decision") or row.get("resolution") or row.get("op")
+            cat = str(term.get("category") or "").split(".")[-1]
+            heading = {"character": label("Nhân vật", "Characters"), "person": label("Nhân vật", "Characters"),
+                       "location": label("Địa danh", "Places"), "place": label("Địa danh", "Places"),
+                       "organization": label("Tổ chức", "Organizations"), "skill": label("Năng lực", "Abilities"),
+                       "ability": label("Năng lực", "Abilities")}.get(cat, label("Thuật ngữ", "Terms"))
+            if action in ("watchlist", "discard", "drop", "reject", "skip", "source_error") or term.get("source_error") or (
+                    term.get("branch") in ("B", "C") or str(term.get("decision_status")).startswith("branch_")):
+                heading = label("Theo dõi và lỗi nguồn", "Watchlist and source issues")
+            target = view.get("merged_label") or view.get("kept_target") or term.get("target") or "?"
+            source = term.get("source_form") or term.get("source") or view["ref"]
+            line = f"**{show(source)} → {show(target)}**"
+            if action not in ("add", "new_term", "adjust_master", "update", "master_adjustment"):
+                line += " · " + show(action or "?")
+            variants = list(dict.fromkeys(v for obj in (proposal, row) for v in obj.get("source_variants") or []))
+            for name, value in ((label("Chương", "Ch."), term.get("chapters") or term.get("chapter_id")),
+                                (label("Giới tính", "Gender"), term.get("gender")),
+                                (label("Biến thể", "Variants"), variants),
+                                (label("Loại", "Dropped"), row.get("dropped_variants")),
+                                (label("Phạm vi", "Scope"), term.get("uses") or term.get("scope")),
+                                (label("Điều kiện", "Condition"), term.get("condition") or term.get("context_condition")),
+                                (label("Ghi chú", "Note"), term.get("usage_note") or term.get("remark") or term.get("ordinary_senses_note")),
+                                (label("Lỗi nguồn", "Source issue"), term.get("source_error")),
+                                (label("Đối chiếu", "Evidence"), term.get("research_evidence"))):
+                if value and value not in ("unknown", "global", "not_applicable"):
+                    line += f" · {name} {show(value)}"
+            status = term.get("research_status")
+            if status:
+                line += " · [" + {"no_wiki": label("Chưa có wiki", "No wiki"),
+                                 "unreachable": label("Chưa truy cập được", "Not reachable")}.get(str(status), show(status)) + "]"
+        groups.setdefault(heading, []).append("- " + line)
+    lines = ["# " + (title or label("Duyệt tên và cách gọi", "Review names and forms of address")),
+             label(f"{len(entries)} mục. Anh có thể nói “đồng ý” hoặc ghi chương và chỗ muốn đổi.",
+                   f"{len(entries)} entries. Approve or name the chapter and the change you want.")]
+    if issues or missing:
+        lines[1] = label(f"Còn {len(issues)+len(missing)} điểm cần đối lại trước khi duyệt.",
+                         f"{len(issues)+len(missing)} issues to check before approval.")
+    for heading, items in groups.items():
+        lines.extend([f"## {heading} ({len(items)})", "\n\n".join(items)])
+    return "\n\n".join(lines) + "\n"
+
+
 def _w2_qa(workspace, nd, bd, args, master):
     """Show final decisions beside their independent inputs without applying a patch."""
-    from core.workflow.helpers.guarded_patch import _load_proposals, _NON_WRITE_DECISIONS
-    proposals, by_qa, aliases = _load_proposals(workspace, nd, args.proposal, for_qa=True)
+    from core.workflow.helpers.guarded_patch import _load_proposals, _NON_WRITE_DECISIONS, branch_issue, source_collisions
+    preview = getattr(args, "preview_out", None)
+    entries, raw = [], {} if preview else None
+    proposals, by_qa, aliases = _load_proposals(workspace, nd, args.proposal, for_qa=True, presentation=raw)
+    incoming = []
     old = {t["canonical_id"]: t for t in master()}
     owners = None
     issues, seen, views, destinations = [], set(), [], {}
@@ -3864,10 +3923,13 @@ def _w2_qa(workspace, nd, bd, args, master):
             ref = f"{path.name}:{i}"
             inner = cm.normalize_term_fields(item)
             row = {**item, **inner}
+            extra = {k: row.pop(k) for k in ("research_status", "research_evidence", "source_form", "preview_title", "source_error") if k in row}
             for k in ("term", "discard_reason", "override_reason"):
                 row.pop(k, None)
             if "from" in row and "to" in row:
                 views.append(dict(ref=ref, relation=row))
+                if preview:
+                    entries.append((views[-1], extra))
                 continue
             pack = str(row.get("pack") or row.get("proposal_pack") or "").strip()
             qid = str(row.get("qa_id") or "").strip()
@@ -3893,6 +3955,8 @@ def _w2_qa(workspace, nd, bd, args, master):
             before = snapshot(old.get(cid, {}))
             view = dict(ref=ref, proposal=prop, decision=row)
             views.append(view)
+            if preview:
+                entries.append((view, {**(raw.get(key, {}) if raw else {}), **extra}))
             if before:
                 view["before"] = before
             src = row.get("source") or before.get("source") or prop.get("source")
@@ -3905,6 +3969,10 @@ def _w2_qa(workspace, nd, bd, args, master):
                 issues.append(f"{ref}: source or ID mismatch")
             if action in _NON_WRITE_DECISIONS:
                 continue
+            issue = branch_issue(item, prop, before if update else None)
+            if issue:
+                issues.append(f"{ref}: BRANCH_STATUS_MISMATCH {src}: {issue}")
+            incoming.append({**before, **row, "source": src})
             dst = row.get("target", before.get("target"))
             if not src or not dst or (update and not before):
                 issues.append(f"{ref}: incomplete source, target or current entry")
@@ -3949,20 +4017,35 @@ def _w2_qa(workspace, nd, bd, args, master):
     missing = [dict(pack=p, qa_id=q, source=proposals[p,q]["source"]) for p,q in sorted(proposals.keys()-seen)]
     result = dict(status="REVIEW" if issues or missing else "OK", resolve_first=issues,
                   unaccounted_proposals=missing if proposals else None, items=len(views), written=False)
+    result["warnings"] = list(source_collisions(old.values(), incoming))
     if not args.check_only:
-        if not args.out:
-            raise cm.UNTWError(cm.EXIT_USAGE, "MISSING_OUTPUT", "Supply --out")
-        out = cm.new_output(args.out, bd/"staging", workspace, novel_id=args.novel)
-        data = cm.dump_jsonl_bytes(views)
-        out.mkdir(parents=True, exist_ok=False)
-        result.update(written=True, read_parts=cm.read_parts(out, data))
+        if not args.out and not preview:
+            raise cm.UNTWError(cm.EXIT_USAGE, "MISSING_OUTPUT", "Supply --out or --preview-out")
+        def output(path):
+            return cm.new_output(path, bd/"staging", workspace, novel_id=args.novel)
+        out = output(args.out) if args.out else None
+        if preview:
+            path = output(preview)
+            if out and (path.is_relative_to(out) or out.is_relative_to(path)):
+                raise cm.UNTWError(cm.EXIT_USAGE, "PREVIEW_OVERLAP", "Keep the reader preview outside the QA directory")
+            vi = str(cm.load_novel_profile(workspace, nd).get("target_language", "")).lower().split("-")[0] == "vi"
+            text = _reader_preview(entries, issues, missing, vi)
+            cm.atomic_write_bytes(path, text.encode("utf-8"), expected_before=None)
+            result.update(written=True, preview_out=str(path))
+        if out:
+            out.mkdir(parents=True, exist_ok=False)
+            result.update(written=True, read_parts=cm.read_parts(out, cm.dump_jsonl_bytes(views)))
     return result
 
 
 def cmd_reduce_staging(workspace,args):
     nd = cm.get_novel_dir(workspace,args.novel)
     bd = cm.get_batch_dir(nd,args.batch)
+    from core.workflow.helpers.guarded_patch import source_collisions
     rows, unresolved, seen = [], [], {}
+    unique = set()
+    if getattr(args, "preview_out", None) and args.stage != "w2-qa":
+        raise cm.UNTWError(cm.EXIT_USAGE, "W2_QA_ONLY", "--preview-out requires w2-qa")
     emit = getattr(args,"emit_2b_packs",False)
     if emit and args.stage!="w2":
         raise cm.UNTWError(cm.EXIT_USAGE,"W2_ONLY","Research packs require --stage w2")
@@ -4022,13 +4105,15 @@ def cmd_reduce_staging(workspace,args):
                 lookup = any(v is True for v in flags)
                 if key[0] and (not value or lookup):
                     group = research.setdefault((key[1] or key[0],*key[2:8]),[])
-                    pos = rows.index(row)+1 if row in rows else len(rows)+1
+                    pos = len(rows) + 1
                     if lookup:
                         lookup_rows.add(pos)
-                    if pos not in group:
-                        group.append(pos)
-                if not value or lookup or row.get("op") not in ("new_term","adjust_master","watchlist") or not key[0]:
-                    unresolved.append(dict(file=file.name,unknown=row))
+                    group.append(pos)
+                if row.get("op") not in ("new_term","adjust_master","watchlist") or not key[0]:
+                    issue = dict(file=file.name, row=len(rows)+1, invalid="op or source")
+                    if not emit:
+                        issue["unknown"] = row
+                    unresolved.append(issue)
                 else:
                     from core.workflow.helpers.terms import interval
                     # Missing details need review, but the proposal can still conflict.
@@ -4042,14 +4127,30 @@ def cmd_reduce_staging(workspace,args):
                         missing.append("canonical_id")
                     if missing:
                         unresolved.append(dict(file=file.name, source=key[0], missing=missing))
-                    lo,hi = interval({**row, **term})
-                    prior = seen.setdefault(key, [])
-                    for start,stop,other in prior:
-                        if value!=other and (stop is None or lo<=stop) and (hi is None or start<=hi):
-                            unresolved.append(dict(source=key[0],alternatives=[other,value]))
-                    prior.append((lo,hi,value))
-            if row not in rows:
-                rows.append(row)
+                    if value:
+                        lo, hi = interval({**row, **term})
+                        # Research questions and scope labels do not distinguish senses.
+                        identity = (*key[:5], *key[6:8])
+                        seen.setdefault(identity, []).append((lo, hi or float("inf"), len(rows)+1, value))
+            else:
+                token = json.dumps(row, ensure_ascii=False, sort_keys=True)
+                if token in unique:
+                    continue
+                unique.add(token)
+            rows.append(row)
+    for key, spans in seen.items():
+        # Sweep each overlapping component once instead of emitting every pair.
+        end, groups = 0, []
+        for lo, hi, pos, value in sorted(spans):
+            if lo > end:
+                groups.append([])
+            groups[-1].append((pos, value))
+            end = max(end, hi)
+        for group in groups:
+            group.sort()
+            alternatives = list(dict.fromkeys(value for _, value in group))
+            if len(alternatives) > 1:
+                unresolved.append(dict(source=key[0], alternatives=alternatives))
     if not args.check_only:
         if not args.out:
             raise cm.UNTWError(cm.EXIT_USAGE,"MISSING_OUTPUT","Supply --out")
@@ -4123,10 +4224,10 @@ def cmd_reduce_staging(workspace,args):
         result["web_root_count"] = len({g["root"] for g in groups if g["needs_research_rows"]})
         if not args.check_only:
             result["rows_file"] = str(out)
-            result["resolve_first"] = [dict(file=item["file"],row=rows.index(item["unknown"])+1)
-                                       if "unknown" in item else item for item in unresolved]
     elif args.stage=="w2":
         result["research_groups"] = [dict(root=k[0],rows=v) for k,v in research.items()]
+    if args.stage == "w2":
+        result["warnings"] = list(source_collisions(master(), ({**x, **x.get("term", {})} for x in rows)))
     return result
 
 
@@ -4155,6 +4256,14 @@ def _read_output(bd, chunk):
     return data.decode()
 
 
+def _context_tail(text, limit=1600):
+    start = len(text) - limit
+    if start <= 0 or text[start-1] == "\n":
+        return text[-limit:]
+    boundary = text.find("\n", start)
+    return text[boundary+1:] if boundary >= 0 and text[boundary+1:].strip() else text[start:]
+
+
 def _context(parts,nd,bd,profile,state,chunk,prior_id=None,style=None):
     first = chunk["chapters"][0]
     start = (chunk.get("lines") or [1])[0]
@@ -4167,7 +4276,7 @@ def _context(parts,nd,bd,profile,state,chunk,prior_id=None,style=None):
                 continue
         elif c.get("lines") and c["lines"][1]!=len(parts[prev].raw_bytes.splitlines()):
             continue
-        return _read_output(bd,c)[-1600:]
+        return _context_tail(_read_output(bd,c))
     if prior_id:
         previous = next((c for c in state["w3_chunks"] if c["chunk_id"]==prior_id),None)
         if (previous and previous["status"]=="assigned" and previous["chapters"][-1]==prev
@@ -4178,11 +4287,11 @@ def _context(parts,nd,bd,profile,state,chunk,prior_id=None,style=None):
             return "Continue only after translating "+prior_id+" in this session. If unavailable, request reissue."
     if start>1:
         chunk["check_seam"] = True
-        return "Check previous passage · source\n"+b"".join(parts[first].raw_bytes.splitlines(True)[:start-1]).decode()[-1600:]
+        return "Check previous passage · source\n"+_context_tail(b"".join(parts[first].raw_bytes.splitlines(True)[:start-1]).decode())
     if prev in parts:
         chunk["check_seam"] = True
-        return f"Check seam C{prev} · source\n"+parts[prev].raw_bytes.decode()[-1600:]
-    return _previous(nd,profile,state,first)
+        return f"Check seam C{prev} · source\n"+_context_tail(parts[prev].raw_bytes.decode())
+    return _previous(nd,profile,state,first, whole_lines=True)
 
 
 def _direct_pack(nd,bd,profile,state,parts,chunk,*,master=None):
@@ -4596,6 +4705,7 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     sp.add_argument("--batch", required=True)
     sp.add_argument("--stage", required=True, choices=["w2", "w2-qa", "w4", "w4-qa"])
     sp.add_argument("--proposal",action="append",default=[],help="Original W2 proposals for w2-qa (repeatable)")
+    sp.add_argument("--preview-out", help="Separate Markdown for the reader (w2-qa only)")
     sp.add_argument("--inputs", nargs="+", required=True)
     sp.add_argument("--emit-2b-packs",action="store_true",help="Group W2 research by root, referencing rows in the output JSONL")
     sp.add_argument("--out", default=None, help="New directory for w2-qa, otherwise JSON Lines (.jsonl)")

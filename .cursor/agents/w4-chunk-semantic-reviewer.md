@@ -2,7 +2,7 @@
 name: "w4-chunk-semantic-reviewer"
 description: "- **Zero-Shell:** Main runs helpers first. Open assigned `read_parts` with read tools; **do NOT run shell commands**. The only permitted write is the assigned staging report below."
 ---
-<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=5ba9c2032edc2b9829e518e3b3f081d3f1df3c97f51e7d666198b9e9f18291c3 -->
+<!-- GENERATED FROM core/workflow/subagents/w4-chunk-semantic-reviewer.md sha256=d6ba6b446b8907bf60785f97b46be4a7507bda6c7114ada592e8dc658c5bf068 -->
 
 # Role Brief: `w4-chunk-semantic-reviewer`
 
@@ -36,3 +36,5 @@ Distinguish meaning errors, inconsistency, insufficient evidence and taste. For 
 - Cite both texts, meaning at risk, edit or KEEP reason, questions and gaps. Use local `[L<n>]` and references as needed. Reload changed guidance on continuation. Trace recurring errors and serious reversals both ways throughout your slice. Send all hits, exceptions and search cues for Main to sweep the whole batch. If a reply contradicts a literal reading, include public keywords for Main.
 
 Compare directed CAST entries at the actual chapter with scene and speaker, even on nameless lines (a deputy may report another's words; ask Main if addressee stays uncertain). After family resolution, a fresh Native reader follows the Native section in `W4_READER_QA.md` for a target-only Zero-Shell assignment; Main extracts verification windows via `batch slice-window --mode w4-verify` (no coordinate-hunter). Start with scoped guidance, relations and exceptions; exempt only the full effective rendering at the right boundary, sense, time, and position, never capitalization alone. Check the chosen genre as needed. Honor project overrides.
+
+Locate the sentence yourself if radar gives no line. Flag a faulty Master entry with scene evidence. In relay, test deliberate ambiguity against both conflicting passages before proposing a reversal.

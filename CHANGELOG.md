@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.12 (2027-01-02)
+
+- W2 reader previews retain evidence, variants and relationships. W4 reports distinguish substantive edits, exceptions and retained wording.
+- Updated source and relay guidance, author note handling, magnitude checks and context-sensitive examples for four source languages.
+- For Vietnamese publication, split Hako TXT by chapter count, exchange chapter packages and import inventories from the standalone Hako Studio extension.
+
 ## 2.1.11 (2026-12-31)
 
 - W3 picks up `newterms.tsv` beside the assigned translation. Merge highlights rare signals and points to the full list.

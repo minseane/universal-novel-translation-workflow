@@ -40,6 +40,8 @@
    - Keigo vs casual verb endings, and turn-taking cadence!
    - `[HARD]` When translating into languages that lack gendered/role-coded sentence endings (`en`, `fr`, `de`, `es`), **track speaker alternation carefully across every line** and insert subtle, natural attribution beats or voice markers ONLY where needed so readers never lose track of who is speaking!
 2. **Giving/Receiving Verbs (`あげる / くれる / もらう / 〜てくれる / 〜てもらう`):** These encode **empathy direction (in-group vs out-group)** and **who benefited** — LLMs frequently flip subject and recipient when `くれる` / `もらう` stacks with passive or causative (`〜させられた`).
+- Contrast forced 発表させられた with permitted 発表させてもらった. Check beneficiary direction with くれた. Resolve ヒール化 in staged wrestling against healing magic and footwear. Check トランプ, ブービー and 駅弁大学 against names, contest rules and institutional context. 人里 denotes a settlement, 三割引き a 30% discount. Distinguish 魔導/魔道 and Player/Prayer by in-world action.
+
 3. **Adversative Passive (`迷惑の受身`):** `雨に降られた` (*got caught in the rain*, NOT *"was fallen on by rain"*), `隣の人にタバコを吸われた` (*suffered the neighbor smoking*). Preserve the nuance of inconvenience/unwantedness!
 4. **Tense Blending (`〜た` vs `〜る` Historical Present):** Japanese narration alternates past `〜た` and vivid present `〜る` freely within a single paragraph (especially in action and internal realization). Unless translating into another aspect-flexible language, maintain the target novel's locked tense without awkward tense ping-pong, preserving vividness via rhythm instead.
 
@@ -60,7 +62,7 @@ Japanese encodes character age, gender, status, archetype, and relationship dist
 
 ## 5. Proper Nouns, Kanji/Katakana Traps & `和製英語` (*Wasei-Eigo*)
 
-1. **Kanji Readings (`名乗り / キラキラネーム`):** Japanese personal names have highly irregular readings (`一` can be *Hajime, Ichi, Kazu, Hitoshi*; `明` can be *Akira, Mei, Haru*). Check first-appearance furigana (`｜月《ライト》` = *Light*, NOT *Tsuki*!) and lock immediately in `MASTER_GLOSSARY.json`.
+1. **Kanji readings:** Ruby gives a reading, not definitive Latin spelling. Respect changes in gikun by scene, nested quotations and regional voice. Remove only identified platform labels. Preserve 〇〇 where meaningful and distinguish name links, rules and interruptions before changing ―― or ──.
 2. **Katakana Fantasy/Foreign Names:** Katakana collapses `L/R`, `B/V`, `F/H`, `S/TH` (`アリス` Alice, `ルシファー` Lucifer, `ヴァルキリー` Valkyrie). Verify established mythological/IP/Western spellings before inventing eccentric spellings (`Rushiifa`!). Never derive Sino-Vietnamese or Pinyin readings from katakana (`[HARD]`).
 3. **`和製英語` (*Wasei-Eigo* — Pseudo-English False Friends — `[HARD]`):**
    - `マンション` = **condominium / apartment building** (NOT *"mansion"*!).
@@ -68,7 +70,7 @@ Japanese encodes character age, gender, status, archetype, and relationship dist
    - `テンション高い` = **hyped / pumped up / excited** (NOT *"high tension / stressed"*!).
    - `マイペース` = **at one's own pace / unbothered**; `カンニング` = **cheating on a test** (NOT *"cunning"*!); `クレーム` = **customer complaint** (NOT *"claim"*!); `コンセント` = **electrical outlet** (NOT *"consent"*!); `アルバイト` = **part-time job**; `サービス` = **on the house / freebie / fanservice**; `リベンジ` = **rematch / second try** (often sports/exams, NOT bloody revenge!); `ナイーブ` = **sensitive / emotionally fragile** (NOT merely gullible!).
 4. **Sino-Japanese False Friends (Critical for `ja -> zh` / `ja -> vi` / `ja -> ko`!):**
-   - `勉強` = study (JA) ≠ reluctantly (ZH); `手紙` = letter (JA) ≠ toilet paper (ZH); `娘` = daughter/girl (JA) ≠ mother (ZH); `愛人` = mistress/lover (JA) ≠ spouse (ZH); `丈夫` = sturdy/all right (JA) ≠ husband (ZH); `大方` = mostly (JA) ≠ generous (ZH); `気にする` = worry/mind ≠ angry (`生气`).
+   - `勉強` = study (JA) ≠ reluctantly (ZH); `手紙` = letter (JA) ≠ toilet paper (ZH); `娘` = daughter/girl (JA) ≠ mother (ZH); `愛人` = mistress/lover (JA) ≠ spouse (ZH); `丈夫` = sturdy (丈夫な鞄), distinct from 大丈夫 (JA) ≠ husband (ZH); `大方` = mostly (JA) ≠ generous (ZH); `気にする` = worry/mind ≠ angry (`生气`).
 
 ---
 

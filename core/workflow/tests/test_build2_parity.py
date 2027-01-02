@@ -298,7 +298,7 @@ class TestBuild2WP6VersionDocsAndQuickStartPDFs(unittest.TestCase):
         self.assertTrue({"docs/QUICK_START_EN.pdf","docs/QUICK_START_VI.pdf"} <= set(manifest))
 
         pyp = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.11")
+        self.assertEqual(pyp["project"]["version"], "2.1.12")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
         self.assertNotIn("WORKSPACE.json", flat_vals)
@@ -368,8 +368,10 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (_REPO_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.11"))
-        self.assertIn("newterms.tsv", latest_cl)
+        self.assertTrue(latest_cl.startswith("2.1.12"))
+        self.assertIn("Hako Studio", latest_cl)
+        history_2111 = changelog.split("## 2.1.11 ", 1)[1].split("## ", 1)[0]
+        self.assertIn("newterms.tsv", history_2111)
         history_2110 = changelog.split("## 2.1.10 ", 1)[1].split("## ",1)[0]
         self.assertIn("w2-qa", history_2110)
         history_219 = changelog.split("## 2.1.9 ", 1)[1].split("## ",1)[0]
@@ -529,3 +531,99 @@ class TestRoutes217(unittest.TestCase):
         self.assertNotIn("--report-notes",qa)
         self.assertIn("open_errors",qa)
         self.assertIn("needs_research",(w/"subagents/w2-glossary-miner.md").read_text("utf8"))
+
+
+class TestDocsParity2112Delta(unittest.TestCase):
+    def test_p1_5_tasks_skill_gate_ko_and_429_parity(self):
+        tasks = (_REPO_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
+        agents = (_REPO_ROOT / "AGENTS.md").read_text("utf8")
+        w3 = (_REPO_ROOT / "core/workflow/stages/W3_DIRECT_TRANSLATION.md").read_text("utf8")
+        self.assertNotRegex(tasks, r"(?i)before each gate[^\n]*skim")
+        comm_line = next(
+            line for line in tasks.splitlines()
+            if "core/workflow/COMMUNICATION_PROTOCOL.md" in line and line.lstrip().startswith("-")
+        )
+        for pat in (r"(?i)unread", r"(?i)changed", r"(?i)new session", r"(?i)compaction|interruption"):
+            self.assertRegex(comm_line, pat)
+        shared_open = tasks.split("## UNTW · Shared instructions", 1)[1].split("\n\n", 2)[1]
+        for pat in (
+            r"(?i)stale reset",
+            r"(?i)absent from the list[^\n]*one unfinished ID",
+            r"(?i)Stop on another 429",
+            r"(?i)batch resume",
+            r"(?i)skip completed work",
+        ):
+            self.assertRegex(shared_open, pat)
+        self.assertRegex(tasks, r"25\.2[–-]33\.6k\s+ko")
+        self.assertIn("25.2–33.6k", agents)
+        self.assertIn("25.2–33.6k", w3)
+
+    def test_p2_8_new_stage_source_hygiene_state(self):
+        new_txt = (_REPO_ROOT / "core/workflow/stages/NEW.md").read_text("utf8")
+        schema = json.loads((_REPO_ROOT / "core/workflow/schemas/NOVEL_PROFILE.v2.schema.json").read_text("utf8"))
+        enum_vals = schema["properties"]["source_hygiene_state"]["enum"]
+        init_sec = new_txt.split("## Initialization, Adoption & Review Before W1", 1)[1]
+        self.assertIn("source_hygiene_state", init_sec)
+        for val in enum_vals:
+            self.assertIn(val, init_sec)
+
+    def test_p2_9_zh_qa_guide_slang_and_literal_distinction(self):
+        qa = (_REPO_ROOT / "presets/source_languages/zh/qa_guide.md").read_text("utf8")
+        sec1 = qa.split("## 1.", 1)[1].split("\n## 2.", 1)[0]
+        slang_lines = "\n".join(line for line in sec1.splitlines() if line.startswith("- "))
+        required_terms = ("闷骚", "傲娇", "子弹时间", "碰瓷", "肥羊", "出生", "豹", "诗人", "拉矢", "翔")
+        for term in required_terms:
+            self.assertIn(term, slang_lines)
+        self.assertRegex(slang_lines, r"(?i)never assume every occurrence is[^\n]*(?:slang|meme)")
+        self.assertRegex(slang_lines, r"(?i)literal")
+        self.assertNotRegex(slang_lines, r"[\u00c0-\u00ff\u0102-\u01b0\u1ea0-\u1ef9]")
+        # Verify zh preset resolves cleanly for a non-Vietnamese target (en)
+        warnings: list[str] = []
+        guide_paths = batch.resolve_guide_paths(
+            _REPO_ROOT,
+            {"source_language": "zh", "target_language": "en", "primary_genre": "generic_prose"},
+            warnings,
+        )
+        self.assertEqual(warnings, [])
+        self.assertEqual(Path(guide_paths[0]), _REPO_ROOT / "presets/source_languages/zh/qa_guide.md")
+        self.assertEqual(Path(guide_paths[1]), _REPO_ROOT / "presets/target_languages/en/style_guide.md")
+
+    def test_p2_10_w6_qa_card_scope(self):
+        card = (_REPO_ROOT / "core/workflow/subagents/independent-qa-reviewer.md").read_text("utf8")
+        w6_stage = (_REPO_ROOT / "core/workflow/stages/W6_LEARNING.md").read_text("utf8")
+        w6 = card.split("## Section `W6 & Knowledge`", 1)[1].split("\n## ", 1)[0]
+        intro = w6.splitlines()[1]
+        for tok in ("Profile", "Canon", "active mixins", "A future chapter unavailable on Tasks is no defect"):
+            self.assertIn(tok, intro)
+        self.assertIn("all three current files", w6)
+        self.assertRegex(w6, r"(?i)Master, CAST or KEEP alone[^\n]*add ID slices and scenes[^\n]*Domain is not required")
+        self.assertIn("No need to add Domain", w6_stage)
+
+    def test_hako_studio_distribution(self):
+        import os
+
+        def files(folder):
+            return {p.relative_to(folder).as_posix(): p for p in folder.rglob("*")
+                    if p.is_file() and not c.os_metadata(p)}
+
+        local = files(_REPO_ROOT / "tools/hako_extension")
+        expected = {"README.md", "manifest.json", "panel.html", "panel.css",
+                    "panel.js", "shared.js", "content.js", "sw.js",
+                    *(f"icons/icon{size}.png" for size in (16, 32, 48, 128))}
+        self.assertEqual(set(local), expected)
+        # A standalone checkout has no sibling project. A joint build supplies the original.
+        if source := os.environ.get("HAKO_STUDIO_SOURCE"):
+            original = files(Path(source))
+            self.assertEqual(set(original), expected)
+            for name in sorted(expected):
+                with self.subTest(file=name):
+                    self.assertEqual(local[name].read_bytes(), original[name].read_bytes())
+
+    def test_readme_hako_chapter_management_scope(self):
+        readme = (_REPO_ROOT / "README.md").read_text("utf8")
+        bullet = next(line for line in readme.splitlines() if "**Manage chapters:**" in line)
+        self.assertNotIn("Edit the title, text or completion status", bullet)
+        self.assertNotIn("Select several chapters within one volume for deletion", bullet)
+        self.assertRegex(bullet, r"(?i)preserving[^\n]*completion status")
+        self.assertRegex(bullet, r"(?i)delete one chapter at a time")
+        self.assertIn("moderator", bullet)

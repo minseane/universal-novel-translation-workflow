@@ -321,7 +321,7 @@ def _meanings(term):
 
 
 _PROPOSAL_META_KEYS = frozenset({
-    "dropped_variants",
+    "dropped_variants", "branch", "research_status", "research_evidence", "source_form", "preview_title", "source_error",
     "qa_id", "pack", "proposal_pack", "proposal_file", "proposal_source", "proposal_row",
     "decision", "resolution", "merged_into", "merge_into", "discard_reason",
     "override_target", "override_reason", "old_target", "current_target",
@@ -353,7 +353,7 @@ def _is_near_duplicate_target(a: str, b: str) -> bool:
     return False
 
 
-def _load_proposals(workspace, nd, proposal_paths, *, for_qa=False):
+def _load_proposals(workspace, nd, proposal_paths, *, for_qa=False, presentation=None):
     by_key = {}
     by_qa = {}
     pack_aliases = {}
@@ -392,10 +392,21 @@ def _load_proposals(workspace, nd, proposal_paths, *, for_qa=False):
                           for k in (*DIMENSIONS, "from_chapter", "through_chapter")
                           if (inner.get(k) if k in inner else prop.get(k)) is not None},
             }
+            for field in ("branch", "decision_status"):
+                if field in prop or field in inner:
+                    entry[field] = _prefer_inner(inner, prop, field)
+            if _branch_conflict(prop):
+                entry["branch_conflict"] = True
             if for_qa:
                 for field in ("anchor_quote", "chapters"):
                     if field in inner or field in prop:
                         entry[field] = inner.get(field, prop.get(field))
+            if presentation is not None:
+                merged = {**prop, **inner}
+                for field in ("branch", "decision_status"):
+                    if field in entry:
+                        merged[field] = entry[field]
+                presentation[key] = merged
             by_key[key] = entry
             by_qa.setdefault(qa_id, []).append(key)
             for alias in (pack, path.name, path.stem):
@@ -557,27 +568,94 @@ def _ambiguous_owners(terms):
             group.append(t)
 
 
-def _proposal_source(workspace, nd, paths):
-    """Only use the exact batch that owns all proposals, never another book or batch."""
+_STATUS = {"A": "approved", "B": "branch_b_watchlist", "C": "branch_c_watchlist"}
+
+
+def _prefer_inner(inner, outer, key):
+    val = inner.get(key)
+    return outer.get(key) if val is None else val
+
+
+def _branch_conflict(item):
+    values = {str(obj[key]) if key == "decision_status" else _STATUS.get(str(obj[key]), str(obj[key]))
+              for obj in (item, item.get("term", {})) for key in ("branch", "decision_status") if obj.get(key)}
+    return len(values) > 1
+
+
+def branch_issue(item, prop, before):
+    """Only an explicit final status can supersede the proposal."""
+    inner = item.get("term", item)
+    status = _prefer_inner(inner, item, "decision_status")
+    expected = prop.get("decision_status") or _STATUS.get(str(prop.get("branch")))
+    declared = _STATUS.get(str(_prefer_inner(inner, item, "branch")))
+    if _branch_conflict(item) or prop.get("branch_conflict"):
+        return "contradictory branch / decision_status"
+    if not status and (declared or expected) in _STATUS.values():
+        if (before or {}).get("decision_status", "approved") != (declared or expected):
+            return f"set decision_status explicitly (proposed {declared or expected})"
+    return None
+
+
+def source_collisions(existing, incoming):
+    """Suggest pairs only. Keep case, punctuation with meaning and original spellings."""
+    import unicodedata
+    groups, seen = {}, set()
+    for check_row, records in ((False, existing), (True, incoming)):
+        for term in records:
+            if term.get("decision_status") == "deprecated":
+                continue
+            for name in [term.get("source"), *(term.get("source_variants") or [])]:
+                if not isinstance(name, str) or not name:
+                    continue
+                key = re.sub(r"(?<=[^\W\d_])[・·＝= ‐‑-]+(?=[^\W\d_])", "", unicodedata.normalize("NFC", name))
+                bucket = groups.setdefault(key, {})
+                if check_row:
+                    for other, entries in bucket.items():
+                        pair = tuple(sorted((name, other)))
+                        if name == other or pair in seen:
+                            continue
+                        for prior in entries:
+                            if term.get("canonical_id") and term["canonical_id"] == prior.get("canonical_id"):
+                                continue
+                            if any(term.get(f) and prior.get(f) and term[f] != prior[f]
+                                   for f in ("meaning", "sense_id", "edition_id", "condition")):
+                                continue
+                            def scoped(t):
+                                if t.get("uses"):
+                                    return t
+                                return dict(scope="arc", uses=[t])
+                            if overlap(scoped(term), scoped(prior)):
+                                seen.add(pair)
+                                yield f"NORM_SOURCE_COLLISION_WARNING: {pair[0]} / {pair[1]}"
+                                break
+                bucket.setdefault(name, []).append(term)
+
+
+def _proposal_source(workspace, nd, paths, batch=None):
     owners = set()
     for raw in paths:
         path = cm.check_input_path(raw, workspace, novel_id=nd.name)
-        if not path.is_relative_to(nd / "batches"):
-            return None
-        rel = path.relative_to(nd / "batches")
-        if len(rel.parts) < 3 or rel.parts[1] != "staging":
-            return None
-        owners.add(rel.parts[0])
-    if len(owners) != 1:
+        if path.is_relative_to(nd / "batches"):
+            parts = path.relative_to(nd / "batches").parts
+            if len(parts) >= 3 and parts[1] == "staging":
+                owners.add(parts[0])
+    if batch:
+        owners.add(batch)
+    check(len(owners) <= 1, "BATCH_CONFLICT", f"Conflicting batches: {sorted(owners)}")
+    if not owners:
         return None
-    bd = nd / "batches" / owners.pop()
+    bid = owners.pop()
+    bd = cm.get_batch_dir(nd, bid, must_exist=False)
     source = cm.assert_no_junction_escape(bd / "SOURCE_CLEAN.txt", nd)
     state = cm.assert_no_junction_escape(bd / "BATCH_STATE.json", nd)
     if not source.is_file() or not state.is_file():
         return None
     info = cm.read_json_file(state)
-    if info.get("source_clean_sha") == cm.sha256_file(source):
-        return cm.read_utf8_strict(source), info.get("edition_id")
+    check(info.get("novel_id", nd.name) == nd.name and info.get("batch_id", bid) == bid,
+          "BATCH_CONFLICT", bid)
+    raw = cm.read_bytes_strict(source)
+    if info.get("source_clean_sha") == cm.sha256_bytes(raw):
+        return raw.decode("utf-8-sig"), info
 
 
 def _before_fields(before, after, raw=None):
@@ -619,6 +697,7 @@ def cmd_term(workspace, args):
         changed, warnings, renamed = [], [], {}
         originals = {}
         variant_checks = []
+        original_ids = {t["canonical_id"] for t in terms}
         from core.workflow.helpers.terms import term_matches_in_text as present
         removals, draft_names = {}, {}
         accounted, discarded_items, merged_items, skipped_items = {}, [], [], []
@@ -689,6 +768,8 @@ def cmd_term(workspace, args):
                 if prop_key is not None:
                     accounted[prop_key] = record
                 continue
+            if "decision_status" in item and row.get("decision_status") is None:
+                row["decision_status"] = item["decision_status"]
             flags = (item.get("needs_research", False), row.pop("needs_research", False))
             check(all(type(v) is bool for v in flags), "INVALID_TERMS", f"Row {number}: needs_research must be boolean")
             for k in ("owner","authority_tier","target_lock","version","occurrences_by_batch","change_history"):
@@ -755,6 +836,9 @@ def cmd_term(workspace, args):
                     extra = f" (matches/resembles other proposal {resembles[:2]})" if resembles else ""
                     check(False, "PROPOSAL_TARGET_MISMATCH",
                           f"Row {number}: target mismatch{extra} — proposal=({prop['pack']}, {prop['qa_id']}, source={prop['source']!r}, target={prop['target']!r}) vs patch=(source={source or prop['source']!r}, target={proposed_target!r})")
+            if v2:
+                issue = branch_issue(item, prop or {}, matches[0] if op == "update" and len(matches) == 1 else None)
+                check(not issue, "BRANCH_STATUS_MISMATCH", f"Row {number}: {source or key}: {issue}")
             if op=="add":
                 if isinstance(row.get("uses"), list):
                     workflow_notes.extend(f"uses[{i}].usage_note" for i, use in enumerate(row["uses"])
@@ -826,12 +910,14 @@ def cmd_term(workspace, args):
                     row["gender"] = "not_applicable"
             cid = term["canonical_id"]
             previous = term.get("target")
+            if op == "add":
+                variant_checks.append((cid, source, scope, "source"))
             if "source_variants" in row:
                 for alias in variants:
                     if alias == term["source"]:
                         warnings.append(f"{cid}: source_variants repeats source")
-                    elif alias not in term.get("source_variants", []) and proposal_paths:
-                        variant_checks.append((cid, alias, scope.get("edition_id")))
+                    elif alias not in term.get("source_variants", []):
+                        variant_checks.append((cid, alias, scope, "source_variant"))
             if op=="update" and "source_variants" in row and not replace:
                 if not variants and term.get("source_variants"):
                     warnings.append(f"{cid}: empty source_variants merges, use replace_source_variants=true to clear")
@@ -985,12 +1071,20 @@ def cmd_term(workspace, args):
                     fields.append("decision_status")
                 if fields:
                     warnings.append(f"{cid} ({old}) → {t['canonical_id']} {t['source']}: check {', '.join(fields)}")
-        batch_source = _proposal_source(workspace, nd, proposal_paths) if variant_checks else None
+        batch_source = _proposal_source(workspace, nd, [*proposal_paths, *([args.patch_file] if args.patch_file else [])],
+                                        getattr(args, "batch", None)) if variant_checks or getattr(args, "batch", None) else None
         if batch_source:
-            source_text, edition = batch_source
-            for cid, alias, required in variant_checks:
-                if (not required or required == edition) and not present(alias, source_text):
-                    warnings.append(f"{cid}: source_variant 0-hit in this batch: {alias}")
+            source_text, state = batch_source
+            span = state.get("chapter_range", {})
+            for cid, alias, scope, field in variant_checks:
+                if ((scope.get("edition_id") and scope["edition_id"] != state.get("edition_id"))
+                        or scope.get("from_chapter", 1) > span.get("end", float("inf"))
+                        or (scope.get("through_chapter") or float("inf")) < span.get("start", 1)):
+                    warnings.append(f"{cid}: {field} outside batch scope, not checked: {alias}")
+                elif not present(alias, source_text):
+                    warnings.append(f"{cid}: {field} 0-hit in this batch: {alias}")
+        warnings.extend(source_collisions((t for t in terms if t["canonical_id"] not in changed_ids),
+                                          (t for t in terms if t["canonical_id"] in changed_ids)))
         before_diff = {}
         for term in stored["terms"]:
             cid = term["canonical_id"]
@@ -1013,6 +1107,10 @@ def cmd_term(workspace, args):
         out = dict(warning_count=len(set(warnings)),changed_count=len(changed_ids),related_count=len(related),
                    warnings=list(dict.fromkeys(warnings)),written=did_write,related=related,
                    terms=[t for t in terms if t["canonical_id"] in changed_ids])
+        if variant_checks:
+            out["source_check"] = "checked" if batch_source else "not checked: supply --batch with a verified SOURCE_CLEAN.txt"
+        out["added_ids"] = sorted(changed_ids - original_ids)
+        out["updated_ids"] = sorted(changed_ids & original_ids)
         if args.check_only and originals:
             out["before_diff"] = before_diff
         if proposals:
@@ -1217,12 +1315,18 @@ def build_parser():
         sp.add_argument("--check-only",action="store_true",help="Preview without writing content")
         sp.add_argument("--full-output",action="store_true",help="Return complete JSON instead of the 32 KiB summary")
         if name!="bulk-replace":
-            sp.add_argument("--patch-file",help="Approved JSON/JSONL. term: \"op\": \"add\" or \"update\" (aliases new_term, adjust_master). Use source, target, category and gender. Aliases merge unless replace_source_variants is true.")
+            help_text = {
+                "term": "Approved JSON/JSONL. op add or update (new_term, adjust_master). Use source, target, category and gender. Aliases merge unless replace_source_variants is true.",
+                "relation": "JSON/JSONL with id, from, to, from_ch, through_ch. No op.",
+                "apply-reader": "Reader edits in JSON/JSONL inside the workspace.",
+            }
+            sp.add_argument("--patch-file", help=help_text[name])
             sp.add_argument("--stdin",action="store_true",help="UTF-8 JSON object or list")
         if name=="relation":
             sp.add_argument("--id",dest="filter_ids",action="append",default=[],help="Filter --check-only by relation ID (use --full-output for large rows)")
             continue
         if name=="term":
+            sp.add_argument("--batch", help="Verify new names against this batch source")
             sp.add_argument("--proposal",action="append",default=[],help="Source proposal JSON/JSONL file(s) to cross-check (pack, qa_id, source) against the patch")
             op=sp.add_mutually_exclusive_group()
             op.add_argument("--add",action="store_true")
@@ -1276,6 +1380,11 @@ def patch_json(result, full=False):
     head = {k: result[k] for k in priority if k in result}
     body = {k: result[k] for k in ("affected_chapters", "warnings", "patch_signals") if k in result}
     body.update((k, v) for k, v in result.items() if k not in head)
+    for kind in ("negation", "new repetition"):
+        signals = [s for s in result.get("patch_signals") or [] if isinstance(s, dict) and s.get("check") == kind]
+        if signals:
+            head.setdefault("signal_summary", {})[kind] = dict(count=len(signals), first={
+                key: signals[0][key] for key in ("chapter_id", "line") if key in signals[0]})
     hits = body.get("batch_remaining_hits")
     if hits:
         body["batch_remaining_hits"] = [sample_hits(hit) for hit in hits]

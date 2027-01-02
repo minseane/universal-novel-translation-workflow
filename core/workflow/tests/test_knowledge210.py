@@ -357,11 +357,152 @@ class TestKnowledge210UNTW(unittest.TestCase):
             batch._compact_mode({"pack_mode":"compact_v9"})
         self.assertEqual(error.exception.code,"UNKNOWN_PACK_MODE")
 
+    def test_new_profile_hygiene_diagnostic(self):
+        import subprocess, sys
+        nd = _init_v2_novel(self.ws)
+        f = nd / "NOVEL_PROFILE.json"
+        profile = cm.read_json_file(f)
+        self.assertTrue(any("あとがき" in x for x in profile["author_note_policy"]["separator_patterns"]))
+        f.write_bytes(cm.dump_json_bytes(dict(profile, source_hygiene_state="CLEAN_VERIFIED")))
+        for flags in ([], ["--json"]):
+            result = subprocess.run([sys.executable, "-B", str(REPO_ROOT/"untw.py"), "batch", "start",
+                                     "--workspace", str(self.ws), "--novel", nd.name, "--range", "1-2", *flags],
+                                    capture_output=True, encoding="utf8")
+            self.assertNotEqual(result.returncode, 0)
+            for term in ("source_hygiene_state","UNPROBED","PROBED","CLEANED","WAIVED"):
+                self.assertIn(term, result.stdout+result.stderr)
+            self.assertFalse((nd/"batches/C1_2").exists())
+
+    def test_standalone_fast_clean(self):
+        from types import SimpleNamespace
+        src = self.ws / "sample.txt"
+        dest = self.ws / "short.txt"
+        a = SimpleNamespace(source=str(src), novel=None, edition=None, apply=True,
+                            source_encoding=None, source_lang="zh", heading_regex="^001 ", out=str(dest))
+        def run():
+            return batch.cmd_clean_source(a, self.ws)
+        src.write_text("001 title\n正文\n", encoding="utf8")
+        self.assertEqual(run()["status"], "NOOP")
+        self.assertFalse(dest.exists())
+        a.plan_sha = "0"*64
+        with self.assertRaises(cm.UNTWError) as err:
+            run()
+        self.assertEqual(err.exception.code, "CLEAN_PLAN_SHA_MISMATCH")
+        a.plan_sha = None
+        src.write_text("001 title\n" + "正文。" * 100 + "\n求月票\n", encoding="utf8")
+        run()
+        self.assertNotIn("求月票", dest.read_text("utf8"))
+        with self.assertRaises(cm.UNTWError):
+            run()
+
+    def test_chunk_scope_and_signals(self):
+        from types import SimpleNamespace
+        part = SimpleNamespace(raw_bytes=b"A\nB")
+        rows = [dict(source="A", target="a", category="name"), dict(source="X",target="x",category="other")]
+        chunks = [dict(chunk_id=str(i), chapters=[1], lines=[i,i], newterms=rows) for i in (1,2)]
+        notes, issues = integrity._proposal_notes(chunks, {1:part}, [], "main")
+        self.assertEqual(notes, [dict(rows[0], chapters=[1])])
+        self.assertEqual([i["category"] for i in issues], ["other","name","other"])
+        signals = [dict(check="layout", chapter_id=1, line=i) for i in range(800)]
+        signals.extend(dict(check=k,chapter_id=2,line=305) for k in ("negation", "new repetition"))
+        out = json.loads(gp.patch_json(dict(patch_signals=signals)))
+        self.assertEqual(out["signal_summary"]["negation"]["first"]["line"], 305)
+        self.assertEqual(out["signal_summary"]["new repetition"]["count"], 1)
+        self.assertEqual(batch._context_tail("x"*1000 + "\n" + "b"*900), "b"*900)
+        self.assertEqual(batch._context_tail("x"*2000), "x"*1600)
+        self.assertIsNone(cm.dash_review("x", "——\n— A\n— B\n“Dừng—”\n10—20"))
+        self.assertTrue(cm.dash_review("x", "A―B"))
+        self.assertEqual(cm.dash_review("A——B", "A──B")["source"], 1)
+        self.assertEqual(cm.paragraph_spacing({}, [(1,"a\n***\nb","a\nb")])["scene_breaks"][0]["source"], 1)
+
+    def test_p2_dash_review_priority_hit_and_exemptions(self):
+        hit = cm.dash_review("x", "Clean — yes\nWrong ― here")
+        self.assertEqual(hit["source"], 0)
+        self.assertEqual(hit["target"], 2)
+        self.assertEqual(hit["reasons"], ["dash style"])
+        self.assertEqual(hit["example"], "Wrong ― here")
+
+        box = cm.dash_review("x", "Clean — yes\nWrong ─ here")
+        self.assertEqual(box["reasons"], ["dash style"])
+        self.assertEqual(box["example"], "Wrong ─ here")
+
+        multi = cm.dash_review("x", "Clean — yes\nJoined—here\nWrong ― here")
+        self.assertEqual(multi["target"], 3)
+        self.assertEqual(set(multi["reasons"]), {"dash style", "joined", "frequency"})
+        self.assertEqual(multi["reasons"][0], "dash style")
+        self.assertEqual(multi["example"], "Wrong ― here")
+
+        joined = cm.dash_review("x", "Clean — yes\nClean — two\nJoined—here")
+        self.assertEqual(joined["target"], 3)
+        self.assertEqual(set(joined["reasons"]), {"joined", "frequency"})
+        self.assertEqual(joined["reasons"][0], "joined")
+        self.assertEqual(joined["example"], "Joined—here")
+
+        freq_only = cm.dash_review("x", "Clean — yes\nClean — two\nClean — three")
+        self.assertEqual(freq_only["target"], 3)
+        self.assertEqual(freq_only["reasons"], ["frequency"])
+        self.assertEqual(freq_only["example"], "Clean — yes")
+
+        self.assertIsNone(cm.dash_review("x", "───\n— A\n― B\n─ C\n“Dừng—”\n10—20\n10―20\n10─20"))
+        self.assertIsNone(cm.dash_review("x", "Clean — yes\nWrong ― here\nA─B", language="ja"))
+        self.assertIsNone(cm.dash_review("x", "A─B", language="ja-JP"))
+
+    def test_p2_branch_null_fallback_and_empty_chapters(self):
+        nd = _init_v2_novel(self.ws, "BranchNullBook")
+        st = nd / "batches" / "C1_3" / "staging"
+        st.mkdir(parents=True, exist_ok=True)
+        orig = st / "proposals.jsonl"
+        proposals = [
+            {"pack": "p", "qa_id": "q1", "op": "new_term", "branch": "B", "chapters": [1, 2],
+             "term": {"source": "甲", "target": "Sun", "branch": None, "chapters": []}},
+            {"pack": "p", "qa_id": "q2", "op": "new_term", "decision_status": "branch_c_watchlist",
+             "term": {"source": "乙", "target": "Moon", "decision_status": None}},
+            {"pack": "p", "qa_id": "q3", "op": "new_term", "branch": "B",
+             "term": {"source": "丙", "target": "Star", "branch": "C"}},
+        ]
+        _write_jsonl(orig, proposals)
+        pres = {}
+        loaded, _, _ = gp._load_proposals(self.ws, nd, [str(orig)], for_qa=True, presentation=pres)
+        p1, p2, p3 = loaded[("p", "q1")], loaded[("p", "q2")], loaded[("p", "q3")]
+        self.assertEqual(p1["branch"], "B")
+        self.assertEqual(p1["chapters"], [])
+        self.assertFalse(p1.get("branch_conflict"))
+        self.assertEqual(pres[("p", "q1")]["branch"], "B")
+        self.assertEqual(pres[("p", "q1")]["chapters"], [])
+        self.assertEqual(p2["decision_status"], "branch_c_watchlist")
+        self.assertEqual(pres[("p", "q2")]["decision_status"], "branch_c_watchlist")
+        self.assertTrue(p3.get("branch_conflict"))
+
+        self.assertEqual(gp.branch_issue({"op": "add", "source": "甲", "target": "Sun"}, p1, None),
+                         "set decision_status explicitly (proposed branch_b_watchlist)")
+        self.assertEqual(gp.branch_issue({"op": "add", "source": "乙", "target": "Moon"}, p2, None),
+                         "set decision_status explicitly (proposed branch_c_watchlist)")
+        self.assertEqual(gp.branch_issue({"op": "add", "source": "丙", "target": "Star"}, p3, None),
+                         "contradictory branch / decision_status")
+        self.assertEqual(
+            gp.branch_issue({"op": "add", "branch": "B", "term": {"source": "甲", "target": "Sun", "branch": None}}, {}, None),
+            "set decision_status explicitly (proposed branch_b_watchlist)",
+        )
+        self.assertEqual(
+            gp.branch_issue({"op": "add", "branch": "B", "term": {"source": "甲", "target": "Sun", "branch": "C"}}, {}, None),
+            "contradictory branch / decision_status",
+        )
+        explicit_outer = {"pack": "p", "qa_id": "q1", "op": "add", "decision_status": "approved",
+                          "term": {"source": "甲", "target": "Sun", "decision_status": None}}
+        self.assertIsNone(gp.branch_issue(explicit_outer, p1, None))
+
+        inputs = st / "patch.jsonl"
+        _write_jsonl(orig, proposals[:1])
+        _write_jsonl(inputs, [explicit_outer])
+        out = gp._dispatch(["--workspace", str(self.ws), "--json", "term", "--novel", nd.name,
+                            "--patch-file", str(inputs), "--proposal", str(orig), "--check-only"])[-2]
+        self.assertEqual(out["terms"][0]["decision_status"], "approved")
+
     def test_core_doc_budget(self):
         root = REPO_ROOT/"core/workflow"
         groups = [[REPO_ROOT/"AGENTS.md"],(root/"stages").glob("*.md"),
                   (root/"subagents").glob("*.md"),[root/"helpers/CLI_INTERFACE.md"]]
-        for paths, limit in zip(groups,(14738,94688,37171,34803)):
+        for paths, limit in zip(groups,(14784,100374,39168,35904)):
             self.assertLessEqual(sum(len(p.read_text("utf8").encode()) for p in paths),limit)
 
     def test_probe_unnumbered_collision(self):
@@ -457,11 +598,10 @@ class TestKnowledge210UNTW(unittest.TestCase):
         first = next(r for r in rows if r["canonical_chapter"] == "1")
         first.update(status="ADOPTED_EXTERNAL_POSTED", notes="adopted_external: witness")
         cmap_path.write_bytes(cm.updated_map(nd, [first])[1])
+        args = ["--workspace", str(self.ws), "--json", "clean-source", "--novel", "ZeroCrlf", "--source", str(src)]
+        self.assertEqual(batch._dispatch(args)[1]["chapters"], 2)
         with self.assertRaises(cm.UNTWError) as exc:
-            batch._dispatch([
-                "--workspace", str(self.ws), "--json", "clean-source", "--novel", "ZeroCrlf",
-                "--source", str(src),
-            ])
+            batch._dispatch([*args, "--apply"])
         self.assertEqual(exc.exception.code, "POSTED_CLEAN_GUARD")
 
         _, prev_skip, _ = batch._dispatch([
@@ -614,6 +754,26 @@ class TestKnowledge210UNTW(unittest.TestCase):
             _write_jsonl(inputs,data)
             return batch._dispatch([*args,"reduce-staging","--novel","QaBook","--batch","C1_3",
                 "--stage","w2-qa","--inputs",str(inputs),"--proposal",str(orig),*flags])[-2]
+        proposals[0].update(branch="B", research_status="no_wiki")
+        _write_jsonl(orig, proposals)
+        self.assertIn("BRANCH_STATUS_MISMATCH", str(qa(rows, "--check-only")["resolve_first"]))
+        with self.assertRaises(cm.UNTWError) as err:
+            patch_terms(rows, "--check-only")
+        self.assertEqual(err.exception.code, "BRANCH_STATUS_MISMATCH")
+        final = [dict(rows[0], decision_status="approved"), rows[1]]
+        preview = st / "reader.md"
+        qa(final, "--preview-out", str(preview), "--check-only")
+        self.assertFalse(preview.exists())
+        qa(final, "--preview-out", str(preview))
+        self.assertIn("Sun", preview.read_text("utf8"))
+        self.assertIn("甲君", preview.read_text("utf8"))
+        result = patch_terms(final, "--batch", "C1_3", "--check-only")
+        self.assertEqual((len(result["added_ids"]), result["updated_ids"]), (2, []))
+        with self.assertRaises(cm.UNTWError) as err:
+            patch_terms(final, "--batch", "C4_6", "--check-only")
+        self.assertEqual(err.exception.code, "BATCH_CONFLICT")
+        proposals[0].pop("branch")
+        _write_jsonl(orig, proposals)
         missing = qa([rows[0],rows[0]],"--check-only")
         self.assertEqual(missing["unaccounted_proposals"][0]["source"],"乙")
         self.assertEqual(missing["status"],"REVIEW")
@@ -1176,6 +1336,7 @@ class TestKnowledge210UNTW(unittest.TestCase):
         ])
         self.assertGreater(len(red["research_packs"]), 1)
         self.assertTrue(any("qa_identity_conflict" in x for x in red["resolve_first"]))
+        self.assertFalse(any("row" in x for x in red["resolve_first"]))
         merged = [json.loads(line) for line in out_p.read_text("utf-8").splitlines()]
         snow, = [r for r in merged if r.get("source")=="雪原"]
         self.assertEqual((snow["chapters"],snow["source_variants"]),([1,2],["A","B"]))

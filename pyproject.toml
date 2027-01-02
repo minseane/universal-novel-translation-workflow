@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "universal-novel-translation-workflow"
-version = "2.1.11"
+version = "2.1.12"
 description = "Agentic control plane and zero-dependency Python quality harness for long-form multi-language novel translation."
 readme = "README.md"
 requires-python = ">=3.11,<3.16"
@@ -41,3 +41,4 @@ include = ["core*", "tools*"]
 
 [tool.setuptools.package-data]
 core = ["workflow/schemas/*.schema.json"]
+tools = ["hako_extension/*.js", "hako_extension/*.html", "hako_extension/*.css", "hako_extension/manifest.json", "hako_extension/README.md", "hako_extension/icons/*.png"]

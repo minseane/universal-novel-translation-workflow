@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib
 import io
 import json
 import os
@@ -274,15 +273,6 @@ _SCRIPT_TO_KEY = {
     "arabic": "arabic",
     "devanagari": "devanagari",
 }
-
-def _path_is_within(child: Path, parent: Path) -> bool:
-    try:
-        c_nc = os.path.normcase(os.path.realpath(child))
-        p_nc = os.path.normcase(os.path.realpath(parent))
-        return os.path.commonpath([c_nc, p_nc]) == p_nc
-    except ValueError:
-        return False
-
 
 def _strip_exemptions(text: str, master_terms: list[dict[str, Any]]) -> str:
     cleaned = BRACKET_TAG_RE.sub(" ", unicodedata.normalize("NFC", text))
@@ -675,25 +665,6 @@ def _compute_core_manifest(workspace: Path) -> dict[str, dict[str, Any]]:
                     tracked[rel] = {"sha256": c.sha256_bytes(data), "bytes": len(data)}
     return tracked
 
-
-def _verify_live_tracked_manifest(workspace: Path, sv: dict[str, Any]) -> None:
-    """Verify 100% of tracked_files in SYSTEM_VERSIONS.json match live workspace bytes before dry-run/swap."""
-    tracked = sv.get("tracked_files", {})
-    for rel, meta in tracked.items():
-        fp = c.assert_no_junction_escape(workspace / rel, workspace)
-        if not fp.is_file():
-            raise c.UNTWError(c.EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"Tracked file missing in live workspace: {rel}")
-        live_sha = c.sha256_file(fp)
-        if live_sha != meta.get("sha256"):
-            raise c.UNTWError(c.EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"SYSTEM_VERSIONS.json out of sync for {rel}.")
-    live_manifest = _compute_core_manifest(workspace)
-    untracked = sorted(set(live_manifest) - set(tracked))
-    if untracked:
-        raise c.UNTWError(
-            c.EXIT_CONFLICT,
-            "SYSTEM_MANIFEST_DRIFT",
-            f"Untracked core files not registered in SYSTEM_VERSIONS.json: {untracked[:5]}",
-        )
 
 _UPGRADE_MANAGED_ROOT_FILES = frozenset(
     {
@@ -2268,7 +2239,11 @@ def _verify_locked(workspace, args, nd, bd):
     warnings = [dict(code=code,canonical_id=cid) for code,cid in sorted(issues)]
     state.update(stage="W3", w2_verified=dict(evidence, verified_at=now), updated_at=now)
     atomic_write_json(bd/"BATCH_STATE.json", state)
-    return dict(status="OK_WITH_WARNINGS" if warnings else "OK", stage="W3", w2_verified=state["w2_verified"],
+    projected = {t["canonical_id"]: t.get("decision_status", "approved") for t in master["terms"]
+                 if t.get("decision_status") != "deprecated"}
+    counts = {k: sum(status == v for status in projected.values()) for k, v in (
+        ("A", "approved"), ("B", "branch_b_watchlist"), ("C", "branch_c_watchlist"))}
+    return dict(status="OK_WITH_WARNINGS" if warnings else "OK", stage="W3", w2_verified=state["w2_verified"], status_counts=counts,
                 warning_count=len(warnings), warnings=warnings,
                 expired_scope_hits=master["expired_scope_hits"], check_name_meanings=names)
 
@@ -2380,7 +2355,6 @@ def _proposal_notes(chunks, parts, master, edition):
         for item in chunk.get("newterms",[]):
             name, target = item["source"], item["target"]
             identity = (name,target,item["category"])
-            note = notes.setdefault(identity,dict(item,chapters=[]))
             located = False
             for number in chunk["chapters"]:
                 lines = parts[number].raw_bytes.decode().splitlines()
@@ -2392,6 +2366,7 @@ def _proposal_notes(chunks, parts, master, edition):
                 if example is None:
                     continue
                 located = True
+                note = notes.setdefault(identity,dict(item,chapters=[]))
                 if number in note["chapters"]:
                     continue
                 note["chapters"].append(number)
@@ -2409,7 +2384,8 @@ def _proposal_notes(chunks, parts, master, edition):
                     unknown.setdefault(name,{}).setdefault(target,number)
                 prior.add(target)
             if not located:
-                issues.append(dict(check="Occurrence unresolved",source=name,chunk=chunk["chunk_id"]))
+                issues.append(dict(check="Occurrence unresolved", source=name, target=target, category=item["category"],
+                                   chunk=chunk["chunk_id"], chapters=chunk["chapters"], lines=chunk.get("lines")))
     for name, proposals in unknown.items():
         if len(set(proposals.values())) > 1:
             issues.append(dict(check="Compare meanings across chapters",source=name,
@@ -2595,10 +2571,25 @@ def validate_chunk(workspace,args,*,record=False):
         pairs = ([(chunk["chapters"][0], src, text)] if chunk.get("lines") else
                  ((s.chapter_num, parts[s.chapter_num].raw_bytes.decode(), s.raw_bytes.decode())
                   for s in sections))
+        from core.workflow.helpers.inline_notes import without_note_markup
+        pairs = list(pairs)
+        if profile["effective_config"].get("punctuation_policy", {}).get("soft_em_dash_warning", True):
+            records = cm.read_negative_keep(workspace, nd)
+            for number, original, target in pairs:
+                lines = target.splitlines()
+                section = next((s for s in sections if s.chapter_num == number), None)
+                if section and not chunk.get("lines"):
+                    for line, protected in cm.protected_spans(records, section):
+                        idx = line - section.start_line
+                        lines[idx] = lines[idx].replace(protected, " " * len(protected))
+                offset = 1 if section else 0
+                signal = cm.dash_review("\n".join(original.splitlines()[offset:]),
+                                        without_note_markup("\n".join(lines[offset:])), profile.get("target_language", ""))
+                if signal:
+                    warnings.append(dict(check="em_dash_overuse", chapter=number, **signal))
         spacing = cm.paragraph_spacing(profile, pairs)
         if spacing:
             warnings.append(dict(check="paragraph spacing", **spacing))
-        from core.workflow.helpers.inline_notes import without_note_markup
         left,right=([_line_quotes(x) for x in t.splitlines() if x.strip()] for t in (src,text))
         wrong_set = set()
         if len(left)==len(right):
@@ -2690,8 +2681,8 @@ def _merge_checks(issues, seam):
             if key == "unbalanced quotes":
                 key += ":" + str(signal.get("side") or "unknown")
             counts[key] = counts.get(key,0) + 1
-            if key == "paragraph spacing" and signal.get("form_review"):
-                keep.append(dict(check=key, form_review=signal["form_review"]))
+            if key == "paragraph spacing" and (signal.get("form_review") or signal.get("scene_breaks")):
+                keep.append({k: signal[k] for k in ("check", "form_review", "scene_breaks") if k in signal})
             elif key not in quiet and key != "unbalanced quotes:source":
                 keep.append(signal)
         if keep:

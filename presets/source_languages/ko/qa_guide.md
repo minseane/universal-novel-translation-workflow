@@ -18,7 +18,7 @@
 ## 2. Encoding, Spacing & False-Heading Guards
 
 - **`[HARD]` Encoding Fallback Priority:** `utf-8-sig` -> `utf-8` -> `cp949` (Unified Hangul Code — superset of `euc_kr` covering all 11,172 modern Hangul syllables) -> `euc_kr`. Verify `0` `U+FFFD` and watch broken Jamo decomposition (NFC vs NFD Hangul Jamo `U+1100..U+11FF` on macOS exports — always normalize NFC before regex matching!).
-- **Dialogue vs Thought Punctuation:** Korean webnovels systematically distinguish `"..."` / `“...”` (spoken dialogue) from `'...'` / `‘...’` (silent internal thought!). `[HARD]` Preserve this spoken-vs-thought boundary — collapsing `'...'` thoughts into spoken quotes causes characters to "say aloud" secrets they only thought!
+- **[HARD]** Separate speech, thought, telepathy, memory and nested channels by scene. Single quotes can also mark titles or citations.
 - **Classic `false_heading_guards`:**
   - System alerts `[시스템 알림]`, `[퀘스트 완료]` (contains brackets `[]`, NOT a chapter!).
   - Quoted references (`“프롤로그부터 이상했어”`).
@@ -29,7 +29,7 @@
 ## 3. Pro-Drop, Topic-Comment Syntax, Gender Neutrality & Tense
 
 1. **Extreme Pro-Drop & Gender-Neutral Third Person (`그 / 그녀 / 그자 / 녀석`):**
-   - Korean routinely drops subjects and objects once established. Even when present, `그` (*he / that person*) is historically gender-ambiguous in modern Korean literary prose (documented in PACLIC 2025 *Preserving Ambiguity* studies of GPT models!), while `그녀` (*she*) can feel stiff and is frequently avoided in favor of names, titles, or zero-pronoun!
+   - Recover omitted subjects from the action and viewpoint. A demonstrative or missing pronoun alone cannot settle gender.
    - `[HARD]` Record confirmed gender cues in the Master and directed address in `CAST_RELATIONS.json`. Preserve ambiguity in `그 사람`, `상대` and `녀석` when the speaker withholds identity.
 2. **SOV Clause Inversion & Long Pre-Nominal Modifiers (`~하는 / ~했던`):**
    - Korean places the verb, negation (`~지 않았다`), modality (`~일지도 모른다`, `~할 뻔했다`), and speech level at the **very end** of long multi-clause sentences! Translating clause-by-clause before reading the final verb causes catastrophic polarity reversals (affirming something that ends in `~않았다`!).
@@ -40,15 +40,15 @@
 
 ## 4. Speech Levels (`존댓말 / 반말 / 하오체 / 해라체`) & Kinship Honorifics
 
-Korean social hierarchy is grammatically mandatory on EVERY finite verb (`[HARD]`):
+Read speech levels in context. A deliberate 자네 to 너 shift can matter more than a single ending ([HARD]).
 
 | Speech Level | Korean Marker | Social Context | Translation Impact |
 |---|---|---|---|
 | **`해라체` (Plain literary)** | `~다`, `~했다`, `~느냐` | Neutral narration; also archaic/authoritative speech | Default narrative voice; in dialogue, signals superiority or archaic authority. |
-| **`반말` (`해체` — Casual/Intimate)** | `~어/아`, `~야`, `~지`, `너 / 네가` | Close friends, younger addressees, enemies/contempt, inner monologue | Dropping from `존댓말` to **`반말` (`말을 놓다`)** is a HUGE plot event (intimacy breakthrough OR sudden disrespect/threat!). NEVER flatten! |
+| **반말** | ~어/아, 너 | Intimacy, insult or familiarity | Test a shift against the relationship and scene. |
 | **`해요체` (Polite informal)** | `~어요/아요`, `~예요` | Everyday politeness, strangers, colleagues, polite juniors | Polite but warm; distinguish from stiff corporate/military `하십시오체`. |
-| **`하십시오체` (Formal deferential)** | `~습니다/ㅂ니다`, `~십니까` | Military/guild superiors, servants to nobles, formal announcements | Maintain clear formal distance (`sir`, `My Lord`, formal `vous`/`Sie`/`вы`/`tôi – ngài`). |
-| **`하오체 / 하게체` (Archaic/Murim)** | `~하오`, `~구려`, `~하게`, `~네` | **Murim martial artists, historical peers, elders to younger peers** | `[HARD]` Signature voice of Korean Murim! Render with dignified archaic/chivalrous register (never modern casual slang!). |
+| **하십시오체** | ~습니다 | Formal address | Carry distance through the target register. |
+| **하오체 / 하게체** | ~하오, ~하게, ~네 | Historical or hierarchical dialogue | A lone ~네 cannot identify the addressee. |
 
 - **Kinship & Social Titles (`오빠 / 형 / 언니 / 누나 / 선배 / 아저씨 / 아줌마 / -님 / -씨`):**
   - `오빠` (female -> older male), `형` (male -> older male), `언니` (female -> older female), `누나` (male -> older female) encode **BOTH speaker gender AND addressee gender AND relative age**!
@@ -65,7 +65,7 @@ Modern Korean is written almost entirely in **Hangul-only orthography (`한글�
    - Identical Hangul words mean completely different things depending on hidden Hanja:
      - `기` -> `氣` (qi/inner energy) vs `器` (vessel/weapon) vs `旗` (banner/flag) vs `技` (technique).
      - `검기` (`劍氣` sword qi) vs `검강` (`劍罡` sword aura) vs `내공` (`內功` internal energy) vs `진기` (`眞氣` true qi) vs `마교` (`魔教` Demonic Cult) vs `정파 / 사파` (`正派 / 邪派` Orthodox / Unorthodox factions) vs `화산파` (`華山派` Mount Hua Sect) vs `무림맹` (`武林盟` Murim Alliance).
-   - **`[STYLE_OPTION]` CRITICAL MURIM ROMANIZATION LOCK (per DBpia Murim research):** For non-CJK targets (`en`, `es`, `ru`, `id`, etc.), lock ONCE at `NEW` whether Korean Murim names/sects use **Korean Revised Romanization** (`Murim`, `Hwasan`, `Cheongmyeong`, `Magyo`) OR **Chinese Pinyin** (`Wulin`, `Huashan`, `Qingming`) OR **Translated English** (`Mount Hua Sect`, `Demonic Cult`). For `vi` / `zh`, verify exact Hanja roots before converting to Sino-Vietnamese (`Hoa Sơn phái`, `Ma Giáo`, `Kiếm Khí`) or Chinese characters! **Mixing Korean RR and Pinyin inside the same novel is a severe consistency defect.**
+   - Follow the project naming convention. Never infer Hanja from sound alone. Check 방주 (房主 / 幫主), 영주 (territorial lord / 靈酒), 유사 (similarity / 流沙) and 묵음 (silent recitation / named technique) against roles and action. 후기지수 can denote rising talent. Distinguish a complaint using 성화 from a name.
 2. **Hunter / Dungeon / Romance Fantasy (`헌터물 / 로판`) — Loanwords & Konglish:**
    - Modern Hunter/Gate novels use English loanwords in Hangul (`헌터` Hunter, `던전` Dungeon, `게이트` Gate, `각성자` Awakener, `길드` Guild, `레이드` Raid, `스킬` Skill, `마나` Mana, `랭커` Ranker) alongside native Sino-Korean terms (`마석` Mana Stone, `이능력` Ability, `성좌` Constellation, `회귀` Regression).
    - **Romance Fantasy (`로판`):** Western/European pseudo-historical names written in Hangul (`아르테미스`, `카르멘`, `클로드`, `공작` Duke, `후작` Marquess, `백작` Count, `자작` Viscount, `남작` Baron, `영애` Lady, `황태자` Crown Prince). Use attested spelling at W2. The genre alone cannot settle Claud, Claude or Klaude.
@@ -79,7 +79,7 @@ Modern Korean is written almost entirely in **Hangul-only orthography (`한글�
   - `1만` (`만` = 萬) = **10,000** (`10만` = `100,000`; `100만` = `1,000,000`).
   - `1억` (`억` = 億) = **100,000,000** (100 million — NEVER `1 billion`! `10억` = `1 billion`!).
   - `1조` (`조` = 兆) = **1,000,000,000,000** (1 trillion).
-  - Korean currency: `1억 원` = 100 million won (roughly ~\$70k–\$80k USD — keep `won` with exact numeral, NEVER convert into USD or call `1억 원` "1 billion won"!).
+  - 1억 원 is 100 million won. For traditional durations 일각 is about 15 minutes, 반 시진 one hour and 한 시진 two. Check whether the passage actually measures time.
 - **Dual Number Systems:** Native Korean (`하나, 둘, 셋` — age, hours, counters) vs Sino-Korean (`일, 이, 삼` — dates, money, floors, minutes, chapters). Note **traditional Korean age** (`만 나이` vs `한국 나이` in pre-2023 novels where characters can be 1–2 years older than Western age — do NOT alter stated numbers!).
 - **Units:** `평` (*pyeong* ≈ 3.3 m² for apartments), `리` (*ri* ≈ 393 m in Murim/Joseon — NOT 1 mile!), `척` (*cheok* ≈ 30.3 cm), `관`, `냥` (*nyang* traditional currency).
 - **Korean Idioms (`사자성어` & Native Proverbs):** `식은 죽 먹기` (piece of cake), `눈이 높다` (picky / high standards), `발이 넓다` (well-connected), `가슴이 철렁하다` (heart sank), `기가 막히다` (speechless — either amazed OR appalled depending on tone!).
@@ -121,7 +121,7 @@ Modern Korean is written almost entirely in **Hangul-only orthography (`한글�
   - *`ko -> en/es/ru/fr/de/ar`:* Compensate for lost `반말/존댓말` via T–V pronouns (`tu/vous`, `ты/вы`, `du/Sie`, `tú/usted`) or English cadence/titles; lock **Kontsevich** (`ru`) or **Revised Romanization** (`en/es/fr/de`) for Korean names and decide **Murim RR vs Pinyin vs Translated** at `NEW`.
 - **W2–W4 Shift-Left Checklist:**
   - [ ] NFC-normalized Hangul; `0` piracy footers (`무단전재`) or `작가의 말` leaked if stripped; `[상태창]` not misparsed as chapters.
-  - [ ] Spoken `"..."` vs internal thought `'...'` boundary preserved 100%.
+  - [ ] Are speaking and thought channels distinct? Preserve the masking and wordplay in X발 beside 시발점.
   - [ ] All Murim Hanja homophones (`화산`, `마교`, `기/검기`, `내공`) verified against genre glossary; `0` mixed RR/Pinyin drift.
   - [ ] All `만 / 억 / 조` magnitudes verified (`1억` = 100 million, NEVER 1 billion).
   - [ ] Check the speaker at speech-level shifts (`반말 <-> 존댓말 <-> 하오체`) and audit Konglish false friends.

@@ -219,7 +219,7 @@ def process_author_notes(
     def _matches_policy_divider(ln: str) -> bool:
         return _is_divider(ln) and any(p.search(ln) for p in policy_pats)
 
-    def _is_explicit_author_label(ln: str) -> bool:
+    def _is_explicit_author_label(ln: str, *, framed=False) -> bool:
         if _is_divider(ln):
             return False
         outside = _line_outside_inline_notes(ln)
@@ -227,6 +227,11 @@ def process_author_notes(
             return False
         s = outside.strip()
         if not s:
+            return False
+        # A postscript embedded in prose is not an author block by itself.
+        if not framed and re.match(r"(?i)^P\.?S\.?\s*[:：]", s):
+            return False
+        if re.match(r"(?i)^Author'?s?\s+Note\b", s) and not _AUTHOR_NOTE_LABEL_RE.search(s):
             return False
         if _AUTHOR_NOTE_LABEL_RE.search(s):
             return True
@@ -340,7 +345,7 @@ def process_author_notes(
                 i += 1
                 continue
 
-            if _is_explicit_author_label(lines[nxt]):
+            if _is_explicit_author_label(lines[nxt], framed=True):
                 closing_div = _find_closing_divider(nxt + 1)
                 if closing_div is not None:
                     stripped_blocks.append({
@@ -839,8 +844,13 @@ def _plain_txt_chapter(text: str) -> str:
     return "".join(pieces)
 
 
-def _stitch_reader_bytes(spans: list[c.ChapterSpan], policy="preserve") -> bytes:
-    chunks = [_plain_txt_chapter(s.raw_bytes.decode("utf-8")).encode("utf-8") for s in spans]
+def _stitch_reader_bytes(spans: list[c.ChapterSpan], policy="preserve", note_mode="keep") -> bytes:
+    def render(span):
+        text = _plain_txt_chapter(span.raw_bytes.decode("utf-8"))
+        if note_mode != "keep":
+            text = inline_notes.render_notes_for_text(text, mode=note_mode)[0]
+        return text.encode("utf-8")
+    chunks = [render(s) for s in spans]
     chunks[1:] = [chunk.removeprefix(b"\xef\xbb\xbf") for chunk in chunks[1:]]
     for i in range(len(chunks)-1):
         raw = chunks[i]
@@ -1274,6 +1284,13 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                     )
                 custom_tpl = _load_custom_template(tpl_rel, workspace, nd, args.novel)
 
+        split = getattr(args,"split_chapters",None)
+        if split is not None and (pub_fmt!="hako-txt" or split<1):
+            raise c.UNTWError(c.EXIT_USAGE,"INVALID_HAKO_SPLIT","Use --split-chapters N (N >= 1) with hako-txt.")
+        if pub_fmt=="hako-txt":
+            custom_tpl = {"file_extension":".txt","paragraph_separator":"\n\n"}
+            if split:
+                custom_tpl.update(split_mode="every_n_chapters",split_chapters=split)
         rdr_fmt: str | None = None
         if want_reader:
             rdr_fmt = args.reader_format or profile["export_profile"].get("full_reader_format", "plain_txt")
@@ -1353,7 +1370,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
 
             total_pub_notes = sum(pub_note_counts.values())
             if pub_fmt == "plain_txt":
-                pub_bytes = (("\n" if profile.get("blank_line_policy")=="compact" else "\n\n").join(t[2].strip() for t in pub_tuples) + "\n").encode("utf-8")
+                pub_bytes = (("\n" if profile.get("blank_line_policy") in ("compact", "zero_blank_lines") else "\n\n").join(t[2].strip() for t in pub_tuples) + "\n").encode("utf-8")
                 _stage_write(
                     "PUBLISH.txt",
                     pub_bytes,
@@ -1407,7 +1424,7 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                         "note_mode": note_mode,
                     },
                 )
-            elif pub_fmt == "custom":
+            elif pub_fmt in ("custom","hako-txt"):
                 assert custom_tpl is not None
                 split_mode = custom_tpl.get("split_mode", "single_file")
                 default_ch_label = str(eff.get("target_chapter_label") or "Chapter")
@@ -1426,6 +1443,8 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                         header_line = _safe_format_template(hdr_tpl, {"chapter": ch, "title": title_part}, frozenset({"chapter", "title"}), label="chapter_header_template")
                     else:
                         header_line = _safe_format_template(hdr_no_title_tpl, {"chapter": ch, "title": ""}, frozenset({"chapter", "title"}), label="chapter_header_no_title_template")
+                    if pub_fmt=="hako-txt":
+                        header_line = "*** " + re.sub(r"^\*{3}\s+","",heading.strip())
                     prose = "\n".join(body.splitlines()[1:])
                     if header_line.lstrip().startswith("***"):
                         prose = c.format_hako_body(c.trim_orphan_scene(prose))
@@ -1479,6 +1498,13 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
                             frozenset({"start", "end", "index"}),
                             label="batch_filename_template",
                         )
+                        if pub_fmt=="hako-txt":
+                            nums = [part[0] for part in group]
+                            label = str(g_start) if len(nums)==1 else f"{g_start}_{g_end}"
+                            if g_end-g_start+1 != len(nums):
+                                label = "_".join(map(str,nums)) if len(nums)<=5 else f"{g_start}_{g_end}_sel{len(nums)}"
+                            stem = f"{args.novel}_{batch_id}" if batch_id else args.novel
+                            raw_fname = f"{stem}_Hako_C{label}.txt"
                         fname = _validate_output_filename(raw_fname, label="batch_filename_template")
                         if fname.lower() in {"full_reader.txt", "full_reader.md", "full_reader.epub"}:
                             raise c.UNTWError(c.EXIT_CONFLICT, "EXPORT_FILENAME_COLLISION", f"Template filename {fname!r} collides with Reader output.")
@@ -1528,11 +1554,8 @@ def cmd_w5_export(args: Any, workspace: Path) -> dict[str, Any]:
 
             # In reader_only mode, emit ONLY the requested reader format; in both mode, keep plain FULL_Reader.txt + companion format.
             if rdr_fmt == "plain_txt" or not reader_only:
-                full_rdr_bytes = _stitch_reader_bytes(ordered_spans, profile.get("blank_line_policy","preserve"))
                 txt_mode = note_mode if reader_only else "keep"
-                if txt_mode != "keep":
-                    full_rdr_bytes = "\n\n".join(inline_notes.render_notes_for_text(
-                        raw, mode=txt_mode)[0].rstrip("\r\n") for _,_,raw in reader_norm_tuples).encode("utf-8")+b"\n"
+                full_rdr_bytes = _stitch_reader_bytes(ordered_spans, profile.get("blank_line_policy","preserve"), txt_mode)
                 _stage_write(
                     "FULL_Reader.txt",
                     full_rdr_bytes,
@@ -1739,13 +1762,16 @@ def _dispatch(argv: list[str] | None) -> tuple[int, dict[str, Any], bool]:
     p_exp.add_argument("--reader-only", action="store_true", help="Emit Reader output(s) only (no publish output)")
     p_exp.add_argument("--out-dir", required=True)
     p_exp.add_argument("--out-zip", default=None)
-    p_exp.add_argument("--publish-format", default=None, choices=["plain_txt", "markdown", "epub", "custom"])
+    p_exp.add_argument("--publish-format", default=None,
+                       type=lambda value: "hako-txt" if value.replace("_", "-") == "hako-txt" else value,
+                       choices=["plain_txt", "markdown", "epub", "custom", "hako-txt"])
     p_exp.add_argument("--reader-format", default=None, choices=["plain_txt", "markdown", "epub"])
     p_exp.add_argument("--cover", help="EPUB cover PNG or JPEG in this novel’s assets directory")
     p_exp.add_argument("--author", help="EPUB author name")
     p_exp.add_argument("--note-mode", default=None, choices=["keep", "endnotes", "strip"], help="Render requested formats. Dual export retains the underlying Reader TXT. EPUB uses linked notes unless stripped.")
     p_exp.add_argument("--author-notes", default=None, choices=["keep", "strip"], help="Override author-note policy for publish output")
     p_exp.add_argument("--custom-template", default=None)
+    p_exp.add_argument("--split-chapters","--hako-split-chapters",type=int,help="Chapters per Hako TXT part")
 
     args = parser.parse_args(argv)
     workspace = c.resolve_workspace(args.workspace)

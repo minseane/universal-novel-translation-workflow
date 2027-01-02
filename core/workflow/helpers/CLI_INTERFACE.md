@@ -1,5 +1,11 @@
 # UNTW CLI Interface & Exit-Code Contract
 
+### Reader outputs
+
+Use `batch reduce-staging --stage w2-qa --preview-out FILE` outside the QA directory with the same decisions and `--proposal` input. Supply `--batch B --proposal FILE` to `patch term`. For W4, `keep_notes` takes chapter_id, line and reason for a retained line. Use `heavy: true` for substantial edits. Redirect long key lists directly to UTF-8 files in staging without truncation.
+
+For Vietnamese publishing, `export w5-export --publish-format hako-txt --split-chapters 20` splits the publish copy only. `publish pack --novel ID --chapters 1-20 [--batch B | --file TXT] [--book ID] [--books-file MAP] [--images FILE]` writes `publish/hako_job.json` locally. `publish map --novel ID --import-inventory FILE` records unique mappings and reports ambiguous or missing chapters without certifying text. `publish admin set-imgbb-key --stdin` reads the key without browser setup. Reader input uses the project author note policy. Supplied TXT stays intact. Browser publishing honors browser_channel and headless (default on except login). Mention images only for the requested chapters.
+
 `batch probe-source --source FILE --novel ID` checks the profile before batch creation (summary by default; pass `--full` for complete lists and all boundary samples). `check-source` writes only with `--build-map`. `radar sweep-family` accepts `--regex --limit --offset` on both sides. W5 `--use-publish-index` applies confirmed local display labels. Fast Hako keeps one ledger at (`publish/hako_ledger.json`).
 
 In PowerShell 5.1 prefer UTF-8 files and `--patch-file` where supported, or pipe a here-string to `python -X utf8 -B -`. Set `$OutputEncoding = [Text.UTF8Encoding]::new($false)` first in a non-UTF-8 child shell and check `$LASTEXITCODE` immediately after each native command.
@@ -101,7 +107,7 @@ JSON ≤32 KiB. All patch commands take `--full-output` up front. Never repeat w
 
 ## 4. `export` (`core/workflow/helpers/export.py`)
 
-`w5-export` accepts `--novel --out-dir` and a single `--batch`, cross-batch `--chapters 2,5-7` or `--publish-range`, or standalone `--reader-file`. Supports `--reader-only`, `--publish-only`, `--publish-format <plain_txt|markdown|epub|custom>`, `--custom-template <file.json>` (for 20-chapter manual Hako TXT splits use `--publish-format custom --custom-template` with `split_mode="every_n_chapters"`, `split_chapters=20`, and target `chapter_header_template` / `chapter_header_no_title_template`; image-free, no extra CLI flag), `--use-publish-index`, `--note-mode <keep|endnotes|strip>`, `--author-notes <keep|strip>`, `--out-zip` and EPUB `--cover FILE --author NAME`. Blocks clear editorial/OCR markers in exported text (incl. standalone files) and verifies readback after write. Local output never implies remote publication.
+`w5-export` accepts `--novel --out-dir` and a single `--batch`, cross-batch `--chapters 2,5-7` or `--publish-range`, or standalone `--reader-file`. Supports `--reader-only`, `--publish-only`, `--publish-format <plain_txt|markdown|epub|custom|hako-txt>`, `--custom-template <file.json>` (custom layouts can set `split_mode="every_n_chapters"`, `split_chapters` and target header templates), `--split-chapters N` for Hako TXT, `--use-publish-index`, `--note-mode <keep|endnotes|strip>`, `--author-notes <keep|strip>`, `--out-zip` and EPUB `--cover FILE --author NAME`. Blocks clear editorial/OCR markers in exported text (incl. standalone files) and verifies readback after write. Local output never implies remote publication.
 
 ---
 

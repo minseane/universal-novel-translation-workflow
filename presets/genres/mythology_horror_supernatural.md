@@ -54,3 +54,4 @@ Never mash these three sub-genres into one generic "spooky" vocabulary:
 - [ ] Four epistemic layers (fact / myth / prophecy / hallucination) and divine `祂` vs mortal pronouns respected accurately.
 - [ ] Sub-register purity maintained (Cosmic ≠ Folk Horror ≠ Rule-Survival); `0` literal folk-idiom blunders (`鬼打墙`, `粽子`) and `0` AI moralizing additions.
 - [ ] Fractured madness/diary fragments, ritual chants, and taboo euphemisms preserved intact (`[EXCEPTION]`).
+- [ ] Keep deliberate anomalies and personification. Do not reveal an identity before the scene does.

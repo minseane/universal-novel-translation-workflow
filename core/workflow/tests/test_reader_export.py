@@ -328,6 +328,21 @@ class TestAuthorNotesProcessing(unittest.TestCase):
                 self.assertEqual(export.process_author_notes(full, policy)[0], full)
                 self.assertEqual(export.process_author_notes(full, policy, strip_override=True)[0], base)
 
+    def test_template_labels_and_embedded_letter(self):
+        import re
+        policy = json.loads((_REPO_ROOT/"novels/_template/NOVEL_PROFILE.json").read_bytes())["author_note_policy"]
+        pattern = re.compile(policy["separator_patterns"][0])
+        self.assertTrue(pattern.match("PS: hello"))
+        self.assertTrue(pattern.match("あとがきです"))
+        self.assertFalse(pattern.match("Author's Notebook"))
+        letter = "Chapter 1\nDear friend,\nPS: Meet me at midnight.\nHe closed the letter.\n"
+        self.assertEqual(export.process_author_notes(letter, policy, strip_override=True)[0], letter)
+        for label in ("PS: hello", "あとがきです"):
+            text = "Chapter 1\nBody\n***\n" + label + "\n***\nNext scene.\n"
+            cleaned = export.process_author_notes(text, policy, strip_override=True)[0]
+            self.assertNotIn(label, cleaned)
+            self.assertIn("Next scene.", cleaned)
+
     def test_curly_note_labels_are_publish_only(self):
         for label in ("Author’s Note:", "Editor's Note:", "Ghi chú của tác giả:"):
             base = "Chương 1: Sao\n" + "Đêm đã xuống.\n" * 42 + "***\n"
@@ -851,6 +866,13 @@ class TestW5Export(unittest.TestCase):
             self.assertIn("Notes:", c2)
             c3 = (nd / "exports" / "custom_per" / "chap_003.txt").read_text(encoding="utf-8")
             self.assertIn("Ch.3", c3)
+
+            rc, result = _run_export_cli([
+                "--workspace",str(ws),"--json","w5-export","--novel","SynNovel","--chapters","1-3",
+                "--publish-only","--publish-format","hako-txt","--split-chapters","2","--out-dir","studio"])
+            self.assertEqual(rc,c.EXIT_OK,result)
+            self.assertEqual(sorted(result["files"]),["SynNovel_Hako_C1_2.txt","SynNovel_Hako_C3.txt"])
+            self.assertEqual((nd/"exports"/"studio"/"SynNovel_Hako_C1_2.txt").read_text(encoding="utf-8").count("*** "),2)
 
             # every_n_chapters
             tpl_n = nd / "tpl_n.json"

@@ -33,7 +33,7 @@
     "strip_in_publish": false,
     "preserve_in_full_reader": true,
     "separator_patterns": [
-      "^\\s*(?:Author'?s?\\s+Note|PS:|あとがき|작가의\\s*말|作者的话|本章完)\\b"
+      "^\\s*(?:Author'?s?\\s+Note\\b|PS:|あとがき|작가의\\s*말|作者的话|本章完)"
     ]
   },
   "source_hygiene_state": "UNPROBED",

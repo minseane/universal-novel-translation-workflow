@@ -252,20 +252,6 @@ _ALLOWED_SUBPROCESS_ENV_KEYS = frozenset(
 )
 
 
-def build_clean_subprocess_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Build an allowlisted OS/Python subprocess environment without host tokens or bypass flags."""
-    env: dict[str, str] = {}
-    for k, v in os.environ.items():
-        if k.upper() in _ALLOWED_SUBPROCESS_ENV_KEYS:
-            env[k] = v
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["PYTHONUTF8"] = "1"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    if extra:
-        env.update(extra)
-    return env
-
-
 def is_site_packages_path(path: Path) -> bool:
     """Return True if path resides inside Python site-packages or dist-packages."""
     return any(part.lower() in {"site-packages", "dist-packages"} for part in path.parts)
@@ -684,50 +670,6 @@ def build_zip_bytes(entries: list[tuple[str, bytes]]) -> tuple[bytes, str]:
         if zf.testzip() is not None:
             raise UNTWError(EXIT_IO, "ZIP_CRC_FAIL", "ZIP CRC verification failed.")
     return data, sha256_bytes(data)
-
-
-def write_zip_atomic(
-    zpath: Path,
-    entries: list[tuple[str, bytes]],
-    *,
-    allowed_root: Path | None = None,
-) -> str:
-    """Create a ZIP archive safely via O_EXCL temp file, CRC testzip(), and atomic_replace."""
-    if allowed_root is not None:
-        zpath = assert_no_junction_escape(zpath, allowed_root)
-    if (zpath.exists() or os.path.islink(zpath)) and is_reparse_or_symlink(zpath):
-        raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Cannot overwrite symlink/junction ZIP: {zpath}")
-    if zpath.is_dir():
-        raise UNTWError(EXIT_CONFLICT, "ZIP_ALIAS_COLLISION", f"ZIP target path is an existing directory: {zpath}")
-    data, expected_sha = build_zip_bytes(entries)
-    zpath.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{zpath.name}.", suffix=".tmp", dir=str(zpath.parent))
-    tmp_p = Path(tmp_name)
-    try:
-        try:
-            fh = os.fdopen(fd, "wb")
-        except BaseException:
-            os.close(fd)
-            raise
-        with fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        if is_reparse_or_symlink(tmp_p):
-            raise UNTWError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Temp ZIP is a symlink/junction: {tmp_p}")
-        with zipfile.ZipFile(tmp_p, "r") as zf:
-            if zf.testzip() is not None:
-                raise UNTWError(EXIT_IO, "ZIP_CRC_FAIL", f"ZIP CRC verification failed for {zpath.name}.")
-        atomic_replace(tmp_p, zpath)
-    except Exception:
-        with contextlib.suppress(OSError):
-            if tmp_p.exists() or os.path.islink(tmp_p):
-                tmp_p.unlink()
-        raise
-    actual_sha = sha256_file(zpath)
-    if actual_sha != expected_sha:
-        raise UNTWError(EXIT_IO, "SHA_READBACK_MISMATCH", f"Readback SHA mismatch for {zpath}")
-    return actual_sha
 
 
 def safe_zip_read(
@@ -1559,15 +1501,6 @@ def parse_chapters_from_bytes(
     return spans
 
 
-def posted_chapters_for_edition(cmap_rows: list[dict[str, str]], edition_id: str) -> dict[int, dict[str, str]]:
-    """Return exact {canonical_chapter: row} map of POSTED chapters for edition_id (handles gapped histories & multi-edition)."""
-    return {
-        int(r["canonical_chapter"]): r
-        for r in cmap_rows
-        if r.get("edition_id") == edition_id and already_posted(r)
-    }
-
-
 # ---------------------------------------------------------------------------
 # Authority Loaders & Writers
 # ---------------------------------------------------------------------------
@@ -1625,15 +1558,6 @@ def load_json_validated(path: Path, schema_kind: str, *, apply_defaults: bool = 
     if errs:
         raise UNTWError(EXIT_USAGE, "SCHEMA_ERROR", f"{schema_kind} validation failed for {path}: {errs[0]}", {"errors": errs})
     return data
-
-
-def format_csv_bytes(header: list[str], rows: list[dict[str, Any]]) -> bytes:
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=header, lineterminator="\n", extrasaction="ignore")
-    writer.writeheader()
-    for r in rows:
-        writer.writerow({k: r.get(k, "") for k in header})
-    return buf.getvalue().encode("utf-8")
 
 
 def load_chapter_map(novel_dir: Path) -> list[dict[str, str]]:
@@ -1803,7 +1727,7 @@ def emit_result(payload: dict[str, Any], *, as_json: bool) -> None:
         sys.stdout.write(f"[{status}] {msg}\n" if msg else f"[{status}]\n")
         for key in ("sha256","estimated_source_tokens","estimated_target_tokens","modes","recommendation","required_chapters","included_chapters","remaining_chapters","batch_id", "stage", "existing", "held", "pending", "pack", "prefix", "out",
                     "out_path", "draft", "output", "notes_path", "check_summary", "raw0", "reader", "target_path", "candidate_sha",
-                    "affected_chapters", "delta_id", "warnings", "resolve_first"):
+                    "affected_chapters", "delta_id", "warnings", "resolve_first", "status_counts", "guide_paths", "preview_out"):
             value = payload.get(key)
             if value and not isinstance(value, bool):
                 print(key, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
@@ -2557,16 +2481,68 @@ def check_editorial(text, *, manual=False, chapter=None):
     raise UNTWError(EXIT_CONFLICT, issue["check"], f"EDITORIAL_PLACEHOLDER: {issue}", issue)
 
 
+def dash_review(source, target, language=""):
+    """Count runs consistently. Dialogue markers and scene dividers are not prose."""
+    japanese = language.lower().split("-")[0] == "ja"
+    def runs(text):
+        for raw in text.splitlines():
+            line = raw.strip()
+            if re.fullmatch(r"[-—―─\s*＊=]+", line):
+                continue
+            line = re.sub(r"^[—―─]\s+", "", line)
+            for m in re.finditer(r"――|——|──|--|[—―─]", line):
+                left, right = line[:m.start()].rstrip(), line[m.end():].lstrip()
+                if not left or not right or right[0] in "”\"’'」』】])":
+                    continue
+                if left[-1].isdigit() and right[0].isdigit():
+                    continue
+                yield line, m
+    source_count = sum(1 for _ in runs(source))
+    hits = list(runs(target))
+    if not hits or japanese:
+        return None
+    reason_hits = {}
+    for line, m in hits:
+        if "―" in m.group() or "─" in m.group():
+            reason_hits.setdefault("dash style", (line, m))
+        before, after = line[m.start()-1], line[m.end()]
+        if not before.isspace() and not after.isspace():
+            reason_hits.setdefault("joined", (line, m))
+        elif before.isspace() != after.isspace():
+            reason_hits.setdefault("spacing", (line, m))
+        if re.search(r"[—―─][^—―─\n]{2,120}[—―─]", line):
+            reason_hits.setdefault("nested", (line, m))
+    if len(hits) > source_count + 2:
+        reason_hits.setdefault("frequency", hits[0])
+    if reason_hits:
+        reasons = [r for r in ("dash style", "joined", "spacing", "nested", "frequency") if r in reason_hits]
+        line, m = reason_hits[reasons[0]]
+        return dict(source=source_count, target=len(hits), reasons=reasons,
+                    example=line[max(0,m.start()-50):m.end()+50])
+
+
+def unquoted_term(value):
+    if len(value) >= 4 and (value[0],value[-1]) in (("“","”"),('"','"'),("「","」"),("『","』")):
+        return value[1:-1]
+    return value
+
+
 def paragraph_spacing(profile, pairs):
     """Compare only aligned, nonempty lines inside each chapter. Never edit text."""
     from core.workflow.helpers.inline_notes import without_note_markup
-    findings = []
+    findings, breaks = [], []
     missing = uncertain = 0
     examples, review = [], []
     for chapter, source, target in pairs:
         forms = {}
         original = [x for x in source.splitlines() if x.strip()]
         body = [x for x in without_note_markup(target,body=True).splitlines() if x.strip()]
+        if len(original) != len(body):
+            def scenes(lines):
+                return sum(bool(re.fullmatch(r"(?:[*＊]\s*){3,}|[-─—―=]{3,}", x.strip())) for x in lines)
+            left_count, right_count = scenes(original), scenes(body)
+            if left_count != right_count:
+                breaks.append(dict(chapter=chapter, source=left_count, target=right_count))
         for j, text in enumerate(body):
             paired = original[j] if len(original)==len(body) else ""
             for label, pattern in (
@@ -2595,6 +2571,8 @@ def paragraph_spacing(profile, pairs):
                 if len(examples) < 5:
                     examples.append({"chapter": chapter, "before_line_in_slice": right[i]})
     alerts = {"form_review":findings} if findings else {}
+    if breaks:
+        alerts["scene_breaks"] = breaks
     if not (missing or uncertain):
         return alerts
     return {**alerts, "spacing_review": {"missing": missing, "examples": examples,
@@ -2607,7 +2585,7 @@ def _reading_radar(row):
     if row.get("check_exceptions") or "chapter_id" not in row or "detail" not in row:
         return row
     lines = ",".join(map(str,row["source_chapter_lines"]))
-    return (f"C{row['chapter_id']} watchlist {row.get('severity','')} · source lines in chapter "
+    return (f"C{row['chapter_id']} watchlist {row.get('severity','')} · in-chapter source line(s): "
             f"{lines} · {row['detail']} · {row.get('snippet','')}")
 
 

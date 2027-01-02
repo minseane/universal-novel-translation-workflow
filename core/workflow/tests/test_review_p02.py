@@ -93,7 +93,7 @@ class TestP02ReviewRadarExportUNTW(unittest.TestCase):
         hit = dict(check="w4_watchlist_hit",chapter_id=9,detail="B T4 → Moon (unaligned)",
                    source_chapter_lines=[2,4,6],severity="warning")
         text = cm._reading_radar(hit)
-        self.assertIn("source lines in chapter 2,4,6",text)
+        self.assertIn("in-chapter source line(s): 2,4,6",text)
         self.assertIn(hit["detail"],text)
         protected = dict(hit, check_exceptions=[dict(line=4, text="Moon")])
         self.assertEqual(cm._reading_radar(protected), protected)
@@ -534,6 +534,20 @@ class TestUserReport(unittest.TestCase):
             for text in ("a"*59+ending+"a"*59,ending+"a"*119):
                 entry=dict(chapter_id=1,before_line=2,after_line=2,before=text+ending,after="b"*119+ending)
                 self.assertIn("|---|",review.diff_report([entry],[1]))
+
+    def test_reader_keep_and_heavy(self):
+        item = dict(chapter_id=1, line=7, keep="Two")
+        why = dict(chapter_id=1, line=7, reason="Intentional")
+        notes = review._keep_index([item], [why])
+        for bad in ([why, why], [dict(why, line=6)], [dict(why, reason="")]):
+            with self.assertRaises(cm.UNTWError):
+                review._keep_index([item], bad)
+        row = dict(chapter_id=1, before_line=2, after_line=2, before="-5", after="5")
+        note = dict(row, group="Meaning", reason="Wrong sign", heavy=True)
+        idx = review._reason_index({(1,2,2):row}, dict(notes=[note]))
+        report = review.diff_report([item, row], [1], idx, keeps=notes, vi=True)
+        for expected in ("Nặng", "L2→2", "Wrong sign", "Intentional"):
+            self.assertIn(expected, report)
 
     def test_boundaries(self):
         rows={(n,2,2):dict(chapter_id=n,before_line=2,after_line=2,before="a|b",after="a|c") for n in range(1,27)}
